@@ -1,6 +1,6 @@
 ---
 name: code-review
-description: Review a diff since a fixed point (commit, branch, merge-base) on separate Standards and Spec axes, plus Risk when asked what it could break; and handle review feedback received. Use for "review this branch/PR/since X", "what could this break", or when acting on review comments.
+description: Use to review a branch or PR on Standards and Spec axes, assess risk, or handle review feedback.
 ---
 
 <!-- house: merge; from: mattpocock:skills/engineering/code-review@49dd158, superpowers:skills/requesting-code-review@bb92a77, superpowers:skills/receiving-code-review@bb92a77, pstack:pstack/skills/blast-radius@850d7f2, pstack:pstack/agents/comment-sicko.md@850d7f2; house edit 2026-10-16: axes run sequentially unless the user asked for subagents -->
@@ -22,8 +22,8 @@ Use the ref the user named (SHA, branch, tag, `main`, `HEAD~5`); ask if none. Th
 ### 2. Gather context
 
 - **Spec**, in order: issue/bead ids in commit messages (`bd show <id>`, or the repo's tracker), a path the user
-  gave, a spec under `docs/`/`specs/` matching the branch. If none, ask; if there is none, skip the Spec axis and
-  say so.
+  gave, a spec under `docs/`/`specs/` matching the branch. If none, ask the user. Skip the Spec axis only when the
+  user says there is no spec.
 - **Standards**: every file that says how code is written here: AGENTS.md/CLAUDE.md (root and local),
   CONTRIBUTING.md, CODING_STANDARDS.md, linter/formatter config. Always add the baseline in
   `references/standards-baseline.md`; documented repo standards override it, and tooling-enforced rules are
@@ -47,6 +47,8 @@ Briefs for each axis: `references/reviewer-briefs.md`.
   running code. Method: `references/blast-radius.md`.
 
 ### 4. Aggregate
+
+If saving the review, use `$(foreman doc path review <id> --next)`, or `$(foreman doc path note audit <slug>)` without a ticket; see the `foreman` skill's Documents section.
 
 Present each axis under its own heading (`## Standards`, `## Spec`, `## Risk`), lightly cleaned. Order findings
 by severity **within** an axis (Critical / Important / Minor); do not merge or rerank across axes, since a change

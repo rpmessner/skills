@@ -3,11 +3,21 @@ name: statechart
 description: "Check a TLA+ model of a system that moves between states, such as a product flow, a protocol, or a service, and draw it as a Mermaid statechart. The report gives the shortest path to each state that breaks a rule. Use for /statechart, or to show a bug as a path through states."
 disable-model-invocation: true
 ---
-<!-- house: adopt; from: pstack:pstack/skills/statechart@4dd1d05 -->
+<!-- house: adapt; from: pstack:pstack/skills/statechart@4dd1d05. Edits: added "In the house planning flow" and the toolchain note under Run. -->
 
 # Statechart
 
 The chart shows how a system moves between states, in the words of the person who reads it. That person, the reader, decides whether the behavior is right.
+
+## In the house planning flow
+
+`design-pack` runs this skill for each state machine a spec adds or changes, and for each app flow with rules that a user moves through over several steps (a ticket from request to done, a draft from save to publish). The "Now" diagram still comes from the code; this skill checks the "Proposed" one.
+
+- The reader's rules are the spec's: each line of its state table's rules, and each acceptance check about what a state allows or forbids, becomes an INVARIANT. Use the project's words for state and step labels.
+- Model only what the spec decides. Keep constants small (two users, two tickets) so the chart stays near 20 arrows.
+- Put `chart.mmd` in the design pack as the Proposed diagram, with the report's bug paths under it. A rule that breaks is a gap in the spec: fix the spec or ask the user, before approval.
+- Keep the `.tla`, `.cfg` and view files in the scratch folder, and give their path and the rerun command in the pack.
+- When the machine guards something costly (money, metric numbers, permissions, data that two jobs write), say in the pack that `create-formal-verification-skill` can keep the model checked against the code after the build.
 
 ## Run
 
@@ -20,6 +30,8 @@ Work in a scratch folder outside the repo. Write a TLA+ spec and its config. The
 `scripts/statechart.ts` is TypeScript, so run it with a runtime that can execute TypeScript.
 
 The first run installs TLC and Java with mise and needs the network.
+
+House toolchain: install mise with the system package manager (Homebrew on macOS) only with the user's OK; never put binaries in `~/.local/bin` or asdf shims by hand. Without mise, set `TLA2TOOLS` to a `tla2tools.jar` and `JAVA` to a Java 11+ binary. If neither works, say so in the design pack and draw the Proposed diagram by hand from the state table.
 
 ## Write the spec
 

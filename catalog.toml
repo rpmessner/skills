@@ -4,6 +4,17 @@
 # Approximate always-on tokens (name + description, chars/4) across model-invocable skills.
 always_on_tokens = 2500
 
+[sources.cloudflare]
+repo = "https://github.com/cloudflare/security-audit-skill"
+path = "~/dev/utils/skill-sources/cloudflare-security-audit"
+pin = "c1c8a8c1471069fb0e188eeaff69b8e8db6564a8"
+
+[[skill]]
+name = "security-audit"
+job = "security-audit"
+mode = "adopt"
+from = ["cloudflare:skills/security-audit"]
+
 [sources.mattpocock]
 repo = "https://github.com/mattpocock/skills"
 path = "~/dev/utils/skill-sources/mattpocock-upstream"
@@ -27,6 +38,12 @@ path = "~/dev/utils/skill-sources/humanlayer-skills"
 pin = "653b6411c1f70c275a18e37673b042ff99f67ceb"
 # Only show-me is taken so far; the rest of the plugins are not in scope.
 scope = "plugins/show-me"
+
+[[skill]]
+name = "walkthrough"
+job = "guide-feature-replay"
+mode = "own"
+from = []
 
 [[skill]]
 name = "devserve"
@@ -147,13 +164,13 @@ from = ["mattpocock:skills/engineering/prototype"]
 [[skill]]
 name = "research"
 job = "research"
-mode = "adopt"
+mode = "adapt"
 from = ["mattpocock:skills/engineering/research"]
 
 [[skill]]
 name = "pr"
 job = "pr-body"
-mode = "adopt"
+mode = "adapt"
 from = ["mattpocock:skills/engineering/pr"]
 
 [[skill]]
@@ -171,7 +188,7 @@ from = ["mattpocock:skills/productivity/grilling"]
 [[skill]]
 name = "handoff"
 job = "handoff"
-mode = "adopt"
+mode = "adapt"
 from = ["mattpocock:skills/productivity/handoff"]
 
 [[skill]]
@@ -250,7 +267,7 @@ from = ["pstack:pstack/skills/maintain-verification-skill"]
 [[skill]]
 name = "statechart"
 job = "model-check-chart"
-mode = "adopt"
+mode = "adapt"
 from = ["pstack:pstack/skills/statechart"]
 
 [[skill]]
@@ -472,6 +489,12 @@ job = "upstream-sync"
 mode = "own"
 
 # --- sk-81s.9: coordinator dispatch ---
+
+[[skill]]
+name = "design-pack"
+job = "spec-diagrams"
+mode = "own"
+from = []
 
 [[skill]]
 name = "orient"

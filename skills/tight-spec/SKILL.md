@@ -4,7 +4,7 @@ description: "Interview the user into a bounded, measurable spec before building
 disable-model-invocation: true
 ---
 
-<!-- house: merge; from: own:skills/tight-spec@pre-merge, mattpocock:skills/engineering/to-spec@49dd158, mattpocock:skills/productivity/grilling@49dd158, mattpocock:skills/engineering/grill-with-docs@49dd158, superpowers:skills/brainstorming@bb92a77, pstack:pstack/skills/sharpen@850d7f2, pstack:pstack/skills/figure-it-out@850d7f2; not taken (catalog drops): pstack interrogate, pstack how, mattpocock grill-me; house edit 2026-10-16: state table in Decisions -->
+<!-- house: merge; from: own:skills/tight-spec@pre-merge, mattpocock:skills/engineering/to-spec@49dd158, mattpocock:skills/productivity/grilling@49dd158, mattpocock:skills/engineering/grill-with-docs@49dd158, superpowers:skills/brainstorming@bb92a77, pstack:pstack/skills/sharpen@850d7f2, pstack:pstack/skills/figure-it-out@850d7f2; not taken (catalog drops): pstack interrogate, pstack how, mattpocock grill-me; house edit 2026-10-16: state table in Decisions; 2026-10-29 (sk-fip): state rules for statechart, UI states, IA prompt -->
 
 # Tight Spec
 
@@ -38,7 +38,7 @@ words (the user can override):
 
 If it grows mid-interview, stop, say so, and step up a size.
 
-For a project only, use the `foreman` skill to create/reuse a draft epic (slug, configured project, spec path); keep that identity for the handoff, even if the board is unavailable.
+For a project only, use the `foreman` skill to create/reuse a draft epic (slug, configured project, spec path); choose the spec path from its Documents section and keep that identity for the handoff, even if the board is unavailable.
 
 ## 3. Interview
 
@@ -67,6 +67,11 @@ ones. A guess they can correct often beats a question.
 - hidden dependencies on live services, user state, or environment
 - narrow remediation vs. broad redesign — which did they mean?
 - constraints that don't serve the goal (loosen them as readily as you add ones that do)
+- a state machine or a multi-step app flow with no stated rules: ask what each state allows and
+  forbids, in the user's words; those rules are what `statechart` checks in the design pack
+- a UI change with unnamed states: what the screen shows while empty, loading, partly loaded, on error
+  and on success, and the words it uses (the `ui-patterns` skill's list); a new page or a new place in
+  the navigation: name `information-architecture`* to the user
 
 **Design alternatives.** Where the approach has a real fork, think of several options privately, drop the
 weak ones (including any that fight the stated why), and present 2–3 with tradeoffs and your pick. Don't
@@ -95,8 +100,10 @@ Stop interviewing once the next implementation step is clear and bounded. Better
 
 ## Decisions
 <numbered; each marked (user) or (agent call). Modules and interfaces touched, contracts, schema.
-Nontrivial state mechanics: include the state table (states, events, transitions) per the principles
-skill's `state-machine-skeleton`.
+Nontrivial state mechanics, and each app flow a user moves through over several steps: include the
+state table (states, events, transitions) per the principles skill's `state-machine-skeleton`, plus its
+rules: one line per thing a state allows or forbids, in the user's words.
+UI changes: each changed screen's states and their copy.
 No file paths or code — they go stale. Exception: a prototype snippet that pins a decision better than
 prose (state machine, schema, type shape), trimmed and labeled as from a prototype.>
 
@@ -116,6 +123,10 @@ highest one possible; fewest seams wins. Confirm the seams with the user.>
 ```
 
 For a project-size spec, save the spec at the draft's spec path and run the builder check in `references/builder-check.md` before handing it over.
+Then run the `design-pack` skill: data, state, flow and UI views beside the spec, "Now" drawn from the code,
+proposed machines checked with `statechart`, mockups critiqued with `ux-critique`. It
+is required for a project spec; a part is skipped only by the skip tests in `design-pack`. Fold any gap the pack
+exposes back into the spec.
 
 ## 5. Gate and hand off
 
@@ -126,8 +137,10 @@ Before asking for approval, you must be able to answer:
 - What evidence will prove the change worked?
 - What action would exceed the spec and require asking first?
 
-Present the spec with a short list of the calls you made. "Sounds good" to an idea is not approval of a
-spec you haven't shown. Once approved: for a project, ask the user to run `/to-tickets <spec>` (it is user-invoked, so the
-Skill tool cannot start it); for a small change, proceed through the normal workflow.
+Present the spec with a short list of the calls you made, and for a project the design pack (one line per
+part on what changes; the board's draft epic page draws it). "Sounds good" to an idea is not approval of a
+spec you haven't shown. Once approved: for a project, post the **Break into tickets** card from the
+`to-tickets` skill's start gate (read `../to-tickets/SKILL.md`) and wait on it; on that answer, follow
+that file. For a small change, proceed through the normal workflow.
 
-On project-spec approval, use the `foreman` skill to send `epic approve` (`approve_spec`) with the saved spec path; pass the draft slug, project and path to `to-tickets`.
+On project-spec approval, use the `foreman` skill to send `epic approve` (`approve_spec`) with the saved spec path and `--design <pack path>`; pass the draft slug, project, spec and pack paths to `to-tickets`.

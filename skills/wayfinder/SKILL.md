@@ -1,6 +1,6 @@
 ---
 name: wayfinder
-description: Plan a huge chunk of work (more than one agent session can hold) as a shared map of decision tickets on your issue tracker, and resolve them one at a time until the way to the destination is clear.
+description: Use to plan multi-session work as decision tickets and resolve the route.
 disable-model-invocation: true
 ---
 
@@ -25,7 +25,7 @@ The map is a single issue on this repo's issue tracker, labelled `wayfinder:map`
 The map is an **index**, not a store. It lists the decisions made and points at the tickets that hold their detail; a decision lives in exactly one place, its ticket, so the map never restates it, only gists it and links.
 
 Detect the tracker per repo: `tickets/` means files (even with `.beads/` present); otherwise beads.
-Domain docs follow the repo's AGENTS.md. With neither directory, ask for user-approved `foreman adopt`.
+For document locations, use the `foreman` skill's Documents section; ticket research uses `foreman doc path report <id> --next`. With neither directory, ask for user-approved `foreman adopt`.
 Use the `foreman` skill for direct ticket commands, not the best-effort board sender. New tickets are
 created by the coordinator in the main checkout; build sessions report proposals instead.
 
@@ -100,7 +100,7 @@ The answer isn't part of the question; it's recorded in Notes (files) or a comme
 Every ticket is either **HITL** (human in the loop, worked _with_ a human who speaks for themselves) or **AFK**, driven by the agent alone. A HITL ticket only resolves through that live exchange; the agent never stands in for the human's side of it (a grilling agent that answers its own questions has broken this).
 
 - **Research** (AFK): Reading documentation, third-party APIs, or local resources like knowledge bases to surface a fact a decision waits on. Resolved by a subagent that runs the `research` skill. Use when knowledge outside the current working directory is required.
-- **Prototype** (HITL): Raise the fidelity of the discussion by making a cheap, rough, concrete artifact to react to (an outline, a rough take, a stub, or UI/logic code) by running the `prototype` skill. Links the prototype as an asset. Use when "how should it look" or "how should it behave" is the key question.
+- **Prototype** (HITL): Raise the fidelity of the discussion by making a cheap, rough, concrete artifact to react to (an outline, a rough take, a stub, or UI/logic code) by running the `prototype` skill. Links the prototype as an asset. Use when "how should it look" or "how should it behave" is the key question. When the question is a data shape or a state model, a diagram drawn from the current code (the `design-pack` skill's rules: "Now" from code, "Proposed" with changes marked) is often the cheapest prototype. For a state model or a multi-step app flow whose rules are in question, a `statechart` model is the prototype: the user reacts to the chart and to each rule that breaks. For a screen, build the variants from the app's real CSS and markup and run `ux-critique` on them before the user reacts; record the chosen variant and its states (empty, loading, error, success, per `ui-patterns`) in the resolution.
 - **Grilling** (HITL): Conversation. The default case. Always run the `grilling` and `domain-modeling` skills.
 - **Task** (HITL or AFK): Manual work that must happen before a _decision_ can be made: nothing to decide, prototype, or research, but the discussion is blocked until it's done. Signing up for a service so its API can be judged, provisioning access, moving data so its shape can be seen. This is the one type that _does_ rather than decides, and it earns its place by unblocking a decision, not by delivering the destination. The agent drives it alone where it can (AFK); otherwise it hands the human a precise checklist (HITL). Resolved when the work is done; the answer records what was done and any resulting facts (credentials location, new URLs, row counts) later tickets depend on.
 
@@ -137,7 +137,7 @@ User invokes with a loose idea.
 2. **Map the frontier.** Grill again, **breadth-first** this time: fan out across the whole space rather than deep on any one thread, surfacing the open decisions and the first steps takeable now. **If this surfaces no fog** (the way to the destination is already clear, the whole journey small enough for one session), you don't need a map. Stop and ask the user how they'd like to proceed.
 3. **Create the map** (label `wayfinder:map`): Destination and Notes filled in, Decisions-so-far empty, the fog sketched into **Not yet specified**.
 4. **Create the tickets you can specify now** as child issues of the map, then wire blocking edges in a **second pass** (issues need ids before they can reference each other). Write cross-references in that pass too, with real ids: a placeholder `#<n>` auto-links to an unrelated issue. Wiring sorts them into the frontier and the blocked; everything you can't yet specify stays in the fog: the **Not yet specified** section.
-5. **Fire the research subagents.** For each `research` ticket you just created, spin up a subagent that runs the `research` skill to resolve it in parallel, capturing its findings on a throwaway local `research/<name>` branch with a context pointer from the ticket. Leave the branch local (agents never push; the user pushes if they want it shared) and open no PR: it is never merged.
+5. **Fire the research subagents.** For each `research` ticket you just created, spin up a subagent that runs the `research` skill to resolve it in parallel, giving it the resolved absolute report path and linking the findings from the ticket.
 6. Stop: charting is one session's work; it hand-resolves nothing.
 
 ### Work through the map
@@ -149,5 +149,12 @@ User invokes with a map (ticket id). A ticket is **optional**: without one, you 
 3. Resolve it as the type its `wayfinder:<type>` label names (see [Ticket Types](#ticket-types)). Read the label, not just the body: the body never states the type. **Zoom as needed**: fetch the full body of any related or closed ticket on demand; run whichever skills the `## Notes` block names. If in doubt, run the `grilling` and `domain-modeling` skills.
 4. Record the resolution: post the answer as a **resolution note/comment**, **close** the issue, and **append a context pointer** to the map's Decisions-so-far.
 5. Add newly-surfaced tickets (create-then-wire); graduate any fog the answer has made specifiable, clearing each graduated patch from **Not yet specified** so it lives only as its new ticket. If the answer reveals that a ticket (this one or another) sits beyond the destination, **rule it out of scope** rather than resolving it on the route. If the decision invalidates other parts of the map, update or close those tickets with the reason.
+
+### Reaching a spec destination
+
+When the destination is a spec and the frontier is empty, the closing session writes the spec (the
+`tight-spec` format) and its design pack (the `design-pack` skill: data, state, flow and UI views, required,
+parts skipped only with a reason) before the user approves it and runs `to-tickets`. Link both from the
+map's Destination. Diagrams made by earlier prototype tickets are inputs, redrawn against the current code.
 
 The user may run unblocked tickets in parallel, so expect other sessions to be editing the tracker concurrently.
