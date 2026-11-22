@@ -20,7 +20,7 @@ Every user correction is a lesson. Fix what the user pointed at first, then do t
    1. **Hook**: a rule in `~/.claude/hooks/` (Bash PreToolUse; pi gets it through house-guard). Add it to `block-workflow-mistakes.sh`, or to `block-sensitive-commit.sh` for commit content. Its refusal names the right next step. Add the planted command and a normal command to `test-hooks.sh`.
    2. **Ryan-only Credo check** in `~/dev/work/tools/verify/credo/` (runs in `verify base`), for a code pattern in ReportSystem.
    3. **`foreman check`, or a relay or verify refusal**, for a ticket, card, report or review that has the wrong shape.
-   4. **ReportSystem test** that fails when the behavior breaks.
+   4. **Repo test** that fails when the behavior breaks (a ReportSystem test only when working in ReportSystem).
    5. **Better API**: change the code, CLI or data so the mistake cannot be written.
 
    Write the proposal as:

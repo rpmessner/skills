@@ -16,9 +16,9 @@ def repositories(root):
         if ".git" in dirs:
             if "tickets" in dirs:
                 yield path, "files", "foreman"
-            elif ".beads" in dirs:
-                yield path, "beads", "bd"
-        dirs[:] = sorted(set(dirs) - {".git", ".beads", "tickets", "node_modules", "deps", "_build"})
+            else:
+                yield path, "untracked", None
+        dirs[:] = sorted(set(dirs) - {".git", "tickets", "node_modules", "deps", "_build"})
         if len(path.relative_to(root).parts) >= 4:
             dirs.clear()
 
@@ -31,10 +31,12 @@ def main():
         print(f"{root}: not a directory", file=sys.stderr)
         return 1
     for repo, tracker, cli in repositories(root):
+        if tracker == "untracked":
+            results.append({"repo": str(repo), "tracker": tracker, "tickets": [],
+                            "guidance": "Request user-approved foreman adopt in the main checkout"})
+            continue
         try:
             command = [cli, "ready", "--json"]
-            if tracker == "beads":
-                command.extend(["--limit", "0"])
             result = subprocess.run(
                 command, cwd=repo, text=True, capture_output=True, timeout=30,
             )

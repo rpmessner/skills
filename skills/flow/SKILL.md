@@ -36,7 +36,7 @@ Too big or too foggy for one session: `wayfinder`* first; when its map clears, e
 - Stress-test a plan or idea → `grilling`.
 - A question only running code can settle (state model, UI) → `prototype`. Whether a state machine or multi-step flow keeps its rules → `statechart`*. Keep a costly promise (race, retry, state machine, invariant) checked against the code with a repo-local verify skill → `create-formal-verification-skill`*; bring it back in line after unchecked changes → `maintain-formal-verification-skill`*.
 - Facts from docs, APIs, primary sources → `research`.
-- Raw incoming requests in beads → `triage`*.
+- Raw incoming requests in tickets → `triage`*.
 - Reporting a perf number → `benchmark-checklist`*.
 - No scripted way to drive the app → `create-verification-skill`*; audit it later → `maintain-verification-skill`*.
 - User corrected you → `lessons`. Periodic repo-wide sweep → `correct`*. Retrospective on a session's environment → `retro`*.
@@ -54,7 +54,7 @@ Setup and one-off skills (`setup-pre-commit`, `git-guardrails-claude-code`, `mig
 
 - Coordinator starting or resuming a session → `orient`: fresh, read-only assessment before choosing work.
 - A coordinator Claude Code session plans and dispatches build sessions as pi agents in named tmux windows → `dispatch` (coordinator only). Each build session reports where its brief says.
-- Detect the tracker per repo: `tickets/` → direct `foreman` ticket commands; otherwise `.beads/` → `bd` until user-approved `foreman adopt`. With neither, ask to onboard. The `foreman` skill separates ticket content from best-effort board events.
+- Detect `tickets/`, otherwise report untracked and request user-approved `foreman adopt`. Use `foreman` for ticket content and best-effort board events.
 - Build-time questions go through `foreman ask decision` and `foreman wait`, not pane prompts. Spec interviews and grilling stay conversational.
 - At coordinator close-out, a slice that changes what users see is looked at rendered and run through `ux-critique` before commit, and a diff that touches formally verified code runs that repo's verify skill (`dispatch`, step 6.4).
 - At coordinator close-out, use `foreman` through `dispatch`: `review` before checking, `changes` (`request_changes`) when returning findings, `commit` after an authorized commit, then push/open_pr requests (merge when next) and waits. Telemetry warnings never block work; unresolved approval requests block their dependent steps. Agents never push; pushes go through board requests.

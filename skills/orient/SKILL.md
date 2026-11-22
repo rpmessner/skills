@@ -45,7 +45,7 @@ Read-only (except the capture-only ticket filing that step 6 allows): no dispatc
    python3 ../dispatch/scripts/ready-repos.py ~/dev
    ```
 
-   REQUIRED: read `dispatch`'s “Dispatch from ready” section for discovery limits and failure semantics; stop before its dispatch steps. Keep healthy repos on a partial scan and name failed repos. Group by repo and parent epic; use local `foreman show <parent> --json` / beads reads where a parent title or ancestry is needed, with “Unparented” for no parent. Inspect the candidate's full ticket before recommending it. Exclude epics from executable work. Cross-check readiness with active sessions/worktrees and pending decisions: main-checkout tickets may still be open while a build owns them elsewhere. Label these as already in flight, not new launch candidates. Finish with totals, epic groups and a concrete available pick (or explain why none is available).
+   REQUIRED: read `dispatch`'s “Dispatch from ready” section for discovery limits and failure semantics; stop before its dispatch steps. Keep healthy repos on a partial scan and name failed repos. Group by repo and parent epic; use local `foreman show <parent> --json` where a parent title or ancestry is needed, with “Unparented” for no parent. Inspect the candidate's full ticket before recommending it. Exclude epics from executable work. Cross-check readiness with active sessions/worktrees and pending decisions: main-checkout tickets may still be open while a build owns them elsewhere. Label these as already in flight, not new launch candidates. Finish with totals, epic groups and a concrete available pick (or explain why none is available).
 
 4. **Unpushed.** For repos discovered above, plus repos/workdirs seen in sessions, read:
 

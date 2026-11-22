@@ -36,13 +36,12 @@ foreman wait <request-id> --timeout 7200   # background
 
 ## 1. Gather context
 
-Detect the tracker in this repo: `tickets/` means ticket files (even if `.beads/` also exists);
-otherwise use beads. With neither directory, ask the user to onboard with `foreman adopt`; don't
+`tickets/` is the tracker; without it the repo is untracked. Request user-approved `foreman adopt` in the main checkout.
+With no `tickets/`, ask the user to onboard with `foreman adopt`; don't
 initialize or migrate a repo as part of publishing. Use the `foreman` skill for tracker commands.
 
 Work from the conversation. If the user passes a reference (a ticket id, a spec path), read its full
-body, notes/comments, and children: files use `foreman show <id> --json` and `foreman tree <id> --json`;
-beads use `bd show <id>` and `bd list --parent <id>`.
+body, Notes and children with `foreman show <id> --json` and `foreman tree <id> --json`.
 
 For a project spec, read its design pack at the path defined in the `foreman` skill's Documents section. If it is missing, stop and
 run the `design-pack` skill, then show the pack to the user before drafting tickets: the user approves
@@ -133,8 +132,6 @@ Build sessions hand ticket proposals to the coordinator rather than allocating i
   and `--blocked-by`, and a body with What to build, Interfaces if any, and Acceptance checkboxes.
   Run `foreman check`; verify the created ids and edges before handing the files to the coordinator
   for an authorized commit. Ticket commands run directly, never through the best-effort board sender.
-- **Beads (`.beads/`, no `tickets/`).** Follow `references/beads.md`: one `bd create` per ticket with
-  `--parent`, `--deps`, description and acceptance checklist.
 
 Avoid file paths and code snippets in tickets — they go stale. Exception: a prototype snippet that pins a
 decision better than prose (state machine, schema, type shape), trimmed and labeled.
@@ -152,7 +149,7 @@ step. Run it directly, not through the best-effort sender, so a refusal is seen:
 2. `foreman epic ticket draft:<slug> --project <project> --beads-epic-id <epic-id>` (the legacy flag
    takes file-ticket epic ids too).
 3. On a refusal, fix the cause and run it again:
-   - `file ticket must have type epic` / `beads_epic_required`: set the epic's type to `epic`, run
+   - an epic-type validation error: set the epic's type to `epic`, run
      `foreman check`, and send it again. The board syncs the ticket on the next send.
    - `invalid` from a state other than `spec_approved`: the spec approval event never reached the
      board. Send `foreman epic approve draft:<slug> --project <project> --spec <spec> --design <pack>`,
@@ -167,5 +164,5 @@ Done when the board shows the draft as planned (`ticketed`) under the epic id, w
 Report the epic and ticket ids with titles, the draft's board state (`ticketed`, or the open card),
 and the frontier: files use
 `foreman ready --json | jq --arg epic "$EPIC" '[.[] | select(.parent == $epic)]'`;
-beads use `bd ready --parent <epic>`. Say what can start now and what could run in parallel.
+Say what can start now and what could run in parallel.
 Then stop. Implementation starts only when the user says so.

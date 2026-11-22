@@ -21,7 +21,7 @@ Use the ref the user named (SHA, branch, tag, `main`, `HEAD~5`); ask if none. Th
 
 ### 2. Gather context
 
-- **Spec**, in order: issue/bead ids in commit messages (`bd show <id>`, or the repo's tracker), a path the user
+- **Spec**, in order: ticket ids in commit messages (`foreman show <id>`), a path the user
   gave, a spec under `docs/`/`specs/` matching the branch. If none, ask the user. Skip the Spec axis only when the
   user says there is no spec.
 - **Standards**: every file that says how code is written here: AGENTS.md/CLAUDE.md (root and local),

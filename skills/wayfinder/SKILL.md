@@ -24,27 +24,27 @@ The map is a single issue on this repo's issue tracker, labelled `wayfinder:map`
 
 The map is an **index**, not a store. It lists the decisions made and points at the tickets that hold their detail; a decision lives in exactly one place, its ticket, so the map never restates it, only gists it and links.
 
-Detect the tracker per repo: `tickets/` means files (even with `.beads/` present); otherwise beads.
-For document locations, use the `foreman` skill's Documents section; ticket research uses `foreman doc path report <id> --next`. With neither directory, ask for user-approved `foreman adopt`.
+`tickets/` is the tracker; without it the repo is untracked. Request user-approved `foreman adopt` in the main checkout.
+For document locations, use the `foreman` skill's Documents section; ticket research uses `foreman doc path report <id> --next`. Require `tickets/` before writing.
 Use the `foreman` skill for direct ticket commands, not the best-effort board sender. New tickets are
 created by the coordinator in the main checkout; build sessions report proposals instead.
 
 ### Tracker operations
 
-| Operation | Files (`tickets/`) | Beads (`.beads/`, no `tickets/`) |
-| --- | --- | --- |
-| Load map / children | `foreman show <map> --json` / `foreman tree <map> --json` | `bd show <map>` / `bd list --parent <map>` |
-| Map | `foreman new "<effort>" --type epic --labels wayfinder:map --body "<map body>"` | `bd create "<effort>" -t epic -l wayfinder:map --body-file -` |
-| Ticket | `foreman new "<question>" --parent <map> --type decision --labels wayfinder:<type> --body "<question body>"` | `bd create "<question>" --parent <map> -t decision --no-inherit-labels -l wayfinder:<type> --body-file -` |
-| Blocking (second pass) | `foreman dep add <blocked> <blocker>` | `bd dep add <blocked> <blocker>` |
-| Frontier | `foreman ready --json \| jq --arg map "$MAP" '[.[] \| select(.parent == $map)]'` | `bd ready --parent <map> --unassigned` |
-| Claim | `foreman update <id> --status in_progress` | `bd update <id> --claim` |
-| Resolution | `foreman note <id> "<answer>"`, then `foreman close <id> --reason "<gist>"` | `bd comments add <id> "<answer>"`, then `bd close <id> --reason "<gist>"` |
-| Rewrite map | `foreman update <map> --body "<full updated body>"` | `bd update <map> --body-file -` |
+| Operation | Files (`tickets/`) |
+| --- | --- |
+| Load map / children | `foreman show <map> --json` / `foreman tree <map> --json` |
+| Map | `foreman new "<effort>" --type epic --labels wayfinder:map --body "<map body>"` |
+| Ticket | `foreman new "<question>" --parent <map> --type decision --labels wayfinder:<type> --body "<question body>"` |
+| Blocking (second pass) | `foreman dep add <blocked> <blocker>` |
+| Frontier | `foreman ready --json \| jq --arg map "$MAP" '[.[] \| select(.parent == $map)]'` |
+| Claim | `foreman update <id> --status in_progress` |
+| Resolution | `foreman note <id> "<answer>"`, then `foreman close <id> --reason "<gist>"` |
+| Rewrite map | `foreman update <map> --body "<full updated body>"` |
 
 On files, `--body` takes text, not a path. Read the current map before rewriting so existing Notes
 and decisions survive; inspect the result and run `foreman check` after writes. Files don't inherit
-labels; beads children need `--no-inherit-labels` to avoid inheriting `wayfinder:map`.
+labels; set the intended labels explicitly.
 For out-of-scope closure, use reason `out of scope: <why>` and update the map's Out of scope.
 
 ### The map body
@@ -88,12 +88,12 @@ Each ticket is a **child issue** of the map; the tracker's issue id is its ident
 Each ticket carries a `wayfinder:<type>` label, one of `research`, `prototype`, `grilling`, `task` (see [Ticket Types](#ticket-types)). `wayfinder:` labels are the only labels a map and its tickets carry, never a triage label like `ready-for-agent`: they are decisions, not implementation work.
 
 A session **claims** a ticket **first**, before any work: files set `in_progress` (no assignee field);
-beads assign it to the dev driving the map. Ready queries then skip it. Coordinate writers in the
+ready queries then skip it. Coordinate writers in the
 main checkout; a status write is not a cross-worktree lock.
 
 Blocking uses the tracker's **native** dependency relationship: essential because it renders the frontier _visually_ in the tracker's own UI, so the human sees what's takeable without opening the map. Only a tracker that lacks native blocking falls back to a body convention. A ticket is **unblocked** when every ticket blocking it is closed; the **frontier** is the open, unblocked, unclaimed children, the edge of the known.
 
-The answer isn't part of the question; it's recorded in Notes (files) or a comment (beads) on resolution (see [Work through the map](#work-through-the-map)). Assets created while resolving a ticket are linked from the issue, not pasted in.
+The answer isn't part of the question; it's recorded in Notes on resolution (see [Work through the map](#work-through-the-map)). Assets created while resolving a ticket are linked from the issue, not pasted in.
 
 ## Ticket Types
 

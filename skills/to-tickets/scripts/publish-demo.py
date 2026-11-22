@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Rehearse the documented publish recipe with a real CLI and no bd on PATH."""
+"""Rehearse the documented publish recipe with a real file-ticket CLI."""
 import argparse
 import json
 import os
@@ -47,7 +47,7 @@ with tempfile.TemporaryDirectory(prefix="publish-files-") as scratch:
         return result.stdout
 
     run("git", "init", "--quiet")
-    print("bd on PATH: absent; service destination: closed port")
+    print("service destination: closed port")
     print(run("bash", "-c", recipe), end="")
     tickets = json.loads(run("foreman", "ls", "--json"))
     epic = next(ticket for ticket in tickets if ticket["type"] == "epic")
