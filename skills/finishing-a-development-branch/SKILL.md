@@ -143,7 +143,8 @@ not push: it reports the exact commands to its coordinator. main and master are 
 pushed. If a hook blocks the push, report the block and stop; never work around it.
 
 ```bash
-git push -u origin <feature-branch>
+# Spell out the destination: with push.default=tracking a bare branch name goes to its upstream.
+git push -u origin <feature-branch>:<feature-branch>
 # From a detached HEAD, name the new branch on the remote:
 # git push origin HEAD:refs/heads/<new-branch>
 ```
