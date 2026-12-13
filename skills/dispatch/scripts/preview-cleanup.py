@@ -4,14 +4,30 @@
 import argparse
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
 
 
+def listing_diagnostic(stderr):
+    text = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", stderr)
+    text = " ".join("".join(c if c.isprintable() else " " for c in text).split())
+    # Omit the remainder rather than guessing where a quoted credential ends.
+    text = re.sub(r"(?i)(?:password|passwd|token|secret|api[_-]?key|authorization|"
+                  r"devserve_meta|database_url)[\"']?\s*[:=].*|\bbearer\s+.*|\b\w+://.*",
+                  "[redacted]", text)
+    return text if len(text) <= 512 else text[:509] + "..."
+
+
 def previews():
-    result = subprocess.run(["devserve", "ls", "--json"], check=True,
-                            capture_output=True, text=True, timeout=30)
+    command = ["devserve", "ls", "--json"]
+    try:
+        result = subprocess.run(command, check=True, capture_output=True, text=True, timeout=30)
+    except subprocess.CalledProcessError as error:
+        detail = listing_diagnostic(error.stderr or "")
+        message = f"{' '.join(command)} returned non-zero exit status {error.returncode}"
+        raise ValueError(f"{message}: {detail}" if detail else message) from error
     rows = json.loads(result.stdout)["previews"]
     if not isinstance(rows, list) or any(
         not isinstance(row, dict)

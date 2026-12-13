@@ -25,6 +25,12 @@ args = sys.argv[1:]
 with open(os.environ["CALLS"], "a") as log:
     log.write(json.dumps(args) + "\\n")
 if args == ["ls", "--json"]:
+    if state.with_suffix(".removed").exists():
+        if "FAIL_RELIST" in os.environ:
+            sys.exit(os.environ["FAIL_RELIST"])
+        if os.environ.get("MALFORMED_RELIST"):
+            print("not json")
+            sys.exit(0)
     if os.environ.get("FAIL_LIST"):
         sys.exit(4)
     print(state.read_text())
@@ -35,6 +41,7 @@ elif len(args) == 3 and args[0] == "down" and args[2] == "--drop-db":
     if not os.environ.get("KEEP_PREVIEW"):
         data["previews"] = [p for p in data["previews"] if p["unit"] != args[1]]
         state.write_text(json.dumps(data))
+        state.with_suffix(".removed").touch()
 else:
     sys.exit(6)
 ''')
@@ -191,6 +198,42 @@ else:
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("keep the session window", result.stderr)
                 self.assertEqual(len(json.loads(self.state.read_text())["previews"]), 1)
+
+    def test_failed_relist_reports_bounded_diagnostic_without_repeating_drop(self):
+        other = {"unit": "devserve-other.service", "owner": "build-one-more"}
+        self.seed([{"unit": "devserve-a.service", "owner": "build-one"}, other])
+        self.env["FAIL_RELIST"] = "devserve: registry unavailable\r\n\x1b[31mtoken=private\x1b[0m"
+        result = self.run_cleanup("build-one")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(self.commands(), [["ls", "--json"],
+            ["down", "devserve-a.service", "--drop-db"], ["ls", "--json"]])
+        self.assertEqual(json.loads(self.state.read_text())["previews"], [other])
+        self.assertIn("keep the session window", result.stderr)
+        self.assertIn("devserve: registry unavailable", result.stderr)
+        self.assertIn("devserve ls --json", result.stderr)
+        self.assertIn("exit status 1", result.stderr)
+        self.assertNotIn("private", result.stderr)
+        self.assertNotIn("\x1b", result.stderr)
+        self.assertEqual(len(result.stderr.splitlines()), 1)
+
+    def test_long_relist_diagnostic_is_truncated(self):
+        self.seed([{"unit": "devserve-a.service", "owner": "build-one"}])
+        self.env["FAIL_RELIST"] = "devserve: " + "x" * 2000
+        result = self.run_cleanup("build-one")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("devserve: xxx", result.stderr)
+        self.assertTrue(result.stderr.endswith("...\n"))
+        self.assertLess(len(result.stderr), 650)
+
+    def test_malformed_relist_keeps_session_without_repeating_drop(self):
+        self.seed([{"unit": "devserve-a.service", "owner": "build-one"}])
+        self.env["MALFORMED_RELIST"] = "1"
+        result = self.run_cleanup("build-one")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("keep the session window", result.stderr)
+        self.assertEqual(self.commands(), [["ls", "--json"],
+            ["down", "devserve-a.service", "--drop-db"], ["ls", "--json"]])
 
     def test_missing_devserve_blocks_closeout(self):
         (self.root / "devserve").unlink()
