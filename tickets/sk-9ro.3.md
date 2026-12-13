@@ -5,7 +5,7 @@ type: task
 status: open
 priority: 2
 parent: sk-9ro
-blocked_by: ["sk-9ro.1","sk-9ro.2"]
+blocked_by: ["sk-9ro.1","sk-9ro.2","sk-9ro.5"]
 related: []
 supersedes: []
 discovered_from: null
@@ -32,3 +32,5 @@ Consumes: devserve CLI (ticket 1); a configured app (ticket 2).
 ## Notes
 Merged adbeffa: brief template and close-out cleanup. Open: check 6 on the next real dispatch of a registered app (foreman).
 - 2026-12-13 user: Status reset from in_progress to open by the skills coordinator: no terminal carried ticket=sk-9ro.3 and nothing had touched it since 2026-10-18. Code merged in adbeffa; open: check 6. Foreman is parked, so the 'next real dispatch' must be arranged, not awaited.
+- 2026-12-13 user: Owner answer (sk-q-832a63fbb1717f2a): register GW2, We Go Next and any Phoenix app with devserve. Found on this machine: no ~/.config/devserve/apps.toml; ~/dev/games/gw2 has no commits and no tracker (it reads PORT in runtime.exs; DATABASE_URL only in prod); we_go_next is at ~/dev/games/wow-addons/we_go_next_dev/we_go_next; psql fails with 'role rpmessner does not exist', so local Postgres is not set up for this user. Check 6 needs those fixed first.
+- 2026-12-13 user: Check 6 now waits on sk-9ro.4 (Postgres role) and sk-9ro.5 (apps registered). After those: dispatch one small real ticket in a registered app with the browser-check slot filled; record URL, owner, browser result, and that close-out left no preview or database.
