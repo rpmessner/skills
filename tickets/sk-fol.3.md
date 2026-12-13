@@ -26,3 +26,6 @@ Spec decision 20. Delete the tmux launcher and wait scripts, the pane helpers, t
 - [ ] No skill references a deleted script.
 - [ ] The skills check script and the house-guard test pass.
 - [ ] `systemctl --user is-enabled foreman-web foreman-worker foreman-tmux` still prints `disabled` three times.
+
+## Notes
+- 2026-12-13 user: 2026-12-12 from the sk-fol.2 build: preview-cleanup.py --list-stale still calls foreman show --overlay (a board read). Remove that read when the old scripts are cleaned up, or file it separately.
