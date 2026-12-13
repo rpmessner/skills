@@ -13,6 +13,7 @@ labels: []
 created: 2026-12-13
 closed: null
 close_reason: null
+stage: "Waiting on dotfiles: hook pull request open"
 ---
 
 ## Context
@@ -27,3 +28,8 @@ Waits on dot-s3c merging (external; no local blocker to record).
 - [ ] The pi edit/write path to those records is covered or shown unreachable, with evidence
 - [ ] node pi/house-guard/test.ts prints all ok, and each new case fails when its expectation is inverted
 - [ ] Fails closed: if the hook that carries the rule cannot run, the call is blocked
+
+## Notes
+- 2026-12-13 user: Dotfiles coordinator: the dot-s3c rule (and dot-v8o's lint rule) will each be a new hook file written as a single decision script callable from pi, so house-guard must run them; file names to follow when those builds report.
+- 2026-12-13 user: Owner set Go 2026-12-13. Plan: launch the build the moment the dotfiles coordinator sends the hook file name and call convention for dot-s3c; one build can take sk-9rl with it, since both add a new hook file to house-guard's list.
+- 2026-12-13 user: Dotfiles coordinator 2026-12-13: dot-s3c is dotfiles pull request 41 (not merged): agents/claude-hooks/docket-owner.py, called from block-dangerous-shell.sh, so house-guard's bash path gets it unchanged. Direct call: python3 -I <hooks>/docket-owner.py with stdin JSON {"cwd":"/abs","tool_input":{"command":"..."}}; exit 0 allows. Left for this ticket: pi-side tests, and pi's edit and write tools, which neither hook covers. Launch when pull request 41 merges.

@@ -13,6 +13,7 @@ labels: []
 created: 2026-12-13
 closed: null
 close_reason: null
+stage: "Waiting on dotfiles: hook pull request open"
 ---
 
 ## What to build
@@ -29,3 +30,5 @@ Ask first: how Ryan approves a protected change (the approval path must not be s
 ## Notes
 - 2026-12-13 user: Owner (sk-q-07b27f3d8ee41fc5): approval goes through docket, like merges: the hook allows the commit only when an answered confirm question from him names that change. The hook itself lives in dotfiles (agents/claude-hooks); asked the dotfiles coordinator (t1) to file it there. This ticket keeps the pi house-guard cases and waits on that.
 - 2026-12-13 user: Dotfiles side filed as dot-v8o (open, waiting for the owner's Go there). sk-9rl waits on it.
+- 2026-12-13 user: Same as sk-8d0.1: dot-v8o will be a new hook file that house-guard must call.
+- 2026-12-13 user: Dotfiles coordinator 2026-12-13: dot-v8o is dotfiles pull request 40 (not merged): agents/claude-hooks/lint-approval.py, called from block-sensitive-commit.sh, so house-guard gets it unchanged; same stdin JSON and exit rule as docket-owner.py. Left here: pi-side test cases. Launch with sk-8d0.1 when both merge.

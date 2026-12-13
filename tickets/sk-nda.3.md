@@ -2,7 +2,7 @@
 id: sk-nda.3
 title: "Rename the preview-owner variable FOREMAN_SESSION"
 type: task
-status: in_progress
+status: closed
 priority: 3
 parent: sk-nda
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "Merged in pull request 32. DEVSERVE_OWNER wins, FOREMAN_SESSION still accepted, then the OS user; real previews with new-only and legacy-only variables got the right owners; real-service suite 46/46 on the merged branch; the live try-it preview unchanged."
 ---
 
 Owner, 2026-12-13 (question sk-q-ef8118ccd17f23e0): the foreman skill is renamed to 'tickets' in sk-nda.1; FOREMAN_SESSION keeps its name for now and its rename is filed separately. This is that ticket.
