@@ -1,41 +1,31 @@
 ## Summary
 
-A recipe for registering a Phoenix app with devserve, written while getting We Go Next to run as a preview, plus the owner's rule on what a preview may do outside itself.
+devserve now accepts a home-anchored `path` and `env_file` in `apps.toml`, so an app entry can be tracked in a public dotfiles repo without a login name or machine path (dotfiles ticket dot-7zo.18 is waiting on this).
 
 ```diff
- skills/devserve/
-   SKILL.md            # + one pointer line to the recipe
-   configuration.md
--    An app with external writes must refuse them under PREVIEW=1
-+    A preview never writes, spends or acts outside itself without a user click;
-+    outside reads are allowed
-+    ## Add a Phoenix app   # runtime.exs overrides, scratch config, up/ls/down proof, hand-off
- builds/sk-9ro.5/
-   apps.toml           # proposed entries for We Go Next and GW2; not installed
-   report.md
+ load_config: for path and env_file
++  first component is exactly ~ or $HOME  ->  replace with the home directory
+   must be absolute and free of unsafe characters   # now checked after expansion
+   everything downstream sees absolute paths, as before
 ```
 
-No script changes. Nothing is installed by this pull request: the real `~/.config/devserve/apps.toml` belongs to dotfiles, and the We Go Next config change sits on a local branch in that repo.
+No expansion anywhere else: not in `start`, `migrate`, `seed` or `env`, no `~user`, no other variables. `builds/sk-9ro.5/apps.toml` and the recipe in `configuration.md` now use the `~` form.
 
 ## Evidence
 
-- **Before:** no app could be previewed on this machine: no `apps.toml`, and We Go Next pinned port 4000 and forced SSL to Postgres in dev.
-  **After:** from a We Go Next worktree with a scratch config, `devserve up` printed `http://127.0.0.1:4120`; `GET /` returned 200 with the app's page (captured in the build's evidence folder, empty state: "No Encounter Documents"); `devserve down <unit> --drop-db` left `LoadState=not-found` and no preview database. Done twice by the build. The coordinator confirmed afterwards that no previews or preview databases remain.
-- The config loader accepts both proposed entries (`we_go_next` 4120-4129, `gw2` 4130-4139) and refuses an overlap: `devserve: overlapping ports: we_go_next and gw2`.
-- `python3 -m unittest discover -s skills/devserve/scripts`: OK. `python3 scripts/check.py`: 0 errors.
+- **Before:** `test_home_anchors_expand_only_in_path_fields` failed with `ValueError: stub: path must be an absolute literal path` for both anchors.
+  **After:** it passes; both proposed stanzas load to the same app objects as their absolute forms from the previous commit.
+- Real preview with the `~` stanza (scratch config, We Go Next worktree, the real `~/.local/share/devserve/pg.env`): `devserve up` printed `http://127.0.0.1:4120`, `GET /` returned 200, `devserve down <unit> --drop-db` left `LoadState=not-found` and no database.
+- Coordinator rerun on the branch: `DEVSERVE_INTEGRATION=1 python3 -m unittest discover -s skills/devserve/scripts`: 45 tests, OK; no previews left; `scripts/check.py`: 0 errors. `grep -c` for the login name in `apps.toml`: 0.
 
-**Not verified:**
-- GW2: its repo has no commits, so no worktree exists to preview. Its entry and config change are proposals.
-- The recipe was replayed by the build that wrote it, not by a second reader.
-- Outside calls were audited by reading We Go Next's source, not by tracing traffic.
-- The coordinator did not rerun the We Go Next preview.
+**Not verified:** the tmux backend was not exercised with a real app, only by its suite. The coordinator did not rerun the We Go Next preview; that happens after dotfiles links the real file.
 
 ## Merge Danger
 
 **Door:** two-way
 
-**Blast Radius:** docs
+**Blast Radius:** config
 
-The reworded preview rule loosens the old one on purpose (owner's answer to question sk-q-31e65f5d4be9f933): a user-clicked outside call is now allowed in a preview.
+Absolute paths load unchanged. The error text for a bad path changed from "must be an absolute literal path" to "must be absolute after home expansion".
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)

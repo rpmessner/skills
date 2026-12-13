@@ -68,8 +68,13 @@ def load_config(path):
             value = app.get(key)
             if key == 'env_file' and value is None:
                 continue
+            if isinstance(value, str):
+                anchor, slash, rest = value.partition('/')
+                if anchor in ('~', '$HOME'):
+                    value = str(Path.home()) + slash + rest
             if not isinstance(value, str) or not Path(value).is_absolute() or any(c in value for c in '\n\r\0%'):
-                raise ValueError(f'{name}: {key} must be an absolute literal path')
+                raise ValueError(f'{name}: {key} must be absolute after home expansion')
+            app[key] = value
         ports = app.get('ports')
         if (not isinstance(ports, list) or len(ports) != 2 or
                 any(type(p) is not int for p in ports) or not 1024 <= ports[0] <= ports[1] <= 65535):

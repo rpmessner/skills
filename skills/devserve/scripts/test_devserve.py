@@ -4,6 +4,7 @@ from pathlib import Path
 import socket
 import tempfile
 import unittest
+from unittest.mock import patch
 
 SCRIPT = Path(__file__).with_name('devserve')
 loader = importlib.machinery.SourceFileLoader('devserve', str(SCRIPT))
@@ -43,6 +44,38 @@ migrate = ["true"]
             self.config(app + app.replace('"stub"', '"other"'))
         with self.assertRaisesRegex(ValueError, 'stub.*other'):
             self.config(app + app.replace('"stub"', '"other"').replace('[43000, 43010]', '[43010, 43020]'))
+
+    @patch.dict('os.environ', HOME='/tmp/test home')
+    def test_home_anchors_expand_only_in_path_fields(self):
+        app = '''[[apps]]
+name = "stub"
+path = "{home}/dev/app"
+env_file = "{home}/.local/pg.env"
+ports = [43000, 43010]
+start = ["~/bin/start"]
+migrate = ["$HOME/bin/migrate"]
+data = "fresh"
+seed = ["~/seed"]
+env = {{ DIR = "$HOME/data" }}
+'''
+        absolute = self.config(app.format(home='/tmp/test home'))
+        for anchor in ('~', '$HOME'):
+            with self.subTest(anchor=anchor):
+                self.assertEqual(self.config(app.format(home=anchor)), absolute)
+                bare = self.config(app.format(home=anchor).replace('/dev/app', ''))
+                self.assertEqual(bare[0]['path'], '/tmp/test home')
+        nested = self.config(app.format(home='~/$HOME'))[0]
+        self.assertEqual(nested['env_file'], '/tmp/test home/$HOME/.local/pg.env')
+        for home in ('relative', '/tmp/%u'):
+            with self.subTest(home=home), patch.dict('os.environ', HOME=home), self.assertRaises(ValueError):
+                self.config(app.format(home='~'))
+        for anchor in ('relative', '~root', '$HOMELESS', '$USER', '${HOME}'):
+            with self.subTest(anchor=anchor), self.assertRaises(ValueError):
+                self.config(app.format(home=anchor))
+        self.assertEqual(absolute[0]['start'], ['~/bin/start'])
+        self.assertEqual(absolute[0]['migrate'], ['$HOME/bin/migrate'])
+        self.assertEqual(absolute[0]['seed'], ['~/seed'])
+        self.assertEqual(absolute[0]['env'], {'DIR': '$HOME/data'})
 
     def test_required_fields_absolute_paths_and_types(self):
         app = '''[[apps]]
