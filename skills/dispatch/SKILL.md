@@ -11,10 +11,12 @@ The coordinator is Claude Code in Herdr; builds are interactive pi sessions in s
 
 Use the `foreman` skill for offline ticket and document commands only. `tickets/` is the tracker; without it the repo is untracked. Adoption requires user approval in the main checkout. Dispatch does not migrate repos or start services. Subagents require the user's explicit request.
 
+Scripts live in `~/dev/utils/skills/skills/dispatch/scripts/`; set `D=~/dev/utils/skills/skills/dispatch/scripts` for the commands below.
+
 ## Prepare and brief
 
 1. Pick a unique short kebab-case build name and a feature-branch worktree (`using-git-worktrees`). Check `hc ls` and worktree ownership: one build/writer per worktree. Record the worktree's branch and full base SHA. Stop on a default branch or detached HEAD.
-2. Resolve brief and report paths with `foreman doc path brief <ticket> --next` and `foreman doc path report <ticket> --next` in the main checkout; check the rounds agree. Record the terminal address, build name, ticket(s), worktree, branch, base SHA, chosen model, brief/report paths and fix-round count in the ticket's `loop` document. This is the restart record, not a second ticket tracker.
+2. Resolve brief and report paths with `foreman doc path brief <ticket> --next` and `foreman doc path report <ticket> --next` in the main checkout; check the rounds agree. Record the build name, ticket(s), worktree, branch, base SHA, chosen model, brief/report paths and fix-round count in the ticket's `loop` document. This is the restart record, not a second ticket tracker.
 3. Fill every slot below. The **Standing rules** block is the single source to paste at the top of every brief, including fix rounds. Substitute the coordinator's actual `$HC_TERMINAL_ID`, not a variable that would expand to the child's address. No unresolved placeholders may reach the build.
 
 ```markdown
@@ -70,7 +72,7 @@ For the browser slot, inspect registration as well as running units using `devse
 
 ## Launch
 
-Choose and pin the model under [Billing and fallback](#billing-and-fallback) **before** launching. From the coordinator's Herdr terminal:
+Choose the model under [Billing and fallback](#billing-and-fallback) and pin it with `--model` on the launch command. From the coordinator's Herdr terminal:
 
 ```bash
 hc run --bg --outlive-parent --name <build-name> --cwd <absolute-worktree> \
@@ -81,21 +83,23 @@ hc run --bg --outlive-parent --name <build-name> --cwd <absolute-worktree> \
 
 `ticket` is the primary ticket (list any additional tickets in the brief/loop record); `herdr.space` gives this child its own visible space. The parent must be the coordinator's terminal. `FOREMAN_SESSION` remains the preview-owner variable; set it in the child command, not just the caller's environment. Use no template and no print mode. Launch sequentially; keep the returned address rather than resolving a reusable name later.
 
-Check `hc get <address>` and `hc ls --label ticket=<ticket-id>` for parent, worktree, labels and survival setting. Confirm first-message delivery: require `first_message.sent` when the field is present. Direct pi launches may omit it; then use `hc read <address>` or the build's own acknowledgment to confirm it actually received the brief. Startup idle is not evidence. Missing confirmation or `sent: false` is **failed**: inspect readiness before deciding whether to resend; do not launch a duplicate. Record the returned address and evidence in the loop document.
+Record the returned terminal address in the loop document. Use `hc get <address>` to check parent, cwd, labels and `die_with_parent: false`; `hc ls --label ticket=<ticket-id>` filters by label but does not print labels in its JSON.
+
+The brief task is a pi program argument, delivered when the program starts. Confirm startup from native `hc get` state within **60 seconds of launch**: require `state: live` and either `status.state: working` or `turn >= 1`. If startup is pending, use `hc wait <address> --timeout <seconds-remaining>` for a check-in, one wait per tool call, then inspect native state. Exit is failed immediately; reaching the deadline without the required native state is failed. Startup idle alone does not confirm delivery. Do not use screen prose to decide startup success. Read the terminal only to diagnose a failure; never blindly resend or launch a duplicate. Record the startup evidence in the loop document.
 
 ## Observe and steer
 
-Use `hc wait --children any` for the next child's news, `--children all` when all results are needed, or `hc wait <address>` for one build. One wait per tool call; end the call to receive messages. A timeout is a check-in, not failure. Continue useful work or return control; do not sleep, poll, or loop waits. Pi reports status natively; `done` was the reliable turn-end signal in the probe. `--output` matching is for programs, not build completion.
+Use `hc wait --children any` for the next child's news, `--children all` when all results are needed, or `hc wait <address>` for one build. One wait per tool call; end the call to receive messages. A timeout is a check-in, not failure. Continue useful work or return control; do not sleep, poll, or loop waits. Pi reports status natively; `done` signals a turn end, not an accepted report. `--output` matching is for programs, not build completion.
 
 This is the coordinator's state machine. `closed` includes cleanup, not just a passing review.
 
 | From | Event / guard | To | Coordinator action |
 | --- | --- | --- | --- |
-| — | `hc run` returned | launching | Confirm first-message delivery. |
-| launching | First message confirmed sent | working | Observe the build. |
-| launching | First message not sent or unconfirmed | failed | Read the terminal; resolve readiness, never blindly resend. |
+| — | `hc run` returned with the brief as a pi argument | launching | Confirm native startup within 60 seconds. |
+| launching | Live and working or turn >= 1 within the startup window | working | Argument delivery confirmed; observe the build. |
+| launching | Exit or no native startup confirmation by the deadline | failed | Read the terminal to diagnose; never blindly resend. |
 | working | Blocked status or question received | needs coordinator | Read and raise to Ryan in this same turn. |
-| working | Done status without a report message and existing report file | needs coordinator | Read and raise in this same turn; request the missing report. |
+| working | Done status, unless both a report message has arrived and the report file exists | needs coordinator | Read and raise in this same turn; request the missing report. |
 | needs coordinator | Coordinator sends Ryan's answer | working | Confirm delivery, then wait for the next turn. |
 | working | Report message received and briefed report file exists | reported | Read the file; the message is only a prompt to read it. |
 | reported | Coordinator starts close-out | in review | Run the checks below. |
@@ -107,7 +111,7 @@ This is the coordinator's state machine. `closed` includes cleanup, not just a p
 
 Raise **needs coordinator** to Ryan in the same turn, in chat (or the interim Herdr questions view); the app's badge alone is insufficient. Forward his answer with `hc send <address> "<answer>"`. Use that same channel for review findings and new instructions. Do not force a send through a permission dialog: read it and obtain the decision first.
 
-**Stopped without a report:** inspect `hc get` and `hc read`, then raise it. Trust-prompt status was not reproduced in the probe; a stopped/idle build with no report follows the needs-coordinator fallback even if it never says blocked. An explicit error or exit is failed. Never infer success from screen prose or an old report. If a report message names a missing file, keep the build in needs coordinator. Only the current round's message plus existing file admits it to reported.
+**Stopped without a report:** inspect `hc get` and `hc read`, then raise it. After startup confirmation, a stopped/idle build with no report follows the needs-coordinator fallback even if a trust prompt never says blocked. An explicit error or exit is failed. Never infer success from screen prose or an old report. If a report message names a missing file, keep the build in needs coordinator. Only the current round's message plus existing file admits it to reported.
 
 **Recovery:** after coordinator restart, find builds with `hc ls --all --label ticket=<ticket-id>` using ticket/loop records, not just the new terminal's children. Match address, labels, worktree and branch before taking ownership; ambiguous or unrelated terminals stay untouched. Read report files already written. Send each live owned build your new actual address, asking it to re-send any unanswered question or current report path. A file without a received report message is recoverable evidence, not yet reported; for an exited build, raise it to Ryan rather than inventing a message. The original parent may still be recorded, so wait by build address after restart. Update the loop record. Surviving the coordinator is intentional; recovery after core loss is best effort, not permission to restart the core or blindly relaunch a build.
 
@@ -120,10 +124,10 @@ ChatGPT models (`openai-codex/*`) use Ryan's subscription; Opus 5.5 in Pi bills 
 - **Astra limit in a running build:** absent a hold, continue the same session on `anthropic/claude-opus-5-5` without asking; the prompt-cache cost is accepted. Confirm the switch/pin, send continuation and record the transition. Do not create a fresh build to evade a limit.
 - **Opus also limited, unavailable fallback, or Ryan has put builds on hold:** retain the build and raise the error with options (wait for reset, continue after a banked reset, switch model). A hold overrides automatic continuation. Resume only after his answer; silence or a timeout is not permission.
 - **Astra reset reported by Ryan or a peer:** new builds return to the default; already-running Opus builds finish on Opus. Keep the up-front complex-slice exception.
-- **Stuck review:** count completed fix rounds per ticket. After three without a clean review, run the next round on the newest Fable listed by `pi --list-models fable` (Ryan requested “fable 5.2”; the historical listed model was `anthropic/claude-fable-5-1`), not another same-model round. If unavailable, raise that blocker; the no-Anthropic host rule above is the only GPT fallback.
+- **Stuck review:** count completed fix rounds per ticket. After three without a clean review, run the next round on the newest Fable listed by `pi --list-models fable`, not another same-model round. If unavailable, raise that blocker; the no-Anthropic host rule above is the only GPT fallback.
 - **Other failures:** show Ryan the failure and options; he decides continuation or abandon. No silent retry loop beyond the permitted usage-limit transition.
 
-**Pinning:** keep the model pinned between policy transitions. On a Bifrost host, `--model` alone does not guarantee the first turn's model. Confirm a supported first-turn pinning mechanism before launch; if it cannot be guaranteed, stop and ask Ryan, rather than launching idle and sending the brief later. Do not change global defaults or disable extensions to get around this.
+**Pinning:** pin the launch model with `--model` and keep it pinned between policy transitions. If the model required by policy cannot be selected that way on this host, stop and ask Ryan. Do not launch idle to send the brief later, change global defaults or disable extensions to get around this.
 
 To switch an existing build, inspect it, then `hc send <address> "/model <provider/model>"`. Read the result; resolve a remaining picker only for that intended model using `hc keys` per its help. When Bifrost is installed, send `/bifrost pin` alone. Require the exact current provider/model and `Bifrost · pinned` when applicable before sending continuation or review work. Use the same session, not a new launch. A failed send requires inspection before retrying.
 
@@ -136,11 +140,9 @@ To switch an existing build, inspect it, then `hc send <address> "/model <provid
 5. **Try it:** for user-facing work, confirm a clean worktree at committed SHA T and a preview from that worktree with owner `try-it-<ticket>`. Review/run the seed with its database settings, then `walkthrough record`. Share preview, SHA, screenshots and recording with Ryan in chat or the interim questions view; retain it while he tries it. Wait for his acceptance of this SHA before publication. A failed recording or “found a problem” returns to the build, fresh gate/review, a correction commit and a new try-it round at the new SHA. An old acceptance does not cover new code. Explain any change a preview cannot demonstrate. Run a live walkthrough only when requested.
 6. **Publish:** the coordinator pushes a named feature branch and opens a PR (inspect an existing matching PR instead of duplicating it). Read the actual branch and full SHA first; stop on detached HEAD. Never push main or master. Use the repo/stack target as the PR base and `pr` for its body. Merge only after Ryan approves that specific PR in chat or the Herdr questions view; honor human-merge repos by leaving the merge to a person. A repo with no forge ends at the authorized commit. If a guard blocks a legitimate command, raise it rather than bypassing the guard.
 7. Close tickets only after verification and the repo's publication/merge policy is satisfied; keep known gaps open. Use offline `foreman close <id> --reason "<evidence>"`, then `foreman check`. Include ticket-file changes in a coordinator commit and publish under the same feature-branch rule. Record the remaining merge wait separately if the build itself is ready to retire.
-8. **Clean up before removing the terminal.** Quiesce browser work. Retain try-it previews while review/publication is pending; clean them after publication, on explicit abandonment, or before a replacement try-it round. Run `python3 <dispatch-skill-dir>/scripts/preview-cleanup.py try-it-<ticket>` for each try-it owner, and `python3 <dispatch-skill-dir>/scripts/preview-cleanup.py <build-name>` even when the report lists none. Exact-owner cleanup leaves other builds and main units alone. Failed listing/drop, missing CLI or remaining previews blocks teardown: keep the terminal and raise the failure.
-9. **Coordinator-only terminal removal:** only after close-out (or explicit abandon) and successful cleanup, `hc kill <address>` if still live, then `hc rm <address>`. Remove only the build you started or positively recovered as yours; never its coordinator or another terminal. Confirm the terminal is gone and its build space is gone in the app (`herdr-app --skill` is the authority for app operations). If the space remains, inspect it before removing anything; do not remove unrelated contents. Record closed only after cleanup succeeds.
-
-   **Known cleanup blocker (2026-12-13):** the house guard's bare-delete rule also blocks `hc rm`. Until that hook is fixed, retain the terminal and report cleanup blocked; do not bypass it through another interpreter or command spelling. Builds leave terminal removal to the coordinator.
+8. **Clean up before removing the terminal.** Quiesce browser work. Retain try-it previews while review/publication is pending; clean them after publication, on explicit abandonment, or before a replacement try-it round. Run `python3 "$D/preview-cleanup.py" try-it-<ticket>` for each try-it owner, and `python3 "$D/preview-cleanup.py" <build-name>` even when the report lists none. Exact-owner cleanup leaves other builds and main units alone. Failed listing/drop, missing CLI or remaining previews blocks teardown: keep the terminal and raise the failure.
+9. **Coordinator-only terminal removal:** only after close-out (or explicit abandon) and successful cleanup, `hc kill <address>` if still live, then `hc rm <address>`. Remove only the build you started or positively recovered as yours; never its coordinator or another terminal. Confirm the terminal is gone and its build space is gone in the app (`herdr-app --skill` is the authority for app operations). If the space remains, inspect it before removing anything; do not remove unrelated contents. A hook refusal blocks cleanup: report it, never work around it. Record closed only after cleanup succeeds.
 
 ## Dispatch from ready
 
-Run `python3 <dispatch-skill-dir>/scripts/ready-repos.py` to list main-checkout frontiers. Report incomplete scans and failed reads; do not treat them as empty frontiers or substitute another tracker. Propose ticket, repo, build name and why each can run now. Group shared-file work into one build; omit epics, decision-blocked tickets and work needing Ryan live (logins, in-game probes). On approval, prepare one standalone brief and isolated worktree per build, then launch as above.
+Run `python3 "$D/ready-repos.py"` to list main-checkout frontiers. Report incomplete scans and failed reads; do not treat them as empty frontiers or substitute another tracker. Propose ticket, repo, build name and why each can run now. Group shared-file work into one build; omit epics, decision-blocked tickets and work needing Ryan live (logins, in-game probes). On approval, prepare one standalone brief and isolated worktree per build, then launch as above.
