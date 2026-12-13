@@ -3,8 +3,8 @@ id: sk-eqk
 title: "analyze-sessions: run the weekly intervention report on a schedule"
 type: task
 status: open
-priority: 2
-parent: null
+priority: 3
+parent: sk-2f2
 blocked_by: []
 related: ["sk-81s.8"]
 supersedes: []

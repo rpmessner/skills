@@ -3,10 +3,11 @@ id: sk-9ro
 title: "devserve: stable and per-worktree app servers as systemd user services"
 type: epic
 status: open
-priority: 2
+priority: 1
 parent: null
 blocked_by: []
 related: []
+supersedes: []
 discovered_from: null
 labels: ["initiative"]
 created: 2026-10-18

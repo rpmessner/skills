@@ -4,7 +4,7 @@ title: "README for the skills repo, and a rule for keeping READMEs current"
 type: task
 status: open
 priority: 2
-parent: null
+parent: sk-2f2
 blocked_by: []
 related: []
 supersedes: []

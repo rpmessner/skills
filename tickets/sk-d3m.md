@@ -3,8 +3,8 @@ id: sk-d3m
 title: "One command starts a repo's coordinator, and the skills say what each docket wake-up line means"
 type: feature
 status: open
-priority: 2
-parent: null
+priority: 1
+parent: sk-nda
 blocked_by: []
 related: []
 supersedes: []

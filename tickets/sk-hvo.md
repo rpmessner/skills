@@ -3,8 +3,8 @@ id: sk-hvo
 title: "go-state.py: drop the stale-claim half once docket reports stale claims itself"
 type: chore
 status: open
-priority: 2
-parent: null
+priority: 3
+parent: sk-nda
 blocked_by: []
 related: ["sk-ol2"]
 supersedes: []
@@ -26,3 +26,6 @@ docket-dnc.39 (docket pull request 70) puts a go-marked in_progress ticket with 
 - [ ] The sk-9ro.3 incident state, replayed in a scratch repo with the new docket, shows up in 'docket ready --go' with stale_claim true
 - [ ] go-state.py still reports a go mark on a blocked ticket, with the new mark storage
 - [ ] Dispatch script tests and scripts/check.py pass
+
+## Notes
+- 2026-12-13 user: 2026-12-13: docket check here already warns 'claimed, nothing running', so the new docket appears to be installed; the mark migration by the owner is still to be confirmed before starting.

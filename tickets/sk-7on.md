@@ -3,9 +3,9 @@ id: sk-7on
 title: "preview-cleanup reports failure when devserve ls runs during an async drop"
 type: task
 status: open
-priority: 2
-parent: null
-blocked_by: []
+priority: 3
+parent: sk-9ro
+blocked_by: ["sk-9ro.5"]
 related: []
 supersedes: []
 discovered_from: null
@@ -24,3 +24,6 @@ Reproduce: `devserve ls --json` while a preview's async drop holds the devserve 
 ## Acceptance
 - [ ] A test reproduces ls failing during a drop (or proves another cause) before the fix.
 - [ ] preview-cleanup passes on the first run for a preview with a database.
+
+## Notes
+- 2026-12-13 user: Diagnostics merged (pull request 13); no race reproduced (1,222 concurrent reads succeeded). Left open for one line: preview-cleanup passes on the first run for a real preview with a database. That can be shown at the close-out of sk-9ro.3's build, once an app is registered (sk-9ro.5).
