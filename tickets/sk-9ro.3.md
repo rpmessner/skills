@@ -2,16 +2,18 @@
 id: sk-9ro.3
 title: "Build sessions use devserve for browser checks"
 type: task
-status: in_progress
+status: open
 priority: 2
 parent: sk-9ro
 blocked_by: ["sk-9ro.1","sk-9ro.2"]
 related: []
+supersedes: []
 discovered_from: null
 labels: ["initiative"]
 created: 2026-10-18
 closed: null
 close_reason: null
+go: {"by":"owner","at":"2026-12-13T21:47:13.398252485Z"}
 ---
 
 ## What to build
@@ -29,3 +31,4 @@ Consumes: devserve CLI (ticket 1); a configured app (ticket 2).
 
 ## Notes
 Merged adbeffa: brief template and close-out cleanup. Open: check 6 on the next real dispatch of a registered app (foreman).
+- 2026-12-13 user: Status reset from in_progress to open by the skills coordinator: no terminal carried ticket=sk-9ro.3 and nothing had touched it since 2026-10-18. Code merged in adbeffa; open: check 6. Foreman is parked, so the 'next real dispatch' must be arranged, not awaited.
