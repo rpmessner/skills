@@ -97,4 +97,4 @@ the file and the `$TICKETS doc path` command for its replacement.
 ## Boundaries
 
 - Questions, decisions and approvals go to the user in chat. Wait for the answer there.
-- A coordinator may push a named feature branch (`git push -u origin <branch>:<branch>`, destination spelled out; create branches with `--no-track`) and open a PR; main and master are never pushed. A PR is merged only after Ryan approves that PR, in the Herdr questions view or in chat; then the coordinator merges it. Build sessions never push.
+- A coordinator may push a named feature branch (`git push -u origin <branch>:<branch>`, destination spelled out; create branches with `--no-track`) and open a PR; main and master are never pushed. A PR is merged only after Ryan approves that PR, in docket's Questions screen (a confirm question with the PR URL as evidence; required where the merge-approval rule is on) or in chat; then the coordinator merges it. Build sessions never push.
