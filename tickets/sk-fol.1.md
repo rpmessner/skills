@@ -2,7 +2,7 @@
 id: sk-fol.1
 title: "Rewrite dispatch over hc"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: sk-fol
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "dispatch rewritten over hc; three build rounds, independent review, watched end-to-end run passed; merged as skills PR #3"
 ---
 
 ## What to build
