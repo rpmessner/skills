@@ -3,8 +3,8 @@ id: sk-0x2
 title: "pr skill: embedded before/after screenshots for UI changes"
 type: task
 status: open
-priority: 2
-parent: null
+priority: 3
+parent: sk-2f2
 blocked_by: []
 related: []
 supersedes: []

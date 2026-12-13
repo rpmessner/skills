@@ -3,9 +3,9 @@ id: sk-qvy
 title: "devserve integration tests assume no other previews exist"
 type: task
 status: open
-priority: 2
-parent: null
-blocked_by: []
+priority: 3
+parent: sk-9ro
+blocked_by: ["sk-9ro.5"]
 related: []
 supersedes: []
 discovered_from: null
@@ -21,3 +21,6 @@ The real-service integration tests (systemd and tmux) assert on `devserve ls --j
 ## Acceptance
 - [ ] With an unrelated preview running, `DEVSERVE_INTEGRATION=1` suite passes (41/41).
 - [ ] No test asserts on rows from other apps.
+
+## Notes
+- 2026-12-13 user: Row filter merged (pull request 12). The real-service suite now runs on this machine (44/44 with no other preview). Left open for one line: the suite passing while an unrelated real preview is running, which needs a registered app (sk-9ro.5).

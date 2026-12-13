@@ -4,7 +4,7 @@ title: "house-guard tests: cover the push hook's ticket-id branch rule"
 type: task
 status: open
 priority: 2
-parent: null
+parent: sk-8d0
 blocked_by: []
 related: []
 supersedes: []
@@ -23,3 +23,6 @@ Reported by the docket coordinator (t1), 2026-12-13. pi/house-guard/test.ts has 
 - [ ] A branch carrying the repo's own id is allowed
 - [ ] The pr-assets branch is allowed
 - [ ] node pi/house-guard/test.ts passes (its current baseline has 32 failures: resolve or record them first)
+
+## Notes
+- 2026-12-13 user: 2026-12-13: node pi/house-guard/test.ts now passes (all ok); the 32-failure baseline in earlier build reports is gone, so the last acceptance line needs no prior fix.
