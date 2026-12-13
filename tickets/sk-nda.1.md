@@ -2,7 +2,7 @@
 id: sk-nda.1
 title: "Remove foreman wording from the skills; name the ticket-tool skill for what it does"
 type: task
-status: in_progress
+status: closed
 priority: 1
 parent: sk-nda
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "Merged in pull request 30 (7592fbb); links applied: tickets added and foreman removed in ~/.claude/skills and ~/.agents/skills, and a second dry run shows 0 actions. Two fresh sessions picked docket or the foreman fallback correctly from the skill alone. Left: FOREMAN_SESSION (sk-nda.3); five AGENTS.md files in other repos still name the old skill (list in builds/sk-nda.1/report.md), passed to their owners."
 ---
 
 ## Context

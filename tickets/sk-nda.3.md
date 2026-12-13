@@ -2,7 +2,7 @@
 id: sk-nda.3
 title: "Rename the preview-owner variable FOREMAN_SESSION"
 type: task
-status: open
+status: in_progress
 priority: 3
 parent: sk-nda
 blocked_by: []
