@@ -6,10 +6,10 @@ Creating user config or changing an app's dev config requires operator approval.
 ```toml
 [[apps]]
 name = "example"
-path = "/absolute/path/to/main-checkout"
+path = "~/dev/example"
 ports = [4700, 4799]
 start = ["/absolute/path/to/mix", "phx.server"]
-env_file = "/absolute/path/to/untracked-secrets.env"
+env_file = "~/.local/share/devserve/pg.env"
 env = { APP_ROLE = "web" }
 data = "copy"
 source_database = "example_dev"
@@ -20,7 +20,10 @@ main_units = ["example-web.service"]
 `name`, `path`, `ports`, `start`, `data`, and `migrate` are required. Names are lowercase identifiers
 (up to 20 characters, letters/digits/underscores). Commands are nonempty argv arrays, not shell strings;
 use absolute executables or configure a non-secret PATH in `env` (services do not source shell profiles).
-Paths must be absolute. App port ranges are inclusive, 1024–65535, and must not overlap.
+`path` and `env_file` accept absolute paths or a leading `~` or `$HOME` (alone or followed by `/`).
+At load time devserve expands that first component once to the current user's home, then requires an
+absolute path. It does not expand `~user`, other variables, or anything in `start`, `migrate`, `seed` or `env`.
+App port ranges are inclusive, 1024–65535, and must not overlap.
 Worktrees match by git common directory, not branch or basename.
 
 `data = "copy"` requires `source_database`, a PostgreSQL database name, never a credential-bearing URL.
@@ -85,14 +88,15 @@ and pending actions in copied data before registering an app.
    commands (skip aliases that touch the normal database). Check Repo SSL against local PostgreSQL
    and compile once with the tool versions the service will use.
 3. `export DEVSERVE_CONFIG_DIR=$(mktemp -d)` and copy the example above into `$DEVSERVE_CONFIG_DIR/apps.toml`.
-   Set the main checkout path, unique name and free range. Use the service's `mix` executable and an
-   untracked TCP login file. Omit absent main units. For a fresh database replace `source_database` with
+   Set the main checkout `path` (e.g. `~/dev/example`), unique name and free range. Use the service's
+   `mix` executable and an untracked TCP login `env_file` (e.g. `~/.local/share/devserve/pg.env`).
+   Omit absent main units. For a fresh database replace `source_database` with
    `seed = ["mix", "run", "priv/repo/seeds.exs"]` and set `data = "fresh"`; use `seed = ["/usr/bin/true"]`
    if there are no seeds.
 4. Run `devserve up` there. Open the URL, then match worktree, owner, port, unit and database in
    `devserve ls --json`. Run `devserve down <unit> --drop-db`; confirm the unit is gone and the database
    is absent from `pg_database`. Check all ranges together with `devserve ls` (it lists services, not
-   registrations). Unset `DEVSERVE_CONFIG_DIR` and hand off the entry with a permanent `env_file` path.
+   registrations). Unset `DEVSERVE_CONFIG_DIR` and hand off the entry with portable `~/` paths.
 
 ## Registry and cleanup
 
