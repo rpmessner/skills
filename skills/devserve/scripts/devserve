@@ -405,6 +405,10 @@ def common_dir(path):
     return Path(run(['git', '-C', str(path), 'rev-parse', '--path-format=absolute', '--git-common-dir'])).resolve()
 
 
+def preview_owner():
+    return os.environ.get('DEVSERVE_OWNER') or os.environ.get('FOREMAN_SESSION') or getpass.getuser()
+
+
 def up(apps, worktree):
     worktree = Path(worktree).resolve()
     common = common_dir(worktree)
@@ -429,7 +433,7 @@ def up(apps, worktree):
     port = choose_port(app['ports'], {row['port'] for row in rows if row['unit'] != unit})
     meta = dict(app=app['name'], unit=unit, worktree=str(worktree), database=database,
                 branch=run(['git', '-C', str(worktree), 'rev-parse', '--abbrev-ref', 'HEAD']),
-                owner=os.environ.get('FOREMAN_SESSION') or getpass.getuser(), port=port,
+                owner=preview_owner(), port=port,
                 url=f'http://127.0.0.1:{port}', config=app, state=initial)
     if backend == 'tmux':
         tmux_backend().launch(meta)

@@ -98,6 +98,20 @@ seed = ["true"]
 
 
 class PureTest(unittest.TestCase):
+    @patch('getpass.getuser', return_value='os-user')
+    def test_preview_owner_precedence(self, _user):
+        legacy = 'FOREMAN_SESSION'
+        for env, expected in [
+            ({'DEVSERVE_OWNER': 'new'}, 'new'),
+            ({legacy: 'old'}, 'old'),
+            ({'DEVSERVE_OWNER': 'new', legacy: 'old'}, 'new'),
+            ({}, 'os-user'),
+            ({'DEVSERVE_OWNER': '', legacy: 'old'}, 'old'),
+            ({'DEVSERVE_OWNER': '', legacy: ''}, 'os-user'),
+        ]:
+            with self.subTest(env=env), patch.dict('os.environ', env, clear=True):
+                self.assertEqual(d.preview_owner(), expected)
+
     def test_lifecycle_golden_and_reachability(self):
         import random
         from render_lifecycle import render

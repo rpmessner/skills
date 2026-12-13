@@ -18,7 +18,7 @@ class IntegrationTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='devserve test-')
         self.root = Path(self.temp.name)
-        self.env = dict(os.environ, DEVSERVE_CONFIG_DIR=str(self.root), FOREMAN_SESSION='stub-session')
+        self.env = dict(os.environ, DEVSERVE_CONFIG_DIR=str(self.root), DEVSERVE_OWNER='stub-session')
         self.pg = dict(os.environ, PGHOST='localhost', PGUSER='postgres', PGPASSWORD='postgres', PGDATABASE='postgres', PSQLRC='/dev/null')
         self.app = 'devserve_test' + str(os.getpid())
         self.source = 'devserve_test_source_' + str(os.getpid())

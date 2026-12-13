@@ -56,7 +56,7 @@ The coordinator creates new tickets in the main checkout and closes them after v
 
 ## Browser checks
 <coordinator: check devserve registration first; retain the applicable instructions below>
-For a registered app, use `devserve`. For user-facing work, start from this worktree with `FOREMAN_SESSION=try-it-<ticket> devserve up`; otherwise use the launch owner <build name>. Confirm `devserve ls --json` shows this worktree and owner; report unit, URL, database and browser evidence. Report startup or ownership failure rather than improvising a server. For user-facing work, use `walkthrough` to write `builds/<ticket>/walkthrough.json`, seed this preview and run `walkthrough record` against it. Leave the preview running for coordinator close-out; screenshots remain required.
+For a registered app, use `devserve`. For user-facing work, start from this worktree with `DEVSERVE_OWNER=try-it-<ticket> devserve up`; otherwise use the launch owner <build name>. Confirm `devserve ls --json` shows this worktree and owner; report unit, URL, database and browser evidence. Report startup or ownership failure rather than improvising a server. For user-facing work, use `walkthrough` to write `builds/<ticket>/walkthrough.json`, seed this preview and run `walkthrough record` against it. Leave the preview running for coordinator close-out; screenshots remain required.
 For an unregistered app, use separate ports and a database unique to this worktree. Registration needs operator approval.
 
 ## Build loop
@@ -78,13 +78,13 @@ Choose a model from `pi --list-models` for a provider pi is logged in to; pi's s
 ```bash
 hc run --bg --outlive-parent --name <build-name> --cwd <absolute-worktree> \
   --label ticket=<ticket-id> --label herdr.space=<build-name> \
-  -- env FOREMAN_SESSION=<build-name> pi --model <provider/model> \
+  -- env DEVSERVE_OWNER=<build-name> pi --model <provider/model> \
   "Read <absolute-brief-path> and do what it says."
 ```
 
-`ticket` is the primary ticket (list any additional tickets in the brief/loop record); `herdr.space` groups this child into its own space, while the working folder supplies the visible title, not the label value. The parent must be the coordinator's terminal. `FOREMAN_SESSION` remains the preview-owner variable; set it in the child command, not just the caller's environment. Use no template and no print mode. Launch sequentially; keep the returned address rather than resolving a reusable name later.
+`ticket` is the primary ticket (list any additional tickets in the brief/loop record); `herdr.space` groups this child into its own space, while the working folder supplies the visible title, not the label value. The parent must be the coordinator's terminal. Set `DEVSERVE_OWNER` in the child command, not just the caller's environment. Use no template and no print mode. Launch sequentially; keep the returned address rather than resolving a reusable name later.
 
-Record the returned terminal address in the loop document. Use `hc get <address>` to check parent, cwd, labels and `die_with_parent: false`; `hc ls --label ticket=<ticket-id>` filters by label but does not print labels in its JSON. With the `env FOREMAN_SESSION=… pi` wrapper, `agent` is `env` in the launch reply and null in `hc get`; this is not a fault. Native status, turn and labels still report correctly.
+Record the returned terminal address in the loop document. Use `hc get <address>` to check parent, cwd, labels and `die_with_parent: false`; `hc ls --label ticket=<ticket-id>` filters by label but does not print labels in its JSON. With the `env DEVSERVE_OWNER=… pi` wrapper, `agent` is `env` in the launch reply and null in `hc get`; this is not a fault. Native status, turn and labels still report correctly.
 
 The brief task is a pi program argument, delivered when the program starts. Confirm startup from native `hc get` state within **60 seconds of launch**: require `state: live` and either `status.state: working` or `turn >= 1`. If startup is pending, use `hc wait <address> --timeout <seconds-remaining>` for a check-in, one wait per tool call, then inspect native state. Exit is failed immediately; reaching the deadline without the required native state is failed. Startup idle alone does not confirm delivery. Do not use screen prose to decide startup success. Read the terminal only to diagnose a failure; never blindly resend or launch a duplicate. A usual startup failure is missing provider authentication: pi stays live and idle with “No API key found” rather than reaching working. Record the startup evidence in the loop document.
 
