@@ -29,3 +29,6 @@ Consumes, from `dispatch`: the ticket-id label and coordinator parent on every b
 - [ ] Its output and its instructions name no foreman unit, board or tmux window.
 - [ ] With no builds running it says so plainly and still reports ready tickets and unpushed branches.
 - [ ] The skills check script passes.
+
+## Notes
+- 2026-12-13 user: 2026-12-12 from the sk-fol.1 review: hc ls JSON does not print labels (it only filters by them with --label); labels are shown by hc get. orient must list builds with hc ls --label or read each with hc get.

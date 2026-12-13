@@ -2,7 +2,7 @@
 id: sk-fol.1
 title: "Rewrite dispatch over hc"
 type: feature
-status: open
+status: in_progress
 priority: 2
 parent: sk-fol
 blocked_by: []
