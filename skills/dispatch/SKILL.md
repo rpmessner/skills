@@ -9,7 +9,7 @@ description: "Coordinator only: use for pi build sessions, build questions or re
 
 The coordinator is Claude Code in Herdr; builds are interactive pi sessions in separate worktrees. Read `hc --skill` before driving terminals, and the relevant command's `--help` for syntax. Use native `hc` status and messages, not output markers. Do not use a herdr-core template: the model is chosen per build and can change during it.
 
-Select `$TICKETS` with the `foreman` skill’s Ticket tool rule. Adoption requires user approval in the main checkout. Dispatch does not migrate repos or start services. Subagents require the user's explicit request.
+Select `$TICKETS` with the `tickets` skill’s Ticket tool rule. Adoption requires user approval in the main checkout. Dispatch does not migrate repos or start services. Subagents require the user's explicit request.
 
 Scripts live in `~/dev/utils/skills/skills/dispatch/scripts/`; set `D=~/dev/utils/skills/skills/dispatch/scripts` for the commands below.
 
@@ -26,7 +26,7 @@ Scripts live in `~/dev/utils/skills/skills/dispatch/scripts/`; set `D=~/dev/util
 - You are a build session. Your coordinator is the Claude Code session in Herdr terminal <coordinator address>. Read `hc --skill` before driving terminals.
 - Work only in <absolute worktree> on <feature branch>. One writer per worktree. Start no child agents unless this brief explicitly authorizes them.
 - Never push, open a PR or merge. Commit policy: <granular commits authorized here / leave changes for coordinator>. The coordinator owns publication.
-- Use only the ticket repo’s offline ticket and document commands (see the `foreman` skill’s Ticket tool rule). Never run the tracker’s service verbs or start its units.
+- Use only the ticket repo’s offline ticket and document commands (see the `tickets` skill’s Ticket tool rule). Never run the tracker’s service verbs or start its units.
 - Never run `hc` with `XDG_RUNTIME_DIR` changed.
 - Never stop or restart herdr-core or quit Herdr. Never interrupt or kill a terminal you did not start. Terminal removal belongs to the coordinator. Send only to your coordinator or your own authorized children.
 - A question for Ryan goes to the coordinator: `hc send <coordinator address> "[<ticket> question] <question, options and recommendation>"`. Then wait for the answer in your own terminal; do not guess on anything that changes what gets built. If delivery fails, retain the question and report the blocker; silence is not an answer.

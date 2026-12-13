@@ -17,7 +17,7 @@ When you catch yourself writing the same instruction a second time:
 
 **Corollary:** If the fix is structural, only use the structural fix. The instruction is the symptom.
 
-When the human intervenes or tests fail, decide if it's a one-off or a pattern. Route it: one-off -> `$TICKETS note <id> "<lesson>"` (select `$TICKETS` per the `foreman` skill), recurring fix -> skill or lint rule, systemic issue -> principle. Close the loop: don't just record; apply now or create a concrete todo.
+When the human intervenes or tests fail, decide if it's a one-off or a pattern. Route it: one-off -> `$TICKETS note <id> "<lesson>"` (select `$TICKETS` per the `tickets` skill), recurring fix -> skill or lint rule, systemic issue -> principle. Close the loop: don't just record; apply now or create a concrete todo.
 
 **Anti-patterns:**
 - Acknowledging without recording ("I'll keep that in mind" does not persist)

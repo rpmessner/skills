@@ -48,7 +48,7 @@ class ReadyReposTest(unittest.TestCase):
         rows = json.loads(r.stdout)
         self.assertEqual(rows[0], {'repo': str(a), 'tracker': 'files', 'tickets': ready})
         self.assertEqual(rows[1]['tracker'], 'untracked')
-        self.assertIn('foreman adopt', rows[1]['guidance'])
+        self.assertIn('owner approval before onboarding in the main checkout', rows[1]['guidance'])
         self.assertEqual(r.stderr, '')
 
     def test_mixed_repos_select_their_own_cli(self):
