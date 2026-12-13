@@ -1,47 +1,27 @@
 ---
-name: foreman
-description: Use for offline repo tickets, document paths, or user-approved foreman adoption.
+name: tickets
+description: Use for repo tickets, document paths, docket questions, go marks, capacity or stages.
 ---
 
 <!-- house: own -->
 
-# Foreman
+# Tickets
 
 ## Ticket tool
 
-Choose in the repo that owns the tickets or documents, not necessarily the code repo. In examples across skills, set `$TICKETS` to the executable for that repo:
+Choose in the repo that owns the tickets or documents, not necessarily the code repo.
 
-- `docket.toml` present: `TICKETS=docket`.
-- `tickets/` but no `docket.toml`: `TICKETS=foreman`.
-- Neither: untracked. Stop and ask about adoption (below).
+- **`docket.toml` present:** set `TICKETS=docket`. Read `docket --skill` for ready work, owner questions (`docket question new` and `wait`), go marks and capacity before dispatch. For stages, see `docket stage --help`.
+- **Only `tickets/`:** use the fallback below.
+- **Neither:** untracked. Stop and ask for owner approval before onboarding in the main checkout. See `docket init --help`. Never migrate as part of another task.
 
-Both use the same offline ticket and document verbs. Never run foreman service verbs or start its units.
+Across skills, `$TICKETS ready` lists unblocked work, not approval. Inspect warnings and run `$TICKETS check` after edits. The coordinator creates tickets in the main checkout and closes them after verification and any authorized commit. Builders report new work and send questions to the coordinator (`dispatch`), who raises them with the owner and waits for an answer.
 
-## Ticket content (direct CLI)
+### Fallback: `tickets/` without `docket.toml`
 
-In a `tickets/` repo, run these commands directly from that checkout.
-They read/write local files without a server. `--json` is available throughout. Invalid input fails;
-handled I/O failures can warn with exit 0, so inspect the returned ticket and run `$TICKETS check`.
+Set `TICKETS=foreman`. Use only offline ticket and document verbs (`foreman ready`, `show`, `ls`, `tree`, `new`, `update`, `note`, `dep`, `close`, `reopen`, `check`, `doc path`). Never run foreman service verbs or start its units. Ask the owner in chat.
 
-| Operation | Files (`tickets/`) |
-| --- | --- |
-| Inspect / list / frontier | `$TICKETS show <id> --json` / `$TICKETS ls --json` / `$TICKETS ready --json` |
-| Create | `$TICKETS new "<title>" --type <type> --parent <epic> --blocked-by <ids> --body "<text>"` (omit unused flags) |
-| Start | `$TICKETS update <id> --status in_progress` |
-| Note / edit body | `$TICKETS note <id> "<note>"` / `$TICKETS update <id> --body "<full body>"` |
-| Close / reopen | `$TICKETS close <id> --reason "<reason>"` / `$TICKETS reopen <id>` |
-| Block / unblock | `$TICKETS dep add <blocked> <blocker>` / `$TICKETS dep rm <blocked> <blocker>` |
-| Graph / validate | `$TICKETS tree <id> --json` / `$TICKETS check --json` |
-
-File ready means open, all blockers closed, not an epic; `in_progress` is the claim (no assignee field).
-Filter children from JSON by `.parent`; there is no `ready --parent` flag. New ticket ids are allocated
-in the main checkout by the coordinator, not by parallel build worktrees. The coordinator also owns
-closure after verification and any authorized commit. Build sessions report new work to be filed.
-
-No tracker yet: ask for user-approved `foreman adopt` in the main checkout.
-It registers the repo, creates or converts `tickets/`, updates instructions and installs the check hook;
-it stops before committing. Don't migrate incidentally or change config to make a command succeed.
-Adoption converts beads one-way to ticket files; never migrate incidentally.
+For legacy repos, check `~/.config/foreman/foreman.toml` or `foreman.local.toml` for merge policy. Generated machine docs live in `docs/machines/<name>.md`. Only use `foreman adopt` for explicitly approved legacy onboarding in the main checkout: conversion from beads is one-way.
 
 ## Documents
 
@@ -52,7 +32,6 @@ Use the Ticket tool rule above. Get document paths from `$TICKETS doc path`; do 
 | `docs/*.md` | Long-lived repo documents |
 | `docs/specs/<slug>.md`, `<slug>.design.md`, `<slug>/` | Project spec, design pack, mockups and audits |
 | `docs/adr/NNNN-<slug>.md` | Architecture decisions |
-| `docs/machines/<name>.md` | Generated machine docs (foreman only) |
 | `builds/<ticket-id>/` | Working documents for a ticket (use the epic id for epic-wide work) |
 | `notes/<YYYY-MM-DD>-<kind>-<slug>.md` | Documents not about one ticket |
 | `handoffs/<coordinator>.md` | A coordinator's standing handoff |
@@ -96,5 +75,4 @@ the file and the `$TICKETS doc path` command for its replacement.
 
 ## Boundaries
 
-- Questions, decisions and approvals go to the user in chat. Wait for the answer there.
 - A coordinator may push a named feature branch (`git push -u origin <branch>:<branch>`, destination spelled out; create branches with `--no-track`) and open a PR; main and master are never pushed. A PR is merged only after Ryan approves that PR, in docket's Questions screen (a confirm question with the PR URL as evidence; required where the merge-approval rule is on) or in chat; then the coordinator merges it. Build sessions never push.

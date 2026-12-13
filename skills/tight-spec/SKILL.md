@@ -38,7 +38,7 @@ words (the user can override):
 
 If it grows mid-interview, stop, say so, and step up a size.
 
-For a project only, choose the spec path from the `foreman` skill's Documents section and keep that slug and path for the handoff.
+For a project only, choose the spec path from the `tickets` skill's Documents section and keep that slug and path for the handoff.
 
 ## 3. Interview
 

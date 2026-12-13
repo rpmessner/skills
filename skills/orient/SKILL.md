@@ -9,7 +9,7 @@ description: "Coordinator start-of-session assessment, including when resuming a
 
 Give a brief assessment from live reads, then recommend one next step. On **every invocation**, including a resumed conversation, re-read the sources below; earlier context and handoffs are leads, not evidence.
 
-Read-only except the capture-only ticket filing in step 6: no launches, terminal input, labels, ticket edits, fetches, commits, pushes or repairs. Recommend actions; wait for the user's answer before switching workflows. REQUIRED: read `hc --skill`, `herdr-app --skill`, and the `foreman` skill to select `$TICKETS` separately for each repo. Inspect warnings as well as exit status: a failed or incomplete read is **unknown**, not empty.
+Read-only except the capture-only ticket filing in step 6: no launches, terminal input, labels, ticket edits, fetches, commits, pushes or repairs. Recommend actions; wait for the user's answer before switching workflows. REQUIRED: read `hc --skill`, `herdr-app --skill`, and the `tickets` skill to select `$TICKETS` separately for each repo. Inspect warnings as well as exit status: a failed or incomplete read is **unknown**, not empty.
 
 ## Gather
 

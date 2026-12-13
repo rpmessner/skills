@@ -2,7 +2,7 @@
 
 <!-- house: adapt; from: mattpocock:skills/engineering/triage/AGENT-BRIEF.md@49dd158. Edits: brief is a ticket comment, not a GitHub issue/PR comment; PR paragraph and PR example removed; gh acceptance example -> bd. -->
 
-An agent brief is a structured comment added to a ticket (`$TICKETS note`; select `$TICKETS` per the `foreman` skill) when it moves to `ready-for-agent`. It is the authoritative specification that an AFK agent will work from. The original body and discussion are context: the agent brief is the contract.
+An agent brief is a structured comment added to a ticket (`$TICKETS note`; select `$TICKETS` per the `tickets` skill) when it moves to `ready-for-agent`. It is the authoritative specification that an AFK agent will work from. The original body and discussion are context: the agent brief is the contract.
 
 ## Principles
 

@@ -11,7 +11,7 @@ Every user correction is a lesson. Fix what the user pointed at first, then do t
 
 1. **Name it** in one line: what you did, what the user wanted, and what made the wrong move look right.
 2. **Check for a repeat.** Search all of these for the key word:
-   - lesson tickets: `grep -l '"lesson"' tickets/*.md`, then `$TICKETS show <id>` (select `$TICKETS` per the `foreman` skill)
+   - lesson tickets: `grep -l '"lesson"' tickets/*.md`, then `$TICKETS show <id>` (select `$TICKETS` per the `tickets` skill)
    - the hooks: `grep -n '<key word>' ~/.claude/hooks/*.sh`
    - prose: the repo `AGENTS.md`/`CLAUDE.md`, the skill that applied, and `~/.claude/projects/*/memory/feedback-*.md`
 

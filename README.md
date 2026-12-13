@@ -36,7 +36,7 @@ Each link opens the instructions. To see which steps you start yourself, look fo
 
 ### Coordinate and ship work
 
-- [foreman](skills/foreman/SKILL.md) Choose the repo's ticket tool and find document paths.
+- [tickets](skills/tickets/SKILL.md) Choose the repo's ticket tool and find document paths.
 - [dispatch](skills/dispatch/SKILL.md) Launch and review pi builds in Herdr as the coordinator.
 - [using-git-worktrees](skills/using-git-worktrees/SKILL.md) Isolate a branch in its own working directory.
 - [implement](skills/implement/SKILL.md) Work through ready tickets one at a time.

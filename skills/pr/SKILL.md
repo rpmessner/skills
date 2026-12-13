@@ -11,7 +11,7 @@ metadata:
 
 <!-- house: adapt; from: mattpocock:skills/engineering/pr@49dd158 -->
 
-Select `$TICKETS` per the `foreman` skill. Save the PR body to `$($TICKETS doc path pr <id>)`.
+Select `$TICKETS` per the `tickets` skill. Save the PR body to `$($TICKETS doc path pr <id>)`.
 
 Use this template for writing the PR body:
 

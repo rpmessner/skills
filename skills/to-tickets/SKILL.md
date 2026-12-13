@@ -26,14 +26,12 @@ not start on your own judgement.
 
 ## 1. Gather context
 
-`tickets/` is the tracker; without it the repo is untracked. Request user-approved `foreman adopt` in the main checkout.
-With no `tickets/`, ask the user to onboard with `foreman adopt`; don't
-initialize or migrate a repo as part of publishing. Select `$TICKETS` per the `foreman` skill.
+Select `$TICKETS` per the `tickets` skill. Without `tickets/`, stop and ask about onboarding in the main checkout. Never initialize or migrate a repo as part of publishing.
 
 Work from the conversation. If the user passes a reference (a ticket id, a spec path), read its full
 body, Notes and children with `$TICKETS show <id> --json` and `$TICKETS tree <id> --json`.
 
-For a project spec, read its design pack at the path defined in the `foreman` skill's Documents section. If it is missing, stop and
+For a project spec, read its design pack at the path defined in the `tickets` skill's Documents section. If it is missing, stop and
 run the `design-pack` skill, then show the pack to the user before drafting tickets: the user approves
 a spec with its pack, never without. A pack part may say "Skipped" only with one of the skip tests in
 `design-pack`; any other skip goes back to the user in chat.

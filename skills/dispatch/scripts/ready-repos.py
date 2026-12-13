@@ -35,7 +35,7 @@ def main():
     for repo, tracker, cli in repositories(root):
         if tracker == "untracked":
             results.append({"repo": str(repo), "tracker": tracker, "tickets": [],
-                            "guidance": "Request user-approved foreman adopt in the main checkout"})
+                            "guidance": "Ask for owner approval before onboarding in the main checkout (see the `tickets` skill)"})
             continue
         try:
             command = [cli, "ready", "--json"]
