@@ -2,7 +2,7 @@
 id: sk-d3m
 title: "One command starts a repo's coordinator, and the skills say what each docket wake-up line means"
 type: feature
-status: in_progress
+status: open
 priority: 1
 parent: sk-nda
 blocked_by: []
@@ -13,6 +13,7 @@ labels: []
 created: 2026-12-13
 closed: null
 close_reason: null
+stage: "Waiting on owner: try a real launch"
 ---
 
 ## Context
@@ -42,3 +43,5 @@ docket's side is docket-dnc.40: docket finds a repo's coordinator from live Herd
 
 ## Notes
 - 2026-12-13 user: Owner accepted the six defaults in question sk-q-22acb866e8ad6ad0 (2026-12-13); they replace the open points for the spec.
+- 2026-12-13 user: Merged in pull request 31 (e1b5fc4). Open: the owner tries a real launch (skills/dispatch/scripts/coordinator-start --focus . in a docket repo with no coordinator); the ~/.local/bin link awaits his yes; no fresh-agent run of the wake-up table yet.
+- 2026-12-13 user: Status reset to open by the coordinator: the build is merged and its terminal removed; nothing is left to build. Stage set to show it waits on the owner's try.
