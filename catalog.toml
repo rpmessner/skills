@@ -52,8 +52,8 @@ mode = "own"
 from = []
 
 [[skill]]
-name = "foreman"
-job = "keep-foreman-current"
+name = "tickets"
+job = "repo-tickets-and-documents"
 mode = "own"
 from = []
 

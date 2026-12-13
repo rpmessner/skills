@@ -37,6 +37,13 @@ expect("block", "git push origin feat/x:feat/y");
 expect("block", "git push origin main:main");
 expect("block", "git -C /tmp/x push origin main");
 expect("allow", "git -C /tmp/x push origin feat/x:feat/x");
+
+writeFileSync(join(repo, "docket.toml"), 'prefix = "demo"\n');
+expect("block", "git push origin feat/search:feat/search", repo, "names no ticket");
+expect("block", "git push origin feat/other-123-search:feat/other-123-search", repo, "names no ticket");
+expect("allow", "git push origin feat/demo-123-search:feat/demo-123-search", repo);
+expect("allow", "git push origin pr-assets:pr-assets", repo);
+
 expect("allow", "hc rm t7");
 expect("allow", "git rm config/sesh/sesh.toml config/airmux/coordinator.yml");
 expect("allow", "git -C /tmp/x rm -r old");

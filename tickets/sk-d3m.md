@@ -2,7 +2,7 @@
 id: sk-d3m
 title: "One command starts a repo's coordinator, and the skills say what each docket wake-up line means"
 type: feature
-status: open
+status: in_progress
 priority: 1
 parent: sk-nda
 blocked_by: []
@@ -39,3 +39,6 @@ docket's side is docket-dnc.40: docket finds a repo's coordinator from live Herd
 - [ ] Running the command again while that coordinator is live starts no second one
 - [ ] A fresh agent given only the skills and each of the three line kinds reads state and acts correctly (tested with fresh sessions, not asserted)
 - [ ] scripts/check.py passes within the always-on budget
+
+## Notes
+- 2026-12-13 user: Owner accepted the six defaults in question sk-q-22acb866e8ad6ad0 (2026-12-13); they replace the open points for the spec.

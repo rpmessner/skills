@@ -24,8 +24,7 @@ The map is a single issue on this repo's issue tracker, labelled `wayfinder:map`
 
 The map is an **index**, not a store. It lists the decisions made and points at the tickets that hold their detail; a decision lives in exactly one place, its ticket, so the map never restates it, only gists it and links.
 
-`tickets/` is the tracker; without it the repo is untracked. Request user-approved `foreman adopt` in the main checkout.
-Select `$TICKETS` per the `foreman` skill and use its Documents section for paths; ticket research uses `$TICKETS doc path report <id> --next`. Require `tickets/` before writing.
+Select `$TICKETS` per the `tickets` skill and use its Documents section for paths; ticket research uses `$TICKETS doc path report <id> --next`. Require `tickets/` before writing.
 New tickets are
 created by the coordinator in the main checkout; build sessions report proposals instead.
 

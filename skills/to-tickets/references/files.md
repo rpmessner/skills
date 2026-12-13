@@ -1,7 +1,6 @@
 # Publishing ticket files
 
-Use in a main checkout with `tickets/`. The repo must be registered with a prefix; onboarding is a
-user-approved `foreman adopt`, not an implicit publishing step. Set `TICKETS` in the shell to the executable selected by the `foreman` skill. The CLI writes locally without a server.
+Use in a main checkout with `tickets/`. Require a configured ticket prefix. Set `TICKETS` in the shell to the executable selected by the `tickets` skill. The CLI writes locally without a server.
 
 `--body` takes text, not a filename. Keep the approved spec as the epic body; child bodies contain
 What to build, Interfaces when needed, and Acceptance checkboxes. `--blocked-by` takes comma-separated

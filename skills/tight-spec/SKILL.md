@@ -4,7 +4,7 @@ description: "Interview the user into a bounded, measurable spec before building
 disable-model-invocation: true
 ---
 
-<!-- house: merge; from: own:skills/tight-spec@pre-merge, mattpocock:skills/engineering/to-spec@49dd158, mattpocock:skills/productivity/grilling@49dd158, mattpocock:skills/engineering/grill-with-docs@49dd158, superpowers:skills/brainstorming@bb92a77, pstack:pstack/skills/sharpen@850d7f2, pstack:pstack/skills/figure-it-out@850d7f2; not taken (catalog drops): pstack interrogate, pstack how, mattpocock grill-me; house edit 2026-10-16: state table in Decisions; 2026-10-29 (sk-fip): state rules for statechart, UI states, IA prompt -->
+<!-- house: merge; from: own:skills/tight-spec@pre-merge, mattpocock:skills/engineering/to-spec@49dd158, mattpocock:skills/productivity/grilling@49dd158, mattpocock:skills/engineering/grill-with-docs@49dd158, superpowers:skills/brainstorming@bb92a77, pstack:pstack/skills/sharpen@850d7f2, pstack:pstack/skills/figure-it-out@850d7f2; not taken (catalog drops): pstack interrogate, pstack how, mattpocock grill-me; house edit 2026-10-16: state table in Decisions; 2026-10-29 (sk-fip): state rules for statechart, UI states, IA prompt; 2026-12-13 (sk-nda.2): docket interview rounds -->
 
 # Tight Spec
 
@@ -38,7 +38,7 @@ words (the user can override):
 
 If it grows mid-interview, stop, say so, and step up a size.
 
-For a project only, choose the spec path from the `foreman` skill's Documents section and keep that slug and path for the handoff.
+For a project only, choose the spec path from the `tickets` skill's Documents section and keep that slug and path for the handoff.
 
 ## 3. Interview
 
@@ -46,8 +46,16 @@ For a project only, choose the spec path from the `foreman` skill's Documents se
 config, docs, tool output). Explore yourself, or dispatch a read-only subagent for wide searches; ask
 the questions that don't depend on the answer while it runs.
 
-**One question at a time.** Each question gets a short title, the context needed to answer it, and your
-recommended answer, worded so "yes" accepts it:
+**In chat, ask one question at a time.** For `grilling`, keep its live rounds.
+
+**Docket rounds (both skills).** If the brief or owner routes questions to docket, or the owner is
+answering there instead of in chat, group all independent questions ready now into one round. Build
+sessions send the whole round to the coordinator, who files it. When filing, run
+`docket question new --kind text` once per round. In `--ask`, number the questions and give a
+recommendation for each. Wait for the owner's answers before asking anything that depends on them.
+
+Each question gets a short title, the context needed to answer it, and your recommended answer, worded
+so "yes" accepts it:
 
 ```
 **Q: <title>** — <question; options only if the user is stuck or the fork is real>

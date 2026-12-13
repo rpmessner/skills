@@ -24,5 +24,5 @@ One rationalized agent skill set for Claude Code and pi, built from pinned upstr
 <!-- BEGIN FOREMAN -->
 ## Tickets
 
-Use `docket` for tickets and document paths. Run `docket check` after edits. See the globally linked `foreman` skill (`~/.agents/skills/foreman/SKILL.md`).
+Use `docket` for tickets and document paths. Run `docket check` after edits. See the globally linked `tickets` skill (`~/.agents/skills/tickets/SKILL.md`).
 <!-- END FOREMAN -->

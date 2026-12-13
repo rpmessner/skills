@@ -9,7 +9,7 @@ description: "Coordinator only: use for pi build sessions, build questions or re
 
 The coordinator is Claude Code in Herdr; builds are interactive pi sessions in separate worktrees. Read `hc --skill` before driving terminals, and the relevant command's `--help` for syntax. Use native `hc` status and messages, not output markers. Do not use a herdr-core template: the model is chosen per build and can change during it.
 
-Select `$TICKETS` with the `foreman` skill’s Ticket tool rule. Adoption requires user approval in the main checkout. Dispatch does not migrate repos or start services. Subagents require the user's explicit request.
+Select `$TICKETS` with the `tickets` skill’s Ticket tool rule. Adoption requires user approval in the main checkout. Dispatch does not migrate repos or start services. Subagents require the user's explicit request.
 
 Scripts live in `~/dev/utils/skills/skills/dispatch/scripts/`; set `D=~/dev/utils/skills/skills/dispatch/scripts` for the commands below. From a shell, `coordinator-start [repo-path]` starts or focuses the repo's coordinator.
 
@@ -26,7 +26,7 @@ Scripts live in `~/dev/utils/skills/skills/dispatch/scripts/`; set `D=~/dev/util
 - You are a build session. Your coordinator is the Claude Code session in Herdr terminal <coordinator address>. Read `hc --skill` before driving terminals.
 - Work only in <absolute worktree> on <feature branch>. One writer per worktree. Start no child agents unless this brief explicitly authorizes them.
 - Never push, open a PR or merge. Commit policy: <granular commits authorized here / leave changes for coordinator>. The coordinator owns publication.
-- Use only the ticket repo’s offline ticket and document commands (see the `foreman` skill’s Ticket tool rule). Never run the tracker’s service verbs or start its units.
+- Use only the ticket repo’s offline ticket and document commands (see the `tickets` skill’s Ticket tool rule). Never run the tracker’s service verbs or start its units.
 - Never run `hc` with `XDG_RUNTIME_DIR` changed.
 - Never stop or restart herdr-core or quit Herdr. Never interrupt or kill a terminal you did not start. Terminal removal belongs to the coordinator. Send only to your coordinator or your own authorized children.
 - A question for Ryan goes to the coordinator: `hc send <coordinator address> "[<ticket> question] <question, options and recommendation>"`. Then wait for the answer in your own terminal; do not guess on anything that changes what gets built. If delivery fails, retain the question and report the blocker; silence is not an answer.
@@ -150,11 +150,11 @@ Run `python3 "$D/ready-repos.py"` to list main-checkout frontiers. Report incomp
 
 **Go queue (repos on docket).** `docket ready --go --json` lists tickets Ryan has already approved to build, directly or through an epic: launch them without a second approval. Before each launch run `docket capacity --json` in that repo and start only an id in `next`; label the terminal `ticket=<id>`, then read capacity again. `remaining` null with a known `running` means no limit is set. `running` null means Herdr could not be read: wait and retry, never treat it as idle. Never set a go mark or change a build limit yourself.
 
-**Marks the queue hides.** `docket ready --go` omits a ticket that is `in_progress`, blocked or deferred, and the window sends no wake-up for it. At every wake-up, and before answering Ryan about any ticket's state, run `python3 "$D/go-state.py"` in that repo and read `docket show <id> --json` for the ticket he named. A go mark is his instruction to work the ticket: answer with how it gets done, never with a reason it does not fit.
-- `stale_claims` (in_progress, no live terminal labelled `ticket=<id>`): confirm nothing else owns it (`hc ls --all --label ticket=<id>`, its `builds/<id>/` documents), then reset it yourself with `docket update <id> --status open` and a `docket note` saying why. Do not ask Ryan to approve or run that edit.
-- `go_outside_queue`: tell Ryan in one line what holds the ticket (its blockers or deferred status) and what you will do about it.
+**Marks the queue hides.** At every wake-up, and before answering Ryan about any ticket's state, run `docket ready --go --json`, `docket check` and `python3 "$D/go-state.py"` in that repo. Read `docket show <id> --json` for the ticket he named. A go mark is his instruction to work the ticket: answer with how it gets done, never with a reason it does not fit.
+- `stale_claim: true` in ready or `claimed, nothing running` in check: before launching, confirm nothing else owns the ticket (`hc ls --all --label ticket=<id>`, its `builds/<id>/` documents), then reset it yourself with `docket update <id> --status open` and a `docket note` saying why. Do not ask Ryan to approve or run that edit.
+- `go_outside_queue` from the script (direct marks on blocked or deferred tickets): tell Ryan in one line what holds the ticket (its blockers or deferred status) and what you will do about it.
 - Go-marked work that no build can finish as written (a live proof, a dependency that no longer exists): propose the way to make it happen, or a rewrite of the acceptance line, as one `docket question new --ticket <id> --kind choice` with a recommendation.
-- Exit 1 means the state is unknown, not clear.
+- Script exit 1 means the state is unknown, not clear.
 
 **Run in parallel.** Launch every ready, approved ticket that capacity allows. Tickets touching the same files are not a reason to wait (user, 2026-12-13): name the running siblings in each brief, and at close-out merge main into the branch; resolve a small conflict yourself and re-run the gate, send a larger one back to its build as a round. Combine branches into one PR only when they cannot merge separately. A ticket's `blocked_by` still holds.
 

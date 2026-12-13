@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 # Triage
 
-Move ticket files through triage roles. Select `$TICKETS` per the `foreman` skill. Require `tickets/`; otherwise report untracked and request user-approved `foreman adopt`. Domain docs follow AGENTS.md. Review PRs with `code-review`.
+Move ticket files through triage roles. Select `$TICKETS` per the `tickets` skill. Without `tickets/`, stop and ask about onboarding in the main checkout. Domain docs follow AGENTS.md. Review PRs with `code-review`.
 
 ## Reference docs
 

@@ -46,8 +46,7 @@ This determines which menu to show and how cleanup works:
 | `GIT_DIR != GIT_COMMON`, detached HEAD | Reduced 2 options (no merge) | Externally managed — leave in place |
 | Human-merge repo (any of the above) | Human-merge 2 options (no merge) | Worktree kept (PR or keep as-is) |
 
-**Human-merge repo:** the repo's entry in `~/.config/foreman/foreman.toml` (or
-`foreman.local.toml`) has `merge_policy = "human"`, or the file sets it at the top level
+**Human-merge repo:** the repo's config entry (see the `tickets` skill's fallback for legacy config paths) has `merge_policy = "human"`, or the file sets it at the top level
 and the entry does not override it. Every change reaches a shared branch through a GitHub
 PR that a person merges on GitHub; agents never merge, locally or on the forge. The base
 branch is the entry's `merge_base` (ReportSystem: `staging`), or for a stack the parent
