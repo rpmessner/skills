@@ -51,6 +51,20 @@ class ReadyReposTest(unittest.TestCase):
         self.assertIn('foreman adopt', rows[1]['guidance'])
         self.assertEqual(r.stderr, '')
 
+    def test_mixed_repos_select_their_own_cli(self):
+        legacy = self.repo('a-legacy')
+        (legacy / 'ready.json').write_text('[{"id":"legacy-1"}]')
+        current = self.repo('b-current')
+        (current / 'docket.toml').write_text('prefix = "current"\n')
+        cli = self.bin / 'docket'
+        cli.write_text(f'#!{sys.executable}\nimport sys\nassert sys.argv[1:]==["ready","--json"]\n'
+                       'print(\'[{"id":"current-1"}]\')\n')
+        cli.chmod(0o755)
+        result = self.run_listing()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([row['tickets'][0]['id'] for row in json.loads(result.stdout)],
+                         ['legacy-1', 'current-1'])
+
     def test_worktrees_and_dependency_trees_excluded(self):
         self.repo('linked', worktree=True)
         self.repo('node_modules/ignored')

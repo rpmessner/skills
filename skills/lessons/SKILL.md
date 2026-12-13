@@ -11,7 +11,7 @@ Every user correction is a lesson. Fix what the user pointed at first, then do t
 
 1. **Name it** in one line: what you did, what the user wanted, and what made the wrong move look right.
 2. **Check for a repeat.** Search all of these for the key word:
-   - lesson tickets: `grep -l '"lesson"' tickets/*.md`, then `foreman show <id>`
+   - lesson tickets: `grep -l '"lesson"' tickets/*.md`, then `$TICKETS show <id>` (select `$TICKETS` per the `foreman` skill)
    - the hooks: `grep -n '<key word>' ~/.claude/hooks/*.sh`
    - prose: the repo `AGENTS.md`/`CLAUDE.md`, the skill that applied, and `~/.claude/projects/*/memory/feedback-*.md`
 
@@ -19,7 +19,7 @@ Every user correction is a lesson. Fix what the user pointed at first, then do t
 3. **Propose a check.** This is the default output. Take the first kind that can catch the mistake:
    1. **Hook**: a rule in `~/.claude/hooks/` (Bash PreToolUse; pi gets it through house-guard). Add it to `block-workflow-mistakes.sh`, or to `block-sensitive-commit.sh` for commit content. Its refusal names the right next step. Add the planted command and a normal command to `test-hooks.sh`.
    2. **Ryan-only Credo check** in `~/dev/work/tools/verify/credo/` (runs in `verify base`), for a code pattern in ReportSystem.
-   3. **`foreman check`, or a relay or verify refusal**, for a ticket, card, report or review that has the wrong shape.
+   3. **`$TICKETS check`, or a relay or verify refusal**, for a ticket, card, report or review that has the wrong shape.
    4. **Repo test** that fails when the behavior breaks (a ReportSystem test only when working in ReportSystem).
    5. **Better API**: change the code, CLI or data so the mistake cannot be written.
 
@@ -34,7 +34,7 @@ Every user correction is a lesson. Fix what the user pointed at first, then do t
 5. **Rewrite, do not append.** If the new rule contradicts an existing rule (in a hook, a skill, `CLAUDE.md` or a memory), rewrite the old rule to the current state. Do not add a dated note below it. When the check exists, the old prose becomes one pointer line ("Enforced by <file>") or is deleted.
 6. **Act.** Build the check now if it is in the current task's scope and in files you own. Show it fail on the planted mistake and pass on the normal input. Otherwise file it.
 7. **Record** a lesson ticket in the repo the check lands in:
-   `foreman new "<mistake> -> <check>" --type chore --labels lesson --body "<the proposal block from step 3, plus the build state: built in <file> | filed>"`, then `foreman check`.
+   `$TICKETS new "<mistake> -> <check>" --type chore --labels lesson --body "<the proposal block from step 3, plus the build state: built in <file> | filed>"`, then `$TICKETS check`.
 
 Done when the lesson ticket exists and you have told the user, in one line, the check (or `check rejected: <reason>`) and the ticket id. Asking Ryan to approve a check, or to accept prose in place of one, is asked in chat.
 

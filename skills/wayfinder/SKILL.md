@@ -25,25 +25,25 @@ The map is a single issue on this repo's issue tracker, labelled `wayfinder:map`
 The map is an **index**, not a store. It lists the decisions made and points at the tickets that hold their detail; a decision lives in exactly one place, its ticket, so the map never restates it, only gists it and links.
 
 `tickets/` is the tracker; without it the repo is untracked. Request user-approved `foreman adopt` in the main checkout.
-For document locations, use the `foreman` skill's Documents section; ticket research uses `foreman doc path report <id> --next`. Require `tickets/` before writing.
-Use the `foreman` skill for direct ticket commands. New tickets are
+Select `$TICKETS` per the `foreman` skill and use its Documents section for paths; ticket research uses `$TICKETS doc path report <id> --next`. Require `tickets/` before writing.
+New tickets are
 created by the coordinator in the main checkout; build sessions report proposals instead.
 
 ### Tracker operations
 
 | Operation | Files (`tickets/`) |
 | --- | --- |
-| Load map / children | `foreman show <map> --json` / `foreman tree <map> --json` |
-| Map | `foreman new "<effort>" --type epic --labels wayfinder:map --body "<map body>"` |
-| Ticket | `foreman new "<question>" --parent <map> --type decision --labels wayfinder:<type> --body "<question body>"` |
-| Blocking (second pass) | `foreman dep add <blocked> <blocker>` |
-| Frontier | `foreman ready --json \| jq --arg map "$MAP" '[.[] \| select(.parent == $map)]'` |
-| Claim | `foreman update <id> --status in_progress` |
-| Resolution | `foreman note <id> "<answer>"`, then `foreman close <id> --reason "<gist>"` |
-| Rewrite map | `foreman update <map> --body "<full updated body>"` |
+| Load map / children | `$TICKETS show <map> --json` / `$TICKETS tree <map> --json` |
+| Map | `$TICKETS new "<effort>" --type epic --labels wayfinder:map --body "<map body>"` |
+| Ticket | `$TICKETS new "<question>" --parent <map> --type decision --labels wayfinder:<type> --body "<question body>"` |
+| Blocking (second pass) | `$TICKETS dep add <blocked> <blocker>` |
+| Frontier | `$TICKETS ready --json \| jq --arg map "$MAP" '[.[] \| select(.parent == $map)]'` |
+| Claim | `$TICKETS update <id> --status in_progress` |
+| Resolution | `$TICKETS note <id> "<answer>"`, then `$TICKETS close <id> --reason "<gist>"` |
+| Rewrite map | `$TICKETS update <map> --body "<full updated body>"` |
 
 On files, `--body` takes text, not a path. Read the current map before rewriting so existing Notes
-and decisions survive; inspect the result and run `foreman check` after writes. Files don't inherit
+and decisions survive; inspect the result and run `$TICKETS check` after writes. Files don't inherit
 labels; set the intended labels explicitly.
 For out-of-scope closure, use reason `out of scope: <why>` and update the map's Out of scope.
 

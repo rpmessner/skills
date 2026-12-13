@@ -78,9 +78,12 @@ else:
 args = sys.argv[1:]
 repo = {str(repo)!r}
 if args[:3] == ["doc", "path", "report"]:
+    assert os.getcwd() == "/"
     print(json.dumps({{"path": repo + "/builds/" + args[3] + "/report.md"}}))
 elif args[0] == "show":
     assert os.getcwd() == repo
+    expected = "docket" if os.path.isfile("docket.toml") else "foreman"
+    assert os.path.basename(sys.argv[0]) == expected
     ticket = args[1]
     if os.environ.get("WARN_FOREMAN"):
         print(json.dumps({{"warning": "offline"}}))
@@ -91,6 +94,24 @@ else:
     sys.exit(2)
 ''')
         cli.chmod(0o755)
+
+    def test_cutover_uses_docket_outside_code_repo_then_in_ticket_repo(self):
+        self.stub_foreman()
+        repo = self.root / "ticket-repo"
+        (repo / "docket.toml").write_text('prefix = "sk"\n')
+        (self.root / "foreman").rename(self.root / "docket")
+        self.seed([{"unit": "devserve-one.service", "owner": "try-it-sk-closed"}])
+        result = self.run_cleanup("--list-stale")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("ticket closed", result.stdout)
+
+    def test_legacy_repo_uses_foreman_for_show_even_with_docket_installed(self):
+        self.stub_foreman()
+        (self.root / "docket").symlink_to(self.root / "foreman")
+        self.seed([{"unit": "devserve-one.service", "owner": "try-it-sk-closed"}])
+        result = self.run_cleanup("--list-stale")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("ticket closed", result.stdout)
 
     def test_list_stale_resolves_ticket_repo_and_never_removes(self):
         self.stub_foreman()

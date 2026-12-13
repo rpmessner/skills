@@ -9,7 +9,7 @@ description: "Coordinator start-of-session assessment, including when resuming a
 
 Give a brief assessment from live reads, then recommend one next step. On **every invocation**, including a resumed conversation, re-read the sources below; earlier context and handoffs are leads, not evidence.
 
-Read-only except the capture-only ticket filing in step 6: no launches, terminal input, labels, ticket edits, fetches, commits, pushes or repairs. Recommend actions; wait for the user's answer before switching workflows. REQUIRED: read `hc --skill`, `herdr-app --skill`, and the `foreman` skill for offline ticket/document reads. Inspect warnings as well as exit status: a failed or incomplete read is **unknown**, not empty.
+Read-only except the capture-only ticket filing in step 6: no launches, terminal input, labels, ticket edits, fetches, commits, pushes or repairs. Recommend actions; wait for the user's answer before switching workflows. REQUIRED: read `hc --skill`, `herdr-app --skill`, and the `foreman` skill to select `$TICKETS` separately for each repo. Inspect warnings as well as exit status: a failed or incomplete read is **unknown**, not empty.
 
 ## Gather
 
@@ -28,7 +28,7 @@ Read-only except the capture-only ticket filing in step 6: no launches, terminal
 
 2. **In flight and Needs you.** For each build, use `dispatch`'s “Observe and steer” state definitions, but only its reads here. Native `state` (`live`/`finished`) and status (`working`, `idle`, `done`, `blocked`, `error`, or absent) are separate from workflow progress. A done turn is not an accepted report. Read `hc read <address> --lines 80` when a question, stopped build or failure needs explanation; incomplete history is a gap, and screen prose does not replace native status.
 
-   Read the ticket and its loop/brief/current report in the main checkout using offline `foreman show <ticket-id> --json` and `foreman doc path`. Match recorded address, labels, worktree and branch; do not restrict recovery to the current coordinator's children. For a recorded build absent from the live list, run `hc ls --all --label ticket=<ticket-id>` and inspect each matching address. Missing/finished builds are follow-up work, not permission to relaunch.
+   Read the ticket and its loop/brief/current report in the main checkout using offline `$TICKETS show <ticket-id> --json` and `$TICKETS doc path`. Match recorded address, labels, worktree and branch; do not restrict recovery to the current coordinator's children. For a recorded build absent from the live list, run `hc ls --all --label ticket=<ticket-id>` and inspect each matching address. Missing/finished builds are follow-up work, not permission to relaunch.
 
    Read referenced report files and `git -C <workdir> status --short`. Distinguish a current report message plus existing file from a file alone, an old report, unreviewed work, reviewed-but-uncommitted work and committed work. If no current source establishes review status, say unknown. Follow-up that requires re-announcing a coordinator address belongs to `dispatch`, not this assessment.
 
@@ -40,7 +40,7 @@ Read-only except the capture-only ticket filing in step 6: no launches, terminal
    python3 ../dispatch/scripts/ready-repos.py ~/dev
    ```
 
-   REQUIRED: read `dispatch`'s “Dispatch from ready” section for discovery limits and failure semantics; stop before its dispatch steps. Keep healthy repos on a partial scan and name failed repos. Group by repo and parent epic; use local `foreman show <parent> --json` where a parent title or ancestry is needed, with “Unparented” for no parent. Inspect the candidate's full ticket before recommending it. Exclude epics from executable work. Cross-check readiness with active terminals/worktrees and pending decisions: main-checkout tickets may still be open while a build owns them elsewhere. Label these as already in flight, not new launch candidates. Finish with totals, epic groups and a concrete available pick (or explain why none is available).
+   REQUIRED: read `dispatch`'s “Dispatch from ready” section for discovery limits and failure semantics; stop before its dispatch steps. Keep healthy repos on a partial scan and name failed repos. Group by repo and parent epic; use local `$TICKETS show <parent> --json` where a parent title or ancestry is needed, with “Unparented” for no parent. Inspect the candidate's full ticket before recommending it. Exclude epics from executable work. Cross-check readiness with active terminals/worktrees and pending decisions: main-checkout tickets may still be open while a build owns them elsewhere. Label these as already in flight, not new launch candidates. Finish with totals, epic groups and a concrete available pick (or explain why none is available).
 
 4. **Unpushed.** For repos discovered above, plus repos/workdirs seen in terminals, read:
 
@@ -52,9 +52,9 @@ Read-only except the capture-only ticket filing in step 6: no launches, terminal
 
    Use the last command for each branch with an upstream, substituting the observed refs. Summarize ahead counts per repo **and branch**; do not sum overlapping branch histories. No upstream, gone upstream, detached HEAD or failed read means publication status unknown, not zero. Counts are against locally cached remote refs; do not fetch to refresh them. Finish with every scoped repo accounted for and that freshness caveat.
 
-5. **Stale try-it previews.** Read `devserve ls --json`. For each preview whose owner is `try-it-<ticket-id>`, resolve the ticket's main checkout with `foreman doc path report <ticket-id> --json`, then read `foreman show <ticket-id> --json` there. A closed ticket makes its preview stale; retain previews for open/in-progress tickets, including committed work awaiting acceptance. Report unit, owner, ticket and reason for each stale preview; removal is a recommendation only. Missing CLI, failed listing, unresolved ticket or unreadable status means unknown, not an empty scan. Finish with every try-it preview classified or explicitly unknown.
+5. **Stale try-it previews.** Read `devserve ls --json`. For each preview whose owner is `try-it-<ticket-id>`, resolve the ticket's main checkout with `$TICKETS doc path report <ticket-id> --json` in the ticket repo, then read `$TICKETS show <ticket-id> --json` there. A closed ticket makes its preview stale; retain previews for open/in-progress tickets, including committed work awaiting acceptance. Report unit, owner, ticket and reason for each stale preview; removal is a recommendation only. Missing CLI, failed listing, unresolved ticket or unreadable status means unknown, not an empty scan. Finish with every try-it preview classified or explicitly unknown.
 
-6. **Repo extras.** For each main checkout in scope, if `<repo>/.agents/orient.md` exists, read it and run its read-only checks (for example an external request queue that feeds the repo's tickets). The one write an extras file may allow is filing capture-only tickets (`foreman new`) for external items with no local ticket; it never allows status changes, closes or other writes. Report what each extras file found and every ticket it filed. A failed extras read is unknown, not empty.
+6. **Repo extras.** For each main checkout in scope, if `<repo>/.agents/orient.md` exists, read it and run its read-only checks (for example an external request queue that feeds the repo's tickets). The one write an extras file may allow is filing capture-only tickets (`$TICKETS new`) for external items with no local ticket; it never allows status changes, closes or other writes. Report what each extras file found and every ticket it filed. A failed extras read is unknown, not empty.
 
 ## Partial reads
 

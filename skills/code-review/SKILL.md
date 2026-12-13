@@ -21,7 +21,7 @@ Use the ref the user named (SHA, branch, tag, `main`, `HEAD~5`); ask if none. Th
 
 ### 2. Gather context
 
-- **Spec**, in order: ticket ids in commit messages (`foreman show <id>`), a path the user
+- **Spec**, in order: ticket ids in commit messages (`$TICKETS show <id>`; select `$TICKETS` per the `foreman` skill), a path the user
   gave, a spec under `docs/`/`specs/` matching the branch. If none, ask the user. Skip the Spec axis only when the
   user says there is no spec.
 - **Standards**: every file that says how code is written here: AGENTS.md/CLAUDE.md (root and local),
@@ -48,7 +48,7 @@ Briefs for each axis: `references/reviewer-briefs.md`.
 
 ### 4. Aggregate
 
-If saving the review, use `$(foreman doc path review <id> --next)`, or `$(foreman doc path note audit <slug>)` without a ticket; see the `foreman` skill's Documents section.
+If saving the review, use `$($TICKETS doc path review <id> --next)`, or `$($TICKETS doc path note audit <slug>)` without a ticket; see the `foreman` skill's Documents section.
 
 Present each axis under its own heading (`## Standards`, `## Spec`, `## Risk`), lightly cleaned. Order findings
 by severity **within** an axis (Critical / Important / Minor); do not merge or rerank across axes, since a change

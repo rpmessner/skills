@@ -10,7 +10,7 @@ Fill the brackets; send nothing else. Exact values (signatures, constants, test 
 You are implementing ticket [ID]: [title].
 
 Read first, in order:
-- `foreman show [ID]`: your requirements and acceptance criteria. Use its exact values verbatim.
+- Select `$TICKETS` per the `foreman` skill. `$TICKETS show [ID]`: your requirements and acceptance criteria. Use its exact values verbatim.
 - [spec path, if any]: the authority the ticket argues from.
 - [repo AGENTS.md / CLAUDE.md]: the repo's standards.
 

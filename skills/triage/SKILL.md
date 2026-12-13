@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 # Triage
 
-Move ticket files through triage roles. Require `tickets/`; otherwise report untracked and request user-approved `foreman adopt`. Domain docs follow AGENTS.md. Review PRs with `code-review`.
+Move ticket files through triage roles. Select `$TICKETS` per the `foreman` skill. Require `tickets/`; otherwise report untracked and request user-approved `foreman adopt`. Domain docs follow AGENTS.md. Review PRs with `code-review`.
 
 ## Reference docs
 
@@ -26,13 +26,13 @@ Five **state** roles, stored as one `triage:*` label:
 
 - `needs-triage`: maintainer needs to evaluate (`triage:needs-triage`)
 - `needs-info`: waiting on reporter (`triage:needs-info`); exclude this label from agent launch candidates.
-- `ready-for-agent`: fully specified (`triage:ready-for-agent`); filter `foreman ready --json` by this label.
+- `ready-for-agent`: fully specified (`triage:ready-for-agent`); filter `$TICKETS ready --json` by this label.
 - `ready-for-human`: needs human implementation (`triage:ready-for-human`)
-- `wontfix`: will not be actioned (`foreman close <id> --reason "wontfix: <why>"`, no label)
+- `wontfix`: will not be actioned (`$TICKETS close <id> --reason "wontfix: <why>"`, no label)
 
 Every triaged ticket should carry exactly one category role and one state role. If state roles conflict, flag it and ask the maintainer before doing anything else.
 
-Change state with `foreman update <id> --labels <full-comma-separated-labels>`: read current labels first, remove the old triage state, add the new one, preserve unrelated labels. Run `foreman check`. Keep needs-info tickets out of launch candidates until the reporter answers.
+Change state with `$TICKETS update <id> --labels <full-comma-separated-labels>`: read current labels first, remove the old triage state, add the new one, preserve unrelated labels. Run `$TICKETS check`. Keep needs-info tickets out of launch candidates until the reporter answers.
 
 State transitions: an untriaged ticket normally goes to `needs-triage` first; from there it moves to `needs-info`, `ready-for-agent`, `ready-for-human`, or `wontfix`. `needs-info` returns to `needs-triage` once the reporter replies. The maintainer can override at any time; flag transitions that look unusual and ask before proceeding.
 
@@ -47,17 +47,17 @@ The maintainer invokes `/triage` and describes what they want in natural languag
 
 ## Show what needs attention
 
-Read `foreman ls --json`, filter records by type, status and labels, and sort by created date:
+Read `$TICKETS ls --json`, filter records by type, status and labels, and sort by created date:
 
 1. **Untriaged**: open bugs and features with no `triage:*` label.
 2. **`needs-triage`**: tickets labelled `triage:needs-triage`.
-3. **`needs-info` with reporter activity**: inspect Notes in `foreman show <id> --json` and compare with prior triage notes.
+3. **`needs-info` with reporter activity**: inspect Notes in `$TICKETS show <id> --json` and compare with prior triage notes.
 
 Show counts and a one-line summary per item. Let the maintainer pick.
 
 ## Triage a specific ticket
 
-1. **Gather context.** Read the full ticket (`foreman show <id>`, `foreman show <id>`: body, comments, labels, author, dates). Parse any prior triage notes so you don't re-ask resolved questions. Explore the codebase using the project's domain glossary, respecting ADRs in the area. Run two checks against the codebase: (a) **redundancy**: search for an existing implementation of the requested behavior by domain concept (not just the request's wording), and report where you looked. If found, it's an already-implemented `wontfix` (step 5). (b) **prior rejection**: read `.out-of-scope/*.md` and surface any that resembles this request.
+1. **Gather context.** Read the full ticket (`$TICKETS show <id>`: body, comments, labels, author, dates). Parse any prior triage notes so you don't re-ask resolved questions. Explore the codebase using the project's domain glossary, respecting ADRs in the area. Run two checks against the codebase: (a) **redundancy**: search for an existing implementation of the requested behavior by domain concept (not just the request's wording), and report where you looked. If found, it's an already-implemented `wontfix` (step 5). (b) **prior rejection**: read `.out-of-scope/*.md` and surface any that resembles this request.
 
 2. **Recommend.** Tell the maintainer your category and state recommendation with reasoning, plus a brief codebase summary relevant to the request (including whether it's already implemented). Wait for direction.
 
@@ -66,10 +66,10 @@ Show counts and a one-line summary per item. Let the maintainer pick.
 4. **Grill (if needed).** If the request needs fleshing out, run the `grilling` and `domain-modeling` skills and grill it into shape a round of questions at a time, sharpening domain terms and updating `GLOSSARY.md`/ADRs inline as decisions land.
 
 5. **Apply the outcome:**
-   - `ready-for-agent`: read the brief file and add its text with `foreman note <id> "<brief text>"` ([AGENT-BRIEF.md](AGENT-BRIEF.md)); include the acceptance checklist in the ticket body using `foreman update <id> --body "<full body>"`, preserving existing content.
+   - `ready-for-agent`: read the brief file and add its text with `$TICKETS note <id> "<brief text>"` ([AGENT-BRIEF.md](AGENT-BRIEF.md)); include the acceptance checklist in the ticket body using `$TICKETS update <id> --body "<full body>"`, preserving existing content.
    - `ready-for-human`: same structure as an agent brief, but note why it can't be delegated (judgment calls, external access, design decisions, manual testing).
    - `needs-info`: add triage notes as a comment (template below).
-   - For `wontfix`, close the ticket with `foreman close <id> --reason "wontfix: ..."`, with the comment depending on *why*:
+   - For `wontfix`, close the ticket with `$TICKETS close <id> --reason "wontfix: ..."`, with the comment depending on *why*:
      - **Already implemented**: the change already exists in the codebase. Point to where it lives; do **not** write to `.out-of-scope/` (that KB is for *rejected* requests, not built ones).
      - **Rejected (bug)**: give a polite explanation, then close.
      - **Rejected (enhancement)**: write to `.out-of-scope/`, name it in the close reason, then close ([OUT-OF-SCOPE.md](OUT-OF-SCOPE.md)).

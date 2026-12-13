@@ -14,7 +14,9 @@ def repositories(root):
             dirs.clear()
             continue
         if ".git" in dirs:
-            if "tickets" in dirs:
+            if "docket.toml" in files:
+                yield path, "files", "docket"
+            elif "tickets" in dirs:
                 yield path, "files", "foreman"
             else:
                 yield path, "untracked", None

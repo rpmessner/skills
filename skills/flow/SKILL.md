@@ -47,7 +47,7 @@ Setup and one-off skills (`setup-pre-commit`, `git-guardrails-claude-code`, `mig
 
 - Coordinator starting or resuming a session → `orient`: fresh, read-only assessment before choosing work.
 - A coordinator Claude Code session plans and dispatches build sessions as pi agents in Herdr terminals → `dispatch` (coordinator only). Each build session reports where its brief says.
-- Detect `tickets/`, otherwise report untracked and request user-approved `foreman adopt`. Use `foreman` only for offline ticket and document commands.
+- Use the `foreman` skill’s Ticket tool rule for offline tickets, document paths and untracked repos.
 - Build-time questions go through the coordinator to the user in chat or the interim Herdr questions view (`dispatch`). Spec interviews and grilling stay conversational.
 - At coordinator close-out, a slice that changes what users see is looked at rendered and run through `ux-critique` before commit, and a diff that touches formally verified code runs that repo's verify skill (`dispatch`, Close out).
 - At coordinator close-out, follow `dispatch`: review, return findings, commit when authorized. Then push the feature branch and open a PR; merge only after Ryan approves that PR (see the `foreman` skill). Build sessions never push.
