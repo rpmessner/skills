@@ -2,7 +2,7 @@
 id: sk-nb2
 title: "README for the skills repo, and a rule for keeping READMEs current"
 type: task
-status: open
+status: closed
 priority: 2
 parent: sk-2f2
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "README merged in pull request 15; the owner accepted it as the one he wanted (question sk-q-3bb2167c2c7a37d5, 2026-12-13). The README-at-epic-close rule is in dispatch close-out step 7."
 ---
 
 ## What to build

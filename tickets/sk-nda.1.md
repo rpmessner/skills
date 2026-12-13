@@ -2,7 +2,7 @@
 id: sk-nda.1
 title: "Remove foreman wording from the skills; name the ticket-tool skill for what it does"
 type: task
-status: open
+status: in_progress
 priority: 1
 parent: sk-nda
 blocked_by: []
@@ -31,3 +31,6 @@ Rename the `foreman` skill to a name for its job (coordinator's recommendation: 
 - [ ] scripts/check.py passes within the always-on budget; scripts/link.py --apply leaves no dangling link for an old name
 - [ ] A fresh session in a docket repo and one in a foreman-ticket repo each pick the right tool from the skill alone (tested with fresh sessions)
 - [ ] AGENTS.md here and ~/dev/AGENTS.md point at the right skill name (the second through its owner)
+
+## Notes
+- 2026-12-13 user: Owner (sk-q-ef8118ccd17f23e0): rename the skill to 'tickets'; keep FOREMAN_SESSION (its rename is sk-nda.3).

@@ -2,7 +2,7 @@
 id: sk-bw6
 title: "house-guard tests: cover the push hook's ticket-id branch rule"
 type: task
-status: open
+status: in_progress
 priority: 2
 parent: sk-8d0
 blocked_by: []

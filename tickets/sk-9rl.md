@@ -25,3 +25,7 @@ Ask first: how Ryan approves a protected change (the approval path must not be s
 - [ ] An agent commit in docket that edits a lint entry is refused; a commit that only adds a dependency passes
 - [ ] The rule runs for both Claude Code and pi
 - [ ] docket-dnc.1's open acceptance line is then checked and that ticket closed
+
+## Notes
+- 2026-12-13 user: Owner (sk-q-07b27f3d8ee41fc5): approval goes through docket, like merges: the hook allows the commit only when an answered confirm question from him names that change. The hook itself lives in dotfiles (agents/claude-hooks); asked the dotfiles coordinator (t1) to file it there. This ticket keeps the pi house-guard cases and waits on that.
+- 2026-12-13 user: Dotfiles side filed as dot-v8o (open, waiting for the owner's Go there). sk-9rl waits on it.

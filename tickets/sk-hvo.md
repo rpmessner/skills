@@ -2,7 +2,7 @@
 id: sk-hvo
 title: "go-state.py: drop the stale-claim half once docket reports stale claims itself"
 type: chore
-status: open
+status: in_progress
 priority: 3
 parent: sk-nda
 blocked_by: []

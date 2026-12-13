@@ -2,7 +2,7 @@
 id: sk-nda.2
 title: "Interview rounds held outside chat go to docket as one question record"
 type: task
-status: open
+status: in_progress
 priority: 3
 parent: sk-nda
 blocked_by: []

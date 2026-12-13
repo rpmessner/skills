@@ -2,7 +2,7 @@
 id: sk-eqk
 title: "analyze-sessions: run the weekly intervention report on a schedule"
 type: task
-status: open
+status: in_progress
 priority: 3
 parent: sk-2f2
 blocked_by: []
@@ -20,3 +20,6 @@ close_reason: null
 
 ## What to do
 Run `extract` plus the report weekly (report-only, like sk-81s.8), and remind Ryan when a report is ready. Never apply fixes automatically.
+
+## Notes
+- 2026-12-13 user: Owner (sk-q-b67890e4ba1e6554): on request: a step in the weekly skills upkeep asks whether to run it; the report goes where he says at run time. No schedule.
