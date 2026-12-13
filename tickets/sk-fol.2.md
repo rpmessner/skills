@@ -2,7 +2,7 @@
 id: sk-fol.2
 title: "Rewrite orient over hc"
 type: feature
-status: open
+status: closed
 priority: 2
 parent: sk-fol
 blocked_by: ["sk-fol.1"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "orient rewritten over hc; merged as skills PR #5. Live-build reads checked with four builds running; no-builds case checked by the coordinator after close-out (only coordinator terminals listed). Stale-preview read verified only for the empty listing."
 ---
 
 ## What to build
