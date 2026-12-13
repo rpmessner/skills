@@ -2,7 +2,7 @@
 id: sk-9ro.6
 title: "devserve tmux backend: every real-service test fails with 'tmux window identity changed' on tmux 3.8"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: sk-9ro
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "Merged in pull request 21 (9669db0). Cause: tmux 3.8 clears pane_pid on a retained dead pane; ownership now also compares the pane id recorded at launch. Real-service suite 44/44 on this machine three times (twice by the build, once by the coordinator); negative control shows the foreign-window and wrong-socket tests fail with the checks disabled. Not run: macOS, tmux older than 3.8."
 ---
 
 ## What happened

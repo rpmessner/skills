@@ -10,4 +10,5 @@
 - Report: /home/rpmessner/dev/utils/skills/builds/sk-9ro.6/report.md
 - Coordinator: t75
 - Fix rounds: 0
+- State: closed 2026-12-13; merged in pull request 21; previews cleaned; terminal t8v and worktree removed
 - Terminal: t8v (launched 2026-12-13; startup confirmed by native status)
