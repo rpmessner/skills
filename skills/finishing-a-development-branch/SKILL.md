@@ -148,16 +148,17 @@ git push -u origin <feature-branch>:<feature-branch>
 # git push origin HEAD:refs/heads/<new-branch>
 ```
 
-Merge a PR only after Ryan approves that PR, in the Herdr questions view or in chat. In a
-human-merge repo the PR is the end of the work: report its URL and that it waits for a
-person to merge it on GitHub.
-
 Then create the pull/merge request against <base-branch> with the forge's
 tooling — its CLI if one is available (e.g. `gh pr create --base
 <base-branch> --title ... --body-file ...`), or the creation URL most
 forges print on push — following the repo's PR template and conventions
 if present (the `pr` skill writes the body). Report the commands, or the
 URL if you were asked to open it.
+
+After sharing the URL, wait for Ryan to approve that PR on docket’s Pull requests screen.
+Never file a merge question. Follow `dispatch` Close out step 6 before merging. In a
+human-merge repo the PR is the end of the work: report its URL and that it waits for a
+person to merge it on GitHub.
 
 Keep the worktree — your human partner iterates on PR feedback there.
 

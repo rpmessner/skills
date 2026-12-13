@@ -9,7 +9,7 @@ metadata:
     url: "https://github.com/humanlayer/skills/blob/main/plugins/show-me/skills/show-me/SKILL.md"
 ---
 
-<!-- house: adapt; from: mattpocock:skills/engineering/pr@49dd158 -->
+<!-- house: adapt; from: mattpocock:skills/engineering/pr@49dd158. Edits: optional Try it section after Summary; explain omissions under Evidence. -->
 
 Select `$TICKETS` per the `tickets` skill. Save the PR body to `$($TICKETS doc path pr <id>)`.
 
@@ -19,6 +19,10 @@ Use this template for writing the PR body:
 ## Summary
 
 <diagram, diff-sketch, or tree>
+
+## Try it
+
+<What to run or open and what you should see. If nothing can be tried, omit this section and say why in one line under Evidence.>
 
 ## Evidence
 

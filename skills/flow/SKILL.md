@@ -50,6 +50,6 @@ Setup and one-off skills (`setup-pre-commit`, `git-guardrails-claude-code`, `mig
 - Use the `tickets` skill’s Ticket tool rule for offline tickets, document paths and untracked repos.
 - Build-time questions go through the coordinator to the user in chat or docket's Questions screen (`dispatch`). Live spec interviews and grilling stay conversational. Outside chat, send each round as one docket question (see [tight-spec §3, Docket rounds](../tight-spec/SKILL.md#3-interview)).
 - At coordinator close-out, a slice that changes what users see is looked at rendered and run through `ux-critique` before commit, and a diff that touches formally verified code runs that repo's verify skill (`dispatch`, Close out).
-- At coordinator close-out, follow `dispatch`: review, return findings, commit when authorized. Then push the feature branch and open a PR; merge only after Ryan approves that PR (see the `tickets` skill). Build sessions never push.
+- At coordinator close-out, follow `dispatch`: review, return findings, commit when authorized. Then push the feature branch, open a PR, send Ryan the link and wait for approval on docket’s Pull requests screen. Never file a merge question. Follow `dispatch` Close out step 6 before merging. Build sessions never push.
 - A repo or workspace skill that runs its own build loop wins over `dispatch` there.
 - Claude subagents (Agent tool; pi `subagent`) only when the user asks for them. This overrides any skill that says to dispatch or fan out subagents: run that work sequentially in context instead, or ask first.
