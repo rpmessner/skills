@@ -1,6 +1,6 @@
 // Run: node pi/house-guard/test.ts  (Node >= 23 strips the types). Exits 1 on any wrong verdict.
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { check } from "./index.ts";
@@ -16,10 +16,12 @@ const stage = (name: string, body: string) => {
 };
 
 let failed = 0;
-const expect = (want: "block" | "allow", command: string, cwd = "/") => {
-	const got = check(command, cwd) ? "block" : "allow";
-	if (got !== want) failed++;
-	console.log(`${got === want ? "ok  " : "FAIL"} ${want.padEnd(5)} ${command}`);
+const expect = (want: "block" | "allow", command: string, cwd = "/", reason = "") => {
+	const message = check(command, cwd) ?? "";
+	const ok = (message ? "block" : "allow") === want && message.includes(reason);
+	if (!ok) failed++;
+	console.log(`${ok ? "ok  " : "FAIL"} ${want.padEnd(5)} ${command} ${reason}`.trimEnd());
+	if (!ok && message) console.log(message);
 };
 
 expect("block", "git push origin main");
@@ -84,6 +86,54 @@ const closed = spawnSync(process.execPath, ["-e", `import("${join(import.meta.di
 });
 if (closed.status !== 0) failed++;
 console.log(`${closed.status === 0 ? "ok  " : "FAIL"} block ls with hooks missing (fail closed)`);
+
+// check() has resolved the real hooks. Isolate their switch, PATH and question store.
+const bin = join(repo, "bin");
+mkdirSync(bin);
+for (const tool of ["bash", "cat", "dirname", "jq", "grep", "sed", "python3"]) {
+	const path = execFileSync("sh", ["-c", `command -v ${tool}`], { encoding: "utf8" }).trim();
+	symlinkSync(path, join(bin, tool));
+}
+process.env.HOME = repo;
+process.env.PATH = bin;
+process.env.GH_HOST = "github.com";
+const merge = "gh pr merge 42 --squash";
+const url = "https://github.com/example/project/pull/42";
+const stub = (name: string, body: string) => writeFileSync(join(bin, name), `#!/bin/sh\n[ "$PWD" = "$HOME" ] || exit 1\n${body}\n`, { mode: 0o755 });
+stub("gh", `[ "$*" = 'repo view --json url' ] || exit 1\necho '{"url":"https://github.com/example/project"}'`);
+expect("allow", merge, repo);
+mkdirSync(join(repo, ".config/docket"), { recursive: true });
+writeFileSync(join(repo, ".config/docket/require-merge-approval"), "");
+expect("block", merge, repo, "docket question ls --json failed"); // docket missing
+stub("docket", `[ "$*" = 'question ls --json' ] || exit 1\ncat questions.json`);
+const questions = (...items: unknown[]) => writeFileSync(join(repo, "questions.json"), JSON.stringify(items));
+questions();
+expect("block", merge, repo, `docket question new --ticket TICKET --kind confirm --title 'Merge PR?' --ask 'Merge this pull request?' --recommend yes --evidence ${url}`);
+const accepted = { kind: "confirm", status: "answered", answer: "accept", evidence: [url] };
+for (const changes of [
+	{ status: "open", answer: null }, { answer: { write: "no" } }, { answer: { write: "accept" } },
+	{ kind: "text" }, { evidence: [url + "0"] }, { evidence: [url.replace("example", "another")] },
+	{ evidence: url }, { status: "open", history: [{ action: "accept" }] },
+]) {
+	questions({ ...accepted, ...changes });
+	expect("block", merge, repo, `No accepted confirm question for ${url}`);
+}
+writeFileSync(join(repo, "questions.json"), "not JSON");
+expect("block", merge, repo, "invalid JSON");
+const spellings = [merge, "true && /usr/bin/gh pr merge -sd 42", `gh pr merge --auto '${url}' -d`,
+	`gh pr merge ${url} --merge`, "gh pr merge -R example/project --subject 'release 43' 42",
+	"gh --repo=example/project pr merge 42", "gh pr merge 42 --repo example/project"];
+questions();
+for (const cmd of spellings) expect("block", cmd, repo, `No accepted confirm question for ${url}`);
+questions(accepted);
+for (const cmd of spellings) expect("allow", cmd, repo);
+expect("allow", `cd ${repo} && gh pr merge 42`);
+expect("block", "gh pr merge", repo, "Cannot identify pull request");
+expect("allow", "gh pr view 42 --json mergeStateStatus", repo);
+for (const cmd of ["gh pr merge --squash", "gh pr merge $PR", "gh pr merge 42 43",
+	"gh pr merge --body 42 43", "gh pr merge -R other/project 42", `gh pr merge ${url}0`,
+	`${merge}; gh pr merge 43`, `${merge}\ngh pr merge 43`, `GH_REPO=other/project ${merge}`,
+	`bash -c '${merge}'`, "echo `gh pr merge 43`", `${merge} && rm notes.md`]) expect("block", cmd, repo);
 
 execFileSync("/usr/bin/rm", ["-rf", repo]);
 console.log(failed ? `${failed} FAILED` : "all ok");
