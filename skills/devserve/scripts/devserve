@@ -44,8 +44,11 @@ def select_backend(platform=None):
 
 
 def load_config(path):
-    with open(path, 'rb') as handle:
-        config = tomllib.load(handle)
+    try:
+        with open(path, 'rb') as handle:
+            config = tomllib.load(handle)
+    except FileNotFoundError:
+        return []  # a machine with no apps registered yet
     if set(config) != {'apps'} or not isinstance(config['apps'], list):
         raise ValueError('config requires [[apps]]')
     apps = config['apps']

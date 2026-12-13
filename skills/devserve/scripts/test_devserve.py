@@ -19,6 +19,10 @@ class ConfigTest(unittest.TestCase):
             path.write_text(text)
             return d.load_config(path)
 
+    def test_missing_config_means_no_apps_registered(self):
+        with tempfile.TemporaryDirectory() as root:
+            self.assertEqual(d.load_config(Path(root) / 'apps.toml'), [])
+
     def test_valid_copy_and_overlap_rejected_with_both_names(self):
         app = '''[[apps]]
 name = "stub"
