@@ -9,6 +9,7 @@ description: Use when starting, inspecting, or cleaning up a worktree app previe
 
 Run `python3 scripts/devserve up [worktree]` and open the printed URL for browser checks.
 The app must already be registered in `~/.config/devserve/apps.toml`; configuration and the app contract are in [configuration.md](configuration.md).
+To [add a Phoenix app](configuration.md#add-a-phoenix-app), test the entry in a scratch config first.
 A machine with no `apps.toml` has no apps registered: `ls` and `gc` report nothing, and `up` refuses.
 
 - `ls --json` returns `previews` and `main_units`; select your preview by `worktree` or `owner`.

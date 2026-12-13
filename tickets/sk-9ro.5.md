@@ -33,3 +33,4 @@ Found: GW2's repo has no commits yet, so it has no main checkout to make a workt
 
 ## Notes
 - 2026-12-13 user: Owner (sk-q-31e65f5d4be9f933): We Go Next's Ask may call Anthropic or Codex in a preview because it needs a click; the rule is that a preview never makes outside calls without a click. No guard. Forwarded to build t8t.
+- 2026-12-13 user: Build t8t: We Go Next preview verified twice (200, clean teardown). We Go Next's mix test has 2 failures that reproduce unchanged at its main 506059a (analysis_entry_test.exs:93, analysis_test.exs:51: #analysis-dock / #follow-up-context expected gone); not caused by this work, to be raised with the owner for that repo.

@@ -61,8 +61,38 @@ potentially secret-bearing child diagnostics.
 Start and migration/seed commands receive `PORT`, `DATABASE_URL`, and `PREVIEW=1`.
 The dev server must bind on the assigned port and honor DATABASE_URL. Up waits for a localhost TCP listener
 (up to 30 seconds after preparation); browser/content checks remain the caller's responsibility.
-An app with external writes must refuse them under PREVIEW=1, including forge writes, pushes, merges,
-and launching sessions. Check this when registering an app; copied data may contain pending actions.
+With `PREVIEW=1`, a preview never writes, spends or acts outside itself without a user click.
+Outside reads (assets, GET requests to public APIs) are allowed. Check boot, watchers, scheduled jobs
+and pending actions in copied data before registering an app.
+
+## Add a Phoenix app
+
+1. In `config/runtime.exs`, add only missing overrides. Keep normal defaults when variables are absent:
+
+   ```elixir
+   if config_env() == :dev do
+     if port = System.get_env("PORT") do
+       config :example, ExampleWeb.Endpoint, http: [port: String.to_integer(port)]
+     end
+
+     if url = System.get_env("DATABASE_URL") do
+       config :example, Example.Repo, url: url
+     end
+   end
+   ```
+
+2. From the worktree directory containing `mix.exs`, fetch dependencies and prepare assets with the app's
+   commands (skip aliases that touch the normal database). Check Repo SSL against local PostgreSQL
+   and compile once with the tool versions the service will use.
+3. `export DEVSERVE_CONFIG_DIR=$(mktemp -d)` and copy the example above into `$DEVSERVE_CONFIG_DIR/apps.toml`.
+   Set the main checkout path, unique name and free range. Use the service's `mix` executable and an
+   untracked TCP login file. Omit absent main units. For a fresh database replace `source_database` with
+   `seed = ["mix", "run", "priv/repo/seeds.exs"]` and set `data = "fresh"`; use `seed = ["/usr/bin/true"]`
+   if there are no seeds.
+4. Run `devserve up` there. Open the URL, then match worktree, owner, port, unit and database in
+   `devserve ls --json`. Run `devserve down <unit> --drop-db`; confirm the unit is gone and the database
+   is absent from `pg_database`. Check all ranges together with `devserve ls` (it lists services, not
+   registrations). Unset `DEVSERVE_CONFIG_DIR` and hand off the entry with a permanent `env_file` path.
 
 ## Registry and cleanup
 
