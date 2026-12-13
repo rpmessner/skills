@@ -24,7 +24,7 @@ are fine; keeping a spike is a new request that comes back through this gate.
   project's vocabulary in every question and in the spec; respect existing ADRs.
 - If the request already holds everything that matters ("make the icon cornflower blue"), skip this skill:
   do it and say what you did.
-- If the conversation already settled the decisions, size it (step 2), send the project draft's start-spec event (step 3), then synthesize (step 4); confirm only what is genuinely open.
+- If the conversation already settled the decisions, size it (step 2), then synthesize (step 4); confirm only what is genuinely open.
 
 ## 2. Restate and size
 

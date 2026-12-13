@@ -2,7 +2,7 @@
 id: sk-fol
 title: "Build sessions run on Herdr: dispatch and orient over hc"
 type: epic
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "dispatch and orient rewritten over hc and the old transport removed (sk-fol.1 to .3)."
 ---
 
 Skills half of the approved Herdr workspace spec. Spec: `~/dev/dotfiles/docs/specs/herdr-workspace.md` (approved 2026-12-12). Design pack: `~/dev/dotfiles/docs/specs/herdr-workspace.design.md`. Dotfiles half: epic dot-7zo in the dotfiles repo.
