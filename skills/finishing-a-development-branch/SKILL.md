@@ -149,8 +149,7 @@ git push -u origin <feature-branch>
 # git push origin HEAD:refs/heads/<new-branch>
 ```
 
-In a foreman-managed repo, close-out goes through the board instead (the `foreman` skill's
-`ask push` and `ask open_pr`); report those requests rather than these commands. In a
+Agents never push or open PRs: give the user these commands rather than running them. In a
 human-merge repo the PR is the end of the work: report its URL and that it waits for a
 person to merge it on GitHub.
 

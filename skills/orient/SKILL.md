@@ -7,6 +7,8 @@ description: "Coordinator start-of-session assessment, including when resuming a
 
 # Orient
 
+> **Board parked (2026-12-12).** The foreman service is off. Skip step 1's unit, `curl` and `--overlay` reads and step 2's overlay stages and `tmux -L foreman` read; do not report the stopped `foreman-*` units as a failure or suggest starting them. Work from the "foreman is unavailable" path: plain tmux, git, `ready-repos.py` and local `foreman ls`, `show` and `ready`.
+
 Give a brief assessment from live reads, then recommend one next step. On **every invocation**, including a resumed conversation, re-read the sources below; earlier context and handoffs are leads, not evidence.
 
 Read-only (except the capture-only ticket filing that step 6 allows): no dispatch, pane input, ticket edits, board events/requests, fetches, commits, pushes, service starts or repairs. Recommend actions; wait for the user's answer before switching to another workflow. REQUIRED: read the `foreman` skill for tracker precedence and read/configuration semantics; do not use its sender here.

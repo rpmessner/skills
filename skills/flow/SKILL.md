@@ -9,19 +9,12 @@ description: Use at the start of nontrivial work or to choose the next house ski
 
 Match the work to a line below, then read that skill's SKILL.md before acting on it or describing it to the user: these lines orient, the skill decides. If a line plausibly applies, open the skill. Process skills (spec, debug) run before implementation skills.
 
-Skills marked * are user-invoked. When one is due and the user has not started it, post a `chore` card through the `foreman` skill, say it in chat too, and wait on the card in the background:
-
-```bash
-foreman ask chore <ticket> --question "Run /<skill> in <session>" \
-  --step "Open <session> (tmux pane <%pane-id>)" --step "Type: /<skill> <args>" --step "Click Done"
-```
-
-A note only in chat or a tmux pane never reaches the user. Once they have started that step, read `../<name>/SKILL.md` and follow it. Exception: for `to-tickets`, post its **Break into tickets** decision card instead (start gate in `../to-tickets/SKILL.md`); on that answer, read the file and follow it.
+Skills marked * are user-invoked. When one is due and the user has not started it, tell the user in chat which command to type (`/<skill> <args>`) and wait. Once they have started that step, read `../<name>/SKILL.md` and follow it. Exception: for `to-tickets`, ask its **Break into tickets** question in chat (start gate in `../to-tickets/SKILL.md`); on a yes, read the file and follow it.
 
 ## New nontrivial work
 
 1. `tight-spec`*: goal, non-goals, acceptance checks, then a `design-pack` for a project: data, state and flow diagrams from the code, proposed state machines and stateful app flows checked with `statechart`*, mockups critiqued with `ux-critique`. Stop for user approval.
-2. `to-tickets`*: approved spec → tracker epic and vertical-slice tickets with blocking edges. Runs after the user answers its **Break into tickets** card.
+2. `to-tickets`*: approved spec → tracker epic and vertical-slice tickets with blocking edges. Runs after the user says yes to its **Break into tickets** question.
 3. Rundown: your understanding in a few lines. Stop for user pushback.
 4. `implement`*: work the repo's ticket frontier ticket by ticket. `tdd` at seams, `verify-before-claiming` before any done-claim, `code-review` per ticket.
 
@@ -54,9 +47,9 @@ Setup and one-off skills (`setup-pre-commit`, `git-guardrails-claude-code`, `mig
 
 - Coordinator starting or resuming a session → `orient`: fresh, read-only assessment before choosing work.
 - A coordinator Claude Code session plans and dispatches build sessions as pi agents in named tmux windows → `dispatch` (coordinator only). Each build session reports where its brief says.
-- Detect `tickets/`, otherwise report untracked and request user-approved `foreman adopt`. Use `foreman` for ticket content and best-effort board events.
-- Build-time questions go through `foreman ask decision` and `foreman wait`, not pane prompts. Spec interviews and grilling stay conversational.
+- Detect `tickets/`, otherwise report untracked and request user-approved `foreman adopt`. Use `foreman` for ticket content only; its board is parked.
+- Build-time questions go to the user in chat. Spec interviews and grilling stay conversational.
 - At coordinator close-out, a slice that changes what users see is looked at rendered and run through `ux-critique` before commit, and a diff that touches formally verified code runs that repo's verify skill (`dispatch`, step 6.4).
-- At coordinator close-out, use `foreman` through `dispatch`: `review` before checking, `changes` (`request_changes`) when returning findings, `commit` after an authorized commit, then push/open_pr requests (merge when next) and waits. Telemetry warnings never block work; unresolved approval requests block their dependent steps. Agents never push; pushes go through board requests.
+- At coordinator close-out, follow `dispatch`: review, return findings, commit when authorized. Agents never push or open PRs; give the user the commands.
 - A repo or workspace skill that runs its own build loop wins over `dispatch` there.
 - Claude subagents (Agent tool; pi `subagent`) only when the user asks for them. This overrides any skill that says to dispatch or fan out subagents: run that work sequentially in context instead, or ask first.

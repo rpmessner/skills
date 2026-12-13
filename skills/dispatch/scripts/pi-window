@@ -92,10 +92,8 @@ first_msg=" \"\$(<$(printf '%q' "$brief"))\""
 session_arg="" parent_arg=""
 [ "$own_session" = no ] || session_arg=" --session-id $pi_session"
 [ -z "$coordinator" ] || parent_arg=" --parent \"\$FOREMAN_PARENT\""
-# Registration is bounded like foreman-send, so a hung board never keeps pi from starting.
-register="foreman session register --name \"\$FOREMAN_SESSION\" --pane \"\$TMUX_PANE\" --workdir \"\$PWD\" --harness pi$parent_arg"
-register="if command -v timeout >/dev/null 2>&1; then timeout --kill-after=1s 5s $register; else ($register &); fi >/dev/null 2>&1"
-launch="export FOREMAN_ACTOR=pi FOREMAN_SESSION=$name FOREMAN_PARENT=$coordinator FOREMAN_TICKETS=$(printf '%q' "${tickets[*]:-}"); $register || true; pi --name \"$name\"$session_arg$extra$first_msg; echo; echo \"[pi exited] press enter\"; read"
+# The foreman board is parked (2026-12-12): no session registration.
+launch="export FOREMAN_ACTOR=pi FOREMAN_SESSION=$name FOREMAN_PARENT=$coordinator FOREMAN_TICKETS=$(printf '%q' "${tickets[*]:-}"); pi --name \"$name\"$session_arg$extra$first_msg; echo; echo \"[pi exited] press enter\"; read"
 launch=${launch//\'/\'\\\'\'}
 target=$name
 if [ "$mode" = pane ]; then
@@ -134,21 +132,4 @@ if [ "$model" != default ]; then
     fi
   fi
 fi
-if [ "${#tickets[@]}" -gt 0 ]; then
-  if ! command -v foreman >/dev/null 2>&1; then
-    echo "warning: foreman not installed; continuing" >&2
-  else
-    sender=$(dirname "$(realpath "$0")")/../../foreman/scripts/foreman-send
-    # --name is the build; the caller's FOREMAN_SESSION stays the dispatching coordinator.
-    identity=(--name "$name")
-    [ -z "$pi_session" ] || identity+=(--pi-session "$pi_session")
-    [ -z "$coordinator" ] || identity+=(--coordinator "$coordinator")
-    for id in "${tickets[@]}"; do
-      (cd "$dir"; export FOREMAN_ACTOR=pi; [ -n "$coordinator" ] || unset FOREMAN_SESSION
-        bash "$sender" dispatch "$id" "${identity[@]}" \
-        --window "$target" --harness pi --model "$model" --workdir "$dir" \
-        --branch "$branch" --base "$base" --brief "$brief" --report "$report") || \
-        echo "warning: foreman adapter unavailable; continuing" >&2
-    done
-  fi
-fi
+# The foreman board is parked (2026-12-12): no dispatch event is recorded.

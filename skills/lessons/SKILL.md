@@ -7,7 +7,7 @@ description: "Use when the user corrects you, says something you did or claimed 
 
 # Lessons
 
-Every user correction is a lesson. Fix what the user pointed at first, then do these steps before your next task. If the user changed their mind rather than caught a mistake, it is not a lesson: save the new preference with `foreman answer` so it does not come back as a correction.
+Every user correction is a lesson. Fix what the user pointed at first, then do these steps before your next task. If the user changed their mind rather than caught a mistake, it is not a lesson: save the new preference where the repo keeps them (its AGENTS.md or the relevant skill) so it does not come back as a correction.
 
 1. **Name it** in one line: what you did, what the user wanted, and what made the wrong move look right.
 2. **Check for a repeat.** Search all of these for the key word:
@@ -36,6 +36,6 @@ Every user correction is a lesson. Fix what the user pointed at first, then do t
 7. **Record** a lesson ticket in the repo the check lands in:
    `foreman new "<mistake> -> <check>" --type chore --labels lesson --body "<the proposal block from step 3, plus the build state: built in <file> | filed>"`, then `foreman check`.
 
-Done when the lesson ticket exists and you have told the user, in one line, the check (or `check rejected: <reason>`) and the ticket id. Asking Ryan to approve a check, or to accept prose in place of one, goes on a `foreman ask decision` card.
+Done when the lesson ticket exists and you have told the user, in one line, the check (or `check rejected: <reason>`) and the ticket id. Asking Ryan to approve a check, or to accept prose in place of one, is asked in chat.
 
 For a repo-wide sweep of repeated mistakes, the user runs `correct`.

@@ -7,6 +7,8 @@ description: "Coordinator only: launch, monitor, steer and close out pi builds, 
 
 # Dispatch
 
+> **Board parked (2026-12-12).** The foreman service is off and this skill is due a rewrite for Herdr. Until then: skip every `foreman progress`, `report`, `review`, `changes`, `commit`, `dispatch`, `session`, `ask` and `wait` command below, and every step that waits on a board card or request. Builders send questions to the coordinator, who asks the user in chat. Agents never push or open PRs: give the user the commands. Ticket and `doc path` commands still apply.
+
 You are the coordinator: you plan, brief, verify, and commit. Build work runs in a separate pi session, not in your context. The main coordinator uses one tmux window per build; epic coordinators use panes in their own window. Use Claude subagents (Agent tool, pi `subagent`) only when the user asks for them.
 
 Scripts live in `~/dev/utils/skills/skills/dispatch/scripts/` (`$D` below). Run the scripts inside the caller's tmux session; they inherit `$TMUX`, including non-default servers such as `-L foreman`. Names are unique across build panes and windows in that session. Launch sequentially to avoid duplicate-check races.

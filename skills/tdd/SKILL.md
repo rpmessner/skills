@@ -21,7 +21,7 @@ A **seam** is the public boundary where behaviour is observed without reaching i
 
 ## 2. Does TDD fit?
 
-Default: yes, for new behaviour and bug fixes. Throwaway prototypes, generated code, and config are exempt. **No new test beats a bad test.** If you think TDD does not fit (the only test path needs broad harness setup, production-only state, a live client you cannot drive, or mocks of everything), do not decide that yourself: ask the user on a `foreman ask decision` card ("no seam: <why>", with the closest executable check you would use instead: script, probe, replay, screenshot). Use that check only after the user answers.
+Default: yes, for new behaviour and bug fixes. Throwaway prototypes, generated code, and config are exempt. **No new test beats a bad test.** If you think TDD does not fit (the only test path needs broad harness setup, production-only state, a live client you cannot drive, or mocks of everything), do not decide that yourself: ask the user in chat ("no seam: <why>", with the closest executable check you would use instead: script, probe, replay, screenshot). Use that check only after the user answers.
 
 ## 3. The loop: one vertical slice at a time
 
@@ -62,4 +62,4 @@ Reproduce the bug as the smallest failing test at the nearest existing seam firs
 Feed this to `verify-before-claiming`:
 - **RED**: command, the failing output, why that failure was expected.
 - **GREEN**: command and passing output; full-suite command and result.
-- If no failing-first evidence was possible: the `foreman ask decision` card id where the user agreed, and the executable check used instead.
+- If no failing-first evidence was possible: where the user agreed (quote their answer), and the executable check used instead.

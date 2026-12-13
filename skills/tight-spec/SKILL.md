@@ -38,7 +38,7 @@ words (the user can override):
 
 If it grows mid-interview, stop, say so, and step up a size.
 
-For a project only, use the `foreman` skill to create/reuse a draft epic (slug, configured project, spec path); choose the spec path from its Documents section and keep that identity for the handoff, even if the board is unavailable.
+For a project only, choose the spec path from the `foreman` skill's Documents section and keep that slug and path for the handoff.
 
 ## 3. Interview
 
@@ -138,9 +138,9 @@ Before asking for approval, you must be able to answer:
 - What action would exceed the spec and require asking first?
 
 Present the spec with a short list of the calls you made, and for a project the design pack (one line per
-part on what changes; the board's draft epic page draws it). "Sounds good" to an idea is not approval of a
-spec you haven't shown. Once approved: for a project, post the **Break into tickets** card from the
-`to-tickets` skill's start gate (read `../to-tickets/SKILL.md`) and wait on it; on that answer, follow
+part on what changes). "Sounds good" to an idea is not approval of a
+spec you haven't shown. Once approved: for a project, ask the **Break into tickets** question from the
+`to-tickets` skill's start gate (read `../to-tickets/SKILL.md`) in chat; on a yes, follow
 that file. For a small change, proceed through the normal workflow.
 
-On project-spec approval, use the `foreman` skill to send `epic approve` (`approve_spec`) with the saved spec path and `--design <pack path>`; pass the draft slug, project, spec and pack paths to `to-tickets`.
+On project-spec approval, pass the slug, spec path and pack path to `to-tickets`.
