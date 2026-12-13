@@ -1,0 +1,28 @@
+---
+id: sk-hvo
+title: "go-state.py: drop the stale-claim half once docket reports stale claims itself"
+type: chore
+status: open
+priority: 2
+parent: null
+blocked_by: []
+related: ["sk-ol2"]
+supersedes: []
+discovered_from: null
+labels: []
+created: 2026-12-13
+closed: null
+close_reason: null
+---
+
+docket-dnc.39 (docket pull request 70) puts a go-marked in_progress ticket with no live labelled terminal into 'ready' and 'ready --go' with "stale_claim": true, wakes the coordinator, and warns in 'docket check'. docket pull request 69 moves go marks out of ticket files into <git common dir>/docket/go/. Neither is in the installed binary yet (checked 2026-12-13: docket 0.1.0, 'go:' still in tickets/sk-9ro.3.md); the owner runs the mark migration.
+
+## What to do, after the new docket is installed here and the marks are migrated
+- Confirm 'docket ls --json' still carries each ticket's go mark; go-state.py reads it from there. If not, read it the new way.
+- Remove stale_claims from go-state.py, its tests, and the dispatch and orient text; point those at docket's stale_claim field and check warning.
+- Keep go_outside_queue: docket deliberately does not make go-marked blocked or deferred tickets ready.
+
+## Acceptance
+- [ ] The sk-9ro.3 incident state, replayed in a scratch repo with the new docket, shows up in 'docket ready --go' with stale_claim true
+- [ ] go-state.py still reports a go mark on a blocked ticket, with the new mark storage
+- [ ] Dispatch script tests and scripts/check.py pass

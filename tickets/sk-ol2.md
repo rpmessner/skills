@@ -2,7 +2,7 @@
 id: sk-ol2
 title: "Owner go mark on a stale in_progress ticket went unseen -> go-state.py lists go marks outside the queue and claims with no live build"
 type: chore
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["lesson"]
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "Check built and merged in pull request 19 (c4a3504): go-state.py flags the replayed sk-9ro.3 incident (exit 3) and is quiet on the live repo; dispatch and orient run it. Not tested: fresh-agent runs of the wording, and epic-inherited go marks."
 ---
 
 ## Incident (2026-12-13)
