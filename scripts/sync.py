@@ -123,15 +123,15 @@ def scan(catalog, args):
 
 
 def file_tickets(candidates, report):
-    tickets = json.loads(subprocess.run(["foreman", "ls", "--json"],
+    tickets = json.loads(subprocess.run(["docket", "ls", "--json"],
                                        cwd=ROOT, capture_output=True, text=True, check=True).stdout)
     epics = [ticket for ticket in tickets if ticket.get("type") == "epic"
              and ticket.get("status") == "open" and "sync" in ticket.get("labels", [])]
     parent = epics[0]["id"] if epics else None
     for title, desc in candidates:
-        cmd = ["foreman", "new", title, "--type", "task", "--body", f"{desc} Report: {report}",
+        cmd = ["docket", "new", title, "--json", "--type", "task", "--body", f"{desc} Report: {report}",
                "--labels", "sync"] + (["--parent", parent] if parent else [])
-        ticket = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, check=True).stdout.strip()
+        ticket = json.loads(subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, check=True).stdout)["id"]
         print(f"filed {ticket}: {title}")
 
 

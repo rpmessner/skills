@@ -17,12 +17,12 @@ One rationalized agent skill set for Claude Code and pi, built from pinned upstr
 - Adopted skills are vendored copies, byte-identical to the pinned source except a provenance comment. Adapted and merged skills carry a provenance comment listing every source ref and pin.
 - One skill per job. Before adding a skill, check `catalog.toml` for an existing job; extend that skill instead.
 - Keep always-on cost low: descriptions are one or two sentences with concrete triggers. Long reference material goes in files the skill loads on demand.
-- Decisions about what to take from upstream are tickets (`foreman new` in `tickets/`), not ad hoc notes.
+- Decisions about what to take from upstream are tickets (`docket new` in `tickets/`), not ad hoc notes.
 
 
 
 <!-- BEGIN FOREMAN -->
 ## Tickets
 
-Use the globally linked `foreman` skill (`~/.agents/skills/foreman/SKILL.md`).
+Use `docket` for tickets and document paths. Run `docket check` after edits. See the globally linked `foreman` skill (`~/.agents/skills/foreman/SKILL.md`).
 <!-- END FOREMAN -->
