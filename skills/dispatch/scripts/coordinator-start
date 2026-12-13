@@ -1,0 +1,93 @@
+#!/usr/bin/env python3
+"""Start or focus the coordinator for a repository's main checkout."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+
+COMMAND = ['claude', (
+    'You are the coordinator for this repo. Run the orient skill read-only, consulting a standing '
+    'handoff only if present. After orient, you have my approval to switch to the dispatch skill '
+    'without waiting: read docket ready --go --json and go-state.py now, act on this repo’s '
+    'go queue under dispatch rules, then report actions and blockers.'
+)]
+
+
+def focus(address):
+    # The window adopts hc terminals asynchronously, even after hc reports live.
+    deadline = time.monotonic() + 2
+    while True:
+        reply = subprocess.run(['herdr-app', 'do', 'agent.focus', '--terminal', address],
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        if not reply.returncode:
+            return
+        if 'no running terminal' not in reply.stdout or time.monotonic() >= deadline:
+            raise ValueError(f'could not focus {address}: {reply.stdout.strip()}')
+        time.sleep(0.1)
+
+
+def main_checkout(path):
+    worktrees = subprocess.check_output(['git', '-C', path, 'worktree', 'list', '--porcelain', '-z'])
+    first = os.fsdecode(worktrees).split('\0\0', 1)[0].split('\0')
+    if 'bare' in first or not first[0].startswith('worktree '):
+        raise ValueError('no main checkout')
+    return Path(first[0].removeprefix('worktree ')).resolve(strict=True)
+
+
+def existing(repo):
+    result = subprocess.check_output(['hc', 'ls', '--label', 'role=coordinator', '--json'])
+    terminals = json.loads(result)['terminals']
+    if not isinstance(terminals, list):
+        raise ValueError('invalid hc terminal list')
+    for terminal in terminals:
+        if terminal['state'] == 'finished':
+            continue
+        cwd = Path(terminal['cwd'])
+        if terminal['state'] != 'live' or not cwd.is_absolute() or not terminal['address']:
+            raise ValueError('incomplete hc terminal record')
+        if cwd.resolve() == repo:
+            return terminal['address']
+    return None
+
+
+def start(repo):
+    result = subprocess.check_output([
+        'hc', 'run', '--bg', '--outlive-parent', '--json', '--name', repo.name,
+        '--cwd', str(repo), '--label', 'role=coordinator', '--label', f'herdr.space={repo.name}',
+        '--', *COMMAND])
+    return json.loads(result)['address']
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('repo', nargs='?', default='.')
+    parser.add_argument('--focus', action='store_true', help='also focus a newly started coordinator')
+    args = parser.parse_args()
+    repo = main_checkout(args.repo)
+    address = existing(repo)
+    reuse = address is not None
+    if reuse:
+        print(f'{repo.name}: already running at {address}')
+    else:
+        address = start(repo)
+        print(f'{repo.name}: started at {address}')
+
+    try:
+        subprocess.run(['herdr-app', 'ls'], capture_output=True, check=True)
+    except (OSError, subprocess.CalledProcessError):
+        print('herdr-app unavailable; running in the background', file=sys.stderr)
+        return
+    if reuse or args.focus:
+        focus(address)
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (OSError, subprocess.CalledProcessError, ValueError, KeyError, TypeError) as exc:
+        sys.exit(f'coordinator-start: {exc}')
