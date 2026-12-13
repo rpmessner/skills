@@ -2,6 +2,7 @@
 import json
 import os
 import subprocess
+import time
 import unittest
 import test_integration as fixture
 
@@ -43,6 +44,23 @@ class TmuxIntegrationTest(unittest.TestCase):
         self.assertEqual(row['owner'], 'stub-session')
         self.assertIn('stub-ready', self.cli('logs', row['unit']))
         self.assert_no_secrets(json.dumps(row), 'registry')
+        self.cli('down', row['unit'], '--drop-db')
+        self.assertEqual(self.rows(), [])
+
+    def test_exited_pane_keeps_ownership_until_drop(self):
+        self.cli('up', self.trees[0])
+        row = self.rows()[0]
+        tmux = ['tmux', '-L', self.env['DEVSERVE_TMUX_SOCKET']]
+        window, pid = self.run_cmd(*tmux, 'list-windows', '-t', 'devserve', '-F', '#{window_id} #{pane_pid}').split()
+        # Stop the worker outside devserve so ls sees the retained dead pane.
+        self.run_cmd(*tmux, 'send-keys', '-t', window, 'C-c')
+        for _ in range(100):
+            status = self.run_cmd(*tmux, 'display-message', '-p', '-t', window, '#{pane_dead}:#{pane_pid}')
+            if status.startswith('1:'):
+                break
+            time.sleep(0.05)
+        self.assertIn(status, ('1:', '1:' + pid))
+        self.assertEqual(self.rows()[0]['state'], 'stopped')
         self.cli('down', row['unit'], '--drop-db')
         self.assertEqual(self.rows(), [])
 
