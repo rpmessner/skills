@@ -138,10 +138,9 @@ git branch -d <feature-branch>
 
 ### Option 2: Push and Create PR
 
-The agent does not push. Report the exact commands for your human partner
-to run; run them yourself only if they explicitly asked you to push and
-open the PR. If a hook blocks the push, report the block and stop; never
-work around it.
+A coordinator pushes the named feature branch and opens the PR. A build session does
+not push: it reports the exact commands to its coordinator. main and master are never
+pushed. If a hook blocks the push, report the block and stop; never work around it.
 
 ```bash
 git push -u origin <feature-branch>
@@ -149,7 +148,7 @@ git push -u origin <feature-branch>
 # git push origin HEAD:refs/heads/<new-branch>
 ```
 
-Agents never push or open PRs: give the user these commands rather than running them. In a
+Merge a PR only after Ryan approves that PR, in the Herdr questions view or in chat. In a
 human-merge repo the PR is the end of the work: report its URL and that it waits for a
 person to merge it on GitHub.
 

@@ -24,6 +24,13 @@ const expect = (want: "block" | "allow", command: string, cwd = "/") => {
 
 expect("block", "git push origin main");
 expect("block", "cd /tmp && git push");
+expect("block", "git push origin master");
+expect("block", "git push --force origin feat/x");
+expect("block", "git push origin feat/x:main");
+expect("block", "git push origin HEAD");
+expect("block", "git push origin feat/x && git push origin main");
+expect("allow", "git push -u origin feat/herdr-dispatch");
+expect("allow", "cd /tmp && git push origin docs/spec-1");
 expect("block", "git reset --hard HEAD~1");
 expect("block", "git clean -fdx");
 expect("block", "git branch -D topic");

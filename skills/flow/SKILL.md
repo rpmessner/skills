@@ -50,6 +50,6 @@ Setup and one-off skills (`setup-pre-commit`, `git-guardrails-claude-code`, `mig
 - Detect `tickets/`, otherwise report untracked and request user-approved `foreman adopt`. Use `foreman` for ticket content only; its board is parked.
 - Build-time questions go to the user in chat. Spec interviews and grilling stay conversational.
 - At coordinator close-out, a slice that changes what users see is looked at rendered and run through `ux-critique` before commit, and a diff that touches formally verified code runs that repo's verify skill (`dispatch`, step 6.4).
-- At coordinator close-out, follow `dispatch`: review, return findings, commit when authorized. Agents never push or open PRs; give the user the commands.
+- At coordinator close-out, follow `dispatch`: review, return findings, commit when authorized. Then push the feature branch and open a PR; merge only after Ryan approves that PR (see the `foreman` skill). Build sessions never push.
 - A repo or workspace skill that runs its own build loop wins over `dispatch` there.
 - Claude subagents (Agent tool; pi `subagent`) only when the user asks for them. This overrides any skill that says to dispatch or fan out subagents: run that work sequentially in context instead, or ask first.
