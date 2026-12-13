@@ -1,0 +1,35 @@
+---
+id: sk-9ro.5
+title: "Register GW2 and We Go Next with devserve"
+type: task
+status: in_progress
+priority: 2
+parent: sk-9ro
+blocked_by: []
+related: []
+supersedes: []
+discovered_from: null
+labels: []
+created: 2026-12-13
+closed: null
+close_reason: null
+---
+
+## Context
+Owner, 2026-12-13 (question sk-q-832a63fbb1717f2a): 'gw2 and we go next and any pheonix elixir app'. devserve spec decisions 2, 6 and 8a (docs/specs/devserve.md).
+
+## What to build
+- `~/.config/devserve/apps.toml`, kept in dotfiles, with entries for GW2 (`~/dev/games/gw2`) and We Go Next (`~/dev/games/wow-addons/we_go_next_dev/we_go_next`): non-overlapping port ranges, start command, data mode, migrate and seed commands. No secrets in the file.
+- Each app's dev config honours PORT and DATABASE_URL. GW2 reads PORT in runtime.exs already; DATABASE_URL is read only in prod.
+- Each app checked for external writes under PREVIEW=1 (GW2 calls the GW2 API; We Go Next ingests combat logs): a preview must not write outside itself.
+- A short 'add a Phoenix app' recipe in the devserve skill, so the next app is one entry and one config line.
+
+Found: GW2's repo has no commits yet, so it has no main checkout to make a worktree from; that must be settled with the owner before GW2 can be previewed. The dotfiles edit goes through the dotfiles coordinator (t1).
+
+## Acceptance
+- [ ] In a worktree of each registered app, `devserve up` prints a URL in that app's range and the page loads; `devserve down --drop-db` leaves no unit and no database
+- [ ] devserve's config loader accepts both app entries; overlapping ranges are refused (`devserve ls` lists previews and main units, not configured apps)
+- [ ] The recipe was followed once by someone who did not write it (a build session) to add the second app
+
+## Notes
+- 2026-12-13 user: Owner (sk-q-31e65f5d4be9f933): We Go Next's Ask may call Anthropic or Codex in a preview because it needs a click; the rule is that a preview never makes outside calls without a click. No guard. Forwarded to build t8t.
