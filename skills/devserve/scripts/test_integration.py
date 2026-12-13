@@ -83,7 +83,8 @@ main_units = ["{self.main_unit}"]
         return result.stdout.strip()
 
     def rows(self):
-        return json.loads(self.cli('ls', '--json'))['previews']
+        previews = json.loads(self.cli('ls', '--json'))['previews']
+        return [row for row in previews if row['app'] == self.app]
 
     def preview_argv(self, unit):
         group = self.run_cmd('systemctl', '--user', 'show', unit, '--property=ControlGroup', '--value')
