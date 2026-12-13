@@ -2,7 +2,7 @@
 
 <!-- house: adapt; from: mattpocock:skills/engineering/triage/AGENT-BRIEF.md@49dd158. Edits: brief is a ticket comment, not a GitHub issue/PR comment; PR paragraph and PR example removed; gh acceptance example -> bd. -->
 
-An agent brief is a structured comment added to a ticket (`foreman note`) when it moves to `ready-for-agent`. It is the authoritative specification that an AFK agent will work from. The original body and discussion are context: the agent brief is the contract.
+An agent brief is a structured comment added to a ticket (`$TICKETS note`; select `$TICKETS` per the `foreman` skill) when it moves to `ready-for-agent`. It is the authoritative specification that an AFK agent will work from. The original body and discussion are context: the agent brief is the contract.
 
 ## Principles
 
@@ -20,16 +20,16 @@ The ticket may sit in `ready-for-agent` for days or weeks. The codebase will cha
 
 Describe **what** the system should do, not **how** to implement it. The agent will explore the codebase fresh and make its own implementation decisions.
 
-- **Good:** "Filtering `foreman ls --json` by `triage:needs-triage` returns tickets that passed initial classification."
+- **Good:** "Filtering `$TICKETS ls --json` by `triage:needs-triage` returns tickets that passed initial classification."
 - **Bad:** "Open src/types/skill.ts and add a schedule field on line 42"
-- **Good:** "Filtering `foreman ls --json` by `triage:needs-triage` returns tickets that passed initial classification."
+- **Good:** "Filtering `$TICKETS ls --json` by `triage:needs-triage` returns tickets that passed initial classification."
 - **Bad:** "Add a switch statement in the main handler function"
 
 ### Complete acceptance criteria
 
 The agent needs to know when it's done. Every agent brief must have concrete, testable acceptance criteria. Each criterion should be independently verifiable.
 
-- **Good:** "Filtering `foreman ls --json` by `triage:needs-triage` returns tickets that passed initial classification."
+- **Good:** "Filtering `$TICKETS ls --json` by `triage:needs-triage` returns tickets that passed initial classification."
 - **Bad:** "Triage should work correctly"
 
 ### Explicit scope boundaries

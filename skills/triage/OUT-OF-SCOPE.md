@@ -1,6 +1,6 @@
 # Out-of-Scope Knowledge Base
 
-<!-- house: adapt; from: mattpocock:skills/engineering/triage/OUT-OF-SCOPE.md@49dd158. Edits: GitHub issue refs and close flow -> tickets (`foreman close --reason`). -->
+<!-- house: adapt; from: mattpocock:skills/engineering/triage/OUT-OF-SCOPE.md@49dd158. Edits: GitHub issue refs and close flow -> tickets (`close --reason`). -->
 
 The `.out-of-scope/` directory in a repo stores persistent records of rejected feature requests. It serves two purposes:
 
@@ -95,7 +95,7 @@ The flow:
 2. Check if a matching `.out-of-scope/` file already exists
 3. If yes: append the new ticket to the "Prior requests" list
 4. If no: create a new file with the concept name, decision, reason, and first prior request
-5. Close the ticket: `foreman close <id> --reason "wontfix: <decision>; see .out-of-scope/<concept>.md"`
+5. Close the ticket with the tool selected per the `foreman` skill: `$TICKETS close <id> --reason "wontfix: <decision>; see .out-of-scope/<concept>.md"`
 
 ## Updating or removing out-of-scope files
 

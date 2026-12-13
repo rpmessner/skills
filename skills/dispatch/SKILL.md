@@ -9,14 +9,14 @@ description: "Coordinator only: use for pi build sessions, build questions or re
 
 The coordinator is Claude Code in Herdr; builds are interactive pi sessions in separate worktrees. Read `hc --skill` before driving terminals, and the relevant command's `--help` for syntax. Use native `hc` status and messages, not output markers. Do not use a herdr-core template: the model is chosen per build and can change during it.
 
-Use the `foreman` skill for offline ticket and document commands only. `tickets/` is the tracker; without it the repo is untracked. Adoption requires user approval in the main checkout. Dispatch does not migrate repos or start services. Subagents require the user's explicit request.
+Select `$TICKETS` with the `foreman` skill’s Ticket tool rule. Adoption requires user approval in the main checkout. Dispatch does not migrate repos or start services. Subagents require the user's explicit request.
 
 Scripts live in `~/dev/utils/skills/skills/dispatch/scripts/`; set `D=~/dev/utils/skills/skills/dispatch/scripts` for the commands below.
 
 ## Prepare and brief
 
 1. Pick a unique short kebab-case build name and a feature-branch worktree (`using-git-worktrees`). Name the worktree folder after the build: Herdr uses the folder for the visible space title. Check `hc ls` and worktree ownership: one build/writer per worktree. Record the worktree's branch and full base SHA. Stop on a default branch or detached HEAD.
-2. Resolve brief and report paths with `foreman doc path brief <ticket> --next` and `foreman doc path report <ticket> --next` in the main checkout; check the rounds agree. Record the build name, ticket(s), worktree, branch, base SHA, chosen model, brief/report paths and fix-round count in the ticket's `loop` document. This is the restart record, not a second ticket tracker.
+2. Resolve brief and report paths with `$TICKETS doc path brief <ticket> --next` and `$TICKETS doc path report <ticket> --next` in the ticket repo’s main checkout; check the rounds agree. Paste the exact absolute report path returned by the tool into the brief. Record the build name, ticket(s), worktree, branch, base SHA, chosen model, brief/report paths and fix-round count in the ticket's `loop` document. This is the restart record, not a second ticket tracker.
 3. Fill every slot below. The **Standing rules** block is the single source to paste at the top of every brief, including fix rounds. Substitute the coordinator's actual `$HC_TERMINAL_ID`, not a variable that would expand to the child's address. No unresolved placeholders may reach the build.
 
 ```markdown
@@ -26,7 +26,8 @@ Scripts live in `~/dev/utils/skills/skills/dispatch/scripts/`; set `D=~/dev/util
 - You are a build session. Your coordinator is the Claude Code session in Herdr terminal <coordinator address>. Read `hc --skill` before driving terminals.
 - Work only in <absolute worktree> on <feature branch>. One writer per worktree. Start no child agents unless this brief explicitly authorizes them.
 - Never push, open a PR or merge. Commit policy: <granular commits authorized here / leave changes for coordinator>. The coordinator owns publication.
-- Use foreman only for offline ticket and document verbs. Never run its service verbs or start its units.
+- Use only the ticket repo’s offline ticket and document commands (see the `foreman` skill’s Ticket tool rule). Never run the tracker’s service verbs or start its units.
+- Never run `hc` with `XDG_RUNTIME_DIR` changed.
 - Never stop or restart herdr-core or quit Herdr. Never interrupt or kill a terminal you did not start. Terminal removal belongs to the coordinator. Send only to your coordinator or your own authorized children.
 - A question for Ryan goes to the coordinator: `hc send <coordinator address> "[<ticket> question] <question, options and recommendation>"`. Then wait for the answer in your own terminal; do not guess on anything that changes what gets built. If delivery fails, retain the question and report the blocker; silence is not an answer.
 - Write your report to <absolute report path in main checkout>, not inside this worktree. Then run `hc send <coordinator address> "[<ticket> report] <absolute report path>"`. A failed send does not erase the report: retain its path for recovery.
@@ -39,7 +40,7 @@ Scripts live in `~/dev/utils/skills/skills/dispatch/scripts/`; set `D=~/dev/util
 <local AGENTS.md, tickets/spec, files and prior reports this builds on>
 
 ## Tickets
-<ids; start with foreman update <id> --status in_progress unless already claimed>
+<ids; start with $TICKETS update <id> --status in_progress unless already claimed>
 The coordinator creates new tickets in the main checkout and closes them after verification. Report discovered work rather than creating tickets here.
 
 ## Skills
@@ -139,7 +140,7 @@ To switch an existing build, inspect it, then `hc send <address> "/model <provid
 4. Commit the verified slice on its feature branch when authorized. Standing house authorization permits a clean slice commit without re-asking once your gate passes and no Critical/Important findings remain; obey any narrower task restriction. If the builder already committed, verify those commits rather than making an empty commit. Record actual SHA(s).
 5. **Try it:** for user-facing work, confirm a clean worktree at committed SHA T and a preview from that worktree with owner `try-it-<ticket>`. Review/run the seed with its database settings, then `walkthrough record`. Share preview, SHA, screenshots and recording with Ryan in chat or the interim questions view; retain it while he tries it. Wait for his acceptance of this SHA before publication. A failed recording or “found a problem” returns to the build, fresh gate/review, a correction commit and a new try-it round at the new SHA. An old acceptance does not cover new code. Explain any change a preview cannot demonstrate. Run a live walkthrough only when requested.
 6. **Publish:** the coordinator pushes a named feature branch and opens a PR (inspect an existing matching PR instead of duplicating it). Read the actual branch and full SHA first; stop on detached HEAD. Never push main or master. Use the repo/stack target as the PR base and `pr` for its body. Merge only after Ryan approves that specific PR in chat or the Herdr questions view; honor human-merge repos by leaving the merge to a person. A repo with no forge ends at the authorized commit. If a guard blocks a legitimate command, raise it rather than bypassing the guard.
-7. Close tickets only after verification and the repo's publication/merge policy is satisfied; keep known gaps open. Use offline `foreman close <id> --reason "<evidence>"`, then `foreman check`. Include ticket-file changes in a coordinator commit and publish under the same feature-branch rule. Record the remaining merge wait separately if the build itself is ready to retire.
+7. Close tickets only after verification and the repo's publication/merge policy is satisfied; keep known gaps open. Use offline `$TICKETS close <id> --reason "<evidence>"`, then `$TICKETS check`. Include ticket-file changes in a coordinator commit and publish under the same feature-branch rule. Record the remaining merge wait separately if the build itself is ready to retire.
 8. **Clean up before removing the terminal.** Quiesce browser work. Retain try-it previews while review/publication is pending; clean them after publication, on explicit abandonment, or before a replacement try-it round. Run `python3 "$D/preview-cleanup.py" try-it-<ticket>` for each try-it owner, and `python3 "$D/preview-cleanup.py" <build-name>` even when the report lists none. Exact-owner cleanup leaves other builds and main units alone. Failed listing/drop, missing CLI or remaining previews blocks teardown: keep the terminal and raise the failure.
 9. **Coordinator-only terminal removal:** only after close-out (or explicit abandon) and successful cleanup, `hc kill <address>` if still live, then `hc rm <address>`. Remove only the build you started or positively recovered as yours; never its coordinator or another terminal. Confirm the terminal is gone and its build space is gone in the app (`herdr-app --skill` is the authority for app operations). If the space remains, inspect it before removing anything; do not remove unrelated contents. A hook refusal blocks cleanup: report it, never work around it. Record closed only after cleanup succeeds.
 

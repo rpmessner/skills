@@ -28,10 +28,10 @@ not start on your own judgement.
 
 `tickets/` is the tracker; without it the repo is untracked. Request user-approved `foreman adopt` in the main checkout.
 With no `tickets/`, ask the user to onboard with `foreman adopt`; don't
-initialize or migrate a repo as part of publishing. Use the `foreman` skill for tracker commands.
+initialize or migrate a repo as part of publishing. Select `$TICKETS` per the `foreman` skill.
 
 Work from the conversation. If the user passes a reference (a ticket id, a spec path), read its full
-body, Notes and children with `foreman show <id> --json` and `foreman tree <id> --json`.
+body, Notes and children with `$TICKETS show <id> --json` and `$TICKETS tree <id> --json`.
 
 For a project spec, read its design pack at the path defined in the `foreman` skill's Documents section. If it is missing, stop and
 run the `design-pack` skill, then show the pack to the user before drafting tickets: the user approves
@@ -107,12 +107,12 @@ Publish from the main checkout in dependency order (blockers first), so each blo
 Build sessions hand ticket proposals to the coordinator rather than allocating ids in worktrees.
 
 - **Epic.** If the source is an existing ticket, it is the parent: don't close it or rewrite its body,
-  but set its type to `epic` if it is not one already (`foreman update <id> --type epic`). Otherwise
+  but set its type to `epic` if it is not one already (`$TICKETS update <id> --type epic`). Otherwise
   create an epic whose body is the approved spec (Goal, Non-goals, Acceptance checks, Ask-first
   boundaries) so every ticket inherits it from one place.
-- **Files (`tickets/`).** Follow `references/files.md`: one `foreman new` per ticket with `--parent`
+- **Files (`tickets/`).** Follow `references/files.md`: one `$TICKETS new` per ticket with `--parent`
   and `--blocked-by`, and a body with What to build, Interfaces if any, and Acceptance checkboxes.
-  Run `foreman check`; verify the created ids and edges before handing the files to the coordinator
+  Run `$TICKETS check`; verify the created ids and edges before handing the files to the coordinator
   for an authorized commit.
 
 Avoid file paths and code snippets in tickets — they go stale. Exception: a prototype snippet that pins a
@@ -124,6 +124,6 @@ the pack; the builder builds to that shape.
 ## 6. Hand back
 
 Report the epic and ticket ids with titles and the frontier: files use
-`foreman ready --json | jq --arg epic "$EPIC" '[.[] | select(.parent == $epic)]'`;
+`$TICKETS ready --json | jq --arg epic "$EPIC" '[.[] | select(.parent == $epic)]'`;
 Say what can start now and what could run in parallel.
 Then stop. Implementation starts only when the user says so.

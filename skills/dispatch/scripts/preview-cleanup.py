@@ -4,6 +4,7 @@
 import argparse
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 
@@ -24,22 +25,25 @@ def previews():
     return rows
 
 
-def foreman(*args, cwd=None):
-    result = subprocess.run(["foreman", *args], cwd=cwd, check=True,
+def ticket_read(cli, *args, cwd):
+    result = subprocess.run([cli, *args], cwd=cwd, check=True,
                             capture_output=True, text=True, timeout=30)
     data = json.loads(result.stdout)
     if not isinstance(data, dict) or "warning" in data or "error" in data:
-        raise ValueError(f"foreman read failed: {result.stdout.strip()}")
+        raise ValueError(f"{cli} read failed: {result.stdout.strip()}")
     return data
 
 
 def stale_reason(ticket):
-    # doc path resolves the registered ticket prefix, not the preview's code repo.
-    report = Path(foreman("doc", "path", "report", ticket, "--json")["path"])
+    # Resolve the shared prefix registry outside any checkout: a local docket.toml
+    # rejects other repos' prefixes. Older hosts may only have foreman.
+    resolver = "docket" if shutil.which("docket") else "foreman"
+    report = Path(ticket_read(resolver, "doc", "path", "report", ticket, "--json", cwd="/")["path"])
     if not report.is_absolute() or report.parts[-3:] != ("builds", ticket, "report.md"):
         raise ValueError("invalid ticket report path")
     repo = report.parents[2]
-    local = foreman("show", ticket, "--json", cwd=repo)
+    cli = "docket" if (repo / "docket.toml").is_file() else "foreman"
+    local = ticket_read(cli, "show", ticket, "--json", cwd=repo)
     if local.get("id") != ticket or local.get("status") not in ("open", "in_progress", "closed"):
         raise ValueError("invalid ticket status")
     if local["status"] == "closed":

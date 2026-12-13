@@ -13,12 +13,12 @@ class FileTicketsTest(unittest.TestCase):
         from types import SimpleNamespace
         with patch.object(sync.subprocess, 'run', side_effect=[
             SimpleNamespace(stdout='[{"id":"sk-sync","type":"epic","status":"open","labels":["sync"]}]'),
-            SimpleNamespace(stdout='sk-new\n')
+            SimpleNamespace(stdout='{"id":"sk-new"}\n')
         ]) as run:
             sync.file_tickets([('Review source', 'Compare changes')], 'report.md')
-        self.assertEqual(run.call_args_list[0].args[0], ['foreman', 'ls', '--json'])
+        self.assertEqual(run.call_args_list[0].args[0], ['docket', 'ls', '--json'])
         cmd = run.call_args_list[1].args[0]
-        self.assertEqual(cmd[:3], ['foreman', 'new', 'Review source'])
+        self.assertEqual(cmd[:3], ['docket', 'new', 'Review source'])
         self.assertIn('sync', cmd)
         self.assertEqual(cmd[-2:], ['--parent', 'sk-sync'])
         self.assertIn('Compare changes Report: report.md', cmd)
