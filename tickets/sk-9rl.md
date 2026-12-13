@@ -4,7 +4,7 @@ title: "Global hook refuses agent commits that edit docket's lint configuration"
 type: task
 status: open
 priority: 2
-parent: null
+parent: sk-8d0
 blocked_by: []
 related: []
 supersedes: []
