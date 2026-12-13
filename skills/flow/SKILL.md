@@ -46,10 +46,10 @@ Setup and one-off skills (`setup-pre-commit`, `git-guardrails-claude-code`, `mig
 ## Operating model
 
 - Coordinator starting or resuming a session → `orient`: fresh, read-only assessment before choosing work.
-- A coordinator Claude Code session plans and dispatches build sessions as pi agents in named tmux windows → `dispatch` (coordinator only). Each build session reports where its brief says.
-- Detect `tickets/`, otherwise report untracked and request user-approved `foreman adopt`. Use `foreman` for ticket content only; its board is parked.
-- Build-time questions go to the user in chat. Spec interviews and grilling stay conversational.
-- At coordinator close-out, a slice that changes what users see is looked at rendered and run through `ux-critique` before commit, and a diff that touches formally verified code runs that repo's verify skill (`dispatch`, step 6.4).
+- A coordinator Claude Code session plans and dispatches build sessions as pi agents in Herdr terminals → `dispatch` (coordinator only). Each build session reports where its brief says.
+- Detect `tickets/`, otherwise report untracked and request user-approved `foreman adopt`. Use `foreman` only for offline ticket and document commands.
+- Build-time questions go through the coordinator to the user in chat or the interim Herdr questions view (`dispatch`). Spec interviews and grilling stay conversational.
+- At coordinator close-out, a slice that changes what users see is looked at rendered and run through `ux-critique` before commit, and a diff that touches formally verified code runs that repo's verify skill (`dispatch`, Close out).
 - At coordinator close-out, follow `dispatch`: review, return findings, commit when authorized. Then push the feature branch and open a PR; merge only after Ryan approves that PR (see the `foreman` skill). Build sessions never push.
 - A repo or workspace skill that runs its own build loop wins over `dispatch` there.
 - Claude subagents (Agent tool; pi `subagent`) only when the user asks for them. This overrides any skill that says to dispatch or fan out subagents: run that work sequentially in context instead, or ask first.

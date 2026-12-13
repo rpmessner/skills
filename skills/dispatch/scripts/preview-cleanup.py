@@ -40,17 +40,10 @@ def stale_reason(ticket):
         raise ValueError("invalid ticket report path")
     repo = report.parents[2]
     local = foreman("show", ticket, "--json", cwd=repo)
-    if local.get("id") != ticket or "status" not in local:
+    if local.get("id") != ticket or local.get("status") not in ("open", "in_progress", "closed"):
         raise ValueError("invalid ticket status")
     if local["status"] == "closed":
         return "ticket closed"
-    overlay = foreman("show", ticket, "--overlay", "--json", cwd=repo)
-    if (overlay.get("id") != ticket or not isinstance(overlay.get("stage"), str)
-            or not overlay["stage"]):
-        raise ValueError("invalid board stage")
-    stage = overlay["stage"]
-    if stage in {"abandoned", "done", "pr_open", "merged"}:
-        return f"board {stage}"
     return None
 
 

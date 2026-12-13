@@ -24,7 +24,7 @@ are fine; keeping a spike is a new request that comes back through this gate.
   project's vocabulary in every question and in the spec; respect existing ADRs.
 - If the request already holds everything that matters ("make the icon cornflower blue"), skip this skill:
   do it and say what you did.
-- If the conversation already settled the decisions, size it (step 2), send the project draft's start-spec event (step 3), then synthesize (step 4); confirm only what is genuinely open.
+- If the conversation already settled the decisions, size it (step 2), then synthesize (step 4); confirm only what is genuinely open.
 
 ## 2. Restate and size
 
@@ -41,8 +41,6 @@ If it grows mid-interview, stop, say so, and step up a size.
 For a project only, choose the spec path from the `foreman` skill's Documents section and keep that slug and path for the handoff.
 
 ## 3. Interview
-
-Use the `foreman` skill to send `epic spec` (`start_spec`) for the project draft as the interview starts; if skipping the interview, send it before synthesizing step 4.
 
 **Facts are your job; decisions are the user's.** Never ask the user something you can look up (code,
 config, docs, tool output). Explore yourself, or dispatch a read-only subagent for wide searches; ask

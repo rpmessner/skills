@@ -2,7 +2,7 @@
 id: sk-fol.3
 title: "Delete the tmux build scripts and the foreman-wait extension"
 type: chore
-status: open
+status: closed
 priority: 2
 parent: sk-fol
 blocked_by: ["sk-fol.1","sk-fol.2"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "Old tmux and board transport, the foreman-wait pi extension and session-launch templates deleted; no skill names a foreman service verb or a deleted script; checks pass; foreman units still disabled. No pi link to the extension existed on this machine."
 ---
 
 ## What to build

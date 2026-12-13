@@ -26,7 +26,7 @@ The map is an **index**, not a store. It lists the decisions made and points at 
 
 `tickets/` is the tracker; without it the repo is untracked. Request user-approved `foreman adopt` in the main checkout.
 For document locations, use the `foreman` skill's Documents section; ticket research uses `foreman doc path report <id> --next`. Require `tickets/` before writing.
-Use the `foreman` skill for direct ticket commands, not the best-effort board sender. New tickets are
+Use the `foreman` skill for direct ticket commands. New tickets are
 created by the coordinator in the main checkout; build sessions report proposals instead.
 
 ### Tracker operations
