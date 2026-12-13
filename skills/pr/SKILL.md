@@ -25,6 +25,12 @@ Use this template for writing the PR body:
 - **Before:** <screenshot/output/failing test run>
   **After:** <screenshot/output/passing test run>
 
+<UI change: embedded captures>
+
+| Before | After |
+| --- | --- |
+| ![before](<url at commit>) | ![after](<url at commit>) |
+
 ## Merge Danger
 
 **Door:** <one-way or two-way>
@@ -163,7 +169,14 @@ You may use one of these, you may use several, it is unlikely you will use all o
 
 Concrete evidence that the change works. Show a before and after.
 
-Screenshots are S-tier - when the environment is set up for it and the change is visual.
+Screenshots are S-tier, and required when the change alters anything the user sees (a window, page, terminal layout, theme): the reviewer sees the change in the PR without running it (user, 2026-12-13).
+
+- Embed them; a link to a file is not a screenshot. Show before and after side by side in a two-column table, one row per screen or state that changed (rest/hover, empty/loaded, narrow/wide).
+- Captures come from the build's evidence folder. Commit them to the branch (`builds/<ticket>/evidence/`), then embed by commit SHA so the image survives the merge: `![after](https://github.com/<owner>/<repo>/blob/<full sha>/<path>?raw=true)`. Read the SHA after the push.
+- Crop to the part that changed, or add one full-window capture for context plus crops. Caption each with what to look at.
+- Captures of made-up data say so. Never capture the user's real private data into a public repo.
+- No "before" exists for a new screen: say "new" in that cell.
+- If no capture could be taken, say why under **Not verified**; do not substitute a text sketch silently.
 
 Execution-based evidence is A-tier. Test results, console output. Show the exact test that now fails and passes, using pseudocode.
 
