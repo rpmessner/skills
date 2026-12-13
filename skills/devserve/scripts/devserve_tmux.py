@@ -47,7 +47,7 @@ def read_env(path):
 
 
 class Backend:
-    FORMAT = '#{window_id}\t#{window_name}\t#{pane_pid}\t#{pane_dead}\t#{pid}\tx#{@devserve}'
+    FORMAT = '#{window_id}\t#{window_name}\t#{pane_pid}\t#{pane_dead}\t#{pid}\t#{pane_id}\tx#{@devserve}'
 
     def __init__(self, core):
         self.d = core
@@ -118,10 +118,13 @@ class Backend:
     def owned_window(self, entry, windows):
         window = windows.get(entry.get('window'))
         if window:
-            name, pid, dead, server, token = window
-            expected = (entry['unit'].removesuffix('.service'), str(entry['pid']),
-                        str(entry['server']), 'x' + entry['token'])
-            if (name, pid, server, token) != expected:
+            name, pid, dead, server, pane, token = window
+            # tmux 3.8 clears pane_pid on exit even with remain-on-exit.
+            # pane_id survives exit; older registry entries predate that field.
+            pid_matches = pid == str(entry['pid']) or (dead == '1' and pid == '')
+            expected = (entry['unit'].removesuffix('.service'), str(entry['server']),
+                        entry.get('pane', pane), 'x' + entry['token'])
+            if not pid_matches or (name, server, pane, token) != expected:
                 raise ValueError('tmux window identity changed; refusing to touch it or its database')
         return window
 
@@ -159,11 +162,11 @@ class Backend:
                 exists = False
             command = ['new-window', '-t', '=devserve:'] if exists else ['new-session', '-s', 'devserve']
             output = self.tmux(*command, '-d', '-P', '-F', self.FORMAT, '-n', unit.removesuffix('.service'), '--', *argv)
-            window, _, pid, _, server, _ = output.split('\t')
+            window, _, pid, _, server, pane, _ = output.split('\t')
             self.tmux('set-option', '-w', '-t', window, '@devserve', meta['token'])
             for option, value in (('remain-on-exit', 'on'), ('automatic-rename', 'off'), ('allow-rename', 'off')):
                 self.tmux('set-option', '-w', '-t', window, option, value)
-            self.update(unit, window=window, pid=int(pid), server=int(server))
+            self.update(unit, window=window, pane=pane, pid=int(pid), server=int(server))
         except BaseException:
             self.update(unit, state=self.d.step('starting', 'error')[0])
             raise
