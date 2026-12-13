@@ -172,7 +172,7 @@ Concrete evidence that the change works. Show a before and after.
 Screenshots are S-tier, and required when the change alters anything the user sees (a window, page, terminal layout, theme): the reviewer sees the change in the PR without running it (user, 2026-12-13).
 
 - Embed them; a link to a file is not a screenshot. Show before and after side by side in a two-column table, one row per screen or state that changed (rest/hover, empty/loaded, narrow/wide).
-- Captures come from the build's evidence folder. Commit them to the branch (`builds/<ticket>/evidence/`), then embed by commit SHA so the image survives the merge: `![after](https://github.com/<owner>/<repo>/blob/<full sha>/<path>?raw=true)`. Read the SHA after the push.
+- Captures come from the build's evidence folder. Keep them out of the main history: commit them to the repo's `pr-assets` branch (an orphan branch, never merged; one folder per ticket; create it if missing), push it, then embed by that commit's SHA: `![after](https://github.com/<owner>/<repo>/blob/<full sha>/<ticket>/<file>.png?raw=true)`. Fetch one URL after pushing and require HTTP 200 (public repo) or check the rendered PR (private).
 - Crop to the part that changed, or add one full-window capture for context plus crops. Caption each with what to look at.
 - Captures of made-up data say so. Never capture the user's real private data into a public repo.
 - No "before" exists for a new screen: say "new" in that cell.
