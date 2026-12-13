@@ -2,7 +2,7 @@
 id: sk-d88
 title: "orient and dispatch honour board priority overrides and Jump to front"
 type: task
-status: open
+status: closed
 priority: 3
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-10-21
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "foreman overlay integration retired with the board; no live-board test possible (sk-q-252527b87a750eb5)"
 ---
 
 After foreman fm-c2w.30 lands (priority overrides and Jump to front on the board, exposed by `foreman ls --overlay`): orient's frontier and dispatch-from-ready order candidates by effective priority, with jumped tickets first, reading the overlay rather than the ticket file's priority alone.
