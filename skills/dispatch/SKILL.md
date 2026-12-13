@@ -1,148 +1,148 @@
 ---
 name: dispatch
-description: "Coordinator only: launch, monitor, steer and close out pi builds, singly or across repos."
+description: "Coordinator only: use for pi build sessions, build questions or reports, and build close-out."
 ---
 
 <!-- house: own -->
 
 # Dispatch
 
-> **Board parked (2026-12-12).** The foreman service is off and this skill is due a rewrite for Herdr. Until then: skip every `foreman progress`, `report`, `review`, `changes`, `commit`, `dispatch`, `session`, `ask` and `wait` command below, and every step that waits on a board card or request. Builders send questions to the coordinator, who asks the user in chat. Agents never push or open PRs: give the user the commands. Ticket and `doc path` commands still apply.
+The coordinator is Claude Code in Herdr; builds are interactive pi sessions in separate worktrees. Read `hc --skill` before driving terminals, and the relevant command's `--help` for syntax. Use native `hc` status and messages, not output markers. Do not use a herdr-core template: the model is chosen per build and can change during it.
 
-You are the coordinator: you plan, brief, verify, and commit. Build work runs in a separate pi session, not in your context. The main coordinator uses one tmux window per build; epic coordinators use panes in their own window. Use Claude subagents (Agent tool, pi `subagent`) only when the user asks for them.
+Use the `foreman` skill for offline ticket and document commands only. `tickets/` is the tracker; without it the repo is untracked. Adoption requires user approval in the main checkout. Dispatch does not migrate repos or start services. Subagents require the user's explicit request.
 
-Scripts live in `~/dev/utils/skills/skills/dispatch/scripts/` (`$D` below). Run the scripts inside the caller's tmux session; they inherit `$TMUX`, including non-default servers such as `-L foreman`. Names are unique across build panes and windows in that session. Launch sequentially to avoid duplicate-check races.
+Scripts live in `~/dev/utils/skills/skills/dispatch/scripts/`; set `D=~/dev/utils/skills/skills/dispatch/scripts` for the commands below.
 
-`tickets/` is the tracker; without it the repo is untracked. Request user-approved `foreman adopt` in the main checkout.
-Use the `foreman` skill's direct ticket commands for content/status and its best-effort sender only for board events.
-Ask/wait are direct, outcome-gated calls: read the `foreman` skill's approval-request section.
-A coordinator may push a named feature branch and open a PR; main and master are never pushed. A PR is merged only after Ryan approves that PR, in the Herdr questions view or in chat; then the coordinator merges it. Build sessions never push.
-Dispatch does not migrate repos.
+## Prepare and brief
 
-## Dispatch one session
+1. Pick a unique short kebab-case build name and a feature-branch worktree (`using-git-worktrees`). Name the worktree folder after the build: Herdr uses the folder for the visible space title. Check `hc ls` and worktree ownership: one build/writer per worktree. Record the worktree's branch and full base SHA. Stop on a default branch or detached HEAD.
+2. Resolve brief and report paths with `foreman doc path brief <ticket> --next` and `foreman doc path report <ticket> --next` in the main checkout; check the rounds agree. Record the build name, ticket(s), worktree, branch, base SHA, chosen model, brief/report paths and fix-round count in the ticket's `loop` document. This is the restart record, not a second ticket tracker.
+3. Fill every slot below. The **Standing rules** block is the single source to paste at the top of every brief, including fix rounds. Substitute the coordinator's actual `$HC_TERMINAL_ID`, not a variable that would expand to the child's address. No unresolved placeholders may reach the build.
 
-1. **Name the build** (window or pane). Short kebab-case from the content, ≤31 chars: `house-sync`, `cdo-trait-probe`. The marker is the name upper-cased plus ` DONE`: `HOUSE-SYNC DONE`.
-2. **Write the brief** to `$(foreman doc path brief <id> --next)` and resolve its report path for the same round; see the `foreman` skill's Documents section. Fill every slot:
+```markdown
+# Brief: <ticket> — <title>
 
-   ```markdown
-   You are a build session in <repo> (<path>). A coordinator session dispatched you and will read your output. Work autonomously; ask only when a decision is genuinely the user's.
+## Standing rules
+- You are a build session. Your coordinator is the Claude Code session in Herdr terminal <coordinator address>. Read `hc --skill` before driving terminals.
+- Work only in <absolute worktree> on <feature branch>. One writer per worktree. Start no child agents unless this brief explicitly authorizes them.
+- Never push, open a PR or merge. Commit policy: <granular commits authorized here / leave changes for coordinator>. The coordinator owns publication.
+- Use foreman only for offline ticket and document verbs. Never run its service verbs or start its units.
+- Never stop or restart herdr-core or quit Herdr. Never interrupt or kill a terminal you did not start. Terminal removal belongs to the coordinator. Send only to your coordinator or your own authorized children.
+- A question for Ryan goes to the coordinator: `hc send <coordinator address> "[<ticket> question] <question, options and recommendation>"`. Then wait for the answer in your own terminal; do not guess on anything that changes what gets built. If delivery fails, retain the question and report the blocker; silence is not an answer.
+- Write your report to <absolute report path in main checkout>, not inside this worktree. Then run `hc send <coordinator address> "[<ticket> report] <absolute report path>"`. A failed send does not erase the report: retain its path for recovery.
+- If the coordinator re-announces its address, use that address for subsequent questions and reports.
 
-   ## Goal
-   <one paragraph: the outcome, not the steps>
+## Goal
+<outcome, not a list of steps>
 
-   ## Read first
-   <local AGENTS.md, then the files and prior reports this work builds on>
+## Read first
+<local AGENTS.md, tickets/spec, files and prior reports this builds on>
 
-   ## Tickets
-   <ticket ids and tracker detected in this repo; start via foreman update <id> --status in_progress for ticket files, unless coordinator already claimed them; coordinator owns new ticket creation and closure after review and any authorized commit>
+## Tickets
+<ids; start with foreman update <id> --status in_progress unless already claimed>
+The coordinator creates new tickets in the main checkout and closes them after verification. Report discovered work rather than creating tickets here.
 
-   ## Skills
-   - `tdd` at these seams: <seams agreed in the spec or ticket, or "none: <reason>">
-   - `verify-before-claiming` before writing the report.
-   - `code-review` on your own diff against <base sha> before printing the marker: Standards and Spec axes (Spec = the tickets above), plus Risk when the diff touches persistence, wire formats, public APIs, shared config, or concurrency. Run the axes one after another in this session; spawn no subagents. Fix every Critical and Important finding, then re-run the gate.
+## Skills
+- `tdd` at <agreed seams, or none with reason>.
+- `verify-before-claiming` before writing the report.
+- `code-review` on your diff against <base SHA>: Standards then Spec (the tickets above), plus Risk for persistence, wire formats, public APIs, shared config or concurrency. Run axes in this session, without subagents. Fix Critical and Important findings, then re-run the gate.
 
-   ## Decisions already made
-   <user decisions to apply, not re-ask>
+## Decisions already made
+<apply these; do not re-ask>
 
-   ## Rules
-   <what is off limits: commits, pushes, deploys, paths outside the repo, harness dirs>
+## Scope and boundaries
+<allowed paths, off-limits work, deploy constraints, other task-specific rules>
 
-   ## Browser checks
-   <coordinator: check devserve registration before dispatch; fill this slot with the registered-app instructions below, or the existing separate-port/own-databases guidance for an unregistered app>
-   For a registered app, use the `devserve` skill. For a user-facing change, start the preview yourself from this worktree with `FOREMAN_SESSION=try-it-<ticket> devserve up`; otherwise use owner `<window>`. Confirm `devserve ls --json` shows this worktree and the intended owner; report its unit, URL, database, and browser evidence. If startup or ownership verification fails, report the blocker rather than improvising a server. For user-facing work, use the `walkthrough` skill to write `builds/<ticket>/walkthrough.json`, seed this preview and run `walkthrough record` against it. Leave the preview running for coordinator close-out; screenshots remain required.
+## Browser checks
+<coordinator: check devserve registration first; retain the applicable instructions below>
+For a registered app, use `devserve`. For user-facing work, start from this worktree with `FOREMAN_SESSION=try-it-<ticket> devserve up`; otherwise use the launch owner <build name>. Confirm `devserve ls --json` shows this worktree and owner; report unit, URL, database and browser evidence. Report startup or ownership failure rather than improvising a server. For user-facing work, use `walkthrough` to write `builds/<ticket>/walkthrough.json`, seed this preview and run `walkthrough record` against it. Leave the preview running for coordinator close-out; screenshots remain required.
+For an unregistered app, use separate ports and a database unique to this worktree. Registration needs operator approval.
 
-   ## Build loop
-   Use the `foreman` skill's best-effort sender for `foreman progress <id> "<milestone; next step>"` at milestones, once per affected ticket; warnings never block work.
-   For a build-time question you cannot answer, run `foreman ask decision <ticket> --question "<question>" --option "<A>" --option "<B>" --recommendation "<A>"` directly, then `foreman wait <returned-request-id> --timeout 7200` in your shell, not through the sender and not as a question in this pane. Follow the `foreman` skill's approval outcomes: resume only with `state: answered`, using `outcome.answer` and `note`; exit 0 alone is not an answer. Keep the ID and re-wait after a timeout. Report an unavailable inbox as a blocker rather than guessing.
+## Build loop
+Send material blockers to the coordinator with `hc send`. Work until every done criterion holds. Hand off early only near the context limit (above about 85%), at a clean, green point, with a precise list of what remains; a table without its executor is not a stopping point. A partial report must say partial.
 
-   ## Done when
-   <checkable criteria: gate command and its expected result, tests, evidence>
-   Work until every item above holds. Hand off early only near your context limit (above about 85%), at a clean, green point, with a precise list of what remains; a pure table without its executor is not a stopping point.
+## Done when
+<checkable criteria, exact gate and expected result, tests and evidence>
 
-   ## Report back
-   Include a `## Try it` block for user-facing work: preview unit, owner and URL; walkthrough JSON path; seed commands with the preview database settings; recording command, result and video path.
-   Write to the supplied absolute path <report path>, not inside your worktree: what changed, evidence, review findings per axis with what you fixed and what you left open, anything else open, final gate output. Use the `foreman` skill's best-effort sender for `foreman report <id> --path <report path>` once per completed ticket; warnings never block the marker. Then print <MARKER> alone on the last line.
-   ```
+## Report back
+At the standing-rules report path: what changed, evidence, review findings per axis (fixed and open), remaining work, commit SHA(s) if any, and final gate output. Include a `## Try it` block for user-facing work: preview unit, owner and URL; walkthrough JSON path; seed commands with preview database settings; recording command, result and video path. Then send the report path as specified above.
+```
 
-   `<base sha>` is `git rev-parse HEAD` in the workdir at dispatch time. For the browser-check slot, inspect `devserve ls` and the app registration using the `devserve` skill's configuration guide; an app with no running units may still be registered. Unregistered apps retain separate ports and their own databases; registering an app needs operator approval. Done when every slot is filled and the marker appears only in the last line's instruction.
-3. **Launch:** `bash "$D/pi-window" <window> <workdir> <brief-file> --bead <id> [--bead <id> ...] --report <report-path> -- --model <provider/model> [pi-args...]`; use the `foreman` skill: the script records `dispatch` after launch, best-effort.
-   Use the brief's ticket IDs and report path; `--bead` and the board's `--beads-epic-id` are legacy flag names for ticket-file IDs. Pass the chosen model explicitly. It exports `FOREMAN_ACTOR=pi` and `FOREMAN_SESSION=<window>` into pi, captures workdir/branch/base/brief, and refuses duplicate build names. Extra args go to pi (`-e <path>` loads an extension). A workdir pi has not seen (a new worktree) stops at pi's "Trust project folder?" prompt and the session waits there unseen: read the pane right after launch and answer it. Legacy calls without metadata still launch; no IDs means no board dispatch, omitted report uses `foreman doc path report <first ticket>`; no ticket or a failed lookup keeps the launcher's legacy fallback (lookup failures warn). Omitted model records `default` (not a guessed model).
-   **Identity:** it starts pi with a new `--session-id <uuid>` (or the one you pass in pi-args; `--session`/`--continue`/`--resume` record none) and records the build on the board as its own session: `dispatch --name <window> --pi-session <uuid> --coordinator <your FOREMAN_SESSION>`, plus `session register --parent <your FOREMAN_SESSION>` from the build's pane. Run it with your own `FOREMAN_SESSION` set, so the build records you as its coordinator and close-out notes reach you; without it the board can only find you by your registered pane.
-   <a id="billing-and-fallback"></a>
-   **Billing and fallback (Ryan's standing answers).** ChatGPT models (`openai-codex/*`) use his subscription; Opus 5.5 in Pi bills as API usage. Default builds to `openai-codex/gpt-6-astra`. Choose `anthropic/claude-opus-5-5` up front for really complex slices: open design, state machine design, migrations on shared data, unknown-cause bugs across layers, permissions/brand scope, money or metric logic. Never Sonnet or Haiku in Pi. The earlier GPT tiers remain available by explicit request: `openai-codex/gpt-6.1-sol` for general builds and `openai-codex/gpt-6-luna` for chores; `openai-codex/gpt-6-astra` remains the current default above.
-   - **Host without Anthropic models in Pi** (`pi --list-models anthropic` lists none, as on the personal Linux machine): every Opus and Fable step below is unavailable. Pin one GPT tier by the hardest part of the brief: `openai-codex/gpt-6.1-sol` by default, `openai-codex/gpt-6-astra` for the complex slices named above, `openai-codex/gpt-6-luna` for mechanical chores. At a usage limit, post the usage-limit card instead of switching; after three stuck fix rounds, move up one GPT tier or tell the user.
-   - **Astra usage limit, running build:** continue the same session on `anthropic/claude-opus-5-5` without asking. Switch and pin as below, send the continuation (step 5), then use the `foreman` best-effort sender for `foreman progress <ticket> "Astra limit; continued on Opus"` for each affected ticket and re-wait. The prompt-cache cost of this switch is accepted.
-   - **Ask only if Opus is also limited or Ryan has said in chat/on a card to hold builds.** A hold takes precedence over automatic continuation. Leave the build intact; post the usage-limit card with the error: `foreman ask session_waiting <ticket> --reason usage_limit` where supported, otherwise a context-complete `foreman ask decision <ticket>` (wait for reset / continue after a banked reset / switch model). Follow the `foreman` ask/wait outcome rules before continuing.
-   - **Astra reset reported by Ryan or a peer:** new builds return to the default above; already-running Opus builds finish on Opus. Keep the up-front complex-slice exception.
-   - **Stuck review:** count completed fix rounds per ticket. After three without a clean review, run the next round on the newest Fable model `pi --list-models fable` lists (Ryan asked for "fable 5.2"; on 2026-11-16 the newest listed is `anthropic/claude-fable-5-1`), not another same-model round or a model-choice card.
+For the browser slot, inspect registration as well as running units using `devserve`: no running preview does not mean unregistered. Done preparing when the brief is complete, the report path is absolute and round-specific, and ownership is unambiguous.
 
-   **Choosing/switching the model.** Keep the model pinned between these policy transitions; interactive Pi otherwise routes per message through Bifrost. In the existing build target (`target=:<window>`, or resolve it with `bash "$D/pi-pane" <name>`), use:
+## Launch
 
-   ```bash
-   tmux send-keys -t "$target" Escape C-u
-   tmux send-keys -t "$target" -l "/model <provider/model>"
-   # separate command, a moment later:
-   tmux send-keys -t "$target" Enter
-   tmux capture-pane -p -J -t "$target"
-   ```
+Choose a model from `pi --list-models` for a provider pi is logged in to; pi's settings name the default provider. Apply [Billing and fallback](#billing-and-fallback), then pin the model with `--model` on the launch command. From the coordinator's Herdr terminal:
 
-   Wait for the footer to show the exact provider/model. If the command/picker remains, read it and press Enter again only to confirm the intended model. If this session has Bifrost installed, send Escape, C-u, literal `/bifrost pin` **alone**, and send Enter as a separate command; `/bifrost pin <id>` can leave autocomplete open. Capture again: require the intended footer provider/model, plus `Bifrost · pinned` when Bifrost is installed, before sending continuation or review work via step 5. Do not start a new session or save a global default. A bare `LIMITED` means `pi-wait` could not read the footer identity (narrow/custom footer); inspect the session's current model before applying this policy, not its original launch model.
-   **Pane mode (epic coordinators):** prepend `--pane`: `bash "$D/pi-window" --pane <name> <workdir> <brief-file> --bead <id> --report <report-path> -- --model <provider/model>`. It splits `$TMUX_PANE`'s window, tiles the panes while retaining coordinator focus, and sets the new pane's title and pane-local `@build` tag to `<name>`. Identity is the tag, never a pane index or a mutable title. `FOREMAN_SESSION` and preview ownership remain `<name>`; the existing board `--window` metadata field carries the stable `%pane-id` instead of a window name (board focusing support is tracked separately).
-4. **Wait in the background:** run `bash "$D/pi-wait" <window> "<MARKER>" 7200` (pane build: `bash "$D/pi-wait" --pane <name> "<MARKER>" 7200`) as a background command, then keep working or return control; do not poll by hand. It matches whole lines only (whitespace-trimmed), so the marker quoted in the brief never counts. Exit codes: 0 `DONE`, 5 `LIMITED [provider=<provider> model=<model>]` (a provider usage or rate limit stopped the session; the error line follows; apply step 3's [Billing and fallback](#billing-and-fallback), then re-wait after continuation), 6 `BLOCKED` (pi's trust prompt is showing: answer it or trust the parent folder), 7 `IDLE` (nothing on screen changed for `PI_WAIT_IDLE` seconds, default 600, without the marker: fallback detection; read the printed last lines and check for a pending board decision before interrupting its wait. Notify the user about the board request, or recover a question that missed the inbox, then re-wait), 3 `EXITED` (pi quit without the marker: read the pane), 4 timeout (session still running: check the pane, re-wait), 2 target gone (pane lookup also fails closed on ambiguous tags). Pane waits bind the resolved pane ID at startup, so a replacement with the same name cannot finish the old wait.
-5. **Follow up** through the board for build-time decisions; its waiting shell receives the answer without pane input. Use the pane for returned review work, recovery, or a new user instruction. Send the text and the Enter as two separate commands, and keep the text to one line:
+```bash
+hc run --bg --outlive-parent --name <build-name> --cwd <absolute-worktree> \
+  --label ticket=<ticket-id> --label herdr.space=<build-name> \
+  -- env FOREMAN_SESSION=<build-name> pi --model <provider/model> \
+  "Read <absolute-brief-path> and do what it says."
+```
 
-   ```bash
-   tmux send-keys -t :<window> -l "<text>"
-   tmux send-keys -t :<window> Enter
-   ```
+`ticket` is the primary ticket (list any additional tickets in the brief/loop record); `herdr.space` groups this child into its own space, while the working folder supplies the visible title, not the label value. The parent must be the coordinator's terminal. `FOREMAN_SESSION` remains the preview-owner variable; set it in the child command, not just the caller's environment. Use no template and no print mode. Launch sequentially; keep the returned address rather than resolving a reusable name later.
 
-   Read a window build with `tmux capture-pane -p -J -S -200 -t :<window>`.
-   For pane builds, resolve the tag before capture or input; stop if lookup fails:
+Record the returned terminal address in the loop document. Use `hc get <address>` to check parent, cwd, labels and `die_with_parent: false`; `hc ls --label ticket=<ticket-id>` filters by label but does not print labels in its JSON. With the `env FOREMAN_SESSION=… pi` wrapper, `agent` is `env` in the launch reply and null in `hc get`; this is not a fault. Native status, turn and labels still report correctly.
 
-   ```bash
-   target=$(bash "$D/pi-pane" <name>) || exit
-   tmux capture-pane -p -J -S -200 -t "$target"
-   tmux send-keys -t "$target" -l "<text>"
-   tmux send-keys -t "$target" Enter
-   ```
-   After sending work back to a session, start a fresh `pi-wait`: it counts only marker lines printed after it starts, so the earlier marker never ends the new wait.
-6. **Close out.**
-   1. Read the report file; use the `foreman` skill to send `review` for each reported ticket before running the close-out checks, except a post-commit correction round (step 6.6).
-   2. Re-run the repo's gate yourself, plus its per-ticket close-out check where it has one (form-engine: `.agents/skills/verify-form-engine/verify closeout <bead-id>` for each reported ticket).
-   3. Check each claim against the diff and the evidence. A claim you cannot reproduce is open, not done.
-   4. Run `code-review` on the slice's diff against the brief's base sha, axes one after another in your own context; no subagents unless the user asked for them. For Critical and Important findings before commit, use the `foreman` skill to send `changes` before sending work back (step 5); after commit, use the correction loop in step 6.6. Otherwise list findings as open to the user. If returning work, apply step 3's [Billing and fallback](#billing-and-fallback) to the fix-round count, wait for its new report and restart close-out; do not commit or kill that build yet.
-      A slice that changes what users see is not reviewed until you have looked at it rendered: take screenshots from its preview at the widths the repo requires and run the `ux-critique` skill on them (visual lenses; `heuristic-evaluation` for a multi-step flow). A code review alone passes a screen that is unusable. Send its high-severity findings back with the code findings; list the rest as open.
-      If the repo has a formal verify skill (a repo-local skill that model-checks or proves named code) and the diff touches the code it covers, run it as that skill says. A break is a Critical finding; a model that no longer matches the code is drift: name `maintain-formal-verification-skill`* to the user, and do not change the model yourself to make it pass.
-   5. Commit, one commit per slice, without asking once close-out is clean: the gate passes in your own run and no Critical or Important finding is open (Ryan, 2026-10-19). Never commit on the base or default branch. Use the `foreman` skill to send `commit --sha <actual-sha>` for the tickets in that commit, only after it succeeds.
-   6. **Try it, then request publication after the authorized commit.** Use the `foreman` skill's direct ask/wait commands, not the best-effort sender. For `forge = "none"`, end at commit. For publication, compare the slice against the repo's configured `try_it.paths`, using the push gate's base (open blocker PR head, else `merge_base`, else forge default) and its merge-base with the push SHA. No matching UI files means no try-it step. Otherwise:
-      - Check `git -C <worktree> status --porcelain` is empty and HEAD is the committed full SHA T. Confirm the builder's preview runs this worktree at T with owner `try-it-<ticket>`; restart that owned preview if necessary via the `devserve` skill. Keep it running while Ryan tries it.
-      - Use the `walkthrough` skill: review and run its seed with the preview database settings, then `walkthrough record <file> --url <preview> --out <evidence-dir>`. A failing step follows the post-commit correction loop below, like Found a problem.
-      - Post `foreman ask review_ui <ticket> --url <preview> --walkthrough <file> --video <webm> --sha <T> --image <verify-run-folder>` with the card context from the `foreman` skill; wait on its request ID. If `ask review_ui --url` prints usage, post a CLI install chore to rebuild/install the newly merged CLI before retrying; this is not an accepted card.
-      - Only `state: answered` with **Works** continues to push. **Found a problem — post-commit correction:** send the note to the build session through its pane (step 5), not `foreman changes`. The builder fixes and reports; the coordinator re-runs the gate and review, commits again when close-out is clean, then sends `foreman commit <ticket> --sha <new-sha>` (committed → committed). Keep the board stage committed: the report and review here are artifacts/checks, not `foreman report` or `foreman review` events. Repeat the preview/seed/record checks and post a new review card on the new SHA; never reuse the old card. For a requested live walkthrough (chat or card question), use the `walkthrough` skill; do not start one unasked.
-      - Only when a preview cannot show the change, use `ask push --no-try-it "<reason>"` with why it cannot; a failed recording or unavailable CLI is not that exception.
-      Read the worktree's actual branch and full SHA (`git -C <worktree> branch --show-current`, `git -C <worktree> rev-parse HEAD`); stop on detached HEAD. Name the intended remote branch explicitly, and post `ask push` for a committed ticket covering the slice. Tell the user once in chat that close-out requests are waiting on the board; ask no terminal push/PR question.
-      Wait in the background with `foreman wait <push-request-id> --timeout 7200`. Once the push is `state: done`, remove its try-it preview as in step 6.8 before posting `ask open_pr` where the repo uses PRs: head = pushed destination, SHA = published SHA, base = repo/stack target, title/body = reviewed PR text. Allow the board's branch snapshot to refresh if creation refuses a newly pushed head. Wait for that request too. Default-branch pushes are only for one-off tickets without an epic; epic work uses a PR. If a matching PR already exists, inspect it rather than requesting a duplicate. When merging is the next step, post `ask merge` for its PR number and current expected head and wait through board confirmation and completion.
-      **Human-merge repos** (`merge_policy = "human"`, see the `foreman` skill): push to a feature branch, never the base or default branch, even for a one-off ticket; `ask open_pr` with base = the repo's `merge_base` (or the parent PR's head branch for a stack). Stop there: post no `ask merge`. Report the PR URL to the user with "Waiting for a person to merge on GitHub" and keep the ticket open until forge sync shows it `merged`.
-      Timeout/warning/decline/failure is not approval: follow the `foreman` outcome table. Keep tickets open and the waiting context available until required requests resolve; never substitute `git push`, `gh pr create`, or `gh pr merge` for the board worker.
-   7. Close verified tickets under the repo's policy only after required requests resolve; closing earlier supersedes pending requests. In a human-merge repo that means after the board shows the ticket `merged` (a person merged its PR on GitHub). Files: direct `foreman close <id> --reason "<evidence>"`, then `foreman check`. Ticket-file status changes must also be included in an authorized coordinator commit; a board event doesn't save them to git. If closure changes need publication but no eligible committed ticket remains, report that policy blocker; do not fabricate stage events or push directly.
-   8. **Remove session previews before killing the build.** The try-it preview has a separate owner: remove it with `python3 "$D/preview-cleanup.py" try-it-<ticket>` after push completion, on abandonment, or before the replacement try-it round after Found a problem (that round starts its own). While review or push is pending, retain it; cleanup by build name leaves it alone. Run `python3 "$D/preview-cleanup.py" <name>` for either mode (use the build name, not the pane ID). It selects exact `owner` matches from `devserve ls --json`, runs `devserve down <unit> --drop-db` for each (including failed/stopped previews), and re-lists to confirm none remain; other owners and main units are untouched. Run it even if the report lists no previews. A missing CLI, failed listing/drop, or remaining preview blocks teardown: keep the build and report the failure, then retry after resolving it. Quiesce browser work before cleanup; don't start new previews during close-out.
-   9. Only after cleanup exits 0, tear down the build. Window mode: `tmux kill-window -t :<window>`. Pane mode: `target=$(bash "$D/pi-pane" <name>) || exit`, then `tmux kill-pane -t "$target"`. Never kill the epic coordinator's window to close a pane build.
+The brief task is a pi program argument, delivered when the program starts. Confirm startup from native `hc get` state within **60 seconds of launch**: require `state: live` and either `status.state: working` or `turn >= 1`. If startup is pending, use `hc wait <address> --timeout <seconds-remaining>` for a check-in, one wait per tool call, then inspect native state. Exit is failed immediately; reaching the deadline without the required native state is failed. Startup idle alone does not confirm delivery. Do not use screen prose to decide startup success. Read the terminal only to diagnose a failure; never blindly resend or launch a duplicate. A usual startup failure is missing provider authentication: pi stays live and idle with “No API key found” rather than reaching working. Record the startup evidence in the loop document.
 
-   Done when the gate passes in your own run, every claim is confirmed or listed as open to the user, no Critical review finding is unresolved, required board requests have completed, the session's previews and their databases have been removed, and the build target is gone. If a request blocks progress, report its ID and outcome and leave close-out open.
+## Observe and steer
+
+Use `hc wait --children any` for the next child's news, `--children all` when all results are needed, or `hc wait <address>` for one build. One wait per tool call; end the call to receive messages. A timeout is a check-in, not failure. Continue useful work or return control; do not sleep, poll, or loop waits. Pi reports status natively; `done` signals a turn end, not an accepted report. `--output` matching is for programs, not build completion.
+
+This is the coordinator's state machine. `closed` includes cleanup, not just a passing review.
+
+| From | Event / guard | To | Coordinator action |
+| --- | --- | --- | --- |
+| — | `hc run` returned with the brief as a pi argument | launching | Confirm native startup within 60 seconds. |
+| launching | Live and working or turn >= 1 within the startup window | working | Argument delivery confirmed; observe the build. |
+| launching | Exit or no native startup confirmation by the deadline | failed | Read the terminal to diagnose; never blindly resend. |
+| working | Blocked status or question received | needs coordinator | Read and raise to Ryan in this same turn. |
+| working | Done status, unless both a report message has arrived and the report file exists | needs coordinator | Read and raise in this same turn; request the missing report. |
+| needs coordinator | Coordinator sends Ryan's answer | working | Confirm delivery, then wait for the next turn. |
+| working | Report message received and briefed report file exists | reported | Read the file; the message is only a prompt to read it. |
+| reported | Coordinator starts close-out | in review | Run the checks below. |
+| in review | Review returns findings | working | Send findings and a new round-specific report path; count the fix round. |
+| in review | Review passes and commit is authorized | closed | Complete publication/closure policy and cleanup below. |
+| working, needs coordinator | Error, exit or usage limit | failed | Read the failure; apply fallback policy or ask Ryan. |
+| failed | Coordinator continues it with a model or fix | working | Confirm continuation; update the loop record. |
+| Any except closed | Ryan explicitly abandons it | closed | Record remaining work and clean up owned resources. |
+
+Raise **needs coordinator** to Ryan in the same turn, in chat (or the interim Herdr questions view); the app's badge alone is insufficient. Forward his answer with `hc send <address> "<answer>"`. Use that same channel for review findings and new instructions. Do not force a send through a permission dialog: read it and obtain the decision first.
+
+**Stopped without a report:** inspect `hc get` and `hc read`, then raise it. After startup confirmation, a stopped/idle build with no report follows the needs-coordinator fallback even if a trust prompt never says blocked. An explicit error or exit is failed. Never infer success from screen prose or an old report. If a report message names a missing file, keep the build in needs coordinator. Only the current round's message plus existing file admits it to reported.
+
+**Recovery:** after coordinator restart, find builds with `hc ls --all --label ticket=<ticket-id>` using ticket/loop records, not just the new terminal's children. Match address, labels, worktree and branch before taking ownership; ambiguous or unrelated terminals stay untouched. Read report files already written. Send each live owned build your new actual address, asking it to re-send any unanswered question or current report path. A file without a received report message is recoverable evidence, not yet reported; for an exited build, raise it to Ryan rather than inventing a message. The original parent may still be recorded, so wait by build address after restart. Update the loop record. Surviving the coordinator is intentional; recovery after core loss is best effort, not permission to restart the core or blindly relaunch a build.
+
+## Billing and fallback
+
+ChatGPT models (`openai-codex/*`) use Ryan's subscription; Opus 5.5 in Pi bills as API usage. Default builds to `openai-codex/gpt-6-astra`. Choose `anthropic/claude-opus-5-5` up front for really complex slices: open design, state machine design, migrations on shared data, unknown-cause bugs across layers, permissions/brand scope, money or metric logic. Never Sonnet or Haiku in Pi. Earlier GPT tiers remain available by explicit request: `openai-codex/gpt-6.1-sol` for general builds and `openai-codex/gpt-6-luna` for chores.
+
+- **Host without Anthropic models** (`pi --list-models anthropic` lists none): Opus and Fable steps are unavailable. Pin one GPT tier by the hardest part of the brief: Sol by default, Astra for the complex slices above, Luna for mechanical chores. At a usage limit ask Ryan rather than switching; after three stuck fix rounds move up one GPT tier or tell Ryan if already at the top.
+- **Detect a usage limit:** on error or a stopped build without a report, read the actual provider error and current model. A usage/extra-usage refusal, rate-limit error or HTTP 429 is limit evidence; a quoted example or launch model is not. If the current model or cause is unclear, ask rather than guessing. Keep the error and model in the loop record.
+- **Astra limit in a running build:** absent a hold, continue the same session on `anthropic/claude-opus-5-5` without asking; the prompt-cache cost is accepted. Confirm the switch/pin, send continuation and record the transition. Do not create a fresh build to evade a limit.
+- **Opus also limited, unavailable fallback, or Ryan has put builds on hold:** retain the build and raise the error with options (wait for reset, continue after a banked reset, switch model). A hold overrides automatic continuation. Resume only after his answer; silence or a timeout is not permission.
+- **Astra reset reported by Ryan or a peer:** new builds return to the default; already-running Opus builds finish on Opus. Keep the up-front complex-slice exception.
+- **Stuck review:** count completed fix rounds per ticket. After three without a clean review, run the next round on the newest Fable listed by `pi --list-models fable`, not another same-model round. If unavailable, raise that blocker; the no-Anthropic host rule above is the only GPT fallback.
+- **Other failures:** show Ryan the failure and options; he decides continuation or abandon. No silent retry loop beyond the permitted usage-limit transition.
+
+**Pinning:** pin the launch model with `--model` and keep it pinned between policy transitions. If the model required by policy cannot be selected that way on this host, stop and ask Ryan. Do not launch idle to send the brief later, change global defaults or disable extensions to get around this.
+
+To switch an existing build, inspect it, then `hc send <address> "/model <provider/model>"`. Read the result; resolve a remaining picker only for that intended model using `hc keys` per its help. When Bifrost is installed, send `/bifrost pin` alone. Require the exact current provider/model and `Bifrost · pinned` when applicable before sending continuation or review work. Use the same session, not a new launch. A failed send requires inspection before retrying.
+
+## Close out
+
+1. Read the current report. Re-run the repo gate yourself and any per-ticket close-out check. Confirm every claim against the diff and evidence; unreproduced claims remain open.
+2. Run `code-review` against the brief's base SHA: Standards then Spec, plus Risk where applicable, in your own context unless the user requested subagents. For Critical or Important findings, send work back with a new report path and apply the fix-round policy; wait for that report and restart close-out. List lesser open findings to Ryan.
+3. For user-visible changes, inspect the rendered preview at required widths, take screenshots and run `ux-critique` (including heuristic evaluation for multi-step flows). Send high-severity findings back. Run any applicable repo formal-verification skill; a break is Critical. A model that no longer matches the code is drift: raise it, do not change the model merely to pass.
+4. Commit the verified slice on its feature branch when authorized. Standing house authorization permits a clean slice commit without re-asking once your gate passes and no Critical/Important findings remain; obey any narrower task restriction. If the builder already committed, verify those commits rather than making an empty commit. Record actual SHA(s).
+5. **Try it:** for user-facing work, confirm a clean worktree at committed SHA T and a preview from that worktree with owner `try-it-<ticket>`. Review/run the seed with its database settings, then `walkthrough record`. Share preview, SHA, screenshots and recording with Ryan in chat or the interim questions view; retain it while he tries it. Wait for his acceptance of this SHA before publication. A failed recording or “found a problem” returns to the build, fresh gate/review, a correction commit and a new try-it round at the new SHA. An old acceptance does not cover new code. Explain any change a preview cannot demonstrate. Run a live walkthrough only when requested.
+6. **Publish:** the coordinator pushes a named feature branch and opens a PR (inspect an existing matching PR instead of duplicating it). Read the actual branch and full SHA first; stop on detached HEAD. Never push main or master. Use the repo/stack target as the PR base and `pr` for its body. Merge only after Ryan approves that specific PR in chat or the Herdr questions view; honor human-merge repos by leaving the merge to a person. A repo with no forge ends at the authorized commit. If a guard blocks a legitimate command, raise it rather than bypassing the guard.
+7. Close tickets only after verification and the repo's publication/merge policy is satisfied; keep known gaps open. Use offline `foreman close <id> --reason "<evidence>"`, then `foreman check`. Include ticket-file changes in a coordinator commit and publish under the same feature-branch rule. Record the remaining merge wait separately if the build itself is ready to retire.
+8. **Clean up before removing the terminal.** Quiesce browser work. Retain try-it previews while review/publication is pending; clean them after publication, on explicit abandonment, or before a replacement try-it round. Run `python3 "$D/preview-cleanup.py" try-it-<ticket>` for each try-it owner, and `python3 "$D/preview-cleanup.py" <build-name>` even when the report lists none. Exact-owner cleanup leaves other builds and main units alone. Failed listing/drop, missing CLI or remaining previews blocks teardown: keep the terminal and raise the failure.
+9. **Coordinator-only terminal removal:** only after close-out (or explicit abandon) and successful cleanup, `hc kill <address>` if still live, then `hc rm <address>`. Remove only the build you started or positively recovered as yours; never its coordinator or another terminal. Confirm the terminal is gone and its build space is gone in the app (`herdr-app --skill` is the authority for app operations). If the space remains, inspect it before removing anything; do not remove unrelated contents. A hook refusal blocks cleanup: report it, never work around it. Record closed only after cleanup succeeds.
 
 ## Dispatch from ready
 
-1. List ready work across main checkouts under `~/dev`:
-
-   ```bash
-   python3 "$D/ready-repos.py" ~/dev
-   ```
-
-   It discovers main git checkouts to depth 5, excluding dependency/build trees and linked worktrees.
-   With `tickets/`, it runs `foreman ready --json` and preserves ticket records. Otherwise it reports
-   untracked with a pointer to user-approved `foreman adopt`.
-   Each repo has a 30-second limit. Failed reads are reported on stderr, healthy repos still appear,
-   and the script exits 1 for an incomplete scan. Report failures; do not treat them as empty frontiers,
-   substitute a different tracker when a ticket command fails.
-2. Propose a table to the user: ticket, repo, window name, why it can run now. Group tickets that share files into one window. Never put two writers in the same repo working tree at once. Leave out epics, tickets that need the user live (in-game probes, logins), and tickets blocked on a decision.
-3. On approval, dispatch each row as above, one brief per window.
+Run `python3 "$D/ready-repos.py"` to list main-checkout frontiers. Report incomplete scans and failed reads; do not treat them as empty frontiers or substitute another tracker. Propose ticket, repo, build name and why each can run now. Group shared-file work into one build; omit epics, decision-blocked tickets and work needing Ryan live (logins, in-game probes). On approval, prepare one standalone brief and isolated worktree per build, then launch as above.

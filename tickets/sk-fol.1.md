@@ -52,3 +52,7 @@ stateDiagram-v2
 - [ ] Trust prompt: try to make pi show it in a fresh worktree without editing pi's trust settings, and record what Herdr reports. The skill names the fallback: a build that stops without a report is read and raised.
 - [ ] A screenshot of the app with the build's space is kept as evidence.
 - [ ] The skills check script passes.
+
+## Notes
+- 2026-12-13 user: 2026-12-12 round 2 (b3b525a) addresses every round 1 review finding; skills PR #3 opened as draft. Remaining: the watched end-to-end run. Hook now allows hc rm; scratch terminal t7 removed by the coordinator.
+- 2026-12-13 user: 2026-12-12 watched end-to-end run passed with Ryan answering the question: launch, startup check (also caught two failed launches with a model pi was not logged in to), question and answer round trip, report file and message, close-out, terminal and space gone. Evidence in builds/sk-fol.1/evidence. Round 3 asked for three wording fixes (review-r2.md).
