@@ -146,4 +146,10 @@ To switch an existing build, inspect it, then `hc send <address> "/model <provid
 
 ## Dispatch from ready
 
-Run `python3 "$D/ready-repos.py"` to list main-checkout frontiers. Report incomplete scans and failed reads; do not treat them as empty frontiers or substitute another tracker. Propose ticket, repo, build name and why each can run now. Group shared-file work into one build; omit epics, decision-blocked tickets and work needing Ryan live (logins, in-game probes). On approval, prepare one standalone brief and isolated worktree per build, then launch as above.
+Run `python3 "$D/ready-repos.py"` to list main-checkout frontiers. Report incomplete scans and failed reads; do not treat them as empty frontiers or substitute another tracker. Propose ticket, repo, build name and why each can run now. Omit epics, decision-blocked tickets and work needing Ryan live (logins, in-game probes). On approval, prepare one standalone brief and isolated worktree per build, then launch as above.
+
+**Go queue (repos on docket).** `docket ready --go --json` lists tickets Ryan has already approved to build, directly or through an epic: launch them without a second approval. Before each launch run `docket capacity --json` in that repo and start only an id in `next`; label the terminal `ticket=<id>`, then read capacity again. `remaining` null with a known `running` means no limit is set. `running` null means Herdr could not be read: wait and retry, never treat it as idle. Never set a go mark or change a build limit yourself.
+
+**Run in parallel.** Launch every ready, approved ticket that capacity allows. Tickets touching the same files are not a reason to wait (user, 2026-12-13): name the running siblings in each brief, and at close-out merge main into the branch; resolve a small conflict yourself and re-run the gate, send a larger one back to its build as a round. Combine branches into one PR only when they cannot merge separately. A ticket's `blocked_by` still holds.
+
+**Wake-ups.** A line such as `[docket] ready: <id>` or `[docket] <repo> #<n> merged` comes from the docket window, not from Ryan. Treat it as a prompt to read state (`docket ready --go --json`, the PR, the checkout), then act under the rules above. It grants nothing by itself.
