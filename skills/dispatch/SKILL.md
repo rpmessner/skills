@@ -16,7 +16,7 @@ Scripts live in `~/dev/utils/skills/skills/dispatch/scripts/` (`$D` below). Run 
 `tickets/` is the tracker; without it the repo is untracked. Request user-approved `foreman adopt` in the main checkout.
 Use the `foreman` skill's direct ticket commands for content/status and its best-effort sender only for board events.
 Ask/wait are direct, outcome-gated calls: read the `foreman` skill's approval-request section.
-Agents never push. Pushes go through board requests.
+A coordinator may push a named feature branch and open a PR; main and master are never pushed. A PR is merged only after Ryan approves that PR, in the Herdr questions view or in chat; then the coordinator merges it. Build sessions never push.
 Dispatch does not migrate repos.
 
 ## Dispatch one session

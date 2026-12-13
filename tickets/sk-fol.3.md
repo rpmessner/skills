@@ -1,0 +1,28 @@
+---
+id: sk-fol.3
+title: "Delete the tmux build scripts and the foreman-wait extension"
+type: chore
+status: open
+priority: 2
+parent: sk-fol
+blocked_by: ["sk-fol.1","sk-fol.2"]
+related: []
+supersedes: []
+discovered_from: null
+labels: []
+created: 2026-12-13
+closed: null
+close_reason: null
+---
+
+## What to build
+
+Spec decision 20. Delete the tmux launcher and wait scripts, the pane helpers, the board sender script, the pi `foreman-wait` extension and the session-launch templates. Remove the "Board parked" banners that the rewrites made obsolete.
+
+## Acceptance
+
+- [ ] No tmux launcher, wait script, pane helper, board sender or `foreman-wait` extension remains in the repo.
+- [ ] A search of the skills for foreman service verbs (ask, wait, answer, card-reply, epic, dispatch, progress, report, review, changes, commit, attach, detach, session, coordinator) finds none used as commands.
+- [ ] No skill references a deleted script.
+- [ ] The skills check script and the house-guard test pass.
+- [ ] `systemctl --user is-enabled foreman-web foreman-worker foreman-tmux` still prints `disabled` three times.

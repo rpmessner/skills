@@ -92,5 +92,5 @@ The foreman service (board, cards, approvals, sessions) is off. Only the ticket 
 
 - Never run `foreman ask`, `wait`, `answer`, `card-reply`, `withdraw`, `epic`, `dispatch`, `progress`, `report`, `review`, `changes`, `commit`, `attach`, `detach`, `session`, `coordinator`, `note --all-coordinators`, or `show`/`ls` with `--overlay`, `--stage`, `--project` or `--repo`. Never start the `foreman-*` units.
 - Questions, decisions and approvals go to the user in chat. Wait for the answer there.
-- Agents never push or open PRs: give the user the exact commands.
+- A coordinator may push a named feature branch and open a PR; main and master are never pushed. A PR is merged only after Ryan approves that PR, in the Herdr questions view or in chat; then the coordinator merges it. Build sessions never push.
 - Where another skill mentions a board, a card or one of the commands above, do the chat equivalent and carry on.
