@@ -2,7 +2,7 @@
 id: sk-bmf
 title: "dispatch: start approved work from the go queue within the build limit, in parallel"
 type: task
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "Merged in pull request 18, approved from the docket window."
 ---
 
 docket now has go marks, a build limit and wake-ups (docket-dnc.30). The dispatch skill should use them, and follow the owner's rule of 2026-12-13: "handle merge conflicts like any software dev team would, and not block anybody".
