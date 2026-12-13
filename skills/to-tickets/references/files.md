@@ -5,7 +5,7 @@ user-approved `foreman adopt`, not an implicit publishing step. The CLI writes l
 
 `--body` takes text, not a filename. Keep the approved spec as the epic body; child bodies contain
 What to build, Interfaces when needed, and Acceptance checkboxes. `--blocked-by` takes comma-separated
-ids. Create blockers first. Use direct CLI calls: the board's best-effort sender would hide failures.
+ids. Create blockers first. Use direct CLI calls and inspect failures.
 
 ```bash
 set -euo pipefail

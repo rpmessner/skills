@@ -84,12 +84,9 @@ elif args[0] == "show":
     ticket = args[1]
     if os.environ.get("WARN_FOREMAN"):
         print(json.dumps({{"warning": "offline"}}))
-    elif "--overlay" in args and os.environ.get("WARN_OVERLAY"):
-        print(json.dumps({{"warning": "offline"}}))
-    elif "--overlay" in args:
-        print(json.dumps({{"id": ticket, "stage": os.environ.get("BOARD_STAGE", "abandoned" if ticket == "fm-old" else "building")}}))
     else:
-        print(json.dumps({{"id": ticket, "status": "closed" if ticket == "sk-closed" else "open"}}))
+        assert args == ["show", ticket, "--json"], "only offline ticket reads allowed"
+        print(json.dumps({{"id": ticket, "status": os.environ.get("TICKET_STATUS", "closed" if ticket == "sk-closed" else "open")}}))
 else:
     sys.exit(2)
 ''')
@@ -104,25 +101,29 @@ else:
         result = self.run_cleanup("--list-stale")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("devserve-sk-closed.service\ttry-it-sk-closed\tsk-closed\tticket closed", result.stdout)
-        self.assertIn("devserve-fm-old.service\ttry-it-fm-old\tfm-old\tboard abandoned", result.stdout)
+        self.assertNotIn("devserve-fm-old.service", result.stdout)
         self.assertNotIn("devserve-sk-live.service", result.stdout)
         self.assertEqual(json.loads(self.state.read_text())["previews"], rows)
         self.assertEqual(self.commands(), [["ls", "--json"]])
 
-    def test_list_stale_reports_post_publication_stages(self):
+    def test_open_and_in_progress_previews_are_retained_with_only_offline_reads(self):
         self.stub_foreman()
-        self.seed([{"unit": "devserve-a.service", "owner": "try-it-sk-live"}])
-        for stage in ["pr_open", "merged", "done"]:
-            self.env["BOARD_STAGE"] = stage
-            result = self.run_cleanup("--list-stale")
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn(f"board {stage}", result.stdout)
-        self.assertTrue(all(command == ["ls", "--json"] for command in self.commands()))
+        rows = [{"unit": "devserve-a.service", "owner": "try-it-sk-live"}]
+        self.seed(rows)
+        for status in ["open", "in_progress"]:
+            with self.subTest(status=status):
+                self.env["TICKET_STATUS"] = status
+                result = self.run_cleanup("--list-stale")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, "")
+                self.assertEqual(result.stderr, "")
+                self.assertEqual(json.loads(self.state.read_text())["previews"], rows)
+        self.assertEqual(self.commands(), [["ls", "--json"]] * 2)
 
     def test_list_stale_read_failure_is_unknown_not_empty(self):
         self.stub_foreman()
         self.seed([{"unit": "devserve-a.service", "owner": "try-it-sk-live"}])
-        for key, value in [("WARN_FOREMAN", "1"), ("WARN_OVERLAY", "1"), ("BOARD_STAGE", "")]:
+        for key, value in [("WARN_FOREMAN", "1"), ("TICKET_STATUS", ""), ("TICKET_STATUS", "unexpected")]:
             self.env[key] = value
             result = self.run_cleanup("--list-stale")
             del self.env[key]
@@ -130,18 +131,6 @@ else:
             self.assertIn("status unknown", result.stderr)
             self.assertEqual(result.stdout, "")
         self.assertEqual(self.commands(), [["ls", "--json"]] * 3)
-
-    def test_committed_preview_is_kept_without_unknown_status(self):
-        self.stub_foreman()
-        rows = [{"unit": "devserve-a.service", "owner": "try-it-sk-live"}]
-        self.seed(rows)
-        self.env["BOARD_STAGE"] = "committed"
-        result = self.run_cleanup("--list-stale")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout, "")
-        self.assertEqual(result.stderr, "")
-        self.assertEqual(json.loads(self.state.read_text())["previews"], rows)
-        self.assertEqual(self.commands(), [["ls", "--json"]])
 
     def test_owner_and_list_stale_are_mutually_exclusive(self):
         result = self.run_cleanup("try-it-sk-a1b", "--list-stale")

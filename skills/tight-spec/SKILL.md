@@ -42,8 +42,6 @@ For a project only, choose the spec path from the `foreman` skill's Documents se
 
 ## 3. Interview
 
-Use the `foreman` skill to send `epic spec` (`start_spec`) for the project draft as the interview starts; if skipping the interview, send it before synthesizing step 4.
-
 **Facts are your job; decisions are the user's.** Never ask the user something you can look up (code,
 config, docs, tool output). Explore yourself, or dispatch a read-only subagent for wide searches; ask
 the questions that don't depend on the answer while it runs.
