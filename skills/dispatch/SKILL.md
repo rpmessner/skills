@@ -15,7 +15,7 @@ Scripts live in `~/dev/utils/skills/skills/dispatch/scripts/`; set `D=~/dev/util
 
 ## Prepare and brief
 
-1. Pick a unique short kebab-case build name and a feature-branch worktree (`using-git-worktrees`). Check `hc ls` and worktree ownership: one build/writer per worktree. Record the worktree's branch and full base SHA. Stop on a default branch or detached HEAD.
+1. Pick a unique short kebab-case build name and a feature-branch worktree (`using-git-worktrees`). Name the worktree folder after the build: Herdr uses the folder for the visible space title. Check `hc ls` and worktree ownership: one build/writer per worktree. Record the worktree's branch and full base SHA. Stop on a default branch or detached HEAD.
 2. Resolve brief and report paths with `foreman doc path brief <ticket> --next` and `foreman doc path report <ticket> --next` in the main checkout; check the rounds agree. Record the build name, ticket(s), worktree, branch, base SHA, chosen model, brief/report paths and fix-round count in the ticket's `loop` document. This is the restart record, not a second ticket tracker.
 3. Fill every slot below. The **Standing rules** block is the single source to paste at the top of every brief, including fix rounds. Substitute the coordinator's actual `$HC_TERMINAL_ID`, not a variable that would expand to the child's address. No unresolved placeholders may reach the build.
 
@@ -72,7 +72,7 @@ For the browser slot, inspect registration as well as running units using `devse
 
 ## Launch
 
-Choose the model under [Billing and fallback](#billing-and-fallback) and pin it with `--model` on the launch command. From the coordinator's Herdr terminal:
+Choose a model from `pi --list-models` for a provider pi is logged in to; pi's settings name the default provider. Apply [Billing and fallback](#billing-and-fallback), then pin the model with `--model` on the launch command. From the coordinator's Herdr terminal:
 
 ```bash
 hc run --bg --outlive-parent --name <build-name> --cwd <absolute-worktree> \
@@ -81,11 +81,11 @@ hc run --bg --outlive-parent --name <build-name> --cwd <absolute-worktree> \
   "Read <absolute-brief-path> and do what it says."
 ```
 
-`ticket` is the primary ticket (list any additional tickets in the brief/loop record); `herdr.space` gives this child its own visible space. The parent must be the coordinator's terminal. `FOREMAN_SESSION` remains the preview-owner variable; set it in the child command, not just the caller's environment. Use no template and no print mode. Launch sequentially; keep the returned address rather than resolving a reusable name later.
+`ticket` is the primary ticket (list any additional tickets in the brief/loop record); `herdr.space` groups this child into its own space, while the working folder supplies the visible title, not the label value. The parent must be the coordinator's terminal. `FOREMAN_SESSION` remains the preview-owner variable; set it in the child command, not just the caller's environment. Use no template and no print mode. Launch sequentially; keep the returned address rather than resolving a reusable name later.
 
-Record the returned terminal address in the loop document. Use `hc get <address>` to check parent, cwd, labels and `die_with_parent: false`; `hc ls --label ticket=<ticket-id>` filters by label but does not print labels in its JSON.
+Record the returned terminal address in the loop document. Use `hc get <address>` to check parent, cwd, labels and `die_with_parent: false`; `hc ls --label ticket=<ticket-id>` filters by label but does not print labels in its JSON. With the `env FOREMAN_SESSION=… pi` wrapper, `agent` is `env` in the launch reply and null in `hc get`; this is not a fault. Native status, turn and labels still report correctly.
 
-The brief task is a pi program argument, delivered when the program starts. Confirm startup from native `hc get` state within **60 seconds of launch**: require `state: live` and either `status.state: working` or `turn >= 1`. If startup is pending, use `hc wait <address> --timeout <seconds-remaining>` for a check-in, one wait per tool call, then inspect native state. Exit is failed immediately; reaching the deadline without the required native state is failed. Startup idle alone does not confirm delivery. Do not use screen prose to decide startup success. Read the terminal only to diagnose a failure; never blindly resend or launch a duplicate. Record the startup evidence in the loop document.
+The brief task is a pi program argument, delivered when the program starts. Confirm startup from native `hc get` state within **60 seconds of launch**: require `state: live` and either `status.state: working` or `turn >= 1`. If startup is pending, use `hc wait <address> --timeout <seconds-remaining>` for a check-in, one wait per tool call, then inspect native state. Exit is failed immediately; reaching the deadline without the required native state is failed. Startup idle alone does not confirm delivery. Do not use screen prose to decide startup success. Read the terminal only to diagnose a failure; never blindly resend or launch a duplicate. A usual startup failure is missing provider authentication: pi stays live and idle with “No API key found” rather than reaching working. Record the startup evidence in the loop document.
 
 ## Observe and steer
 
