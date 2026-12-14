@@ -31,6 +31,41 @@ def document(ticket, kind):
     return path
 
 
+def latest_loop(folder):
+    rounds = [1]
+    for path in folder.glob('loop-r*.md'):
+        match = re.fullmatch(r'loop-r([1-9][0-9]*)\.md', path.name)
+        if match:
+            rounds.append(int(match[1]))
+    n = max(rounds)
+    loop = folder / ('loop.md' if n == 1 else f'loop-r{n}.md')
+    if loop.resolve() != loop:
+        raise ValueError(f'unsafe loop path: {loop}')
+    return loop
+
+
+def next_documents(ticket):
+    # Docket numbers briefs/reports, not loops/PRs. Self changes have no report.
+    previous = latest_loop(document(ticket, 'loop').parent)
+    brief = document(ticket, 'brief')
+    report = document(ticket, 'report')
+    if brief.name.replace('brief', 'report', 1) != report.name:
+        raise ValueError('brief and report rounds disagree')
+    if previous.exists():
+        tree = re.search(r'^- Worktree: (.+)$', previous.read_text(), re.M)
+        if not tree or os.path.lexists(tree[1]):
+            raise ValueError(f'inspect existing build: {previous}')
+        prior = int(previous.stem.partition('-r')[2] or 1)
+        number = max(prior + 1, int(report.stem.partition('-r')[2] or 1))
+        brief = brief.with_name(f'brief-r{number}.md')
+        report = report.with_name(f'report-r{number}.md')
+    loop = report.with_name(report.name.replace('report', 'loop', 1))
+    body = report.with_name(report.name.replace('report', 'pr', 1))
+    if any(os.path.lexists(p) for p in (loop, brief, report, body)):
+        raise ValueError(f'existing build documents in {loop.parent}; inspect before preparing')
+    return loop, brief, report
+
+
 def main_checkout(tree):
     first = git(tree, 'worktree', 'list', '--porcelain', '-z').split('\0', 1)[0]
     return Path(first.removeprefix('worktree ')).resolve(strict=True)
@@ -97,13 +132,7 @@ def prepare(args):
     if len(set(tickets)) != len(tickets):
         raise ValueError('duplicate ticket')
     available(args.name, tickets, tree)
-    loop = document(args.ticket, 'loop')
-    brief = document(args.ticket, 'brief')
-    report = document(args.ticket, 'report')
-    if any(p.exists() for p in (loop, brief, report)):
-        raise ValueError(f'existing build documents in {loop.parent}; inspect before preparing')
-    if brief.name.replace('brief', 'report', 1) != report.name:
-        raise ValueError('brief and report rounds disagree')
+    loop, brief, report = next_documents(args.ticket)
     header, template = TEMPLATE.read_text().split('\n\n', 1)
     model = args.model or header.split(': ', 1)[1]
     coordinator = os.environ['HC_TERMINAL_ID']
@@ -115,17 +144,23 @@ def prepare(args):
             raise ValueError(f'worktree path in use: {tree}')
         git(repo, 'worktree', 'add', '--no-track', '-b', args.branch, tree)
     base = check_tree(tree, args.branch)
-    text = template.format(tickets=', '.join(tickets), ticket=args.ticket, coordinator=coordinator,
-                           worktree=tree, branch=args.branch, repo=repo, report=report,
-                           base=base, name=args.name)
     fields = {'Build name': args.name, 'Tickets': ' '.join(tickets), 'Worktree': tree,
-              'Branch': args.branch, 'Base SHA': base, 'Model': model, 'Brief': brief,
-              'Report': report, 'Coordinator': coordinator, 'Fix rounds': 0}
+              'Branch': args.branch, 'Base SHA': base, 'Coordinator': coordinator}
+    if args.self:
+        fields['Author'] = 'coordinator'
+    else:
+        text = template.format(tickets=', '.join(tickets), ticket=args.ticket, coordinator=coordinator,
+                               worktree=tree, branch=args.branch, repo=repo, report=report,
+                               base=base, name=args.name)
+        fields.update({'Model': model, 'Brief': brief, 'Report': report, 'Fix rounds': 0})
     loop.parent.mkdir(parents=True, exist_ok=True)
     with loop.open('x') as record:
         record.write(f'# Loop: {args.ticket}\n\n')
         for key, value in fields.items():
             record.write(f'- {key}: {value}\n')
+    if args.self:
+        print(tree)
+        return
     with brief.open('x') as file:
         file.write(text)
     print(brief)
@@ -185,7 +220,7 @@ def confirm(address, record, deadline):
 
 
 def start(ticket):
-    loop = document(ticket, 'loop')
+    loop = latest_loop(document(ticket, 'loop').parent)
     if not loop.exists():
         raise ValueError(f'no build prepared for {ticket}: run launch.py prepare first')
     with loop.open('r+') as record:
@@ -193,6 +228,8 @@ def start(ticket):
         if os.fstat(record.fileno()).st_nlink != 1:
             raise ValueError('loop must be a private file')
         fields = dict(re.findall(r'^- ([^:\n]+): (.+)$', record.read(), re.MULTILINE))
+        if fields.get('Author') == 'coordinator':
+            raise ValueError('coordinator change: no build to start')
         if 'Launch' in fields or 'Terminal' in fields:
             raise ValueError(f'already attempted; inspect {loop}')
         name = fields['Build name']
@@ -248,6 +285,7 @@ def main():
     prep.add_argument('--also', nargs='+', action='extend', default=[])
     prep.add_argument('--worktree', type=Path)
     prep.add_argument('--model')
+    prep.add_argument('--self', action='store_true')
     for command in (prep, commands.add_parser('start')):
         command.add_argument('ticket')
     args = parser.parse_args()

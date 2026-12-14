@@ -13,7 +13,9 @@ python3 "$D/launch.py" prepare <ticket> --name <build> --branch <type/ticket-slu
 
 Pick a unique short kebab-case name. The new sibling worktree takes that name; Herdr uses the folder as the visible space title. For an existing worktree (even in another repo), confirm sole ownership and supply its actual branch. Choose an available, authenticated model (`pi --list-models`) per [Billing and fallback](models.md#billing-and-fallback). Use `--also` for tickets carried by this build.
 
-Edit the printed brief. [brief-template.md](brief-template.md) supplies Standing rules, including for fix rounds. Narrow commit permission if needed. Replace every `<<FILL: …>>` line:
+For your own change, add `--self`. Work in the printed worktree; skip the brief, `start` and report. Use the same review, gates and close-out. After retirement, another `prepare` for the same ticket uses a new round (`loop-r2.md`, `pr-r2.md`, …).
+
+For a build, edit the printed brief. [brief-template.md](brief-template.md) supplies Standing rules, including for fix rounds. Narrow commit permission if needed. Replace every `<<FILL: …>>` line:
 
 - Goal: outcome, not steps. Read first: local AGENTS.md, tickets/spec, verified file paths and prior reports.
 - Skills: agreed `tdd` seams or why none, plus task-specific skills. Decisions: settled choices the build must not re-ask.

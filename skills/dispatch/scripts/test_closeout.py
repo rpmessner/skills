@@ -1,5 +1,6 @@
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -24,7 +25,7 @@ with (root/'calls').open('a') as f:
 if tool == 'gh':
     if args[:2] == ['pr','list']:
         print(os.getenv('PRS','[]'))
-    elif args[:2] == ['pr','create']:
+    elif args[:2] in (['pr','create'], ['pr','edit']):
         (root/'body').write_bytes(Path(args[args.index('--body-file')+1]).read_bytes())
         print(os.environ['URL'])
     elif args[:2] == ['pr','view']:
@@ -33,9 +34,17 @@ if tool == 'gh':
     else: sys.exit(95)
 elif tool == 'docket':
     if args == ['question','ls','--json']: print(os.environ['ANSWERS'])
-    elif args[:2] == ['doc', 'path']: print(Path.cwd()/'builds'/args[3]/(args[2]+'.md'))
-    elif args[0] == 'show': print(json.dumps(dict(status=(root/'status').read_text())))
-    elif args[0] == 'close': (root/'status').write_text('closed')
+    elif args[:2] == ['doc', 'path']:
+        docs = Path.cwd()/'builds'/args[3]
+        suffix = '-r2' if '--next' in args and args[2] in ('brief','report') and (docs/'report.md').exists() else ''
+        print(docs/(args[2]+suffix+'.md'))
+    elif args[0] == 'capacity': print('{"running":0,"next":["x-1"]}')
+    elif args[0] == 'show':
+        status = (root/'status').read_text() if args[1]=='x-1' else 'in_progress'
+        print(json.dumps(dict(status=status)))
+    elif args[0] == 'close':
+        (root/'status').write_text('closed')
+        print('{"status":"closed"}')
     elif args[0] == 'update': (root/'status').write_text(args[-1])
     elif args[:2] == ['hold','--list']: print('{}')
     elif args[0] not in ('hold','check'): sys.exit(96)
@@ -48,6 +57,9 @@ elif tool == 'hc':
     if args[0] == 'ls':
         assert '--all' in args or ('--label' in args and not terms)
         print(json.dumps(dict(terminals=terms)))
+    elif args[0] == 'run':
+        path.write_text(os.environ['TERMS'])
+        print('{"address":"t1"}')
     elif args[0] == 'get': print(json.dumps(next(t for t in terms if t['address']==args[1])))
     else:
         t = next(t for t in terms if t['address']==args[1])
@@ -145,29 +157,96 @@ class CloseoutTest(unittest.TestCase):
         self.assertTrue((self.tree/'.pi/log').exists())
         self.assertNotIn('docket', self.calls.read_text())
 
+    def test_corrected_body(self):
+        self.prepare('--self')
+        self.cli(*PUBLISH, '--gate', 'true')
+        self.calls.write_text('')
+        pr = dict(url=URL, baseRefName='main', body=self.body.read_text())
+        self.env['PRS'] = json.dumps([pr])
+        self.body.write_text(pr['body'].replace('Demo', 'Corrected'))
+        self.cli(*PUBLISH, '--gate', 'true')
+        self.assertEqual((self.root/'body').read_bytes(), self.body.read_bytes())
+        self.assertEqual(self.git(self.remote, 'show', 'feat/demo:builds/x-1/pr.md'), self.body.read_text().strip())
+        self.env['PRS'] = json.dumps([dict(pr, body=self.body.read_text())])
+        self.cli(*PUBLISH, '--gate', 'true')
+        calls = self.calls.read_text()
+        self.assertEqual(calls.count('gh pr edit'), 1)
+        self.assertIn(f'gh pr edit {URL} --body-file {self.tree}/builds/x-1/pr.md', calls)
+        self.assertNotIn('gh pr create', calls)
+
     def test_existing_pr(self):
         self.env['PRS'] = json.dumps([dict(url=URL, baseRefName='main')])
         self.assertIn(URL, self.publish())
         self.assertNotIn('create', self.calls.read_text())
 
-    def test_launch_to_closeout(self):
-        loop = self.docs / 'loop.md'
-        loop.unlink()
+    def launch(self, *args):
+        p = subprocess.run([sys.executable, SCRIPT.with_name('launch.py'), *args], cwd=self.repo,
+                           env=self.env, capture_output=True, text=True, timeout=10)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return p.stdout.strip()
+
+    def prepare(self, *args):
+        (self.docs/'loop.md').unlink()
         self.report.unlink()
         self.terms.write_text('[]')
-        subprocess.run([sys.executable, SCRIPT.with_name('launch.py'), 'prepare', 'x-1',
-                        '--name', 'build', '--worktree', self.tree, '--branch', 'feat/demo',
-                        '--also', 'x-2'], cwd=self.repo, env=dict(self.env, HC_TERMINAL_ID='t9'),
-                       capture_output=True, check=True)
+        self.terminals[0]['turn'] = 1
+        self.env.update(HC_TERMINAL_ID='t9', TERMS=json.dumps(self.terminals))
+        body = self.body.read_bytes()
+        self.body.unlink()
+        result = self.launch('prepare', 'x-1', '--name', 'build', '--worktree', self.tree,
+                             '--branch', 'feat/demo', *args)
+        self.body.write_bytes(body)
+        return result
+
+    def test_self_closeout(self):
+        self.assertEqual(self.prepare('--self'), str(self.tree))
+        self.calls.write_text('')
+        self.assertIn('gate', self.cli(*PUBLISH, code=2))
+        self.assertIn(URL, self.cli(*PUBLISH, '--gate', 'test -f builds/x-1/pr.md'))
+        self.git(self.tree, 'push', '-q', 'origin', 'HEAD:main')
+        self.cli(*RETIRE)
+        self.assertNotIn('hc ', self.calls.read_text())
+        self.assertFalse(self.tree.exists())
+        self.assertEqual(self.status.read_text(), 'closed')
+
+    def test_launch_to_closeout(self):
+        brief = Path(self.prepare('--also', 'x-2'))
         self.report.write_text('tested')
         self.assertIn('missing Terminal in loop.md', self.publish(2))
-        self.terms.write_text(json.dumps(self.terminals))
-        with loop.open('a') as record:
-            record.write('- Terminal: t1\n')
+        self.assertIn('missing Terminal in loop.md', self.cli(*RETIRE, code=2))
+        brief.write_text(re.sub('<<FILL: .*?>>', 'done', brief.read_text()))
+        self.launch('start', 'x-1')
         self.assertIn(URL, self.publish())
         self.git(self.tree, 'push', '-q', 'origin', 'HEAD:main')
         self.cli(*RETIRE)
         self.assertEqual(self.status.read_text(), 'closed')
+        self.assertIn('docket close x-2 --reason verified', self.calls.read_text())
+
+    def test_second_change_preserves_first_round(self):
+        brief = Path(self.prepare())
+        brief.write_text('ready')
+        self.launch('start', 'x-1')
+        self.report.write_text('first')
+        self.publish()
+        self.git(self.tree, 'push', '-q', 'origin', 'HEAD:main')
+        self.cli(*RETIRE)
+        first = {p: p.read_bytes() for p in self.docs.iterdir()}
+        self.launch('prepare', 'x-1', '--self', '--name', 'second', '--branch', 'docs/second')
+        self.assertIn('Author: coordinator', (self.docs/'loop-r2.md').read_text())
+        self.status.write_text('in_progress')
+        self.calls.write_text('')
+        self.assertIn('pr-r2.md', self.cli(*PUBLISH, '--gate', 'true', code=2))
+        body = self.docs/'pr-r2.md'
+        body.write_text(self.body.read_text().replace('Demo', 'Second'))
+        self.cli(*PUBLISH, '--gate', 'true')
+        self.assertEqual(self.git(self.remote, 'show', 'docs/second:builds/x-1/pr-r2.md'), body.read_text().strip())
+        for path, content in first.items():
+            self.assertEqual(path.read_bytes(), content)
+
+    def test_only_primary(self):
+        self.prepare('--self', '--also', 'x-2')
+        self.cli(*RETIRE, '--only-primary')
+        self.assertNotIn('docket close x-2', self.calls.read_text())
 
     def test_missing_loop_fields(self):
         loop = self.docs / 'loop.md'
@@ -212,6 +291,28 @@ class CloseoutTest(unittest.TestCase):
 
     def test_no_gate(self):
         self.assertIn('gate', self.cli(*PUBLISH, code=2))
+
+    def test_quiet_steps(self):
+        self.prepare('--self')
+        out = self.cli(*PUBLISH, '--gate', 'echo noise; echo warning >&2')
+        self.assertEqual(out.splitlines(), [
+            'check_publish x-1: ok', 'merge main: ok', 'documents x-1: ok',
+            'gates feat/demo: ok', 'push feat/demo: ok', 'pull_request feat/demo: ok',
+            URL, f'Review in docket’s Pull requests screen: {URL}'])
+        self.git(self.tree, 'push', '-q', 'origin', 'HEAD:main')
+        self.assertEqual(self.cli(*RETIRE).splitlines(), [
+            'check_retire x-1: ok', 'sync_main main: ok', 'verify_merged feat/demo: ok',
+            'ticket x-1: closed', 'build_previews build: ok', 'try_it_previews try-it-x-1: ok',
+            f'remove_tree {self.tree}: ok', 'remove_branch feat/demo: ok'])
+
+    def test_failed_gate_diagnostics(self):
+        self.prepare('--self')
+        out = self.cli(*PUBLISH, '--gate', 'echo passed', '--gate',
+                       'echo details; echo problem >&2; exit 3', code=1)
+        self.assertNotIn('passed', out)
+        self.assertIn('failed at gates feat/demo', out)
+        self.assertIn('\ndetails\n', out)
+        self.assertIn('\nproblem\n', out)
 
     def test_gate_failure(self):
         out = self.cli(*PUBLISH, '--gate', 'true', '--gate', 'false', code=1)
@@ -263,8 +364,9 @@ class CloseoutTest(unittest.TestCase):
         self.publish()
         self.git(self.tree, 'push', '-q', 'origin', 'HEAD:main')
         out = self.cli(*RETIRE)
-        self.assertIn('Cleaned previews for build', out)
-        self.assertIn('Cleaned previews for try-it-x-1', out)
+        self.assertIn('build_previews build: ok', out)
+        self.assertIn('try_it_previews try-it-x-1: ok', out)
+        self.assertIn('remove_terminals t1: ok', out)
         self.assertFalse(self.tree.exists())
         self.assertNotIn('feat/demo', self.git(self.repo, 'branch'))
         self.assertEqual(self.terms.read_text(), '[]')

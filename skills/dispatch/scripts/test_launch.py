@@ -103,6 +103,14 @@ else:
         self.assertIn('launch.py prepare', error)
         self.assertNotIn('Errno', error)
 
+    def test_self_cannot_start(self):
+        self.assertEqual(self.prepare('--self'), str(self.tree))
+        self.assertFalse(self.brief.exists())
+        self.assertIn('- Author: coordinator\n', self.loop.read_text())
+        self.assertNotIn('Terminal:', self.loop.read_text())
+        self.assertIn('coordinator', self.cli('start', 'demo-1', code=2))
+        self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
+
     def test_blank(self):
         self.prepare()
         self.refuse_start()
