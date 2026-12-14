@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Find direct go marks on blocked or deferred docket tickets.
+"""Report board availability and direct go marks on blocked or deferred tickets.
 
 Run in a docket repo's main checkout. stdout is JSON:
   go_outside_queue  tickets carrying their own go mark that are open or deferred
                     but neither in `docket ready --go` nor running
-Exit 0: nothing found. 3: something found. 1: a read failed (state unknown).
+  board             work if any ready ticket is unclaimed or unapproved, else empty
+Exit 1: read failed (unknown). Hidden marks (3) take precedence over empty (4).
+Exit 0: work with no hidden marks.
 """
 import json
 import subprocess
@@ -18,10 +20,24 @@ def read(command):
     return json.loads(result.stdout)
 
 
+def ticket_rows(*args):
+    rows = read(["docket", *args, "--json"])
+    if not isinstance(rows, list):
+        raise ValueError(f"docket {' '.join(args)} did not return a ticket list")
+    return rows
+
+
 def main():
     try:
-        tickets = read(["docket", "ls", "--json"])
-        queued = {t["id"] for t in read(["docket", "ready", "--go", "--json"])}
+        tickets = ticket_rows("ls")
+        queued = {t["id"]: t["pickup"] for t in ticket_rows("ready", "--go")}
+        for key, pickup in queued.items():
+            if pickup not in ("unclaimed", "building", "held", "waiting_on_you"):
+                raise ValueError(f"unknown pickup for {key}: {pickup}")
+        ready = {t["id"] for t in ticket_rows("ready")
+                 if t["status"] == "open" and t["type"] != "epic"}
+        # Queue membership includes approvals inherited from a parent epic.
+        work = "unclaimed" in queued.values() or not ready.issubset(queued)
         outside = []
         for ticket in tickets:
             if ticket["status"] not in ("open", "deferred") or ticket["type"] == "epic":
@@ -40,8 +56,10 @@ def main():
     except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
         print(f"go-state: {error}", file=sys.stderr)
         return 1
-    print(json.dumps({"go_outside_queue": outside}, indent=2))
-    return 3 if outside else 0
+    print(json.dumps({"go_outside_queue": outside, "board": "work" if work else "empty"}, indent=2))
+    if outside:
+        return 3
+    return 0 if work else 4
 
 
 if __name__ == "__main__":

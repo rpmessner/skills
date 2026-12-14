@@ -157,6 +157,7 @@ Run `python3 "$D/ready-repos.py"` to list main-checkout frontiers. Report incomp
   - Only Ryan can take the next step: `docket hold <id> --reason "Run <exact command> and report <specific result>" --waits-on owner`.
   - Waiting on an open ticket in any configured repo: add `--waits-on <ticket-id>`. Closing it expires the hold. If docket refuses the target, check it; if already closed, the wait is over, so build. For one build carrying two tickets, label it with the primary and hold the other with `--waits-on <primary>`.
   - Re-scoping or waiting on something without a ticket: omit `--waits-on`.
+- **Next Go:** If `go-state.py` reports `board: empty` (even with hidden marks), search open tickets first and use `docket new` this turn for each missing item: steps you repeated by hand, apparently legitimate actions a guard or tool refused, and unresolved “Not verified” or remaining-work lines from reports closed since the last sweep; for new or already-ready unapproved tickets, give Ryan one line per ticket and recommend which to approve first (only launching needs Go); if there’s nothing to file or recommend, say so once and stop.
 
 **Marks the queue hides.** At every wake-up, and before answering Ryan about any ticket's state, run `docket ready --go --json`, `docket check` and `python3 "$D/go-state.py"` in that repo. Read `docket show <id> --json` for the ticket he named. A go mark is his instruction to work the ticket: answer with how it gets done, never with a reason it does not fit.
 - `stale_claim: true` in ready or `claimed, nothing running` in check: before launching, confirm nothing else owns the ticket (`hc ls --all --label ticket=<id>`, its `builds/<id>/` documents), then reset it yourself with `docket update <id> --status open` and a `docket note` saying why. Do not ask Ryan to approve or run that edit.
@@ -173,4 +174,4 @@ Run `python3 "$D/ready-repos.py"` to list main-checkout frontiers. Report incomp
 | `[docket] ready: <ids>` | Follow **Go queue** for the full current queue, not just the named IDs. |
 | `[docket question <id>] answered ...` | Read `docket question show <id> --json`. If still answered, apply or relay the answer. For merges, follow Close out step 6 before acting. |
 | `[docket question <id>] reopened` | Read `docket question show <id> --json`. If open, pause the dependent action, notify the affected build and wait for a new answer. |
-| `[docket] <repo> #<n> merged` | Verify the PR's merged state and inspect the checkout. Finish outstanding close-out checks and recheck newly unblocked go work. |
+| `[docket] <repo> #<n> merged` | Verify the PR's merged state and inspect the checkout. Finish outstanding close-out checks and recheck **Go queue**, including **Next Go**. |
