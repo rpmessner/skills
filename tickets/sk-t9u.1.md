@@ -2,7 +2,7 @@
 id: sk-t9u.1
 title: "dispatch: one command syncs the main checkout after a merge, and one rule says how coordinator records are published"
 type: task
-status: in_progress
+status: closed
 priority: 1
 parent: sk-t9u
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "Merged in pull request 41. sync-main.py used for real twice (after pull requests 40 and 41): identical records dropped, newer ones kept, checkout level, docket check valid. 13 tests, each failing first; a Critical rollback case found in review and fixed. Records-publication rule is with the owner (sk-q-5bc104963b2a51a4)."
 ---
 
 ## Incident

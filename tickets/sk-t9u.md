@@ -2,7 +2,7 @@
 id: sk-t9u
 title: "Coordinator loop: launch, close-out and record keeping are commands, not hand-typed steps"
 type: epic
-status: open
+status: closed
 priority: 1
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "All five children closed (pull requests 40 to 45). A build is launched with launch.py and closed out with closeout.py (both used for real on sk-t9u.4), sync-main.py levels the main checkout, and dispatch SKILL.md is 9,736 bytes with four phase files. README updated in pull request 46 (Find a build names the commands; Publish names the approval screen)."
 ---
 
 ## Goal
