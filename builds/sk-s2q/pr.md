@@ -50,4 +50,6 @@ You should see `gw2: last coordinator t1bh ended by hang-up at …` and `gw2: re
 
 Starting a coordinator for a repo whose last one was hung up now resumes it, including from the docket window's Start, which has no "fresh" choice; a session you closed on purpose comes back unless you pass `--fresh`.
 
+**Ordering with docket (from its coordinator):** the installed docket window accepts exactly one stdout line from the launcher. Until docket-dnc.37.22 is installed, a resume started from the window's Start (two lines) is shown there as a launcher failure even though the coordinator came back. From a shell nothing is affected. Merging this before that docket change is safe but will look wrong in the window.
+
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
