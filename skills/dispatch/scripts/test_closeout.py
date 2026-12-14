@@ -30,6 +30,7 @@ if tool == 'gh':
         (root/'body').write_bytes(Path(args[args.index('--body-file')+1]).read_bytes())
         print(os.environ['URL'])
     elif args[:2] == ['pr','view']:
+        if os.getenv('NO_PR'): sys.exit('no pull requests found for branch')
         print(json.dumps(dict(url=os.environ['URL'],state=os.getenv('STATE','MERGED'),
                               headRefName='feat/demo',baseRefName='main')))
     else: sys.exit(95)
@@ -579,6 +580,47 @@ class CloseoutTest(unittest.TestCase):
         (self.tree/'notes').touch()
         self.cli(*RETIRE, code=2)
         self.publish(2)
+
+    def build_without_pr(self):
+        with (self.docs/'loop.md').open('a') as loop:
+            print('- Base SHA:', self.git(self.tree, 'rev-parse', 'HEAD'), file=loop)
+        self.env.update(NO_PR='1', ANSWERS='[]')
+
+    def assert_retired_without_changes(self, out):
+        self.assertIn('retired a build with no changes', out)
+        self.assertNotIn('gh pr', self.calls.read_text())
+        self.assertNotIn('verify_merged', out)
+        self.assertIn('sync_main main: ok', out)
+        self.assertIn('build_previews build: ok', out)
+        self.assertIn('try_it_previews try-it-x-1: ok', out)
+        self.assertEqual(self.terms.read_text(), '[]')
+        self.assertFalse(self.tree.exists())
+        self.assertNotIn('feat/demo', self.git(self.repo, 'branch'))
+
+    def test_no_pr_close_at_base(self):
+        self.build_without_pr()
+        (self.tree/'.pi').mkdir()
+        (self.tree/'.pi/log').touch()
+        self.assert_retired_without_changes(self.cli(*RETIRE))
+        self.assertEqual(self.status.read_text(), 'closed')
+
+    def test_no_pr_keep_at_base(self):
+        self.build_without_pr()
+        out = self.cli(*KEEP, '--question', 'Proceed?')
+        self.assert_retired_without_changes(out)
+        self.assertEqual(self.status.read_text(), 'open')
+        self.assertIn('x-1: x-q-123', out)
+        self.assertIn('docket hold x-1 --reason needs review --waits-on owner', self.calls.read_text())
+
+    def test_no_pr_refuses_even_empty_commit(self):
+        self.build_without_pr()
+        self.git(self.tree, 'commit', '-q', '--allow-empty', '-m', 'new commit')
+        self.assertIn('no pull requests found', self.cli(*RETIRE, code=2))
+
+    def test_no_pr_refuses_dirty_tree(self):
+        self.build_without_pr()
+        (self.tree/'code').write_text('unsaved')
+        self.assertIn('dirty worktree', self.cli(*RETIRE, code=2))
 
     def test_retire(self):
         (self.tree/'.pi').mkdir()
