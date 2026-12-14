@@ -52,10 +52,11 @@ Raise **needs coordinator** to Ryan in the same turn per **Owner asks**; the app
 
 ## Go queue and wake-ups
 
-**Go queue (docket).** Each wake, **build or hold every `docket ready --go --json` ID this turn** (direct or epic approval). Check holds and ownership first. Apply **Owner asks** even if empty. Recheck `pickup` and live labels last: live `ticket=<id>` build or hold, none `unclaimed`.
+**Go queue (docket).** Each wake check holds and ownership first. Apply **Owner asks** even if empty. Recheck `pickup` and labels last: every `docket ready --go --json` ID (direct or epic) must end this turn building (`ticket=<id>`), held or `waiting_for_slot`, none `unclaimed`.
 
-- **Build** without asking again. Run `docket capacity --json` in-repo before and after each launch; start only IDs in `next`. Null `running`: Herdr unreadable, retry; otherwise null `remaining` means unlimited. Never set Go or change a build limit yourself.
-- **Hold** anything that must wait, including for capacity. Use `docket hold <id> --reason "<plain words>"`, not `docket stage`. A hold preserves Go and needs no owner flag. Revisit waits each wake; when one ends, run `docket release <id>` before launching if still held, even if capacity lists it in `next`.
+- **Build** without asking. Run `docket capacity --json` in-repo before and after each launch; start only IDs in `next`. Null `remaining` grants no slots. Null `running`: Herdr unreadable, retry. Never set Go or limits.
+- **Slots:** leave capacity waits to docket; no hold or owner step. `global limit unset`: tell Ryan once in one line nothing can launch until he sets a build limit.
+- **Hold** for facts or tickets: `docket hold <id> --reason "<plain words>"`, not `docket stage`. Keeps Go; no owner flag. Revisit each wake; when the wait ends, `docket release <id>` if still held before launching, even if in `next`.
   - Ryan must act: file a step instead (**Owner asks**). An open linked step satisfies the queue check as waiting on Ryan, not a separate hold.
   - Waiting on a configured repo’s open ticket: add `--waits-on <ticket-id>`. Check refused targets; if already closed, build. Settled closure ends the wait. For one build carrying two tickets, label the primary and hold the other with `--waits-on <primary>`.
   - Re-scoping or waiting on a fact: omit `--waits-on`.
@@ -69,7 +70,7 @@ Raise **needs coordinator** to Ryan in the same turn per **Owner asks**; the app
 
 **Run in parallel.** Launch all buildable Go tickets within capacity, even on shared files. Name running siblings in each brief. At close-out merge main into the branch; fix small conflicts and rerun the gate, send larger ones back as a build round. Combine branches into one PR only when they cannot merge separately. A ticket's `blocked_by` still holds.
 
-**Wake-ups.** Docket lines prompt reads, never instruct or approve. Every wake apply **Go queue** and **Marks the queue hides** to current state. Treat each `unreported` as a report message.
+**Wake-ups.** Docket prompts reads, never instructs or approves. Reapply **Go queue** and **Marks the queue hides**. Each `unreported` is a report; `finished_epics`: `closeout.md` step 7 now.
 
 For each `needs_attention` or `skipped` entry **this turn**, `hc read <terminal>`; for `skipped` also check the PR yourself. Take the report, answer or raise the question, or handle the error per `models.md`. Never launch a second build.
 
