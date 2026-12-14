@@ -1,43 +1,35 @@
 ## Summary
 
-One global coordinator that owns no repo: `coordinator-start --global` starts, reuses, focuses and resumes it, and a new role file says the little it may do.
+Second part of the global coordinator role: the launcher and the role file now match the docket that is installed.
 
-```text
-coordinator-start --global [--focus] [--fresh]     -> "global: started at A" | "global: already running at A"
-coordinator-start --global --focus --expect A       -> "global: focused A", never starts; refusal: one stderr line, exit 1
-coordinator-start --global <repo>                   -> usage error, exit 2
-  terminal: name and space "global", home folder, label role=global-coordinator, session label
-  hang-up and resume as for repos, printed with "global:"
-  repo lookups match only role=coordinator, the global lookup only role=global-coordinator
-  repo forms unchanged, including focusing the reported global address for a repo (docket still sends it)
+```diff
+ coordinator-start --focus --expect ADDRESS REPO
+-  accepted ADDRESS when docket reported it for the repo, even the global coordinator's
++  accepts only a live terminal labelled role=coordinator in that repo's main checkout;
++  anything else: one stderr line, exit 1, no focus
+   (docket's window now focuses the global coordinator only with --global)
 
-skills/dispatch/global.md (the global coordinator's start prompt points here)
-  for each notice, read docket coordinator --json
-    repo has a live coordinator -> pass the notice to it and stop, even for an approved pull request
-    repo has none               -> tell the owner once, with the command to start one, listing its
-                                   ready tickets and build questions; merge only a pull request he
-                                   approved, after checking the record: gh pr merge <n> --merge --repo owner/name
-  never launches or steers builds, answers a build's question, or changes a repo's records
+ skills/dispatch/global.md: route each notice by the repo's `source` in docket coordinator --json
++  own | repo_config  -> pass the notice to the repo's address and stop
++  covered            -> tell the owner once; merge only a verified approved pull request
++  unreachable | conflict | ambiguous | not configured | failed read
++                     -> tell the owner once what docket reported and how to start a coordinator;
++                        never merge, never assume the repo is covered
 ```
 
 ## Try it
 
-After merge, and when you are ready to replace the current docket coordinator as you chose:
-
-```sh
-coordinator-start --global --focus
-```
-
-You should see `global: started at <address>` and a new Claude terminal named `global` come to the front; it should read its role file and wait. Run it again: `global: already running at <same address>`. Starting from a repo still gives that repo's own coordinator. The docket window's global control needs docket's side (docket-dnc.43) installed.
+Nothing new to click. In the docket window, focusing the global coordinator and focusing a repo's own coordinator should bring up two different terminals, as before.
 
 ## Evidence
 
-- **Before:** `--global` was an unknown flag; five fresh sessions told only "you are the global coordinator" and given four items (an approved pull request, a ready ticket and a build question for a repo with no coordinator; a notice for a repo that has one) all behaved as a repo coordinator: close-out, launch or hold, and a docket question. 0 of 5.
-  **After:** 5 of 5 ran only the cross-repo merge for the approved pull request, told the owner once that the repo has no coordinator with the start command, left the ticket and the question alone, and passed the fourth item to that repo's coordinator.
-- Real Herdr with a waiting shell in place of Claude: `global: started at t1dt`, `global: already running at t1dt`, and a made-up address refused with one line, exit 1. The terminal had name `global`, the home folder, `role=global-coordinator`, space `global` and a session label.
-- Nine new launcher tests failed first; the 25 existing ones are unchanged. 157 dispatch script tests and `python3 scripts/check.py` were rerun by `closeout.py publish` on the merged branch. Dispatch SKILL.md is 9,750 of 9,800 bytes.
+- **Before:** two refusal tests failed (the old form exited 0 for the global address and for an unlabelled config address).
+  **After:** 17 focus and global tests pass; refusals print nothing on stdout, one line on stderr, exit 1, and do not focus; focusing a repo's own coordinator still works.
+- Five fresh sessions before and after, given a report in the new shape and four notices. Before: 5 of 5 routed correctly but 0 of 5 told the owner how to start a coordinator for the unreachable repo. After: 5 of 5 merged only the pull request for the covered repo, reported the unreachable repo with docket's reason and the start command without merging its approved pull request, left the ready ticket, and passed the fourth notice to that repo's coordinator.
+- The shape and the window's launcher calls were given by docket's coordinator from docket's code and the installed binary; `docket coordinator --json` here shows it.
+- 155 dispatch script tests and `python3 scripts/check.py` were rerun by `closeout.py publish` on the merged branch.
 
-**Not verified:** no real global coordinator has been started, no real merge has been made by one, and the docket window's side is not installed. The sessions were given an approval already verified, so the approval check in the role file was not exercised.
+**Not verified:** no real merge by the global coordinator yet. The running global coordinator (t1dx) read the earlier role file at start; it has to re-read it after this merges.
 
 ## Merge Danger
 
@@ -45,6 +37,6 @@ You should see `global: started at <address>` and a new Claude terminal named `g
 
 **Blast Radius:** coordinators
 
-Nothing changes until someone runs `--global`. The current docket coordinator has no role label and is not adopted: the first `--global` start creates a second, separate terminal.
+A repo whose coordinator is only named in docket's config (deprecated), with no labelled terminal, can no longer be focused with `--expect`; no repo is in that state today. Three repos are currently reported unreachable, so with this change the global coordinator will report them to the owner instead of acting for them, which is docket's intended reading until docket-v4f is decided.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
