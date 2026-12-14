@@ -15,78 +15,30 @@ Scripts live in `~/dev/utils/skills/skills/dispatch/scripts/`; set `D=~/dev/util
 
 ## Prepare and brief
 
-1. Pick a unique short kebab-case build name and a feature-branch worktree (`using-git-worktrees`). Name the worktree folder after the build: Herdr uses the folder for the visible space title. Check `hc ls` and worktree ownership: one build/writer per worktree. Record the worktree's branch and full base SHA. Stop on a default branch or detached HEAD.
-2. Resolve brief and report paths with `$TICKETS doc path brief <ticket> --next` and `$TICKETS doc path report <ticket> --next` in the ticket repo’s main checkout; check the rounds agree. Paste the exact absolute report path returned by the tool into the brief. Record the build name, ticket(s), worktree, branch, base SHA, chosen model, brief/report paths and fix-round count in the ticket's `loop` document. This is the restart record, not a second ticket tracker.
-3. Fill every slot below. The **Standing rules** block is the single source to paste at the top of every brief, including fix rounds. Substitute the coordinator's actual `$HC_TERMINAL_ID`, not a variable that would expand to the child's address. No unresolved placeholders may reach the build.
+From the coordinator’s Herdr terminal in the docket repo’s main checkout:
 
-```markdown
-# Brief: <ticket> — <title>
-
-## Standing rules
-- You are a build session. Your coordinator is the Claude Code session in Herdr terminal <coordinator address>. Read `hc --skill` before driving terminals.
-- Work only in <absolute worktree> on <feature branch>. One writer per worktree. Start no child agents unless this brief explicitly authorizes them.
-- Never push, open a PR or merge. Commit policy: <granular commits authorized here / leave changes for coordinator>. The coordinator owns publication.
-- Use only the ticket repo’s offline ticket and document commands (see the `tickets` skill’s Ticket tool rule). Never run the tracker’s service verbs or start its units.
-- Never run `hc` with `XDG_RUNTIME_DIR` changed.
-- Never stop or restart herdr-core or quit Herdr. Never interrupt or kill a terminal you did not start. Terminal removal belongs to the coordinator. Send only to your coordinator or your own authorized children.
-- A question for Ryan goes to the coordinator: `hc send <coordinator address> "[<ticket> question] <question, options and recommendation>"`. Then wait for the answer in your own terminal; do not guess on anything that changes what gets built. If delivery fails, retain the question and report the blocker; silence is not an answer.
-- Write your report to <absolute report path in main checkout>, not inside this worktree. Then run `hc send <coordinator address> "[<ticket> report] <absolute report path>"`. A failed send does not erase the report: retain its path for recovery.
-- If the coordinator re-announces its address, use that address for subsequent questions and reports.
-
-## Goal
-<outcome, not a list of steps>
-
-## Read first
-<local AGENTS.md, tickets/spec, files and prior reports this builds on>
-
-## Tickets
-<ids; start with $TICKETS update <id> --status in_progress unless already claimed>
-The coordinator creates new tickets in the main checkout and closes them after verification. Report discovered work rather than creating tickets here.
-
-## Skills
-- `tdd` at <agreed seams, or none with reason>.
-- `verify-before-claiming` before writing the report.
-- `code-review` on your diff against <base SHA>: Standards then Spec (the tickets above), plus Risk for persistence, wire formats, public APIs, shared config or concurrency. Run axes in this session, without subagents. Fix Critical and Important findings, then re-run the gate.
-
-## Decisions already made
-<apply these; do not re-ask>
-
-## Scope and boundaries
-<allowed paths, off-limits work, deploy constraints, other task-specific rules>
-
-## Browser checks
-<coordinator: check devserve registration first; retain the applicable instructions below>
-For a registered app, use `devserve`. For user-facing work, start from this worktree with `DEVSERVE_OWNER=try-it-<ticket> devserve up`; otherwise use the launch owner <build name>. Confirm `devserve ls --json` shows this worktree and owner; report unit, URL, database and browser evidence. Report startup or ownership failure rather than improvising a server. For user-facing work, use `walkthrough` to write `builds/<ticket>/walkthrough.json`, seed this preview and run `walkthrough record` against it. Leave the preview running for coordinator close-out; screenshots remain required.
-For an unregistered app, use separate ports and a database unique to this worktree. Registration needs operator approval.
-
-## Build loop
-Send material blockers to the coordinator with `hc send`. Work until every done criterion holds. Hand off early only near the context limit (above about 85%), at a clean, green point, with a precise list of what remains; a table without its executor is not a stopping point. A partial report must say partial.
-
-## Done when
-<checkable criteria, exact gate and expected result, tests and evidence>
-
-## Report back
-At the standing-rules report path: what changed, evidence, review findings per axis (fixed and open), remaining work, commit SHA(s) if any, and final gate output. Include a `## Try it` block for user-facing work: preview unit, owner and URL; walkthrough JSON path; seed commands with preview database settings; recording command, result and video path. Then send the report path as specified above.
+```bash
+python3 "$D/launch.py" prepare <ticket> --name <build> --branch <type/ticket-slug> \
+  [--also <ticket> ...] [--worktree <existing-path>] [--model <provider/model>]
 ```
 
-For the browser slot, inspect registration as well as running units using `devserve`: no running preview does not mean unregistered. Done preparing when the brief is complete, the report path is absolute and round-specific, and ownership is unambiguous.
+Pick a unique short kebab-case name. The new sibling worktree takes that name; Herdr uses the folder as the visible space title. For an existing worktree (even in another repo), confirm sole ownership and supply its actual branch. Choose an available, authenticated model (`pi --list-models`) per [Billing and fallback](#billing-and-fallback). Use `--also` for tickets carried by this build.
+
+Edit the printed brief. [brief-template.md](brief-template.md) supplies Standing rules, including for fix rounds. Narrow commit permission if needed. Replace every `<<FILL: …>>` line:
+
+- Goal: outcome, not steps. Read first: local AGENTS.md, tickets/spec, verified file paths and prior reports.
+- Skills: agreed `tdd` seams or why none, plus task-specific skills. Decisions: settled choices the build must not re-ask.
+- Scope: allowed paths, off-limits work, sibling builds and deploy constraints.
+- Browser checks: inspect `devserve` registration as well as running units. Keep only applicable instructions, or write “None”.
+- Done when: checkable criteria, exact gate, expected result, tests and evidence.
 
 ## Launch
 
-Choose a model from `pi --list-models` for a provider pi is logged in to; pi's settings name the default provider. Apply [Billing and fallback](#billing-and-fallback), then pin the model with `--model` on the launch command. From the coordinator's Herdr terminal:
+From the same terminal and checkout, launch sequentially: `python3 "$D/launch.py" start <ticket>`.
 
-```bash
-hc run --bg --outlive-parent --name <build-name> --cwd <absolute-worktree> \
-  --label ticket=<ticket-id> --label herdr.space=<build-name> \
-  -- env DEVSERVE_OWNER=<build-name> pi --model <provider/model> \
-  "Read <absolute-brief-path> and do what it says."
-```
-
-`ticket` is the primary ticket (list any additional tickets in the brief/loop record); `herdr.space` groups this child into its own space, while the working folder supplies the visible title, not the label value. The parent must be the coordinator's terminal. Set `DEVSERVE_OWNER` in the child command, not just the caller's environment. Use no template and no print mode. Launch sequentially; keep the returned address rather than resolving a reusable name later.
-
-Record the returned terminal address in the loop document. Use `hc get <address>` to check parent, cwd, labels and `die_with_parent: false`; `hc ls --label ticket=<ticket-id>` filters by label but does not print labels in its JSON. With the `env DEVSERVE_OWNER=… pi` wrapper, `agent` is `env` in the launch reply and null in `hc get`; this is not a fault. Native status, turn and labels still report correctly.
-
-The brief task is a pi program argument, delivered when the program starts. Confirm startup from native `hc get` state within **60 seconds of launch**: require `state: live` and either `status.state: working` or `turn >= 1`. If startup is pending, use `hc wait <address> --timeout <seconds-remaining>` for a check-in, one wait per tool call, then inspect native state. Exit is failed immediately; reaching the deadline without the required native state is failed. Startup idle alone does not confirm delivery. Do not use screen prose to decide startup success. Read the terminal only to diagnose a failure; never blindly resend or launch a duplicate. A usual startup failure is missing provider authentication: pi stays live and idle with “No API key found” rather than reaching working. Record the startup evidence in the loop document.
+- **0:** native startup confirmed. Keep the printed address, not the reusable name. Check `hc get <address>` for parent, cwd, labels and `die_with_parent: false`. A null `agent` is normal with the `env` wrapper. Recheck capacity and pickup; `start` holds each `--also` ticket against the primary.
+- **2:** refused. Resolve the reported prerequisite before starting.
+- **1:** launch attempted, startup or hold unconfirmed. Inspect the ticket’s `loop` document and `hc get <address>`; use `hc read` to diagnose (e.g. missing provider authentication). Never blindly resend or relaunch.
 
 ## Observe and steer
 
@@ -120,7 +72,7 @@ Raise **needs coordinator** to Ryan in the same turn per **Owner asks**; the app
 
 ## Billing and fallback
 
-ChatGPT models (`openai-codex/*`) use Ryan's subscription; Opus 5.5 in Pi bills as API usage. Default builds to `openai-codex/gpt-6-astra`. Choose `anthropic/claude-opus-5-5` up front for really complex slices: open design, state machine design, migrations on shared data, unknown-cause bugs across layers, permissions/brand scope, money or metric logic. Never Sonnet or Haiku in Pi. Earlier GPT tiers remain available by explicit request: `openai-codex/gpt-6.1-sol` for general builds and `openai-codex/gpt-6-luna` for chores.
+ChatGPT models (`openai-codex/*`) use Ryan's subscription; Opus 5.5 in Pi bills as API usage. Default builds to the Astra model named on the first line of [brief-template.md](brief-template.md). Choose `anthropic/claude-opus-5-5` up front for really complex slices: open design, state machine design, migrations on shared data, unknown-cause bugs across layers, permissions/brand scope, money or metric logic. Never Sonnet or Haiku in Pi. Earlier GPT tiers remain available by explicit request: `openai-codex/gpt-6.1-sol` for general builds and `openai-codex/gpt-6-luna` for chores.
 
 - **Host without Anthropic models** (`pi --list-models anthropic` lists none): Opus and Fable steps are unavailable. Pin one GPT tier by the hardest part of the brief: Sol by default, Astra for the complex slices above, Luna for mechanical chores. At a usage limit ask Ryan rather than switching; after three stuck fix rounds move up one GPT tier or tell Ryan if already at the top.
 - **Detect a usage limit:** on error or a stopped build without a report, read the actual provider error and current model. A usage/extra-usage refusal, rate-limit error or HTTP 429 is limit evidence; a quoted example or launch model is not. If the current model or cause is unclear, ask rather than guessing. Keep the error and model in the loop record.
