@@ -6,7 +6,9 @@ Run in a docket repo's main checkout. stdout is JSON:
                     but neither in `docket ready --go` nor running
   unreported        stopped builds with a current report but no open PR
   stale_holds       holds over an hour old not waiting on the owner or an unfinished ticket
-  board             work if any ready ticket is unclaimed or unapproved, else empty
+  needs_attention   stopped builds not covered by a wait or review
+  skipped           stopped builds needing manual PR checks, if any
+  board             work for either list or unclaimed/unapproved ready tickets, else empty
 Exit 1: read failed (unknown). Hidden marks (3) take precedence over empty (4).
 Exit 0: work with no hidden marks.
 """
@@ -18,6 +20,10 @@ import re
 import subprocess
 import sys
 import tomllib
+
+
+STOPPED = {'turn_ended', 'build_blocked', 'build_error'}
+PICKUPS = {'unclaimed', 'building', 'held', 'waiting_on_you', *STOPPED}
 
 
 def read(command, cwd=None):
@@ -102,17 +108,41 @@ def unreported(tickets):
     return reports
 
 
+def stopped_builds():
+    # Unlike ready --go, stalled checks open pulls before reporting a stopped build.
+    report = read(['docket', 'stalled', '--json'])
+    notes = report['skipped']
+    if not isinstance(notes, list) or not isinstance(report['tickets'], list):
+        raise ValueError('invalid docket stalled report')
+    global_skip = next((note for note in notes if note == 'Pull request read skipped.'), None)
+    named = {note['id']: note['reason'] for note in notes if isinstance(note, dict)}
+    attention, skipped = [], []
+    for row in report['tickets']:
+        state = row['accounted']
+        if state['kind'] not in STOPPED:
+            continue
+        key = row['id']
+        entry = {'id': key, 'kind': state['kind'], 'terminal': state['terminal']}
+        reason = named.get(key, global_skip)
+        if reason:
+            skipped.append({**entry, 'reason': reason})
+        else:
+            attention.append(entry)
+    return attention, skipped
+
+
 def main():
     try:
         tickets = ticket_rows("ls")
         queued = {t["id"]: t["pickup"] for t in ticket_rows("ready", "--go")}
         for key, pickup in queued.items():
-            if pickup not in ("unclaimed", "building", "held", "waiting_on_you"):
+            if pickup not in PICKUPS:
                 raise ValueError(f"unknown pickup for {key}: {pickup}")
         ready = {t["id"] for t in ticket_rows("ready")
                  if t["status"] == "open" and t["type"] != "epic"}
         # Queue membership includes approvals inherited from a parent epic.
-        work = "unclaimed" in queued.values() or not ready.issubset(queued)
+        attention, skipped = stopped_builds()
+        work = bool(attention or skipped) or "unclaimed" in queued.values() or not ready.issubset(queued)
         outside = []
         for ticket in tickets:
             if ticket["status"] not in ("open", "deferred") or ticket["type"] == "epic":
@@ -128,12 +158,15 @@ def main():
                 raise ValueError("cannot verify live ticket labels")
             running = set(capacity["ids"])
             outside = [row for row in outside if row["id"] not in running]
-        reports = unreported(tickets)
+        # A second failed PR read must not hide builds flagged for manual checks.
+        manual = {row['id'] for row in skipped}
+        reports = unreported(t for t in tickets if t['id'] not in manual)
         stale = stale_holds(tickets)
     except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
         print(f"go-state: {error}", file=sys.stderr)
         return 1
     print(json.dumps({"go_outside_queue": outside, "board": "work" if work else "empty",
+                      "needs_attention": attention, **({'skipped': skipped} if skipped else {}),
                       "unreported": reports, "stale_holds": stale}, indent=2))
     if outside:
         return 3

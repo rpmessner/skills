@@ -44,7 +44,7 @@ elif name == 'hc' and args[0] == 'ls':
     rows = []
     if '--label' in args:
         if args[args.index('--label') + 1] == os.getenv('LABEL'):
-            rows.append({'state':'live', 'name':'other'})
+            rows.append({'state':'live', 'name':'other', 'address':'t8'})
     elif os.getenv('NAME'):
         rows.append({'state':'finished', 'name':os.environ['NAME']})
     print(json.dumps({'terminals':rows}))
@@ -52,6 +52,8 @@ elif name == 'docket' and args == ['capacity', '--json']:
     print(os.getenv('CAPACITY', '{"running":0,"next":["demo-1"]}'))
 elif name == 'docket' and args == ['ready', '--go', '--json']:
     print(os.getenv('READY', '[{"id":"demo-1","pickup":"unclaimed"}]'))
+elif name == 'docket' and args == ['stalled', '--json']:
+    print(os.environ['STALLED'])
 elif name == 'docket' and args[0] == 'hold':
     sys.exit(int(os.getenv('HOLD_ERROR','0')))
 elif name == 'hc' and args[0] == 'run':
@@ -172,6 +174,31 @@ else:
         self.env['READY'] = '[{"id":"demo-1","pickup":"held"}]'
         self.assertIn('docket release', self.cli('start', 'demo-1', code=2))
         self.assertNotIn('Launch:', self.loop.read_text())
+        self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
+
+    def test_stopped_pickup_points_to_existing_build_before_availability_check(self):
+        self.prepare()
+        self.fill()
+        self.env['LABEL'] = 'ticket=demo-1'
+        for kind in ('turn_ended', 'build_blocked', 'build_error'):
+            with self.subTest(kind=kind):
+                self.env['READY'] = json.dumps([{'id': 'demo-1', 'pickup': kind}])
+                self.env['STALLED'] = json.dumps({'tickets': [
+                    {'id': 'other', 'accounted': {'kind': kind, 'terminal': 't2'}},
+                    {'id': 'demo-1', 'accounted': {'kind': kind, 'terminal': 't7'}}]})
+                error = self.cli('start', 'demo-1', code=2)
+                self.assertIn('hc read t7', error)
+                self.assertIn('no second build', error)
+        self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
+
+    def test_review_masks_terminal_use_ticket_label_or_explain_lookup(self):
+        self.prepare()
+        self.fill()
+        self.env['READY'] = '[{"id":"demo-1","pickup":"turn_ended"}]'
+        self.env['STALLED'] = '{"tickets":[{"id":"demo-1","accounted":{"kind":"in_review"}}]}'
+        self.assertIn('hc ls --label ticket=demo-1', self.cli('start', 'demo-1', code=2))
+        self.env['LABEL'] = 'ticket=demo-1'
+        self.assertIn('hc read t8', self.cli('start', 'demo-1', code=2))
         self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
 
     def test_missing_pickup(self):

@@ -18,7 +18,7 @@ def ticket(ticket_id, status, go=None, kind='task', blocked_by=()):
 
 class GoStateTest(unittest.TestCase):
     def run_script(self, tickets, queued=(), running=(), ready=(), pickup=None, builds=(),
-                   published=(), holds=None, other=()):
+                   published=(), holds=None, other=(), stalled=(), skipped=()):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         subprocess.run(['git', 'init', '-q', temp.name], check=True)
@@ -47,6 +47,7 @@ class GoStateTest(unittest.TestCase):
             gh.write_text(
                 f'#!{sys.executable}\nimport json,sys\n'
                 'assert sys.argv[1:4] == ["pr", "list", "--head"]\n'
+                f'if {published is None}: sys.exit(1)\n'
                 'assert sys.argv[5:7] == ["--state", "open"]\n'
                 f'print(json.dumps([{{}}] if sys.argv[4] in {published!r} else []))\n')
             gh.chmod(0o755)
@@ -57,6 +58,8 @@ class GoStateTest(unittest.TestCase):
             'from pathlib import Path\n'
             f'if Path.cwd().name == "other": tickets={other!r}\n'
             'if sys.argv[1:]==["ls","--json"]: print(json.dumps(tickets))\n'
+            'elif sys.argv[1:]==["stalled","--json"]:\n'
+            f'    print(json.dumps({{"tickets": {stalled!r}, "skipped": {skipped!r}}}))\n'
             'elif sys.argv[1:]==["hold","--list","--json"]:\n'
             f'    holds={holds if holds is not None else {}!r}\n'
             '    if holds == "fail": sys.exit(2)\n'
@@ -120,7 +123,8 @@ class GoStateTest(unittest.TestCase):
              ticket('a-3', 'open'), ticket('a-4', 'closed', go=GO),
              ticket('a-5', 'open', go=GO, kind='epic')], queued=['a-2'])
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(out, {'go_outside_queue': [], 'board': 'work', 'unreported': [], 'stale_holds': []})
+        self.assertEqual(out, {'go_outside_queue': [], 'board': 'work', 'unreported': [],
+                               'stale_holds': [], 'needs_attention': []})
 
     def test_no_available_pickup_is_empty(self):
         pickup = {'a-1': 'held', 'a-2': 'waiting_on_you', 'a-3': 'building'}
@@ -129,7 +133,51 @@ class GoStateTest(unittest.TestCase):
             [ticket('a-4', 'open', blocked_by=['a-1']), ticket('a-5', 'deferred'),
              ticket('a-6', 'open', kind='epic')], queued=list(pickup), pickup=pickup)
         self.assertEqual(result.returncode, 4, result.stderr)
-        self.assertEqual(out, {'go_outside_queue': [], 'board': 'empty', 'unreported': [], 'stale_holds': []})
+        self.assertEqual(out, {'go_outside_queue': [], 'board': 'empty', 'unreported': [],
+                               'stale_holds': [], 'needs_attention': []})
+
+    def test_stopped_build_needs_attention_even_outside_ready(self):
+        for kind in ('turn_ended', 'build_blocked', 'build_error'):
+            for queued in ([], ['a-1']):
+                with self.subTest(kind=kind, queued=queued):
+                    evidence = {'kind': kind, 'terminal': 't7'}
+                    result, out = self.run_script(
+                        [ticket('a-1', 'in_progress', go=GO)], queued=queued, pickup={'a-1': kind},
+                        stalled=[{'id': 'a-1', 'accounted': evidence}])
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(out['board'], 'work')
+                    self.assertEqual(out['needs_attention'], [{'id': 'a-1', **evidence}])
+
+    def test_stalled_wait_or_review_overrides_offline_pickup(self):
+        for kind in ('in_review', 'waiting_on_you', 'asked', 'held', 'building'):
+            with self.subTest(kind=kind):
+                result, out = self.run_script(
+                    [ticket('a-1', 'open', go=GO)], queued=['a-1'], pickup={'a-1': 'turn_ended'},
+                    stalled=[{'id': 'a-1', 'accounted': {'kind': kind}}])
+                self.assertEqual(result.returncode, 4, result.stderr)
+                self.assertEqual(out['needs_attention'], [])
+
+    def test_skipped_pull_read_requires_manual_check(self):
+        reason = 'Pull request read skipped.'
+        evidence = {'kind': 'turn_ended', 'terminal': 't7'}
+        for skip in (reason, {'id': 'a-1', 'reason': reason}):
+            with self.subTest(skip=skip):
+                result, out = self.run_script(
+                    [ticket('a-1', 'open', go=GO)], queued=['a-1'], pickup={'a-1': 'turn_ended'},
+                    stalled=[{'id': 'a-1', 'accounted': evidence}], skipped=[skip])
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(out['board'], 'work')
+                self.assertEqual(out['needs_attention'], [])
+                self.assertEqual(out['skipped'], [{'id': 'a-1', **evidence, 'reason': reason}])
+
+    def test_failed_pr_read_cannot_hide_skipped_build_with_report(self):
+        result, out = self.run_script(
+            [ticket('a-1', 'in_progress', go=GO)], builds=[('a-1', 'done', True)], published=None,
+            stalled=[{'id': 'a-1', 'accounted': {'kind': 'turn_ended', 'terminal': 't0'}}],
+            skipped=['Pull request read skipped.'])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(out['skipped'][0]['id'], 'a-1')
+        self.assertEqual(out['unreported'], [])
 
     def test_unapproved_ready_ticket_is_work(self):
         result, out = self.run_script([ticket('a-1', 'open')], ready=['a-1'])
