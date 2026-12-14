@@ -226,20 +226,52 @@ def terminals(a):
     return parent, children
 
 
+def require_approval(a, url):
+    if not a.configured:
+        require(a.approved_in_chat, f'outside docket config: need --approved-in-chat for {url}')
+        return
+    questions = json.loads(output('docket', 'question', 'ls', '--json'))
+    matching = [q for q in questions if q.get('pull') == url]
+    need = f'need an answered accept for {url}'
+    if not matching and any(q.get('pull') and q.get('answer') == 'accept' for q in questions):
+        raise ValueError(f'no answer for this PR (accept for wrong URL); {need}')
+    require(matching, f'no answer; {need}')
+    require(len(matching) == 1 and matching[0].get('kind') == 'confirm', need)
+    question = matching[0]
+    require(question.get('status') == 'answered', f'no answer; {need}')
+    require(question.get('answer') == 'accept', f'declined; {need}')
+
+
+def approved(a):
+    build(a)
+    prs = json.loads(output('gh', 'pr', 'list', '--head', a.branch, '--state', 'all',
+                            '--json', 'state,url,headRefName,baseRefName'))
+    branch = [pr for pr in prs if pr['headRefName'] == a.branch]
+    candidates = [pr for pr in branch if pr['state'] == 'OPEN']
+    if not candidates:
+        candidates = [pr for pr in branch if pr['state'] == 'MERGED']
+    require(candidates, f'no pull request open or merged for {a.branch}')
+    require(len(candidates) == 1, 'ambiguous pull requests')
+    pr = candidates[0]
+    require(pr['baseRefName'] == a.base, 'PR targets a different base')
+    url = pr['url']
+    number = re.search(r'/pull/([1-9][0-9]*)\Z', url)
+    require(number, 'invalid pull request URL')
+    if pr['state'] == 'MERGED':
+        print(f'already merged {url}')
+        return
+    require_approval(a, url)
+    print(f'approved {url}')
+    print(f'gh pr merge {number[1]} --merge')
+
+
 def check_retire(a):
     build(a)
     require((a.close or a.keep or '').strip(), 'supply a reason')
     pr = json.loads(output('gh', 'pr', 'view', a.branch, '--json', 'state,url,headRefName,baseRefName'))
     require(pr['state'] == 'MERGED' and pr['headRefName'] == a.branch and pr['baseRefName'] == a.base
             and pr['url'], f'need a MERGED pull request for {a.branch} into {a.base}')
-    if a.configured:
-        questions = json.loads(output('docket', 'question', 'ls', '--json'))
-        matching = [q for q in questions if q.get('pull') == pr['url']]
-        require(len(matching) == 1 and matching[0].get('kind') == 'confirm'
-                and matching[0].get('status') == 'answered' and matching[0].get('answer') == 'accept',
-                f'need an answered accept for {pr["url"]}')
-    else:
-        require(a.approved_in_chat, f'outside docket config: need --approved-in-chat for {pr["url"]}')
+    require_approval(a, pr['url'])
     if os.path.lexists(a.tree):
         clean(a)
     if a.terminal:
@@ -366,6 +398,7 @@ Closed tickets: {', '.join(closed) or 'none'}.
 
 # Each plan starts with a read-only guard. Later failures leave work for a retry.
 PLANS = {
+    'approved': (approved,),
     'publish': (check_publish, merge, documents, gates, push, pull_request),
     'records': (check_records, records_tree, records_commit, push, pull_request, remove_tree),
     'retire': (check_retire, sync_main, verify_merged, ticket, build_previews, try_it_previews,
@@ -396,11 +429,12 @@ def main():
     publish.add_argument('--title', required=True)
     publish.add_argument('--gate', action='append')
     retire = commands.add_parser('retire')
-    retire.add_argument('ticket')
+    for command in (commands.add_parser('approved'), retire):
+        command.add_argument('ticket')
+        command.add_argument('--approved-in-chat', action='store_true')
     reason = retire.add_mutually_exclusive_group(required=True)
     reason.add_argument('--close')
     reason.add_argument('--keep')
-    retire.add_argument('--approved-in-chat', action='store_true')
     retire.add_argument('--only-primary', action='store_true')
     records = commands.add_parser('records')
     records.add_argument('--ticket', required=True)
@@ -416,7 +450,8 @@ def main():
             result = 'ok'
             if effect is ticket:
                 result = 'closed' if a.close else 'open on hold'
-            print(f'{effect.__name__} {target(a, effect)}: {result}', flush=True)
+            if effect is not approved:
+                print(f'{effect.__name__} {target(a, effect)}: {result}', flush=True)
             if effect is pull_request:
                 owner_line(a)
         except (ValueError, KeyError, TypeError, IndexError, OSError, subprocess.SubprocessError,

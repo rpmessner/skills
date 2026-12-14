@@ -15,7 +15,7 @@ Pick a unique short kebab-case name. The new sibling worktree takes that name; H
 
 For your own change, add `--self`. Work in the printed worktree; skip the brief, `start` and report. Use the same review, gates and close-out. After retirement, another `prepare` replaces `loop.md`. Rewrite `pr.md` for the new change; git keeps the history. Docket assigns the next brief and report paths separately.
 
-For a build, edit the printed brief. [brief-template.md](brief-template.md) supplies Standing rules, including for fix rounds. Narrow commit permission if needed. Replace every `<<FILL: …>>` line:
+For a build, write one file with a `## <blank name>` heading for every `<<FILL: …>>` line in the printed brief. Copy names exactly (e.g. `## TDD seams and other skills`). Each section body replaces its marker line verbatim. Run `python3 "$D/launch.py" fill <ticket> --from <file>`; fix missing or unknown sections and retry on refusal. Review the brief before `start`, which refuses leftover blanks. [brief-template.md](brief-template.md) supplies Standing rules, including for fix rounds. Narrow commit permission if needed.
 
 - Goal: outcome, not steps. Read first: local AGENTS.md, tickets/spec, verified file paths and prior reports.
 - Skills: agreed `tdd` seams or why none, plus task-specific skills. Decisions: settled choices the build must not re-ask.
