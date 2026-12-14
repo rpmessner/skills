@@ -18,6 +18,7 @@ import tomllib
 
 SCRIPTS = Path(__file__).resolve().parent
 SYNC = runpy.run_path(str(SCRIPTS / 'sync-main.py'))
+latest_loop = runpy.run_path(str(SCRIPTS / 'launch.py'))['latest_loop']
 RUNTIME = '.pi'
 FOOTER = '🤖 Generated with [Claude Code](https://claude.com/claude-code)'
 TRAILER = 'Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>'
@@ -36,7 +37,7 @@ def require(condition, message):
 
 
 def output(*args, cwd=None):
-    return os.fsdecode(subprocess.check_output(args, cwd=cwd)).removesuffix('\n')
+    return os.fsdecode(subprocess.check_output(args, cwd=cwd, stderr=subprocess.PIPE)).removesuffix('\n')
 
 
 def git(cwd, *args):
@@ -44,7 +45,7 @@ def git(cwd, *args):
 
 
 def run(*args, cwd=None):
-    subprocess.run(args, cwd=cwd, check=True)
+    subprocess.run(args, cwd=cwd, check=True, capture_output=True)
 
 
 def checkout(a):
@@ -65,7 +66,7 @@ def safe_path(root, relative):
 def build(a):
     checkout(a)
     a.docs = Path('builds') / a.ticket
-    path = safe_path(Path.cwd(), a.docs / 'loop.md')
+    path = latest_loop(safe_path(Path.cwd(), a.docs))
     try:
         loop = path.read_text()
     except FileNotFoundError as exc:
@@ -73,12 +74,20 @@ def build(a):
     fields = dict(re.findall(r'^- ([\w ]+): (.+)$', loop, re.M))
     if 'Tickets' not in fields and 'Ticket' in fields:
         fields['Tickets'] = fields['Ticket']
-    for key in ('Tickets', 'Build name', 'Terminal', 'Worktree', 'Branch', 'Report'):
+    coordinator = fields.get('Author') == 'coordinator'
+    required = ('Tickets', 'Build name', 'Worktree', 'Branch')
+    if coordinator:
+        require('Terminal' not in fields, 'coordinator record cannot have a terminal')
+    else:
+        required += ('Terminal', 'Report')
+    for key in required:
         require(fields.get(key, '').strip(), f'missing {key} in loop.md')
-    require(fields['Tickets'].split()[0] == a.ticket, 'wrong ticket in loop.md')
+    a.tickets = fields['Tickets'].split()
+    require(a.tickets[0] == a.ticket, 'wrong ticket in loop.md')
+    require(all(re.fullmatch(r'[a-zA-Z0-9][\w.-]*', t) for t in a.tickets), 'invalid ticket in loop.md')
     a.name = fields['Build name']
-    a.terminal = fields['Terminal'].split()[0]
-    require(re.fullmatch(r't[0-9a-z]+', a.terminal) and re.fullmatch(r'[\w][\w.-]*', a.name),
+    a.terminal = None if coordinator else fields['Terminal'].split()[0]
+    require((coordinator or re.fullmatch(r't[0-9a-z]+', a.terminal)) and re.fullmatch(r'[\w][\w.-]*', a.name),
             'invalid terminal or build name')
     a.tree = Path(fields['Worktree'])
     require(a.tree.is_absolute() and a.tree.resolve() == a.tree and a.tree != Path.cwd(),
@@ -87,8 +96,10 @@ def build(a):
     require(a.branch not in ('main', 'master', a.base), 'never operate on a default branch')
     require(not a.branch.startswith('-'), 'invalid branch')
     git('.', 'check-ref-format', 'refs/heads/' + a.branch)
-    a.report = Path(fields['Report'])
-    require(a.report == Path.cwd()/a.docs/'report.md', 'unexpected report path')
+    a.report = a.docs / path.name.replace('loop', 'report', 1)
+    a.pr = a.docs / path.name.replace('loop', 'pr', 1)
+    if not coordinator:
+        require(Path(fields['Report']) == Path.cwd()/a.report, 'unexpected report path')
 
 
 def clean(a):
@@ -117,11 +128,12 @@ def check_publish(a):
     clean(a)
     require(git('.', 'rev-parse', 'HEAD') == a.target, 'sync main with origin first')
     a.deletions = set()
-    a.files = [a.docs/'report.md', a.docs/'pr.md']
+    a.files = [a.report] if a.terminal else []
+    a.files.append(a.pr)
     for file in a.files:
         require(safe_path(Path.cwd(), file).is_file(), f'missing {file}')
         safe_path(a.tree, file)
-    body = a.files[1].read_text().rstrip().splitlines()
+    body = a.pr.read_text().rstrip().splitlines()
     require([line for line in body if line in ('## Summary', '## Evidence', '## Merge Danger')]
             == ['## Summary', '## Evidence', '## Merge Danger'] and body[-1] == FOOTER,
             'pr.md needs Summary, Evidence, Merge Danger and final attribution')
@@ -148,8 +160,13 @@ def commit_files(a, subject):
 
 
 def documents(a):
-    commit_files(a, f'docs({a.ticket}): build report and pull request body')
-    a.body = a.tree / a.files[1]
+    a.body = safe_path(a.tree, a.pr)
+    # Keep the edit pending across a failed gate, push or gh call, not across
+    # successful publishes (a later GitHub-only edit belongs to its author).
+    a.pending = Path(git(a.tree, 'rev-parse', '--absolute-git-dir')) / 'closeout-body-pending'
+    if not a.body.exists() or a.body.read_bytes() != a.pr.read_bytes():
+        a.pending.touch()
+    commit_files(a, f'docs({a.ticket}): publish change documents')
 
 
 def gates(a):
@@ -170,13 +187,21 @@ def pull_request(a):
     if prs:
         require(prs[0]['baseRefName'] == a.base, 'existing PR targets a different base')
         url = prs[0]['url']
+        if a.command == 'publish' and a.pending.exists():
+            run('gh', 'pr', 'edit', url, '--body-file', a.body)
     else:
         url = output('gh', 'pr', 'create', '--base', a.base, '--head', a.branch,
                      '--title', a.title, '--body-file', a.body)
-    print(url)
+    if a.command == 'publish':
+        a.pending.unlink(missing_ok=True)
+    a.url = url
+
+
+def owner_line(a):
+    print(a.url)
     where = 'Review in docket’s Pull requests screen' if a.configured else (
         'Outside docket config; please approve in chat or add the repo to docket')
-    print(f'{where}: {url}')
+    print(f'{where}: {a.url}')
 
 
 def terminals(a):
@@ -214,7 +239,8 @@ def check_retire(a):
         require(a.approved_in_chat, f'outside docket config: need --approved-in-chat for {pr["url"]}')
     if os.path.lexists(a.tree):
         clean(a)
-    terminals(a)
+    if a.terminal:
+        terminals(a)
 
 
 def sync_main(a):
@@ -229,16 +255,17 @@ def verify_merged(a):
 
 
 def ticket(a):
-    status = json.loads(output('docket', 'show', a.ticket, '--json'))['status']
-    if a.close:
-        if status != 'closed':
-            run('docket', 'close', a.ticket, '--reason', a.close)
-    else:
-        if status != 'open':
-            run('docket', 'update', a.ticket, '--status', 'open')
-        holds = json.loads(output('docket', 'hold', '--list', '--json'))
-        if holds.get(a.ticket, {}).get('reason') != a.keep:
-            run('docket', 'hold', a.ticket, '--reason', a.keep)
+    for target in [a.ticket] if a.only_primary else a.tickets:
+        status = json.loads(output('docket', 'show', target, '--json'))['status']
+        if a.close:
+            if status != 'closed':
+                run('docket', 'close', target, '--reason', a.close)
+        else:
+            if status != 'open':
+                run('docket', 'update', target, '--status', 'open')
+            holds = json.loads(output('docket', 'hold', '--list', '--json'))
+            if holds.get(target, {}).get('reason') != a.keep:
+                run('docket', 'hold', target, '--reason', a.keep)
     run('docket', 'check')
 
 
@@ -272,7 +299,6 @@ def remove_branch(a):
     if git('.', 'branch', '--list', a.branch):
         verify_merged(a)
         run('git', 'branch', '-d', a.branch)
-    print(f'Retired {a.ticket}: {"closed" if a.close else "open on hold"}')
 
 
 FOLDERS = ('tickets', 'questions', 'builds')
@@ -299,7 +325,6 @@ def check_records(a):
 
 def records_tree(a):
     a.tree = Path(tempfile.mkdtemp(prefix='closeout-')).resolve()
-    print(f'Records worktree: {a.tree}', flush=True)
     run('git', 'worktree', 'add', '-b', a.branch, a.tree, a.target)
 
 
@@ -345,6 +370,21 @@ PLANS = {
 }
 
 
+TARGETS = {
+    merge: 'base', sync_main: 'base', verify_merged: 'branch', gates: 'branch', push: 'branch',
+    pull_request: 'branch', build_previews: 'name', remove_terminals: 'terminal',
+    records_tree: 'tree', records_commit: 'branch', remove_tree: 'tree', remove_branch: 'branch',
+}
+
+
+def target(a, effect):
+    if effect is ticket and not a.only_primary:
+        return ','.join(a.tickets)
+    if effect is try_it_previews:
+        return 'try-it-' + a.ticket
+    return getattr(a, TARGETS.get(effect, 'ticket'), a.ticket)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
@@ -358,6 +398,7 @@ def main():
     reason.add_argument('--close')
     reason.add_argument('--keep')
     retire.add_argument('--approved-in-chat', action='store_true')
+    retire.add_argument('--only-primary', action='store_true')
     records = commands.add_parser('records')
     records.add_argument('--ticket', required=True)
     records.add_argument('--title', required=True)
@@ -367,10 +408,22 @@ def main():
     while effect:
         try:
             effect(a)
+            if effect is check_retire and not a.terminal:
+                plan = tuple(f for f in plan if f is not remove_terminals)
+            result = 'ok'
+            if effect is ticket:
+                result = 'closed' if a.close else 'open on hold'
+            print(f'{effect.__name__} {target(a, effect)}: {result}', flush=True)
+            if effect is pull_request:
+                owner_line(a)
         except (ValueError, KeyError, TypeError, IndexError, OSError, subprocess.SubprocessError,
                 SYNC['Refused']) as exc:
             state, _ = step(plan, index, False)
-            print(f'{state} at {effect.__name__}: {exc}', file=sys.stderr)
+            print(f'{state} at {effect.__name__} {target(a, effect)}: {exc}', file=sys.stderr)
+            if isinstance(exc, subprocess.CalledProcessError):
+                for data in (exc.stdout, exc.stderr):
+                    if data:
+                        print(os.fsdecode(data).rstrip(), file=sys.stderr)
             for label, steps in [('completed', plan[:index]), ('remaining', plan[index:])]:
                 print(label + ':', ', '.join(f.__name__ for f in steps) or 'none', file=sys.stderr)
             return 2 if state == 'refused' else 1
