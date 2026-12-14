@@ -273,6 +273,12 @@ class CloseoutTest(unittest.TestCase):
         self.assertFalse(self.tree.exists())
         next_brief = self.launch('prepare', 'x-1', '--name', 'another', '--branch', 'feat/another')
         self.assertEqual(Path(next_brief), self.docs/'brief-r2.md')
+        source = self.root/'sections.md'
+        names = re.findall('<<FILL: (.*?)>>', Path(next_brief).read_text())
+        source.write_text(''.join(f'## {name}\nupdated\n' for name in names))
+        self.launch('fill', 'x-1', '--from', source)
+        self.assertNotIn('<<FILL:', Path(next_brief).read_text())
+        self.assertEqual(brief.read_text(), 'ready')
         self.assertIn(f'- Report: {self.docs}/report-r3.md', loop.read_text())
 
     def test_report_must_belong_to_ticket(self):

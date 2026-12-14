@@ -2,6 +2,7 @@
 """Prepare a docket build, then start it after the coordinator fills the brief."""
 
 import argparse
+from contextlib import contextmanager
 import fcntl
 import json
 import os
@@ -9,6 +10,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 import time
 
 
@@ -212,7 +214,8 @@ def confirm(address, record, deadline):
     raise ValueError(f'startup unconfirmed for {address}: {last}')
 
 
-def start(ticket):
+@contextmanager
+def prepared(ticket):
     loop = document(ticket, 'loop')
     if not loop.exists():
         raise ValueError(f'no build prepared for {ticket}: run launch.py prepare first')
@@ -222,16 +225,61 @@ def start(ticket):
             raise ValueError('loop must be a private file')
         fields = dict(re.findall(r'^- ([^:\n]+): (.+)$', record.read(), re.MULTILINE))
         if fields.get('Author') == 'coordinator':
-            raise ValueError('coordinator change: no build to start')
+            raise ValueError('coordinator change: no build brief')
         if 'Launch' in fields or 'Terminal' in fields:
             raise ValueError(f'already attempted; inspect {loop}')
-        name = fields['Build name']
         tickets = fields['Tickets'].split()
         if not tickets or tickets[0] != ticket or fields['Coordinator'] != os.environ['HC_TERMINAL_ID']:
             raise ValueError('ticket or coordinator mismatch')
         brief = Path(fields['Brief'])
         if brief.parent != loop.parent or brief.is_symlink():
             raise ValueError('unexpected brief path')
+        yield record, fields, brief
+
+
+def fill(ticket, source):
+    with prepared(ticket) as (_, _, brief):
+        if not re.fullmatch(r'brief(?:-r[0-9]+)?\.md', brief.name):
+            raise ValueError('unexpected brief path')
+        marker = re.compile(r'^<<FILL: (.+?)>>(\r?\n|\Z)', re.MULTILINE)
+        text = brief.read_bytes().decode()
+        blanks = {match[1] for match in marker.finditer(text)}
+        if not blanks:
+            raise ValueError(f'no blanks in {brief}')
+        parts = re.split(r'^## ([^\r\n]+)\r?\n?', source.read_bytes().decode(), flags=re.MULTILINE)
+        sections = {}
+        errors = []
+        if parts[0].strip():
+            errors.append('expected ## <blank name> before text')
+        for name, body in zip(parts[1::2], parts[2::2]):
+            if name in sections:
+                errors.append(f'duplicate: {name}')
+            sections[name] = body
+        missing = [key for key in blanks if not sections.get(key, '').strip()]
+        unknown = sections.keys() - blanks
+        if missing:
+            errors.append('missing: ' + ', '.join(sorted(missing)))
+        if unknown:
+            errors.append('unknown: ' + ', '.join(sorted(unknown)))
+        if errors:
+            raise ValueError('; '.join(errors))
+        def substitute(match):
+            body = sections[match[1]]
+            return body if body.endswith('\n') else body + match[2]
+
+        filled = marker.sub(substitute, text)
+        with tempfile.TemporaryDirectory(dir=brief.parent) as temp:
+            replacement = Path(temp) / brief.name
+            replacement.write_text(filled)
+            replacement.chmod(brief.stat().st_mode & 0o777)
+            replacement.replace(brief)
+        print(f'filled {brief}')
+
+
+def start(ticket):
+    with prepared(ticket) as (record, fields, brief):
+        name = fields['Build name']
+        tickets = fields['Tickets'].split()
         text = brief.read_text()
         if not text.strip() or '<<FILL:' in text:
             raise ValueError(f'fill all slots in {brief}')
@@ -285,7 +333,9 @@ def main():
     prep.add_argument('--worktree', type=Path)
     prep.add_argument('--model')
     prep.add_argument('--self', action='store_true')
-    for command in (prep, commands.add_parser('start')):
+    fill_cmd = commands.add_parser('fill')
+    fill_cmd.add_argument('--from', dest='source', required=True, type=Path)
+    for command in (prep, fill_cmd, commands.add_parser('start')):
         command.add_argument('ticket')
     args = parser.parse_args()
     if Path.cwd() != main_checkout(Path.cwd()):
@@ -294,6 +344,8 @@ def main():
         raise ValueError('run from the coordinator terminal')
     if args.command == 'prepare':
         prepare(args)
+    elif args.command == 'fill':
+        fill(args.ticket, args.source)
     else:
         return start(args.ticket)
 

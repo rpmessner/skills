@@ -81,6 +81,55 @@ else:
     def fill(self):
         self.brief.write_text(re.sub('<<FILL: .*?>>', 'done', self.brief.read_text()))
 
+    def sections(self):
+        return {name: f'  {name} \\1  \n### Detail\n- test  '
+                for name in re.findall(r'<<FILL: (.*?)>>', self.brief.read_text())}
+
+    def fill_from(self, sections, code=0):
+        source = self.root / 'input.md'
+        source.write_text('\n'.join(f'## {key}\n{value}' for key, value in sections.items()))
+        return self.cli('fill', 'demo-1', '--from', source, code=code)
+
+    def test_fill_then_start(self):
+        self.prepare()
+        sections = self.sections()
+        expected = self.brief.read_text()
+        for key, value in sections.items():
+            expected = expected.replace(f'<<FILL: {key}>>', value)
+        self.fill_from(sections)
+        self.assertEqual(self.brief.read_text(), expected)
+        self.assertIn('no blanks', self.fill_from(sections, code=2))
+        self.assertIn('t9', self.cli('start', 'demo-1'))
+
+    def test_fill_refuses_bad_sections_without_writing(self):
+        self.prepare()
+        original = self.brief.read_bytes()
+        sections = self.sections()
+        missing = sections.copy()
+        del missing['Goal']
+        for data, reasons in [(missing, ['missing: Goal']), (dict(sections, Extra='x'), ['unknown: Extra']),
+                              (dict(missing, Extra='x'), ['missing: Goal', 'unknown: Extra']),
+                              (dict(sections, Goal='  '), ['missing: Goal']),
+                              (dict(sections, Goal='x\n## Goal\ny'), ['duplicate: Goal'])]:
+            with self.subTest(reasons=reasons):
+                error = self.fill_from(data, code=2)
+                self.assertEqual(self.brief.read_bytes(), original)
+                for reason in reasons:
+                    self.assertIn(reason, error)
+
+    def test_fill_preserves_body_line_endings_and_private_mode(self):
+        self.prepare()
+        self.brief.chmod(0o600)
+        sections = dict(self.sections(), Goal='first\r\nsecond')
+        self.fill_from(sections)
+        self.assertEqual(self.brief.stat().st_mode & 0o777, 0o600)
+        self.assertIn(b'first\r\nsecond\n', self.brief.read_bytes())
+
+    def test_fill_self(self):
+        self.prepare('--self')
+        self.assertIn('coordinator', self.fill_from({}, code=2))
+        self.assertFalse(self.brief.exists())
+
     def test_two_ticket_start(self):
         self.prepare('--also', 'demo-2', '--model', 'provider/test')
         self.assertIn('demo-2', self.brief.read_text())
