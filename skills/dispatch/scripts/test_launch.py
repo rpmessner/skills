@@ -222,6 +222,14 @@ else:
         self.assertEqual(self.loop.read_bytes(), original)
         self.assertFalse(self.tree.exists())
 
+    def test_parked_despite_free_slots(self):
+        self.prepare()
+        self.fill()
+        self.env['CAPACITY'] = '{"status":"parked","running":1,"remaining":2,"next":[]}'
+        error = self.cli('start', 'demo-1', code=2)
+        self.assertIn('demo-1: this project is parked; only the owner brings it back', error)
+        self.assertFalse(any(c[:2] in (['hc', 'run'], ['docket', 'hold']) for c in self.calls))
+
     def test_build_limit_refusal(self):
         self.prepare()
         self.fill()

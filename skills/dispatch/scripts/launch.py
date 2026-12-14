@@ -305,6 +305,8 @@ def start(ticket):
         if check_tree(tree, fields['Branch']) != fields['Base SHA']:
             raise ValueError('worktree HEAD changed since prepare')
         capacity = json.loads(output('docket', 'capacity', '--json'))
+        if isinstance(capacity, dict) and capacity.get('status') == 'parked':
+            raise ValueError(f'{ticket}: this project is parked; only the owner brings it back')
         if type(capacity['running']) is not int or capacity['running'] < 0:
             raise ValueError('Herdr unreadable; cannot check capacity')
         ready = json.loads(output('docket', 'ready', '--go', '--json'))

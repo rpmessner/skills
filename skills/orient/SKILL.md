@@ -17,10 +17,13 @@ Read-only except the capture-only ticket filing in step 6: no launches, terminal
 
    ```bash
    date -Is
+   docket coordinator --json
    hc ls --json
    herdr-app ls
    herdr-app status
    ```
+
+   Match coordinator entries by main checkout path. `source: parked` needs no address. List these repos only on the **Parked** line, never under **Needs you**, unknowns or failed reads. Only the owner parks or brings back a repo; never ask for its return.
 
    For every listed terminal, read `hc get <address> --json`: record address, name, `labels.ticket`, parent, cwd, state and native status. `hc ls` JSON omits labels; `--label ticket=<ticket-id>` filters an already-known ticket, not all builds. Builds use the ticket label and coordinator parent from `dispatch`; do not filter by agent name (`env` or a null agent can be a valid build). Preserve machine-qualified addresses.
 
@@ -41,6 +44,8 @@ Read-only except the capture-only ticket filing in step 6: no launches, terminal
    ```bash
    python3 ../dispatch/scripts/ready-repos.py ~/dev
    ```
+
+   Filter parked checkouts out of all scan results (including failures and Go rows) before counting or recommending work. Skip further repo reads for them.
 
    REQUIRED: read `dispatch`'s [Dispatch from ready](../dispatch/launch.md#dispatch-from-ready) section for discovery limits and failure semantics; stop before its dispatch steps. Keep healthy repos on a partial scan and name failed repos. Group by repo and parent epic; use local `$TICKETS show <parent> --json` where a parent title or ancestry is needed, with “Unparented” for no parent. Inspect the candidate's full ticket before recommending it. Exclude epics from executable work. Cross-check readiness with active terminals/worktrees and pending decisions: main-checkout tickets may still be open while a build owns them elsewhere. Label these as already in flight, not new launch candidates.
 
@@ -71,6 +76,7 @@ If Herdr or the ticket CLI is unavailable, continue independent reads: git, repo
 Use these short sections; no raw JSON or full backlog dump:
 
 - **Live state:** observation time, core/app availability and gaps.
+- **Parked** (if any): one line of repo names. Exclude them from all other sections, even with Go.
 - **Needs you (N / unknown):** ticket and terminal, what each needs, evidence and age when known.
 - **In flight:** ticket → terminal/parent → app location, native state/status and report/review progress; or **No builds running** when established above.
 - **Frontier:** repo → epic groups and counts, a few candidate IDs, and `pickup` for every approved queue entry; distinguish in-flight exclusions and incomplete scans.
