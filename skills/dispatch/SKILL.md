@@ -73,8 +73,9 @@ Raise **needs coordinator** to Ryan in the same turn per **Owner asks**; the app
 
 | Line | Read and act |
 | --- | --- |
-| `[docket] ready: <ids>` | Follow **Go queue** for the full current queue, not just the named IDs. |
+| `[docket] ready: <ids>` | Apply **Go queue** to all current IDs. |
 | `[docket step <id>] done` or `cannot do` | Read `docket step show <id> --json`. If still done, verify the expected result yourself where possible, then resume the ticket named in `then`. On failed verification pause; on `cannot_do` read `reason` and replan. |
 | `[docket question <id>] answered ...` | Read `docket question show <id> --json`. If still answered, apply or relay the answer. For merges, follow Close out step 6 before acting. |
 | `[docket question <id>] reopened` | Read `docket question show <id> --json`. If open, pause the dependent action, notify the affected build and wait for a new answer. |
-| `[docket] <repo> #<n> merged` | Verify the PR's merged state and inspect the checkout. Finish outstanding close-out checks and recheck **Go queue**, including **Next Go**. |
+| `[docket] <repo> #<n> sent back: <reason> at <sha>` | Follow **Sent back** in `closeout.md`. |
+| `[docket] <repo> #<n> merged` | Verify the PR merged and inspect the checkout. Finish close-out checks and recheck **Go queue**, including **Next Go**. |
