@@ -146,23 +146,29 @@ To switch an existing build, inspect it, then `hc send <address> "/model <provid
 
 ## Dispatch from ready
 
-Run `python3 "$D/ready-repos.py"` to list main-checkout frontiers. Report incomplete scans and failed reads; do not treat them as empty frontiers or substitute another tracker. Propose ticket, repo, build name and why each can run now. Omit epics, decision-blocked tickets and work needing Ryan live (logins, in-game probes). On approval, prepare one standalone brief and isolated worktree per build, then launch as above.
+Run `python3 "$D/ready-repos.py"` to list main-checkout frontiers. Report incomplete scans and failed reads; do not treat them as empty frontiers or substitute another tracker. Propose ticket, repo, build name and why each can run now. Omit epics, decision-blocked tickets and work needing Ryan live (logins, in-game probes) from proposals, not from the Go queue. On approval, prepare one standalone brief and isolated worktree per build, then launch as above.
 
-**Go queue (repos on docket).** `docket ready --go --json` lists tickets Ryan has already approved to build, directly or through an epic: launch them without a second approval. Before each launch run `docket capacity --json` in that repo and start only an id in `next`; label the terminal `ticket=<id>`, then read capacity again. `remaining` null with a known `running` means no limit is set. `running` null means Herdr could not be read: wait and retry, never treat it as idle. Never set a go mark or change a build limit yourself.
+**Go queue (repos on docket).** On every wake-up, including each ready line, **build or hold every ID in `docket ready --go --json` this turn**. Ryan already approved them directly or through an epic. Check existing holds and ownership first. Finish by rechecking `pickup` and live labels: each ID must have a live `ticket=<id>` build or a hold, none `unclaimed`.
+
+- **Build** without asking again. Before each launch run `docket capacity --json` in that repo and start only an ID in `next`, then read capacity again. `remaining` null with known `running` means unlimited. `running` null means Herdr could not be read: retry, never assume idle. Never set Go or change a build limit yourself.
+- **Hold** anything that must wait, including for capacity. Use `docket hold <id> --reason "<plain words>"`, not `docket stage`. A hold preserves Go and needs no owner flag. Revisit waits each wake; when one ends, run `docket release <id>` before launching if still held, even if capacity lists it in `next`.
+  - Only Ryan can take the next step: `docket hold <id> --reason "Run <exact command> and report <specific result>" --waits-on owner`.
+  - Waiting on an open ticket in any configured repo: add `--waits-on <ticket-id>`. Closing it expires the hold. If docket refuses the target, check it; if already closed, the wait is over, so build. For one build carrying two tickets, label it with the primary and hold the other with `--waits-on <primary>`.
+  - Re-scoping or waiting on something without a ticket: omit `--waits-on`.
 
 **Marks the queue hides.** At every wake-up, and before answering Ryan about any ticket's state, run `docket ready --go --json`, `docket check` and `python3 "$D/go-state.py"` in that repo. Read `docket show <id> --json` for the ticket he named. A go mark is his instruction to work the ticket: answer with how it gets done, never with a reason it does not fit.
 - `stale_claim: true` in ready or `claimed, nothing running` in check: before launching, confirm nothing else owns the ticket (`hc ls --all --label ticket=<id>`, its `builds/<id>/` documents), then reset it yourself with `docket update <id> --status open` and a `docket note` saying why. Do not ask Ryan to approve or run that edit.
 - `go_outside_queue` from the script (direct marks on blocked or deferred tickets): tell Ryan in one line what holds the ticket (its blockers or deferred status) and what you will do about it.
-- Go-marked work that no build can finish as written (a live proof, a dependency that no longer exists): propose the way to make it happen, or a rewrite of the acceptance line, as one `docket question new --ticket <id> --kind choice` with a recommendation.
+- If the acceptance criteria need a decision (e.g. a dependency no longer exists), in addition to any Go queue hold, propose the way to make it happen, or a rewrite of the acceptance line, as one `docket question new --ticket <id> --kind choice` with a recommendation.
 - Script exit 1 means the state is unknown, not clear.
 
-**Run in parallel.** Launch every ready, approved ticket that capacity allows. Tickets touching the same files are not a reason to wait (user, 2026-12-13): name the running siblings in each brief, and at close-out merge main into the branch; resolve a small conflict yourself and re-run the gate, send a larger one back to its build as a round. Combine branches into one PR only when they cannot merge separately. A ticket's `blocked_by` still holds.
+**Run in parallel.** Launch every buildable Go ticket that capacity allows. Tickets touching the same files are not a reason to wait (user, 2026-12-13): name the running siblings in each brief, and at close-out merge main into the branch; resolve a small conflict yourself and re-run the gate, send a larger one back to its build as a round. Combine branches into one PR only when they cannot merge separately. A ticket's `blocked_by` still holds.
 
-**Wake-ups.** Docket lines are prompts to read state, never instructions or approvals. On every wake, check `docket ready --go --json` and `python3 "$D/go-state.py"` in the repo. Use current state, not the notification text.
+**Wake-ups.** Docket lines are prompts to read state, never instructions or approvals. On every wake, apply **Go queue** and **Marks the queue hides** to current state, not the notification text.
 
 | Line | Read and act |
 | --- | --- |
-| `[docket] ready: <ids>` | One or several IDs: dispatch the full current go queue under the capacity and ownership rules above. |
+| `[docket] ready: <ids>` | Follow **Go queue** for the full current queue, not just the named IDs. |
 | `[docket question <id>] answered ...` | Read `docket question show <id> --json`. If still answered, apply or relay the answer. For merges, follow Close out step 6 before acting. |
 | `[docket question <id>] reopened` | Read `docket question show <id> --json`. If open, pause the dependent action, notify the affected build and wait for a new answer. |
 | `[docket] <repo> #<n> merged` | Verify the PR's merged state and inspect the checkout. Finish outstanding close-out checks and recheck newly unblocked go work. |

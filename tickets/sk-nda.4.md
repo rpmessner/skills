@@ -2,7 +2,7 @@
 id: sk-nda.4
 title: "dispatch: merge approval comes from the Pull requests screen, not a filed question"
 type: task
-status: in_progress
+status: closed
 priority: 1
 parent: sk-nda
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "Merged in pull request 33. Fresh sessions: old text 5/5 proposed a merge question, new text 5/5 sent the link and waited. Try it section added to the pr template. The Approve button and hook were not exercised; docket's own guide text is the docket coordinator's fix."
 ---
 
 ## Context

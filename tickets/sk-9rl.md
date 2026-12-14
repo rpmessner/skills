@@ -2,7 +2,7 @@
 id: sk-9rl
 title: "Global hook refuses agent commits that edit docket's lint configuration"
 type: task
-status: open
+status: in_progress
 priority: 2
 parent: sk-8d0
 blocked_by: []
