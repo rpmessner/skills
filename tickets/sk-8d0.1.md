@@ -2,7 +2,7 @@
 id: sk-8d0.1
 title: "pi house-guard: agents cannot act as the docket owner"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: sk-8d0
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "Merged in pull request 35. pi edit and write are checked against ~/.claude/hooks/docket-owner.py (no path list in pi), including through symlinks; fails closed. On main: node pi/house-guard/test.ts all ok (211 cases) and python3 pi/house-guard/live.py shows a real pi write refused on a Go mark and allowed on notes.md. Not a sandbox: programs an agent runs are judged by the shell hooks only."
 stage: "Waiting on dotfiles: hook pull request open"
 ---
 
