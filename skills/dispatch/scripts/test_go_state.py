@@ -18,7 +18,7 @@ def ticket(ticket_id, status, go=None, kind='task', blocked_by=()):
 
 class GoStateTest(unittest.TestCase):
     def run_script(self, tickets, queued=(), running=(), ready=(), pickup=None, builds=(),
-                   published=(), holds=None, other=(), stalled=(), skipped=()):
+                   published=(), holds=None, other=(), stalled=(), skipped=(), questions=(), steps=()):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         subprocess.run(['git', 'init', '-q', temp.name], check=True)
@@ -60,6 +60,11 @@ class GoStateTest(unittest.TestCase):
             'if sys.argv[1:]==["ls","--json"]: print(json.dumps(tickets))\n'
             'elif sys.argv[1:]==["stalled","--json"]:\n'
             f'    print(json.dumps({{"tickets": {stalled!r}, "skipped": {skipped!r}}}))\n'
+            'elif sys.argv[1:] in (["question","ls","--json"], ["step","list","--json"]):\n'
+            '    Path(sys.argv[1]).touch(exist_ok=False)\n'
+            f'    rows = {questions!r} if sys.argv[1] == "question" else {steps!r}\n'
+            '    if rows is None: sys.exit(2)\n'
+            '    print(json.dumps(rows))\n'
             'elif sys.argv[1:]==["hold","--list","--json"]:\n'
             f'    holds={holds if holds is not None else {}!r}\n'
             '    if holds == "fail": sys.exit(2)\n'
@@ -111,6 +116,23 @@ class GoStateTest(unittest.TestCase):
             other=[ticket('b-busy', 'in_progress')])
         self.assertEqual(result.returncode, 4, result.stderr)
         self.assertEqual([r['id'] for r in out['unreported']], ['a-2', 'a-3'])
+
+    def test_only_open_questions_and_steps_suppress_reports_without_holds(self):
+        keys = ['a-1', 'a-2', 'a-3', 'a-4']
+        result, out = self.run_script(
+            [ticket(key, 'in_progress') for key in keys],
+            builds=[(key, 'done', True) for key in keys],
+            questions=[dict(ticket='a-1', status='open'), dict(ticket='a-2', status='answered')],
+            steps=[dict(ticket='a-3', state='open'), dict(ticket='a-4', state='done')])
+        self.assertEqual(result.returncode, 4, result.stderr)
+        self.assertEqual([r['id'] for r in out['unreported']], ['a-2', 'a-4'])
+
+    def test_failed_ask_lists_are_unknown(self):
+        for name in ('questions', 'steps'):
+            with self.subTest(name=name):
+                result, out = self.run_script([], **{name: None})
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIsNone(out)
 
     def test_unreadable_holds_are_unknown(self):
         for holds in ('fail', [], {'a-1': {'at': 'invalid', 'waits_on': 'rescope', 'reason': 'x'}}):

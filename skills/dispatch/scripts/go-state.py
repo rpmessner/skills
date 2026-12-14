@@ -164,6 +164,10 @@ def main():
         # A second failed PR read must not hide builds flagged for manual checks.
         manual = {row['id'] for row in skipped}
         waiting, stale = hold_state(tickets)
+        waiting.update(q['ticket'] for q in ticket_rows('question', 'ls')
+                       if q['status'] == 'open' and 'ticket' in q)
+        waiting.update(s['ticket'] for s in ticket_rows('step', 'list')
+                       if s['state'] == 'open' and 'ticket' in s)
         reports = unreported(tickets, manual | waiting)
     except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
         print(f"go-state: {error}", file=sys.stderr)
