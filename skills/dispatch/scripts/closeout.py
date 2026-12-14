@@ -310,6 +310,21 @@ def verify_merged(a):
         require(git('.', 'merge-base', tip, 'HEAD') == tip, f'{a.branch} tip not merged into {a.base}')
 
 
+def report_finished_epics(parents):
+    try:
+        tickets = json.loads(output('docket', 'ls', '--json'))
+        children = {parent: [] for parent in parents}
+        for row in tickets:
+            parent = row.get('parent')
+            if parent in children:
+                children[parent].append(row['status'])
+        for parent, statuses in children.items():
+            if statuses and all(status == 'closed' for status in statuses):
+                print(f'finished_epic {parent}: all {len(statuses)} children closed')
+    except (ValueError, KeyError, TypeError, AttributeError, OSError, subprocess.SubprocessError) as error:
+        print(f'could not check finished epics: {error}', file=sys.stderr)
+
+
 def owner_ask(a, target):
     if a.step:
         resume = a.then or f'Read the result and close or continue {target}.'
@@ -333,11 +348,15 @@ def owner_ask(a, target):
 
 
 def ticket(a):
+    parents = set()
     for target in [a.ticket] if a.only_primary else a.tickets:
-        status = json.loads(output('docket', 'show', target, '--json'))['status']
+        current = json.loads(output('docket', 'show', target, '--json'))
+        status = current['status']
         if a.close:
             if status != 'closed':
                 run('docket', 'close', target, '--reason', a.close)
+                if current.get('parent'):
+                    parents.add(current['parent'])
         else:
             if status != 'open':
                 run('docket', 'update', target, '--status', 'open')
@@ -347,6 +366,8 @@ def ticket(a):
             hold = json.loads(output('docket', 'hold', '--list', '--json')).get(target, {})
             if hold.get('reason') != a.keep or hold.get('waits_on') != waits_on:
                 run('docket', 'hold', target, '--reason', a.keep, '--waits-on', waits_on)
+    if parents:
+        report_finished_epics(parents)
     run('docket', 'check')
 
 

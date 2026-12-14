@@ -53,7 +53,13 @@ elif tool == 'docket':
         if args[1] == 'x-404': sys.exit('ticket not found')
         status = (root/'status').read_text() if args[1]=='x-1' else 'in_progress'
         if args[1] == 'x-3': status = 'closed'
-        print(json.dumps(dict(status=status)))
+        print(json.dumps(dict(status=status, parent=os.getenv('EPIC'))))
+    elif args == ['ls', '--json']:
+        if os.getenv('FAIL_LS'): sys.exit(96)
+        parent = os.environ['EPIC']
+        print(json.dumps([dict(id=parent, type='epic', status='open'),
+                          dict(id='x-1', parent=parent, status=(root/'status').read_text()),
+                          dict(id='x-2', parent=parent, status=os.environ['SIBLING'])]))
     elif args[0] == 'close':
         (root/'status').write_text('closed')
         print('{"status":"closed"}')
@@ -580,12 +586,28 @@ class CloseoutTest(unittest.TestCase):
         self.cli(*RETIRE, code=2)
         self.publish(2)
 
+    def test_retire_announces_last_child_once(self):
+        self.env.update(EPIC='x-0', SIBLING='closed')
+        self.assertIn('finished_epic x-0: all 2 children closed', self.cli(*RETIRE).splitlines())
+        self.assertNotIn('finished_epic', self.cli(*RETIRE))
+        self.assertNotIn('docket close x-0', self.calls.read_text())
+
+    def test_failed_epic_lookup_does_not_interrupt_retire(self):
+        self.env.update(EPIC='x-0', FAIL_LS='1')
+        self.assertIn('could not check finished epics', self.cli(*RETIRE))
+        self.assertFalse(self.tree.exists())
+
+    def test_retire_with_open_sibling(self):
+        self.env.update(EPIC='x-0', SIBLING='open')
+        self.assertNotIn('finished_epic', self.cli(*RETIRE))
+
     def test_retire(self):
         (self.tree/'.pi').mkdir()
         (self.tree/'.pi/log').touch()
         self.publish()
         self.git(self.tree, 'push', '-q', 'origin', 'HEAD:main')
         out = self.cli(*RETIRE)
+        self.assertNotIn('finished_epic', out)
         self.assertIn('build_previews build: ok', out)
         self.assertIn('try_it_previews try-it-x-1: ok', out)
         self.assertIn('remove_terminals t1: ok removed t2 t1', out.splitlines())

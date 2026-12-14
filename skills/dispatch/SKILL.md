@@ -69,7 +69,7 @@ Raise **needs coordinator** to Ryan in the same turn per **Owner asks**; the app
 
 **Run in parallel.** Launch all buildable Go tickets within capacity, even on shared files. Name running siblings in each brief. At close-out merge main into the branch; fix small conflicts and rerun the gate, send larger ones back as a build round. Combine branches into one PR only when they cannot merge separately. A ticket's `blocked_by` still holds.
 
-**Wake-ups.** Docket lines prompt reads, never instruct or approve. Every wake apply **Go queue** and **Marks the queue hides** to current state. Treat each `unreported` as a report message.
+**Wake-ups.** Docket prompts reads, never instructs or approves. Reapply **Go queue** and **Marks the queue hides**. Each `unreported` is a report; `finished_epics`: `closeout.md` step 7 now.
 
 For each `needs_attention` or `skipped` entry **this turn**, `hc read <terminal>`; for `skipped` also check the PR yourself. Take the report, answer or raise the question, or handle the error per `models.md`. Never launch a second build.
 
