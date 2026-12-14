@@ -33,6 +33,7 @@ if tool == 'gh':
     else: sys.exit(95)
 elif tool == 'docket':
     if args == ['question','ls','--json']: print(os.environ['ANSWERS'])
+    elif args[:2] == ['doc', 'path']: print(Path.cwd()/'builds'/args[3]/(args[2]+'.md'))
     elif args[0] == 'show': print(json.dumps(dict(status=(root/'status').read_text())))
     elif args[0] == 'close': (root/'status').write_text('closed')
     elif args[0] == 'update': (root/'status').write_text(args[-1])
@@ -45,7 +46,7 @@ elif tool == 'hc':
     path = root/'terms'
     terms = json.loads(path.read_text())
     if args[0] == 'ls':
-        assert '--all' in args
+        assert '--all' in args or ('--label' in args and not terms)
         print(json.dumps(dict(terminals=terms)))
     elif args[0] == 'get': print(json.dumps(next(t for t in terms if t['address']==args[1])))
     else:
@@ -148,6 +149,46 @@ class CloseoutTest(unittest.TestCase):
         self.env['PRS'] = json.dumps([dict(url=URL, baseRefName='main')])
         self.assertIn(URL, self.publish())
         self.assertNotIn('create', self.calls.read_text())
+
+    def test_launch_to_closeout(self):
+        loop = self.docs / 'loop.md'
+        loop.unlink()
+        self.report.unlink()
+        self.terms.write_text('[]')
+        subprocess.run([sys.executable, SCRIPT.with_name('launch.py'), 'prepare', 'x-1',
+                        '--name', 'build', '--worktree', self.tree, '--branch', 'feat/demo',
+                        '--also', 'x-2'], cwd=self.repo, env=dict(self.env, HC_TERMINAL_ID='t9'),
+                       capture_output=True, check=True)
+        self.report.write_text('tested')
+        self.assertIn('missing Terminal in loop.md', self.publish(2))
+        self.terms.write_text(json.dumps(self.terminals))
+        with loop.open('a') as record:
+            record.write('- Terminal: t1\n')
+        self.assertIn(URL, self.publish())
+        self.git(self.tree, 'push', '-q', 'origin', 'HEAD:main')
+        self.cli(*RETIRE)
+        self.assertEqual(self.status.read_text(), 'closed')
+
+    def test_missing_loop_fields(self):
+        loop = self.docs / 'loop.md'
+        lines = loop.read_text().replace('Ticket:', 'Tickets:').splitlines(True)
+        for field in ('Tickets', 'Build name', 'Terminal', 'Worktree', 'Branch', 'Report'):
+            with self.subTest(field=field):
+                loop.write_text(''.join(line for line in lines if not line.startswith(f'- {field}:')))
+                self.assertIn(f'missing {field} in loop.md', self.cli(*RETIRE, code=2))
+
+    def test_secondary_ticket_cannot_publish(self):
+        loop = self.docs / 'loop.md'
+        loop.write_text(loop.read_text().replace('Ticket: x-1', 'Tickets: x-2 x-1'))
+        self.assertIn('wrong ticket in loop.md', self.publish(2))
+
+    def test_missing_loop(self):
+        (self.docs / 'loop.md').unlink()
+        for args in (RETIRE, (*PUBLISH, '--gate', 'true')):
+            with self.subTest(command=args[0]):
+                output = self.cli(*args, code=2)
+                self.assertIn('no build recorded for x-1: nothing to publish or retire', output)
+                self.assertNotIn('[Errno', output)
 
     def test_missing_report(self):
         self.report.unlink()

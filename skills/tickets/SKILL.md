@@ -75,4 +75,4 @@ the file and the `$TICKETS doc path` command for its replacement.
 
 ## Boundaries
 
-- A coordinator may push a named feature branch (`git push -u origin <branch>:<branch>`, destination spelled out; create branches with `--no-track`) and open a PR; main and master are never pushed. Send Ryan the PR link and wait. Never file a merge question. Approve on docket’s Pull requests screen records Ryan’s answer. Verify it for this PR before merging (`dispatch`, Close out step 6); chat approval of this PR counts only with the merge-approval rule off. Build sessions never push.
+- A coordinator may push a named feature branch (`git push -u origin <branch>:<branch>`, destination spelled out; create branches with `--no-track`) and open a PR; main and master are never pushed. Send Ryan the PR link and wait. Never file a merge question. Approve on docket’s Pull requests screen records Ryan’s answer. Verify it for this PR before merging (`dispatch`, [Close out](../dispatch/closeout.md) step 6); chat approval of this PR counts only with the merge-approval rule off. Build sessions never push.
