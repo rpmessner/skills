@@ -1,0 +1,243 @@
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+
+SCRIPT = Path(__file__).resolve().with_name('launch.py')
+
+
+class LaunchTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.repo = self.root / 'ticket repo'
+        self.tree = self.root / 'demo-build'
+        self.docs = self.repo / 'builds/demo-1'
+        self.brief = self.docs / 'brief.md'
+        self.loop = self.docs / 'loop.md'
+        self.log = self.root / 'calls'
+        self.log.touch()
+        self.env = dict(os.environ, PATH=f'{self.root}:{os.environ["PATH"]}',
+                        LOG=str(self.log), HC_TERMINAL_ID='t75')
+        self.git('init', '-q', '-b', 'main', self.repo, cwd=self.root)
+        self.git('-c', 'user.name=Test', '-c', 'user.email=test@example.org',
+                 'commit', '-qm', 'base', '--allow-empty')
+        for name in ('hc', 'docket', 'pi', 'gh'):
+            stub = self.root / name
+            stub.write_text(f'#!{sys.executable}\n' + '''
+import json, os, sys
+from pathlib import Path
+name = Path(sys.argv[0]).name
+args = sys.argv[1:]
+with open(os.environ['LOG'], 'a') as log:
+    print(json.dumps([name, *args]), file=log)
+if name == 'docket' and args[:2] == ['doc', 'path']:
+    kind, ticket = args[2:4]
+    assert args[4:] == ([] if kind == 'loop' else ['--next'])
+    print(Path.cwd() / 'builds' / ticket / (kind + '.md'))
+elif name == 'hc' and args[0] == 'ls':
+    rows = []
+    if '--label' in args:
+        if args[args.index('--label') + 1] == os.getenv('LABEL'):
+            rows.append({'state':'live', 'name':'other'})
+    elif os.getenv('NAME'):
+        rows.append({'state':'finished', 'name':os.environ['NAME']})
+    print(json.dumps({'terminals':rows}))
+elif name == 'docket' and args == ['capacity', '--json']:
+    print(os.getenv('CAPACITY', '{"running":0,"next":["demo-1"]}'))
+elif name == 'docket' and args[0] == 'hold':
+    sys.exit(int(os.getenv('HOLD_ERROR','0')))
+elif name == 'hc' and args[0] == 'run':
+    print(json.dumps({'address':os.getenv('ADDRESS','t9')}))
+elif name == 'gh' and args[:2] == ['repo','view']:
+    print('trunk')
+elif name == 'hc' and args == ['get','t9','--json']:
+    print(os.getenv('GET', '{"state":"live","status":{"state":"working"},"turn":0}'))
+else:
+    sys.exit(3)
+''')
+            stub.chmod(0o755)
+
+    def git(self, *args, cwd=None):
+        return subprocess.check_output(['git', *args], cwd=cwd or self.repo, text=True).strip()
+
+    def cli(self, *args, code=0, cwd=None):
+        result = subprocess.run([sys.executable, SCRIPT, *args], env=self.env, cwd=cwd or self.repo,
+                                capture_output=True, text=True, timeout=10)
+        self.calls = [json.loads(line) for line in self.log.read_text().splitlines()]
+        self.assertEqual(result.returncode, code, result.stderr)
+        return result.stdout.strip() if not code else result.stderr
+
+    def prepare(self, *args, branch='feat/demo-1-launch', **kwargs):
+        return self.cli('prepare', 'demo-1', '--name', 'demo-build', '--branch', branch, *args, **kwargs)
+
+    def fill(self):
+        self.brief.write_text(re.sub('<<FILL: .*?>>', 'done', self.brief.read_text()))
+
+    def test_two_ticket_start(self):
+        self.prepare('--also', 'demo-2', '--model', 'provider/test')
+        self.assertIn('demo-2', self.brief.read_text())
+        self.fill()
+        self.assertIn('t9', self.cli('start', 'demo-1'))
+        self.assertIn(['hc', 'run', '--bg', '--outlive-parent', '--json', '--name', 'demo-build',
+                       '--cwd', str(self.tree), '--label', 'ticket=demo-1', '--label', 'herdr.space=demo-build',
+                       '--', 'env', 'DEVSERVE_OWNER=demo-build', 'pi', '--model', 'provider/test',
+                       f'Read {self.brief} and do what it says.'], self.calls)
+        self.assertIn(['docket', 'hold', 'demo-2', '--reason', 'Built in the same build as demo-1',
+                       '--waits-on', 'demo-1'], self.calls)
+        self.assertIn('Terminal: t9', self.loop.read_text())
+        self.assertIn('working', self.loop.read_text())
+
+    def refuse_start(self):
+        self.cli('start', 'demo-1', code=2)
+        self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
+
+    def test_blank(self):
+        self.prepare()
+        self.refuse_start()
+
+    def test_no_capacity(self):
+        self.prepare()
+        self.fill()
+        self.env['CAPACITY'] = '{"running":1,"next":["demo-11"]}'
+        self.refuse_start()
+
+    def test_unreadable_herdr(self):
+        self.prepare()
+        self.fill()
+        self.env['CAPACITY'] = '{"running":null,"next":["demo-1"]}'
+        self.refuse_start()
+
+    def test_late_label(self):
+        self.prepare('--also', 'demo-2')
+        self.fill()
+        self.env['LABEL'] = 'ticket=demo-2'
+        self.refuse_start()
+
+    def test_changed_target(self):
+        self.prepare()
+        self.fill()
+        self.git('switch', '-q', '--detach', cwd=self.tree)
+        self.refuse_start()
+
+    def test_exited_never_relaunches(self):
+        self.prepare()
+        self.fill()
+        self.env['GET'] = '{"state":"finished","turn":1,"status":{"state":"done"}}'
+        self.cli('start', 'demo-1', code=1)
+        self.assertIn('Terminal: t9', self.loop.read_text())
+        self.assertIn('finished', self.loop.read_text())
+        self.cli('start', 'demo-1', code=2)
+        self.assertEqual(sum(c[:2] == ['hc', 'run'] for c in self.calls), 1)
+
+    def test_idle_does_not_confirm(self):
+        self.prepare()
+        self.fill()
+        self.env['GET'] = '{"state":"live","turn":0,"status":{"state":"idle"}}'
+        self.cli('start', 'demo-1', code=1)
+        self.assertTrue(any(c[:3] == ['hc', 'wait', 't9'] for c in self.calls))
+        self.assertIn('idle', self.loop.read_text())
+
+    def test_turn_confirms_without_status(self):
+        self.prepare()
+        self.fill()
+        self.env['GET'] = '{"state":"live","turn":1,"status":null}'
+        self.cli('start', 'demo-1')
+        self.assertIn('turn=1', self.loop.read_text())
+
+    def test_failed_hold_is_not_a_launch_refusal(self):
+        self.prepare('--also', 'demo-2')
+        self.fill()
+        self.env['HOLD_ERROR'] = '2'
+        self.assertIn('demo-2', self.cli('start', 'demo-1', code=1))
+        self.assertIn('Terminal: t9', self.loop.read_text())
+
+    def test_missing_address_is_not_confirmation(self):
+        self.prepare()
+        self.fill()
+        self.env['ADDRESS'] = ''
+        self.cli('start', 'demo-1', code=1)
+        self.assertFalse(any(c[:2] == ['hc', 'get'] for c in self.calls))
+
+    def test_uncached_remote_default(self):
+        self.git('remote', 'add', 'origin', 'https://github.com/example/example.git')
+        self.assertIn('default', self.prepare(branch='trunk', code=2))
+        self.assertFalse(self.tree.exists())
+
+    def test_malformed_capacity(self):
+        self.prepare()
+        self.fill()
+        self.env['CAPACITY'] = '{"running":"unknown","next":["demo-1"]}'
+        self.refuse_start()
+
+    def test_no_loop_field_injection(self):
+        self.prepare('--model', 'provider/model\n- Tickets: demo-1 demo-9', code=2)
+        self.assertFalse(self.tree.exists())
+
+    def test_explicit_new_path(self):
+        target = self.root / 'another folder'
+        self.prepare('--worktree', target)
+        self.assertEqual(self.git('branch', '--show-current', cwd=target), 'feat/demo-1-launch')
+        self.assertIn(str(target), self.loop.read_text())
+
+    def test_shared_loop_cannot_append_to_another_file(self):
+        self.prepare()
+        self.fill()
+        original = self.loop.read_bytes()
+        os.link(self.loop, self.repo / 'unrelated')
+        self.refuse_start()
+        self.assertEqual((self.repo / 'unrelated').read_bytes(), original)
+
+    def test_default_branch(self):
+        self.assertIn('default', self.prepare(branch='main', code=2))
+
+    def test_other_repo_default(self):
+        self.git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/trunk')
+        self.git('worktree', 'add', '-qb', 'trunk', self.tree)
+        self.assertIn('default', self.prepare('--worktree', self.tree, branch='trunk', code=2))
+
+    def test_detached(self):
+        self.git('worktree', 'add', '-q', '--detach', self.tree)
+        self.assertIn('detached', self.prepare('--worktree', self.tree, code=2))
+
+    def test_wrong_branch(self):
+        self.git('worktree', 'add', '-qb', 'other', self.tree)
+        self.assertIn('branch', self.prepare('--worktree', self.tree, code=2))
+
+    def test_name_in_use(self):
+        self.env['NAME'] = 'demo-build'
+        self.assertIn('name', self.prepare(code=2))
+        self.assertFalse(self.tree.exists())
+
+    def test_live_label(self):
+        self.env['LABEL'] = 'ticket=demo-1'
+        self.assertIn('demo-1', self.prepare(code=2))
+        self.assertFalse(self.tree.exists())
+
+    def test_existing_brief(self):
+        self.docs.mkdir(parents=True)
+        self.brief.write_text('keep')
+        self.prepare(code=2)
+        self.assertFalse(self.loop.exists())
+        self.assertFalse(self.tree.exists())
+        self.assertEqual(self.brief.read_text(), 'keep')
+
+    def test_not_main_checkout(self):
+        self.git('worktree', 'add', '-qb', 'other', self.tree)
+        self.assertIn('main checkout', self.prepare(cwd=self.tree, code=2))
+
+    def test_prepare(self):
+        self.assertEqual(self.prepare(), str(self.brief))
+        self.assertEqual(self.git('branch', '--show-current', cwd=self.tree), 'feat/demo-1-launch')
+        text = self.brief.read_text()
+        for item in ('hc send t75', 'hc kill', 'guard refuses', 'docket hold', '<<FILL: Goal>>',
+                     str(self.repo), str(self.tree), str(self.docs / 'report.md'), self.git('rev-parse', 'HEAD')):
+            self.assertIn(item, text)
+        for item in ('openai-codex/gpt-6.3-astra', 'demo-build', 'feat/demo-1-launch', str(self.brief),
+                     'Fix rounds: 0', self.git('rev-parse', 'HEAD')):
+            self.assertIn(item, self.loop.read_text())
