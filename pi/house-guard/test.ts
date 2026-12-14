@@ -6,6 +6,11 @@ import { dirname, join } from "node:path";
 import guard, { check } from "./index.ts";
 
 const repo = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "house-guard-"));
+// An inherited index or worktree overrides even git -C. No fixture may use the caller's repository.
+for (const key of Object.keys(process.env)) if (key.startsWith("GIT_")) delete process.env[key];
+process.env.GIT_CONFIG_NOSYSTEM = "1";
+process.env.HOME = repo;
+process.env.XDG_CONFIG_HOME = join(repo, ".config");
 const git = (...a: string[]) => execFileSync("git", ["-C", repo, ...a], { stdio: "pipe" });
 git("init", "-q");
 git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "base");
@@ -112,8 +117,6 @@ const verdict = async (want: "allow" | "block", toolName: string, input: Input, 
 	if (!ok && result) console.log(result);
 	return result?.reason;
 };
-process.env.HOME = repo;
-process.env.XDG_CONFIG_HOME = join(repo, ".config");
 mkdirSync(join(repo, ".config/docket"), { recursive: true });
 writeFileSync(join(repo, ".config/docket/config.toml"), `repos = [${JSON.stringify(repo)}]\n`);
 const owner = "ask the owner through a docket question";
@@ -137,11 +140,13 @@ const missing = register((await import(new URL("./index.ts?missing", import.meta
 if (previous === undefined) delete process.env.HOUSE_GUARD_HOOKS_DIR;
 else process.env.HOUSE_GUARD_HOOKS_DIR = previous;
 symlinkSync(".git/docket/go/demo-1", join(repo, "alias"));
+mkdirSync(join(repo, "questions"));
+symlinkSync("../notes.md", join(repo, "questions/linked.md"));
 for (const tool of ["edit", "write"]) {
 	const input = (path: string, content = "3") => tool === "write" ? { path, content }
 		: { path, edits: [{ oldText: "2", newText: content }] };
 	for (const [path, text] of records) await verdict("block", tool, input(path, text), owner);
-	for (const path of ["alias", "@.git/docket/build-limit", `file://${repo}/questions/q.md`,
+	for (const path of ["alias", "questions/linked.md", "@.git/docket/build-limit", `file://${repo}/questions/q.md`,
 		join(repo, "questions/owner's file.md"), "~/.config/docket/config.toml"]) {
 		await verdict("block", tool, input(path), owner);
 	}
