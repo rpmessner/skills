@@ -13,7 +13,7 @@ python3 "$D/launch.py" prepare <ticket> --name <build> --branch <type/ticket-slu
 
 Pick a unique short kebab-case name. The new sibling worktree takes that name; Herdr uses the folder as the visible space title. For an existing worktree (even in another repo), confirm sole ownership and supply its actual branch. Choose an available, authenticated model (`pi --list-models`) per [Billing and fallback](models.md#billing-and-fallback). Use `--also` for tickets carried by this build.
 
-For your own change, add `--self`. Work in the printed worktree; skip the brief, `start` and report. Use the same review, gates and close-out. After retirement, another `prepare` for the same ticket uses a new round (`loop-r2.md`, `pr-r2.md`, …).
+For your own change, add `--self`. Work in the printed worktree; skip the brief, `start` and report. Use the same review, gates and close-out. After retirement, another `prepare` replaces `loop.md`. Rewrite `pr.md` for the new change; git keeps the history. Docket assigns the next brief and report paths separately.
 
 For a build, edit the printed brief. [brief-template.md](brief-template.md) supplies Standing rules, including for fix rounds. Narrow commit permission if needed. Replace every `<<FILL: …>>` line:
 
@@ -25,7 +25,7 @@ For a build, edit the printed brief. [brief-template.md](brief-template.md) supp
 
 ## Launch
 
-From the same terminal and checkout, launch sequentially: `python3 "$D/launch.py" start <ticket>`.
+From the same terminal and checkout, launch sequentially: `python3 "$D/launch.py" start <ticket>`. The primary ticket must be in capacity’s `next` and `unclaimed` in `docket ready --go --json`.
 
 - **0:** native startup confirmed. Keep the printed address, not the reusable name. Check `hc get <address>` for parent, cwd, labels and `die_with_parent: false`. A null `agent` is normal with the `env` wrapper. Recheck capacity and pickup; `start` holds each `--also` ticket against the primary.
 - **2:** refused. Resolve the reported prerequisite before starting.

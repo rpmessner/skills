@@ -55,10 +55,23 @@ def existing(repo):
     return None
 
 
-def start(repo):
+def launch_space(repo, layout):
+    caller = os.environ.get('HC_TERMINAL_ID')
+    if caller and layout:
+        # A hand-made space's title is not its ID. Only join the caller's own space.
+        for space in json.loads(layout)['spaces']:
+            if space['name'] != repo.name:
+                continue
+            for tab in space['tabs']:
+                if any(t['terminal'] == caller for t in tab['terminals']):
+                    return space['id']
+    return repo.name
+
+
+def start(repo, space):
     result = subprocess.check_output([
         'hc', 'run', '--bg', '--outlive-parent', '--json', '--name', repo.name,
-        '--cwd', str(repo), '--label', 'role=coordinator', '--label', f'herdr.space={repo.name}',
+        '--cwd', str(repo), '--label', 'role=coordinator', '--label', f'herdr.space={space}',
         '--', *COMMAND])
     return json.loads(result)['address']
 
@@ -70,16 +83,19 @@ def main():
     args = parser.parse_args()
     repo = main_checkout(args.repo)
     address = existing(repo)
+    try:
+        layout = subprocess.check_output(['herdr-app', 'ls'], stderr=subprocess.PIPE)
+    except (OSError, subprocess.CalledProcessError):
+        layout = None
+
     reuse = address is not None
     if reuse:
         print(f'{repo.name}: already running at {address}')
     else:
-        address = start(repo)
+        address = start(repo, launch_space(repo, layout))
         print(f'{repo.name}: started at {address}')
 
-    try:
-        subprocess.run(['herdr-app', 'ls'], capture_output=True, check=True)
-    except (OSError, subprocess.CalledProcessError):
+    if layout is None:
         print('herdr-app unavailable; running in the background', file=sys.stderr)
         return
     if reuse or args.focus:

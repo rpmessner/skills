@@ -24,46 +24,23 @@ def git(tree, *args):
 
 
 def document(ticket, kind):
-    flags = [] if kind == 'loop' else ['--next']
+    flags = ['--next'] if kind in ('brief', 'report') else []
     path = Path(output('docket', 'doc', 'path', kind, ticket, *flags))
     if path.parent != Path.cwd() / 'builds' / ticket or path.resolve() != path:
         raise ValueError(f'unsafe {kind} path: {path}')
     return path
 
 
-def latest_loop(folder):
-    rounds = [1]
-    for path in folder.glob('loop-r*.md'):
-        match = re.fullmatch(r'loop-r([1-9][0-9]*)\.md', path.name)
-        if match:
-            rounds.append(int(match[1]))
-    n = max(rounds)
-    loop = folder / ('loop.md' if n == 1 else f'loop-r{n}.md')
-    if loop.resolve() != loop:
-        raise ValueError(f'unsafe loop path: {loop}')
-    return loop
-
-
-def next_documents(ticket):
-    # Docket numbers briefs/reports, not loops/PRs. Self changes have no report.
-    previous = latest_loop(document(ticket, 'loop').parent)
-    brief = document(ticket, 'brief')
-    report = document(ticket, 'report')
-    if brief.name.replace('brief', 'report', 1) != report.name:
-        raise ValueError('brief and report rounds disagree')
-    if previous.exists():
-        tree = re.search(r'^- Worktree: (.+)$', previous.read_text(), re.M)
-        if not tree or os.path.lexists(tree[1]):
-            raise ValueError(f'inspect existing build: {previous}')
-        prior = int(previous.stem.partition('-r')[2] or 1)
-        number = max(prior + 1, int(report.stem.partition('-r')[2] or 1))
-        brief = brief.with_name(f'brief-r{number}.md')
-        report = report.with_name(f'report-r{number}.md')
-    loop = report.with_name(report.name.replace('report', 'loop', 1))
-    body = report.with_name(report.name.replace('report', 'pr', 1))
-    if any(os.path.lexists(p) for p in (loop, brief, report, body)):
-        raise ValueError(f'existing build documents in {loop.parent}; inspect before preparing')
-    return loop, brief, report
+def check_retired(loop, terminals):
+    previous = loop.read_text()
+    fields = dict(re.findall(r'^- ([^:\n]+): (.+)$', previous, re.M))
+    tree = Path(fields['Worktree'])
+    terminal = fields.get('Terminal', '').split()
+    if (not tree.is_absolute() or os.path.lexists(tree) or loop.stat().st_nlink != 1
+            or (terminal and any(row.get('address') == terminal[0] for row in terminals))
+            or git('.', 'branch', '--list', '--', fields['Branch'])):
+        raise ValueError(f'inspect existing build: {loop}')
+    return previous
 
 
 def main_checkout(tree):
@@ -113,11 +90,13 @@ def available(name, tickets, tree):
             raise ValueError(f'name in use: {name}')
         if row['state'] != 'finished' and Path(row['cwd']).resolve() == tree:
             raise ValueError(f'worktree in use: {tree}')
+    terminals = rows
     # hc ls omits labels even in JSON. Ask the core to filter.
     for ticket in tickets:
         rows = json.loads(output('hc', 'ls', '--label', f'ticket={ticket}', '--json'))['terminals']
         if rows != []:
             raise ValueError(f'live or unreadable terminal listing for {ticket}')
+    return terminals
 
 
 def prepare(args):
@@ -133,8 +112,14 @@ def prepare(args):
         raise ValueError('invalid ticket')
     if len(set(tickets)) != len(tickets):
         raise ValueError('duplicate ticket')
-    available(args.name, tickets, tree)
-    loop, brief, report = next_documents(args.ticket)
+    terminals = available(args.name, tickets, tree)
+    loop = document(args.ticket, 'loop')
+    previous = check_retired(loop, terminals) if loop.exists() else None
+    if not args.self:
+        brief = document(args.ticket, 'brief')
+        report = document(args.ticket, 'report')
+        if brief.exists() or report.exists():
+            raise ValueError(f'existing build documents in {loop.parent}; inspect before preparing')
     header, template = TEMPLATE.read_text().split('\n\n', 1)
     model = args.model or header.split(': ', 1)[1]
     coordinator = os.environ['HC_TERMINAL_ID']
@@ -156,7 +141,13 @@ def prepare(args):
                                base=base, name=args.name)
         fields.update({'Model': model, 'Brief': brief, 'Report': report, 'Fix rounds': 0})
     loop.parent.mkdir(parents=True, exist_ok=True)
-    with loop.open('x') as record:
+    with loop.open('r+' if previous is not None else 'x') as record:
+        fcntl.flock(record, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if previous is not None:
+            if os.fstat(record.fileno()).st_nlink != 1 or record.read() != previous:
+                raise ValueError(f'loop changed during prepare: {loop}')
+            record.seek(0)
+            record.truncate()
         record.write(f'# Loop: {args.ticket}\n\n')
         for key, value in fields.items():
             record.write(f'- {key}: {value}\n')
@@ -222,7 +213,7 @@ def confirm(address, record, deadline):
 
 
 def start(ticket):
-    loop = latest_loop(document(ticket, 'loop').parent)
+    loop = document(ticket, 'loop')
     if not loop.exists():
         raise ValueError(f'no build prepared for {ticket}: run launch.py prepare first')
     with loop.open('r+') as record:
@@ -251,6 +242,12 @@ def start(ticket):
         capacity = json.loads(output('docket', 'capacity', '--json'))
         if type(capacity['running']) is not int or capacity['running'] < 0:
             raise ValueError('Herdr unreadable; cannot check capacity')
+        ready = json.loads(output('docket', 'ready', '--go', '--json'))
+        pickups = [row['pickup'] for row in ready if row['id'] == ticket]
+        if 'held' in pickups:
+            raise ValueError(f'{ticket} is held; review before running docket release {ticket}')
+        if pickups != ['unclaimed']:
+            raise ValueError(f'{ticket} not unclaimed in docket ready --go')
         if not isinstance(capacity['next'], list) or ticket not in capacity['next']:
             raise ValueError(f'{ticket} not in docket capacity next')
 
