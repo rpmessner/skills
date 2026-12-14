@@ -42,7 +42,11 @@ This is the coordinator's state machine. `closed` includes cleanup, not just a p
 | failed | Coordinator continues it with a model or fix | working | Confirm continuation; update the loop record. |
 | Any except closed | Ryan explicitly abandons it | closed | Record remaining work and clean up owned resources. |
 
-**Owner asks (docket).** Before ending any turn, record every outstanding ask to Ryan, yours or a build’s, including chat-only asks from earlier turns. Merge approval, in any repo, follows Close out step 6 instead: it is never a recorded question. For a decision use `docket question new --ticket <id> --kind choice` (yes/no: `--kind confirm`) with `--title`, `--ask`, options for a choice and `--recommendation`. For a step only Ryan can take, use the owner hold in **Go queue** if ready and approved; otherwise file a confirm question for now (pending docket-ghb), with the instruction in `--ask` (what to run or open, expected result, what to report; accept means done). Without a ticket of its own, use the most relevant ticket or epic; only if none fits, file a small chore first and put the question there. In chat, point to each new record once, one line per ID without repeating the ask; omit existing records unless something changed.
+**Owner asks (docket).** Each turn record all outstanding asks, including builds and prior chat. Use the closest ticket or epic; create a chore only if none fits. In chat link new or changed IDs once, one per line, without repeating asks.
+
+- Decision: `docket question new --ticket <id> --kind choice` (yes/no: `--kind confirm`) with `--title`, `--ask`, choice options and `--recommendation`.
+- Only Ryan can act: `docket step create 'Run <command> and report <result>' --ticket <id> --then 'Resume <id>: <next action>'`.
+- PR: neither. Use Pull requests (Close out step 6).
 
 Raise **needs coordinator** to Ryan in the same turn per **Owner asks**; the app's badge alone is insufficient. Forward his answer with `hc send <address> "<answer>"`. Use that same channel for review findings and new instructions. Do not force a send through a permission dialog: read it and obtain the decision first.
 
@@ -52,9 +56,9 @@ Raise **needs coordinator** to Ryan in the same turn per **Owner asks**; the app
 
 - **Build** without asking again. Before each launch run `docket capacity --json` in that repo and start only an ID in `next`, then read capacity again. `remaining` null with known `running` means unlimited. `running` null means Herdr could not be read: retry, never assume idle. Never set Go or change a build limit yourself.
 - **Hold** anything that must wait, including for capacity. Use `docket hold <id> --reason "<plain words>"`, not `docket stage`. A hold preserves Go and needs no owner flag. Revisit waits each wake; when one ends, run `docket release <id>` before launching if still held, even if capacity lists it in `next`.
-  - Only Ryan can take the next step: `docket hold <id> --reason "Run <exact command> and report <specific result>" --waits-on owner`.
-  - Waiting on an open ticket in any configured repo: add `--waits-on <ticket-id>`. Closing it expires the hold. If docket refuses the target, check it; if already closed, the wait is over, so build. For one build carrying two tickets, label it with the primary and hold the other with `--waits-on <primary>`.
-  - Re-scoping or waiting on something without a ticket: omit `--waits-on`.
+  - Ryan must act: file a step instead (**Owner asks**). An open linked step satisfies the queue check as waiting on Ryan, not a separate hold.
+  - Waiting on a configured repo’s open ticket: add `--waits-on <ticket-id>`. Check refused targets; if already closed, build. Settled closure ends the wait. For one build carrying two tickets, label the primary and hold the other with `--waits-on <primary>`.
+  - Re-scoping or waiting on a fact: omit `--waits-on`.
 - **Next Go:** If `go-state.py` reports `board: empty` (even with hidden marks), search open tickets first and use `docket new` this turn for each missing item: steps you repeated by hand, apparently legitimate actions a guard or tool refused, and unresolved “Not verified” or remaining-work lines from reports closed since the last sweep; for new or already-ready unapproved tickets, give Ryan one line per ticket and recommend which to approve first (only launching needs Go); if there’s nothing to file or recommend, say so once and stop.
 
 **Marks the queue hides.** At every wake-up, and before answering Ryan about any ticket's state, run `docket ready --go --json`, `docket check` and `python3 "$D/go-state.py"` in that repo. Read `docket show <id> --json` for the ticket he named. A go mark is his instruction to work the ticket: answer with how it gets done, never with a reason it does not fit.
@@ -70,6 +74,7 @@ Raise **needs coordinator** to Ryan in the same turn per **Owner asks**; the app
 | Line | Read and act |
 | --- | --- |
 | `[docket] ready: <ids>` | Follow **Go queue** for the full current queue, not just the named IDs. |
+| `[docket step <id>] done` or `cannot do` | Read `docket step show <id> --json`. If still done, verify the expected result yourself where possible, then resume the ticket named in `then`. On failed verification pause; on `cannot_do` read `reason` and replan. |
 | `[docket question <id>] answered ...` | Read `docket question show <id> --json`. If still answered, apply or relay the answer. For merges, follow Close out step 6 before acting. |
 | `[docket question <id>] reopened` | Read `docket question show <id> --json`. If open, pause the dependent action, notify the affected build and wait for a new answer. |
 | `[docket] <repo> #<n> merged` | Verify the PR's merged state and inspect the checkout. Finish outstanding close-out checks and recheck **Go queue**, including **Next Go**. |

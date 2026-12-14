@@ -109,6 +109,20 @@ exec {shutil.which('git')} "$@"
         self.assertEqual((self.snapshot(), self.git(self.repo, 'show-ref')), before)
         self.assertFalse((self.repo / '.git/FETCH_HEAD').exists())
 
+    def test_step_records_after_merge(self):
+        self.publish({'steps/a.json': 'open', 'steps/b.json': 'open'})
+        steps = self.repo / 'steps'
+        steps.mkdir()
+        (steps / 'a.json').write_text('open')
+        (steps / 'b.json').write_text('done')
+        (steps / 'c.json').write_text('open')
+        output = self.sync()
+        self.assertIn('dropped steps/a.json', output)
+        self.assertIn('kept steps/b.json', output)
+        self.assertIn('kept steps/c.json', output)
+        self.assertEqual(self.git(self.repo, 'diff', '--name-only'), 'steps/b.json')
+        self.assertEqual((steps / 'b.json').read_text(), 'done')
+
     def test_noncolliding_records_are_reported(self):
         self.publish({'code': 'new'})
         (self.repo / 'questions/q').write_text('answered')

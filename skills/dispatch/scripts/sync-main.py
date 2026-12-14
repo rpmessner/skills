@@ -38,8 +38,11 @@ def default_branch():
     return branch, advertised.partition('\t')[0]
 
 
+FOLDERS = ('tickets', 'questions', 'steps', 'builds')
+
+
 def managed(path):
-    return (len(path.parts) > 1 and path.parts[0] in ('tickets', 'questions', 'builds')
+    return (len(path.parts) > 1 and path.parts[0] in FOLDERS
             and not (path.parts[0] == 'builds' and path.parts[2:3] == ('evidence',)))
 
 
@@ -48,8 +51,7 @@ def plan(target):
     staged = set(git('diff', '--cached', '--no-renames', '--name-only', '-z').split(b'\0'))
     dirty = set(git('diff', '--no-renames', '--name-only', '-z').split(b'\0'))
     hidden = {entry[2:] for entry in git('ls-files', '-vz').split(b'\0') if entry and entry[:1] != b'H'}
-    untracked = git('ls-files', '--others', '--exclude-standard', '-z', '--',
-                    'tickets', 'questions', 'builds').split(b'\0')
+    untracked = git('ls-files', '--others', '--exclude-standard', '-z', '--', *FOLDERS).split(b'\0')
     local = {Path(os.fsdecode(raw)) for raw in staged.union(dirty, untracked) if raw}
     records, paths, messages = {}, {}, []
     for meta, raw in zip(changes[::2], changes[1::2]):

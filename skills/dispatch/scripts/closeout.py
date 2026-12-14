@@ -304,7 +304,7 @@ def remove_branch(a):
         run('git', 'branch', '-d', a.branch)
 
 
-FOLDERS = ('tickets', 'questions', 'builds')
+FOLDERS = SYNC['FOLDERS']
 
 
 def check_records(a):

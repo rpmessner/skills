@@ -1,6 +1,6 @@
 ---
 name: tickets
-description: Use for repo tickets, document paths, docket questions, go marks, capacity or stages.
+description: Use for tickets, doc paths, docket questions, steps, go marks, capacity or stages.
 ---
 
 <!-- house: own -->
@@ -16,6 +16,16 @@ Choose in the repo that owns the tickets or documents, not necessarily the code 
 - **Neither:** untracked. Stop and ask for owner approval before onboarding in the main checkout. See `docket init --help`. Never migrate as part of another task.
 
 Across skills, `$TICKETS ready` lists unblocked work, not approval. Inspect warnings and run `$TICKETS check` after edits. The coordinator creates tickets in the main checkout and closes them after verification and any authorized commit. Builders report new work and send questions to the coordinator (`dispatch`), who raises them with the owner and waits for an answer.
+
+### Owner asks (docket coordinators)
+
+- Decision: `docket question new` with a recommendation and, for a choice, options.
+- Action only Ryan can take: from the asking Herdr terminal run `docket step create 'Run <command> and report <expected result>' --ticket <id> --copy '<command>' --then 'Resume <id>: <next action>'`. Use one line per field. Omit `--copy` if there's no command or path to copy.
+- PR approval: neither. Use the Pull requests screen (see Boundaries).
+
+On `[docket step <id>] done` or `cannot do`, read `docket step show <id> --json`. If done, independently check the result where possible before resuming the ticket in `then`. If the check fails, stop. For `cannot_do`, read `reason` and replan.
+
+Use `docket hold <id> --reason '<fact needed>'` for approved work waiting on a fact. Add `--waits-on <ticket-id>` for a ticket dependency. A hold ends on release, a linked owner step’s outcome or settled closure, not merely a queue refresh.
 
 ### Fallback: `tickets/` without `docket.toml`
 

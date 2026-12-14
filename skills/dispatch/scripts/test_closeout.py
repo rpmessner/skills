@@ -505,6 +505,8 @@ class CloseoutTest(unittest.TestCase):
         self.assertIn('nothing', self.cli(*RECORDS, code=2))
 
     def test_records(self):
+        (self.repo / 'steps').mkdir()
+        (self.repo / 'steps/s.json').write_text('{"state":"done"}')
         for filename in ('tickets/x-1.md', 'questions/q', 'builds/x-1/evidence/private', 'other'):
             path = self.repo / filename
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -515,9 +517,9 @@ class CloseoutTest(unittest.TestCase):
         self.assertEqual(self.git(self.repo, 'status', '--porcelain'), before)
         self.assertEqual(self.git(self.remote, 'diff', '--name-only', 'main', 'chore/x-1-records').splitlines(),
                          ['builds/x-1/loop.md', 'builds/x-1/pr.md', 'builds/x-1/report.md',
-                          'questions/q', 'tickets/x-1.md'])
+                          'questions/q', 'steps/s.json', 'tickets/x-1.md'])
         body = (self.root/'body').read_text()
-        for text in ('## Summary', '## Evidence', '## Merge Danger', 'x-1', 'builds: 3'):
+        for text in ('## Summary', '## Evidence', '## Merge Danger', 'x-1', 'builds: 3', 'steps: 1'):
             self.assertIn(text, body)
         self.assertTrue(body.rstrip().endswith(FOOTER))
         self.assertEqual(self.git(self.repo, 'worktree', 'list').count('\n'), 1)
