@@ -244,20 +244,41 @@ def terminals(a):
     return targets
 
 
-def require_approval(a, url):
+def require_approval(a, url, *, head):
     if not a.configured:
         require(a.approved_in_chat, f'outside docket config: need --approved-in-chat for {url}')
         return
     questions = json.loads(output('docket', 'question', 'ls', '--json'))
+    require(isinstance(questions, list) and all(isinstance(q, dict) for q in questions),
+            'invalid question list')
     matching = [q for q in questions if q.get('pull') == url]
     need = f'need an answered accept for {url}'
     if not matching and any(q.get('pull') and q.get('answer') == 'accept' for q in questions):
         raise ValueError(f'no answer for this PR (accept for wrong URL); {need}')
     require(matching, f'no answer; {need}')
-    require(len(matching) == 1 and matching[0].get('kind') == 'confirm', need)
-    question = matching[0]
-    require(question.get('status') == 'answered', f'no answer; {need}')
-    require(question.get('answer') == 'accept', f'declined; {need}')
+    answered = [q for q in matching if q.get('kind') == 'confirm' and q.get('status') == 'answered']
+    require(answered, f'no answer; {need}')
+    accepted = [q for q in answered if q.get('answer') == 'accept']
+    require(accepted, f'declined; {need}')
+    if head is None:  # Retiring a verified MERGED pull, not authorizing a merge.
+        return
+
+    # Reapproval can create another question for the same URL.
+    accepted = [q for q in accepted if isinstance(q.get('evidence'), list) and url in q['evidence']]
+    require(accepted, f'wrong URL in approval evidence; {need}')
+    reason = 'approval predates commit tracking'
+    for q in accepted:
+        history = q.get('history')
+        if not isinstance(history, list) or not history:
+            continue
+        last = history[-1]
+        if not isinstance(last, dict) or last.get('action') != 'accept':
+            reason = 'last action was not accept'
+        elif last.get('head') == head:
+            return
+        elif last.get('head'):
+            reason = 'pull request changed since the owner approved'
+    raise ValueError(f"{url}: {reason}; owner must press Approve again on docket's Pull requests tab")
 
 
 def approved(a):
@@ -278,9 +299,13 @@ def approved(a):
     if pr['state'] == 'MERGED':
         print(f'already merged {url}')
         return
-    require_approval(a, url)
+    live = json.loads(output('gh', 'pr', 'view', url, '--json', 'headRefOid,state'))
+    require(isinstance(live, dict) and live.get('state') == 'OPEN', f'need an OPEN pull request for {url}')
+    head = live.get('headRefOid')
+    require(isinstance(head, str) and re.fullmatch('[0-9a-f]{40}', head), f'invalid head for {url}')
+    require_approval(a, url, head=head)
     print(f'approved {url}')
-    print(f'gh pr merge {number[1]} --merge')
+    print(f'gh pr merge {number[1]} --merge --match-head-commit {head}')
 
 
 def check_retire(a):
@@ -296,7 +321,7 @@ def check_retire(a):
         pr = json.loads(output('gh', 'pr', 'view', a.branch, '--json', 'state,url,headRefName,baseRefName'))
         require(pr['state'] == 'MERGED' and pr['headRefName'] == a.branch and pr['baseRefName'] == a.base
                 and pr['url'], f'need a MERGED pull request for {a.branch} into {a.base}')
-        require_approval(a, pr['url'])
+        require_approval(a, pr['url'], head=None)
     if os.path.lexists(a.tree):
         clean(a)
     if a.terminal:
@@ -580,6 +605,8 @@ def main():
                 for data in (exc.stdout, exc.stderr):
                     if data:
                         print(os.fsdecode(data).rstrip(), file=sys.stderr)
+            if effect is approved:
+                return 2
             for label, steps in [('completed', plan[:index]), ('remaining', plan[index:])]:
                 print(label + ':', ', '.join(f.__name__ for f in steps) or 'none', file=sys.stderr)
             return 2 if state == 'refused' else 1
