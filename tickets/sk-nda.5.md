@@ -2,7 +2,7 @@
 id: sk-nda.5
 title: "dispatch: hold or build every approved ticket in the same turn"
 type: task
-status: in_progress
+status: closed
 priority: 1
 parent: sk-nda
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "Merged in pull request 34. Fresh sessions: old text 0/5 recorded a hold, new text 5/5 launched the buildable ticket and held the other with --waits-on owner; go-state.py no longer lists a ticket with a live build (test failed before, passes after)."
 ---
 
 ## Context

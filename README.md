@@ -125,7 +125,7 @@ python scripts/link.py
 
 The script creates the target directories if needed. Claude Code reads `~/.claude/skills/` and pi reads `~/.agents/skills/`. Check the proposed actions before you add `--apply` to the same command. The script skips real directories but replaces same-name symlinks. It also removes broken links and stale links into this checkout.
 
-Start a fresh session and ask the agent to use `flow` to pick a skill for a task. The links install instructions, not the tools they call. For example, `dispatch` needs Herdr. The optional [house-guard extension](pi/house-guard/) runs Claude Code's Bash hooks in pi and requires separate setup.
+Start a fresh session and ask the agent to use `flow` to pick a skill for a task. The links install instructions, not the tools they call. For example, `dispatch` needs Herdr. The optional [house-guard extension](pi/house-guard/) runs Claude Code's Bash hooks in pi, stops pi's edit and write tools from changing the docket owner's records, and requires separate setup.
 
 ## Add or change a skill
 

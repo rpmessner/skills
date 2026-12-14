@@ -2,7 +2,7 @@
 id: sk-9rl
 title: "Global hook refuses agent commits that edit docket's lint configuration"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: sk-8d0
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "Merged in pull request 35. 70 lint-approval cases through the real house-guard entry point, each failing when inverted; the rule itself is dotfiles dot-v8o (lint-approval.py, called from block-sensitive-commit.sh)."
 stage: "Waiting on dotfiles: hook pull request open"
 ---
 
