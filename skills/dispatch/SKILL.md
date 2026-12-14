@@ -42,10 +42,10 @@ This is the coordinator's state machine. `closed` includes cleanup, not just a p
 | failed | Coordinator continues it with a model or fix | working | Confirm continuation; update the loop record. |
 | Any except closed | Ryan explicitly abandons it | closed | Record remaining work and clean up owned resources. |
 
-**Owner asks (docket).** Each turn record all outstanding asks, including builds and prior chat. Use the closest ticket or epic; create a chore only if none fits. In chat link new or changed IDs once, one per line, without repeating asks.
+**Owner asks (docket).** Each turn record all outstanding asks, including builds and prior chat. Use the closest ticket or epic; create a chore only if none fits. In chat link new or changed IDs once, one per line, without repeating asks. One ask, one record. In plain words say what to open, do and expect; no ticket shorthand.
 
 - Decision: `docket question new --ticket <id> --kind choice` (yes/no: `--kind confirm`) with `--title`, `--ask`, choice options and `--recommendation`.
-- Only Ryan can act: `docket step create 'Run <command> and report <result>' --ticket <id> --then 'Resume <id>: <next action>'`.
+- Only Ryan can try or run: `docket step create 'Run <command> and report <result>' --ticket <id> --then 'Resume <id>: <next action>'`.
 - PR: neither. Use Pull requests (Close out step 6).
 
 Raise **needs coordinator** to Ryan in the same turn per **Owner asks**; the app's badge alone is insufficient. Forward his answer with `hc send <address> "<answer>"`. Use that same channel for review findings and new instructions. Do not force a send through a permission dialog: read it and obtain the decision first.
@@ -55,10 +55,11 @@ Raise **needs coordinator** to Ryan in the same turn per **Owner asks**; the app
 **Go queue (docket).** Each wake, **build or hold every `docket ready --go --json` ID this turn** (direct or epic approval). Check holds and ownership first. Apply **Owner asks** even if empty. Recheck `pickup` and live labels last: live `ticket=<id>` build or hold, none `unclaimed`.
 
 - **Build** without asking again. Run `docket capacity --json` in-repo before and after each launch; start only IDs in `next`. Null `running`: Herdr unreadable, retry; otherwise null `remaining` means unlimited. Never set Go or change a build limit yourself.
-- **Hold** anything that must wait, including for capacity. Use `docket hold <id> --reason "<plain words>"`, not `docket stage`. A hold preserves Go and needs no owner flag. Revisit waits each wake; when one ends, run `docket release <id>` before launching if still held, even if capacity lists it in `next`.
-  - Ryan must act: file a step instead (**Owner asks**). An open linked step satisfies the queue check as waiting on Ryan, not a separate hold.
-  - Waiting on a configured repo’s open ticket: add `--waits-on <ticket-id>`. Check refused targets; if already closed, build. Settled closure ends the wait. For one build carrying two tickets, label the primary and hold the other with `--waits-on <primary>`.
-  - Re-scoping or waiting on a fact: omit `--waits-on`.
+- **Hold** anything that must wait, including for capacity: `docket hold <id> --reason "<plain words>"`, not `docket stage`. Keeps Go; no owner flag needed. Recheck each wake; release ended holds (`docket release <id>`) before launch even if in `next`.
+  - Open question or step counts as waiting on Ryan. Never add the other or an owner hold.
+  - Only a fact from Ryan, neither open: `--waits-on owner`. Ryan sees the reason as an action: write his instruction, not your note.
+  - Configured repo’s open ticket: `--waits-on <ticket-id>`. Check refusals; if closed, build. Settled closure ends waits. For two tickets in one build, label the primary and hold the other with `--waits-on <primary>`.
+  - Re-scope or other fact: omit `--waits-on`.
 - **Next Go:** If `go-state.py` reports `board: empty` (even with hidden marks), search open tickets first and use `docket new` this turn for each missing item: steps you repeated by hand, apparently legitimate actions a guard or tool refused, and unresolved “Not verified” or remaining-work lines from reports closed since the last sweep; for new or already-ready unapproved tickets, give Ryan one line per ticket and recommend which to approve first (only launching needs Go); if there’s nothing to file or recommend, say so once and stop.
 
 **Marks the queue hides.** Each wake and before answering Ryan about ticket state, run `docket ready --go --json`, `docket check` and `python3 "$D/go-state.py"` in that repo. Read `docket show <id> --json` for the ticket he named. Go means work it: say how, never why it doesn't fit.
@@ -73,7 +74,7 @@ Raise **needs coordinator** to Ryan in the same turn per **Owner asks**; the app
 
 For each `needs_attention` or `skipped` entry **this turn**, `hc read <terminal>`; for `skipped` also check the PR yourself. Take the report, answer or raise the question, or handle the error per `models.md`. Never launch a second build.
 
-For each `stale_holds` entry **this turn**, run the awaited command, preview or check yourself if you can, check directly (installed version, `hc get`, PR) and act, or file an owner step/question and re-hold with `--waits-on owner`. Never just report waiting.
+For each `stale_holds` entry **this turn**, run the command, preview or check yourself if possible, verify directly (installed version, `hc get`, PR) and act, or file a step or question and release the hold. Never just report waiting.
 
 | Line | Read and act |
 | --- | --- |
