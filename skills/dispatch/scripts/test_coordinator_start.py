@@ -6,6 +6,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from uuid import UUID
+
+SESSION = 'ba384330-39d1-4d86-a514-955f0ba36851'
 
 SCRIPT = Path(__file__).resolve().with_name('coordinator-start')
 
@@ -19,6 +22,9 @@ class CoordinatorStartTest(unittest.TestCase):
         subprocess.run(['git', 'init', '-q', self.repo], check=True)
         self.log = self.root / 'calls'
         self.log.touch()
+        self.finished = dict(state='finished', address='t4', cwd=str(self.repo),
+                             finished_ms=1700000000000, reason='killed', exit_code=129,
+                             labels={'session': SESSION})
         self.docket = '{}'
         self.docket_fail = ''
         (self.root / 'git').symlink_to(shutil.which('git'))
@@ -37,12 +43,25 @@ if name == 'docket' and args == ['coordinator', '--json']:
         sys.exit('docket unavailable')
 elif name == 'hc' and args == ['ls', '--json']:
     print(os.environ['LIST'])
-elif name == 'hc' and args == ['ls', '--label', 'role=coordinator', '--json']:
+elif name == 'hc' and args[0] == 'get':
+    row = next(t for t in json.loads(os.environ['LIST'])['terminals'] if t['address'] == args[1])
+    print(json.dumps(row))
+elif name == 'hc' and args[0] == 'read':
+    row = next(t for t in json.loads(os.environ['LIST'])['terminals'] if t['address'] == args[1])
+    print(json.dumps({'complete': True, 'text': row['screen']}))
+elif name == 'hc' and args[0] == 'exec':
+    if os.environ['HELP'] == 'error':
+        sys.exit(1)
+    print(os.environ['HELP'])
+elif name == 'hc' and args in (['ls', '--label', 'role=coordinator', '--json'],
+                               ['ls', '--all', '--label', 'role=coordinator', '--json']):
     if os.environ['LIST'] == 'error':
         sys.exit('hc unavailable')
     listing = json.loads(os.environ['LIST'])
     listing['terminals'] = [t for t in listing['terminals']
                             if not isinstance(t, dict) or t.get('role', 'coordinator') == 'coordinator']
+    if '--all' not in args:
+        listing['terminals'] = [t for t in listing['terminals'] if not t or t['state'] == 'live']
     print(json.dumps(listing))
 elif name == 'hc' and args[0] == 'run':
     print(json.dumps({'address': 't9', 'state': 'live'}))
@@ -61,14 +80,14 @@ else:
 ''')
             stub.chmod(0o755)
 
-    def launch(self, *args, listing='{"terminals":[]}', app='on', caller=None):
+    def launch(self, *args, listing='{"terminals":[]}', app='on', caller=None, help_text='  --session-id <uuid>'):
         spaces = [
             {'id': 'sp1', 'name': 'demo', 'tabs': [{'terminals': [{'terminal': 't1'}]}]},
             {'id': 'sp2', 'name': 'other', 'tabs': [{'terminals': [{'terminal': 't2'}]}]},
             {'id': 'sp3', 'name': 'demo', 'tabs': [{'terminals': [{'terminal': 't3'}]}]},
         ]
         env = dict(os.environ, PATH=str(self.root), DOCKET_REPLY=self.docket,
-                   DOCKET_FAIL=self.docket_fail,
+                   DOCKET_FAIL=self.docket_fail, HOME=str(self.root), HELP=help_text, TZ='UTC',
                    LIST=listing, LOG=str(self.log), APP=app, LAYOUT=json.dumps({'spaces': spaces}))
         env.pop('HC_TERMINAL_ID', None)
         if caller:
@@ -80,6 +99,74 @@ else:
         if '--expect' in args:
             self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
         return result
+
+    def after(self, *rows, args=(), **kwargs):
+        result = self.launch(*args, listing=json.dumps({'terminals': rows}), **kwargs)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        return result.stdout, run
+
+    def test_resume_latest_finished_by_time_in_callers_space(self):
+        old = dict(self.finished, address='t2', finished_ms=1, exit_code=0)
+        other = dict(old, address='t3', finished_ms=1800000000000, cwd=str(self.root))
+        out, run = self.after(other, self.finished, old, caller='t3')
+        self.assertEqual(out, 'demo: last coordinator t4 ended by hang-up at 2023-11-14T22:13:20+00:00\n'
+                         'demo: resumed t4 at t9\n')
+        self.assertEqual(run, ['hc', 'run', '--bg', '--outlive-parent', '--json', '--name', 'demo',
+                               '--cwd', str(self.repo), '--label', 'role=coordinator', '--label',
+                               'herdr.space=sp3', '--label', f'session={SESSION}', '--',
+                               'claude', '--resume', SESSION])
+        self.assertFalse(any(c[1] == 'read' for c in self.calls))
+
+    def test_fresh_override_or_normal_exit_never_revives_old_session(self):
+        normal = dict(self.finished, address='t5', finished_ms=1800000000000, exit_code=0, reason='exited')
+        for rows, args in [([self.finished], ['--fresh']), ([normal, self.finished], [])]:
+            with self.subTest(args=args):
+                out, run = self.after(*rows, args=args)
+                self.assertIn('--session-id', run)
+                self.assertNotIn(SESSION, run)
+                self.assertEqual('hang-up' in out, bool(args))
+                self.assertTrue(out.endswith('demo: started at t9\n'))
+
+    def test_legacy_requires_final_footer_and_checkout_file(self):
+        footer = f'claude --resume {SESSION}'
+        row = dict(self.finished, labels={}, screen=footer)
+        out, run = self.after(row)
+        self.assertIn('session file missing', out)
+        self.assertIn('--session-id', run)
+        import re
+        project = self.root / '.claude/projects' / re.sub('[^a-zA-Z0-9]', '-', str(self.repo))
+        project.mkdir(parents=True)
+        (project / f'{SESSION}.jsonl').touch()
+        for bad in ['', footer + '; echo bad', footer + '\nmore', 'claude --resume not-a-uuid']:
+            out, run = self.after(dict(row, screen=bad))
+            self.assertIn('no valid resume footer', out)
+            self.assertNotIn('--resume', run)
+        out, run = self.after(dict(row, screen='prior\n' + footer + '\n'))
+        self.assertEqual(run[-3:], ['claude', '--resume', SESSION])
+        self.assertIn(f'session={SESSION}', run)
+
+    def test_signal_and_termination(self):
+        for code, signal in [(None, 1), (None, 15), (143, None)]:
+            with self.subTest(code=code, signal=signal):
+                out, run = self.after(dict(self.finished, signal=signal, exit_code=code))
+                self.assertIn('hang-up' if signal == 1 else 'termination', out)
+                self.assertEqual(run[-3:], ['claude', '--resume', SESSION])
+
+    def test_unsupported_flag_keeps_original_launch(self):
+        for help_text in ['error', '--resume <uuid>']:
+            _, run = self.after(help_text=help_text)
+            self.assertNotIn('--session-id', run)
+            self.assertFalse(any(arg.startswith('session=') for arg in run))
+            self.assertTrue(any(c[:2] == ['hc', 'exec'] for c in self.calls))
+
+    def test_live_wins_and_expect_never_consults_history(self):
+        live = dict(self.finished, state='live', address='t9')
+        result = self.launch('--fresh', listing=json.dumps({'terminals': [self.finished, live]}))
+        self.assertEqual(result.stdout, 'demo: already running at t9\n')
+        self.assertFalse(any(c[1] in ('get', 'read', 'run') for c in self.calls))
+        self.assert_refused([self.finished])
+        self.assertFalse(any('--all' in c or c[1] in ('get', 'read') for c in self.calls))
 
     def test_expect_requires_focus(self):
         result = self.launch('--expect', 't4', self.repo)
@@ -220,10 +307,13 @@ else:
         launches = [c for c in self.calls if c[:2] == ['hc', 'run']]
         self.assertEqual(len(launches), 1)
         args = launches[0]
+        command, flag, session, prompt = args[args.index('--') + 1:]
+        self.assertEqual(UUID(session).version, 4)
+        self.assertEqual(flag, '--session-id')
         self.assertEqual(args[:args.index('--')], [
             'hc', 'run', '--bg', '--outlive-parent', '--json', '--name', 'demo',
-            '--cwd', str(self.repo), '--label', 'role=coordinator', '--label', 'herdr.space=demo'])
-        command, prompt = args[args.index('--') + 1:]
+            '--cwd', str(self.repo), '--label', 'role=coordinator', '--label', 'herdr.space=demo',
+            '--label', f'session={session}'])
         self.assertEqual(command, 'claude')
         self.assertRegex(prompt, r'orient.*dispatch.*ready --go --json.*report')
         self.assertFalse(any('agent.focus' in c for c in self.calls))
