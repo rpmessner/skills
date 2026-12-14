@@ -149,6 +149,14 @@ class CloseoutTest(unittest.TestCase):
         self.assertIn(URL, self.publish())
         self.assertNotIn('create', self.calls.read_text())
 
+    def test_missing_loop(self):
+        (self.docs / 'loop.md').unlink()
+        for args in (RETIRE, (*PUBLISH, '--gate', 'true')):
+            with self.subTest(command=args[0]):
+                output = self.cli(*args, code=2)
+                self.assertIn('no build recorded for x-1: nothing to publish or retire', output)
+                self.assertNotIn('[Errno', output)
+
     def test_missing_report(self):
         self.report.unlink()
         self.assertIn('report', self.publish(2))

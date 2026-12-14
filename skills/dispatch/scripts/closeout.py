@@ -65,7 +65,11 @@ def safe_path(root, relative):
 def build(a):
     checkout(a)
     a.docs = Path('builds') / a.ticket
-    loop = safe_path(Path.cwd(), a.docs / 'loop.md').read_text()
+    path = safe_path(Path.cwd(), a.docs / 'loop.md')
+    try:
+        loop = path.read_text()
+    except FileNotFoundError as exc:
+        raise ValueError(f'no build recorded for {a.ticket}: nothing to publish or retire') from exc
     fields = dict(re.findall(r'^- ([\w ]+): (.+)$', loop, re.M))
     require(fields['Ticket'] == a.ticket, 'wrong ticket in loop.md')
     a.name = fields['Build name']
