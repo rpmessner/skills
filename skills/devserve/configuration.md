@@ -79,24 +79,30 @@ and pending actions in copied data before registering an app.
      end
 
      if url = System.get_env("DATABASE_URL") do
-       config :example, Example.Repo, url: url
+       config :example, Example.Repo, url: url, show_sensitive_data_on_connection_error: false
      end
    end
    ```
 
 2. From the worktree directory containing `mix.exs`, fetch dependencies and prepare assets with the app's
    commands (skip aliases that touch the normal database). Check Repo SSL against local PostgreSQL
-   and compile once with the tool versions the service will use.
-3. `export DEVSERVE_CONFIG_DIR=$(mktemp -d)` and copy the example above into `$DEVSERVE_CONFIG_DIR/apps.toml`.
-   Set the main checkout `path` (e.g. `~/dev/example`), unique name and free range. Use the service's
-   `mix` executable and an untracked TCP login `env_file` (e.g. `~/.local/share/devserve/pg.env`).
-   Omit absent main units. For a fresh database replace `source_database` with
+   and compile once with the tool versions the service will use. On Linux, compare `mix --version` with
+   `systemd-run --user --wait --pipe --collect --working-directory="$PWD" /usr/bin/env mix --version`.
+   If they match, use `"mix"` in all command arrays, not a `~/` shim path.
+3. `export DEVSERVE_CONFIG_DIR=$(mktemp -d)`. If `~/.config/devserve/apps.toml` exists, copy it into
+   that directory first so `devserve ls` checks the new range against all installed ranges. Append an
+   adapted `[[apps]]` block from the example to `$DEVSERVE_CONFIG_DIR/apps.toml`.
+   Set the main checkout `path` (e.g. `~/dev/example`), unique name, free range and an untracked TCP
+   login `env_file` (e.g. `~/.local/share/devserve/pg.env`). Omit unused `env` and absent main units.
+   Unless the preview needs existing data, replace `source_database` with
    `seed = ["mix", "run", "priv/repo/seeds.exs"]` and set `data = "fresh"`; use `seed = ["/usr/bin/true"]`
    if there are no seeds.
-4. Run `devserve up` there. Open the URL, then match worktree, owner, port, unit and database in
-   `devserve ls --json`. Run `devserve down <unit> --drop-db`; confirm the unit is gone and the database
-   is absent from `pg_database`. Check all ranges together with `devserve ls` (it lists services, not
-   registrations). Unset `DEVSERVE_CONFIG_DIR` and hand off the entry with portable `~/` paths.
+4. Run `devserve ls` (it validates registrations but lists services), then `devserve up` from the worktree.
+   Open the URL and match worktree, owner, port, unit and database in `devserve ls --json`.
+   On the preview cluster, check `SELECT count(*) FROM pg_database WHERE datname = '<database>';`
+   with a local `psql -d postgres` login before and after `devserve down <unit> --drop-db`. Expect 1 then 0;
+   confirm the unit disappeared from `devserve ls --json`. Unset `DEVSERVE_CONFIG_DIR` and hand off
+   only the new entry with portable `~/` paths.
 
 ## Registry and cleanup
 
