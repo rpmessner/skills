@@ -97,6 +97,12 @@ else:
         self.cli('start', 'demo-1', code=2)
         self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
 
+    def test_start_without_prepare_says_what_to_run(self):
+        error = self.cli('start', 'demo-1', code=2)
+        self.assertIn('no build prepared for demo-1', error)
+        self.assertIn('launch.py prepare', error)
+        self.assertNotIn('Errno', error)
+
     def test_blank(self):
         self.prepare()
         self.refuse_start()
