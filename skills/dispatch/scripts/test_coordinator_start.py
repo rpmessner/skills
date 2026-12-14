@@ -36,7 +36,7 @@ elif name == 'hc' and args[0] == 'run':
 elif name == 'herdr-app' and os.environ['APP'] == 'off':
     sys.exit(1)
 elif name == 'herdr-app' and args == ['ls']:
-    print('{"spaces":[]}')
+    print(os.environ['LAYOUT'])
 elif name == 'herdr-app' and args[:2] == ['do', 'agent.focus']:
     print('{}')
 else:
@@ -44,9 +44,17 @@ else:
 ''')
             stub.chmod(0o755)
 
-    def launch(self, *args, listing='{"terminals":[]}', app='on'):
+    def launch(self, *args, listing='{"terminals":[]}', app='on', caller=None):
+        spaces = [
+            {'id': 'sp1', 'name': 'demo', 'tabs': [{'terminals': [{'terminal': 't1'}]}]},
+            {'id': 'sp2', 'name': 'other', 'tabs': [{'terminals': [{'terminal': 't2'}]}]},
+            {'id': 'sp3', 'name': 'demo', 'tabs': [{'terminals': [{'terminal': 't3'}]}]},
+        ]
         env = dict(os.environ, PATH=f'{self.root}:{os.environ["PATH"]}',
-                   LIST=listing, LOG=str(self.log), APP=app)
+                   LIST=listing, LOG=str(self.log), APP=app, LAYOUT=json.dumps({'spaces': spaces}))
+        env.pop('HC_TERMINAL_ID', None)
+        if caller:
+            env['HC_TERMINAL_ID'] = caller
         result = subprocess.run([sys.executable, SCRIPT, *args], cwd=self.repo,
                                 env=env, capture_output=True, text=True)
         self.calls = [json.loads(line) for line in self.log.read_text().splitlines()]
@@ -91,6 +99,19 @@ else:
         self.assertRegex(prompt, r'orient.*dispatch.*ready --go --json.*report')
         self.assertFalse(any('agent.focus' in c for c in self.calls))
 
+    def test_join_callers_matching_space_in_a_new_tab(self):
+        result = self.launch('--focus', caller='t3')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertEqual([arg for arg in run if arg.startswith('herdr.')], ['herdr.space=sp3'])
+        self.assertIn(['herdr-app', 'do', 'agent.focus', '--terminal', 't9'], self.calls)
+
+    def test_different_caller_space_keeps_repo_label(self):
+        result = self.launch(caller='t2')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertIn('herdr.space=demo', run)
+
     def test_worktree_coordinator_does_not_own_main_checkout(self):
         linked = self.root / 'linked'
         subprocess.run(['git', '-C', self.repo, 'worktree', 'add', '--orphan', '-q',
@@ -106,7 +127,7 @@ else:
         alias = self.root / 'alias'
         alias.symlink_to(self.repo)
         row = {'state': 'live', 'cwd': str(alias), 'address': 't4'}
-        result = self.launch(listing=json.dumps({'terminals': [row]}))
+        result = self.launch(listing=json.dumps({'terminals': [row]}), caller='t3')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('t4', result.stdout)
         self.assertIn(['herdr-app', 'do', 'agent.focus', '--terminal', 't4'], self.calls)
