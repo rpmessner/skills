@@ -117,6 +117,33 @@ class GoStateTest(unittest.TestCase):
         self.assertEqual(result.returncode, 4, result.stderr)
         self.assertEqual([r['id'] for r in out['unreported']], ['a-2', 'a-3'])
 
+    def test_linked_holds_wait_on_the_ask_not_its_ticket(self):
+        old = (datetime.now(timezone.utc) - timedelta(minutes=90)).isoformat()
+        question = 'a-q-0123456789abcdef'
+        step = 'a-s-0123456789abcdef'
+        answered = 'a-q-1123456789abcdef'
+        holds = {f'a-{i}': dict(at=old, waits_on=target, reason='check')
+                 for i, target in enumerate([question, step, answered, 'b-s-0123456789abcdef'])}
+        holds['a-3']['ask_text'] = 'Connect display'
+        result, out = self.run_script(
+            [ticket(key, 'in_progress') for key in holds], holds=holds,
+            builds=[(key, 'done', True) for key in holds],
+            questions=[dict(id=question, status='open'), dict(id=answered, status='answered')],
+            steps=[dict(id=step, state='open')], other='must not read tickets')
+        self.assertEqual(result.returncode, 4, result.stderr)
+        self.assertEqual(out['stale_holds'], [{'id': 'a-2', 'reason': 'check', 'age_minutes': 90}])
+        self.assertEqual([r['id'] for r in out['unreported']], ['a-2'])
+
+    def test_duplicate_owner_hold_names_other_ask_immediately(self):
+        ask = 'a-q-0123456789abcdef'
+        hold = dict(at=datetime.now(timezone.utc).isoformat(), waits_on='owner',
+                    reason='Connect display', other_open_ask=ask)
+        result, out = self.run_script([ticket('a-1', 'in_progress')], holds={'a-1': hold},
+                                      questions=[dict(id=ask, status='open', ticket='a-1')])
+        self.assertEqual(result.returncode, 4, result.stderr)
+        self.assertEqual(out['stale_holds'], [{'id': 'a-1', 'reason': 'Connect display',
+                                              'age_minutes': 0, 'other_open_ask': ask}])
+
     def test_only_open_questions_and_steps_suppress_reports_without_holds(self):
         keys = ['a-1', 'a-2', 'a-3', 'a-4']
         result, out = self.run_script(
