@@ -64,7 +64,10 @@ def existing(repo, expected=None):
         if expected is not None and terminal['address'] != expected:
             continue
         if terminal['state'] == 'finished':
-            if expected is None and Path(terminal['cwd']).resolve() == repo:
+            if expected is not None:
+                continue
+            cwd = Path(terminal.get('cwd') or '')
+            if cwd.is_absolute() and cwd.resolve() == repo:
                 finished.append(terminal['address'])
             continue
         if terminal['state'] != 'live' or not terminal['address']:

@@ -146,6 +146,11 @@ else:
         self.assertEqual(run[-3:], ['claude', '--resume', SESSION])
         self.assertIn(f'session={SESSION}', run)
 
+    def test_relative_history_is_not_the_callers_checkout(self):
+        out, run = self.after(dict(self.finished, cwd=''))
+        self.assertEqual(out, 'demo: started at t9\n')
+        self.assertNotIn('--resume', run)
+
     def test_signal_and_termination(self):
         for code, signal in [(None, 1), (None, 15), (143, None)]:
             with self.subTest(code=code, signal=signal):
