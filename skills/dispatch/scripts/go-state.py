@@ -5,29 +5,66 @@ Run in a docket repo's main checkout. stdout is JSON:
   go_outside_queue  tickets carrying their own go mark that are open or deferred
                     but neither in `docket ready --go` nor running
   unreported        stopped builds with a current report but no open PR
+  stale_holds       holds over an hour old not waiting on the owner or an unfinished ticket
   board             work if any ready ticket is unclaimed or unapproved, else empty
 Exit 1: read failed (unknown). Hidden marks (3) take precedence over empty (4).
 Exit 0: work with no hidden marks.
 """
+from datetime import datetime, timedelta, timezone
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
 import sys
+import tomllib
 
 
-def read(command):
-    result = subprocess.run(command, text=True, capture_output=True, timeout=30)
+def read(command, cwd=None):
+    result = subprocess.run(command, cwd=cwd, text=True, capture_output=True, timeout=30)
     if result.returncode:
         raise ValueError(f"{' '.join(command)} exited {result.returncode}: {result.stderr.strip()}")
     return json.loads(result.stdout)
 
 
-def ticket_rows(*args):
-    rows = read(["docket", *args, "--json"])
+def ticket_rows(*args, cwd=None):
+    rows = read(["docket", *args, "--json"], cwd=cwd)
     if not isinstance(rows, list):
         raise ValueError(f"docket {' '.join(args)} did not return a ticket list")
     return rows
+
+
+def stale_holds(tickets):
+    holds = read(['docket', 'hold', '--list', '--json'])
+    if not isinstance(holds, dict):
+        raise ValueError('invalid docket hold list')
+    now = datetime.now(timezone.utc)
+    candidates = []
+    for key, hold in holds.items():
+        age = now - datetime.fromisoformat(hold['at'])
+        target = hold['waits_on']
+        if age > timedelta(hours=1) and target != 'owner':
+            candidates.append((target, {'id': key, 'reason': hold['reason'],
+                                        'age_minutes': age // timedelta(minutes=1)}))
+
+    # A ticket dependency may belong to another configured checkout.
+    statuses = {t['id']: t['status'] for t in tickets}
+    missing = {target for target, _ in candidates} - statuses.keys() - {'rescope'}
+    if missing:
+        config = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / 'docket/config.toml'
+        repos = tomllib.loads(config.read_text())['repos'] if config.exists() else []
+        if not isinstance(repos, list):
+            raise ValueError('invalid docket repos')
+        for repo in repos:
+            path = Path(repo).expanduser().resolve()
+            if path == Path.cwd():
+                continue
+            statuses.update((t['id'], t['status']) for t in ticket_rows('ls', cwd=path)
+                            if t['id'] in missing)
+            missing.difference_update(statuses)
+            if not missing:
+                break
+    return [row for target, row in candidates if statuses.get(target, 'closed') == 'closed']
 
 
 def unreported(tickets):
@@ -92,11 +129,12 @@ def main():
             running = set(capacity["ids"])
             outside = [row for row in outside if row["id"] not in running]
         reports = unreported(tickets)
+        stale = stale_holds(tickets)
     except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
         print(f"go-state: {error}", file=sys.stderr)
         return 1
     print(json.dumps({"go_outside_queue": outside, "board": "work" if work else "empty",
-                      "unreported": reports}, indent=2))
+                      "unreported": reports, "stale_holds": stale}, indent=2))
     if outside:
         return 3
     return 0 if work else 4

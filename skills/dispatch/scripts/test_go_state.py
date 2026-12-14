@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
@@ -16,11 +17,16 @@ def ticket(ticket_id, status, go=None, kind='task', blocked_by=()):
 
 
 class GoStateTest(unittest.TestCase):
-    def run_script(self, tickets, queued=(), running=(), ready=(), pickup=None, builds=(), published=()):
+    def run_script(self, tickets, queued=(), running=(), ready=(), pickup=None, builds=(),
+                   published=(), holds=None, other=()):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         subprocess.run(['git', 'init', '-q', temp.name], check=True)
         root = Path(temp.name)
+        if other:
+            (root / 'other').mkdir()
+            (root / 'config/docket').mkdir(parents=True)
+            (root / 'config/docket/config.toml').write_text(f'repos = ["{root}/other"]\n')
         terminals = []
         for key, status, current in builds:
             folder = root / 'builds' / key
@@ -48,7 +54,13 @@ class GoStateTest(unittest.TestCase):
         docket.write_text(
             f'#!{sys.executable}\nimport json,sys\n'
             f'tickets={tickets!r}\nqueued={queued!r}\nready={ready!r}\npickup={pickup or {}!r}\n'
+            'from pathlib import Path\n'
+            f'if Path.cwd().name == "other": tickets={other!r}\n'
             'if sys.argv[1:]==["ls","--json"]: print(json.dumps(tickets))\n'
+            'elif sys.argv[1:]==["hold","--list","--json"]:\n'
+            f'    holds={holds if holds is not None else {}!r}\n'
+            '    if holds == "fail": sys.exit(2)\n'
+            '    print(json.dumps(holds))\n'
             'elif sys.argv[1:4]==["doc","path","loop"]:\n'
             f'    print(json.dumps({{"path": "{root}/builds/" + sys.argv[4] + "/loop.md"}}))\n'
             'elif sys.argv[1:]==["ready","--go","--json"]:\n'
@@ -64,8 +76,33 @@ class GoStateTest(unittest.TestCase):
             'else: sys.exit(2)\n')
         docket.chmod(0o755)
         result = subprocess.run([sys.executable, str(SCRIPT)], capture_output=True, text=True,
-                                cwd=temp.name, env={**os.environ, 'PATH': temp.name})
+                                cwd=temp.name, env={**os.environ, 'PATH': temp.name,
+                                                    'XDG_CONFIG_HOME': str(root / 'config')})
         return result, (json.loads(result.stdout) if result.stdout else None)
+
+    def test_only_old_holds_without_owner_or_unfinished_ticket_are_stale(self):
+        now = datetime.now(timezone.utc)
+        old = (now - timedelta(minutes=90, seconds=10)).isoformat().replace('+00:00', 'Z')
+        holds = {f'a-{i}': {'at': old, 'waits_on': target, 'reason': target}
+                 for i, target in enumerate(['rescope', 'owner', 'a-open', 'a-done', 'rescope',
+                                             'a-busy', 'b-open', 'b-done'])}
+        holds['a-4']['at'] = (now - timedelta(minutes=59)).isoformat()
+        result, out = self.run_script(
+            [ticket('a-open', 'open'), ticket('a-done', 'closed'), ticket('a-busy', 'in_progress')],
+            holds=holds, other=[ticket('b-open', 'open'), ticket('b-done', 'closed')])
+        self.assertEqual(result.returncode, 4, result.stderr)
+        self.assertEqual(out['stale_holds'], [
+            {'id': 'a-0', 'reason': 'rescope', 'age_minutes': 90},
+            {'id': 'a-3', 'reason': 'a-done', 'age_minutes': 90},
+            {'id': 'a-7', 'reason': 'b-done', 'age_minutes': 90},
+        ])
+
+    def test_unreadable_holds_are_unknown(self):
+        for holds in ('fail', [], {'a-1': {'at': 'invalid', 'waits_on': 'rescope', 'reason': 'x'}}):
+            with self.subTest(holds=holds):
+                result, out = self.run_script([], holds=holds)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIsNone(out)
 
     def test_only_unpublished_current_report_from_stopped_build_is_recovered(self):
         result, out = self.run_script(
@@ -83,7 +120,7 @@ class GoStateTest(unittest.TestCase):
              ticket('a-3', 'open'), ticket('a-4', 'closed', go=GO),
              ticket('a-5', 'open', go=GO, kind='epic')], queued=['a-2'])
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(out, {'go_outside_queue': [], 'board': 'work', 'unreported': []})
+        self.assertEqual(out, {'go_outside_queue': [], 'board': 'work', 'unreported': [], 'stale_holds': []})
 
     def test_no_available_pickup_is_empty(self):
         pickup = {'a-1': 'held', 'a-2': 'waiting_on_you', 'a-3': 'building'}
@@ -92,7 +129,7 @@ class GoStateTest(unittest.TestCase):
             [ticket('a-4', 'open', blocked_by=['a-1']), ticket('a-5', 'deferred'),
              ticket('a-6', 'open', kind='epic')], queued=list(pickup), pickup=pickup)
         self.assertEqual(result.returncode, 4, result.stderr)
-        self.assertEqual(out, {'go_outside_queue': [], 'board': 'empty', 'unreported': []})
+        self.assertEqual(out, {'go_outside_queue': [], 'board': 'empty', 'unreported': [], 'stale_holds': []})
 
     def test_unapproved_ready_ticket_is_work(self):
         result, out = self.run_script([ticket('a-1', 'open')], ready=['a-1'])

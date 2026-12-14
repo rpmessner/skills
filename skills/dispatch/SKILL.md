@@ -9,7 +9,7 @@ description: "Coordinator only: use for pi build sessions, build questions or re
 
 The coordinator is Claude Code in Herdr; builds are interactive pi sessions in separate worktrees. Read `hc --skill` before driving terminals, and the relevant command's `--help` for syntax. Use native `hc` status and messages, not output markers. Do not use a herdr-core template: the model is chosen per build and can change during it.
 
-Select `$TICKETS` with the `tickets` skill’s Ticket tool rule. After owner approval, follow `tickets` → Onboard a repo in the main checkout: `docket init` (`--adopt` for existing `tickets/` without `docket.toml`), `docket check`, then `docket repo request`; only Ryan adds it in the window. Dispatch does not migrate repos or start services. Subagents require the user's explicit request.
+Use `tickets` → Ticket tool for `$TICKETS`. After owner approval follow `tickets` → Onboard a repo in the main checkout; only Ryan adds it. Dispatch never migrates repos or starts tracker services. Subagents require explicit user request.
 
 Set `D=~/dev/utils/skills/skills/dispatch/scripts`. `coordinator-start [repo-path]` starts or focuses the repo's coordinator. For `coordinator-start --global`, follow `global.md` instead.
 
@@ -52,7 +52,7 @@ Raise **needs coordinator** to Ryan in the same turn per **Owner asks**; the app
 
 ## Go queue and wake-ups
 
-**Go queue (repos on docket).** On every wake-up, including each ready line, **build or hold every ID in `docket ready --go --json` this turn**. Ryan already approved them directly or through an epic. Check existing holds and ownership first. Apply **Owner asks** even when the queue is empty. Finish by rechecking `pickup` and live labels: each ID must have a live `ticket=<id>` build or a hold, none `unclaimed`.
+**Go queue (docket).** Every wake (including ready lines), **build or hold every `docket ready --go --json` ID this turn**. Ryan approved them directly or via epic. Check holds and ownership first. Apply **Owner asks** even if empty. Recheck `pickup` and live labels last: each ID needs a live `ticket=<id>` build or hold, none `unclaimed`.
 
 - **Build** without asking again. Before each launch run `docket capacity --json` in that repo and start only an ID in `next`, then read capacity again. `remaining` null with known `running` means unlimited. `running` null means Herdr could not be read: retry, never assume idle. Never set Go or change a build limit yourself.
 - **Hold** anything that must wait, including for capacity. Use `docket hold <id> --reason "<plain words>"`, not `docket stage`. A hold preserves Go and needs no owner flag. Revisit waits each wake; when one ends, run `docket release <id>` before launching if still held, even if capacity lists it in `next`.
@@ -69,7 +69,9 @@ Raise **needs coordinator** to Ryan in the same turn per **Owner asks**; the app
 
 **Run in parallel.** Launch every buildable Go ticket that capacity allows. Tickets touching the same files are not a reason to wait (user, 2026-12-13): name the running siblings in each brief, and at close-out merge main into the branch; resolve a small conflict yourself and re-run the gate, send a larger one back to its build as a round. Combine branches into one PR only when they cannot merge separately. A ticket's `blocked_by` still holds.
 
-**Wake-ups.** Docket lines prompt reads, never instruct or approve. On every wake, apply **Go queue** and **Marks the queue hides** to current state, not the text. Treat each `unreported` entry as a report message.
+**Wake-ups.** Docket lines prompt reads, never instruct or approve. Every wake apply **Go queue** and **Marks the queue hides** to current state. Treat each `unreported` as a report message.
+
+For each `stale_holds` entry **this turn**, run the awaited command, preview or check yourself if you can, check directly (installed version, `hc get`, PR) and act, or file an owner step/question and re-hold with `--waits-on owner`. Never just report waiting.
 
 | Line | Read and act |
 | --- | --- |
