@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Fast-forward the main checkout without displacing local coordinator records."""
 import argparse
+import filecmp
 import os
 from pathlib import Path
 import shutil
@@ -22,6 +23,8 @@ def line(*args):
 
 
 def default_branch():
+    if any(os.environ.get(key) for key in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE')):
+        raise Refused('explicit Git directory, worktree or index override')
     if line('rev-parse', '--show-toplevel') != str(Path.cwd()) or not Path('.git').is_dir():
         raise Refused('run at the root of the main checkout')
     if Path('.git/MERGE_HEAD').exists():
@@ -44,17 +47,21 @@ def plan(target):
     changes = git('diff', '--raw', '--no-abbrev', '--no-renames', '-z', 'HEAD', target).split(b'\0')
     staged = set(git('diff', '--cached', '--no-renames', '--name-only', '-z').split(b'\0'))
     dirty = set(git('diff', '--no-renames', '--name-only', '-z').split(b'\0'))
-    records, paths, messages = {}, [], []
+    hidden = {entry[2:] for entry in git('ls-files', '-vz').split(b'\0') if entry and entry[:1] != b'H'}
+    untracked = git('ls-files', '--others', '--exclude-standard', '-z', '--',
+                    'tickets', 'questions', 'builds').split(b'\0')
+    local = {Path(os.fsdecode(raw)) for raw in staged.union(dirty, untracked) if raw}
+    records, paths, messages = {}, {}, []
     for meta, raw in zip(changes[::2], changes[1::2]):
         old, new, _, blob, status = meta[1:].split()
         path = Path(os.fsdecode(raw))
         if path.is_absolute() or '..' in path.parts or '.git' in path.parts:
             raise Refused(f'unsafe path: {path}')
-        paths.append(path)
+        paths[path] = blob
         for parent in reversed(path.parents):
             if parent.is_symlink() or (parent.exists() and not parent.is_dir()):
                 raise Refused(f'blocking path: {parent}')
-        if raw in staged or b'160000' in (old, new) or path.is_dir():
+        if raw in staged or raw in hidden or b'160000' in (old, new) or path.is_dir():
             raise Refused(f'cannot safely update {path}')
         if raw not in dirty and not (status == b'A' and os.path.lexists(path)):
             continue
@@ -63,6 +70,9 @@ def plan(target):
         same = path.read_bytes() == git('cat-file', 'blob', blob)
         records[path] = new + b' ' + blob + b'\t' + raw + b'\0'
         messages.append(('dropped ' if same else 'kept ') + str(path))
+    for path in sorted(local.difference(records)):
+        if managed(path):
+            messages.append(f'kept {path}')
     return records, paths, messages
 
 
@@ -79,22 +89,45 @@ def save(paths, scratch):
     return missing
 
 
+def incoming_copy(path, blob):
+    if blob is None or not os.path.lexists(path):
+        return True
+    if path.is_symlink():
+        contents = os.fsencode(os.readlink(path))
+    elif path.is_file():
+        contents = path.read_bytes()
+    else:
+        return False
+    return git('hash-object', '--stdin', data=contents).strip() == blob
+
+
 def restore(paths, missing, scratch, head, target):
     current = line('rev-parse', 'HEAD')
     if current == target:
         git('update-ref', 'HEAD', head, target)
     elif current != head:
         raise Refused('HEAD moved concurrently')
-    for path in paths:
+    for path, blob in paths.items():
         if path in missing:
-            path.unlink(missing_ok=True)
+            # A new local answer can itself have caused the merge to fail.
+            if incoming_copy(path, blob):
+                path.unlink(missing_ok=True)
         else:
+            backup = scratch / path
+            if (not path.is_symlink() and not backup.is_symlink() and path.is_file()
+                    and path.stat().st_mode == backup.stat().st_mode
+                    and filecmp.cmp(path, backup, shallow=False)):
+                continue
+            if not incoming_copy(path, blob):
+                continue
             path.parent.mkdir(parents=True, exist_ok=True)
-            # Never copy through a symlink installed by the fast-forward.
-            path.unlink(missing_ok=True)
-            shutil.copy2(scratch / path, path, follow_symlinks=False)
+            # Replace atomically, never unlink a live record or write through a symlink.
+            with tempfile.TemporaryDirectory(dir=path.parent) as folder:
+                replacement = Path(folder) / 'saved'
+                shutil.copy2(backup, replacement, follow_symlinks=False)
+                replacement.replace(path)
     for directory in sorted(missing.difference(paths), key=lambda p: -len(p.parts)):
-        if directory.exists():
+        if directory.is_dir() and not any(directory.iterdir()):
             directory.rmdir()
 
 
@@ -130,6 +163,59 @@ class RecoveryFailed(Exception):
     pass
 
 
+# A failed save has no effects to undo. Once saved, every failed phase rolls back.
+# state: (effect, on success, on failure)
+TRANSACTION = {
+    'saved': ('align_index', 'aligned', 'failed'),
+    'aligned': ('fast_forward', 'advanced', 'failed'),
+    'advanced': ('verify', 'synced', 'failed'),
+    'failed': ('rollback', 'restored', 'retain_backups'),
+}
+
+
+def step(state, succeeded):
+    _, success, failure = TRANSACTION[state]
+    next_state = success if succeeded else failure
+    return next_state, TRANSACTION.get(next_state, (None,))[0]
+
+
+def apply(records, paths, scratch, head, target):
+    paths.update({Path('.git/index'): None, Path('.git/ORIG_HEAD'): None})
+    missing = save(paths, scratch)
+
+    def align_index():
+        # Match incoming index entries so Git leaves live records in place.
+        if records:
+            git('update-index', '-z', '--index-info', data=b''.join(records.values()))
+
+    def verify():
+        if line('rev-parse', 'HEAD') != target:
+            raise Refused('HEAD does not match origin')
+        for path in records:
+            if path.is_symlink() or path.read_bytes() != (scratch / path).read_bytes():
+                raise Refused(f'record changed: {path}')
+
+    effects = {
+        'align_index': align_index,
+        'fast_forward': lambda: git('merge', '--ff-only', '--no-autostash', '--no-overwrite-ignore', target),
+        'verify': verify,
+        'rollback': lambda: restore(paths, missing, scratch, head, target),
+    }
+    state, effect = 'saved', TRANSACTION['saved'][0]
+    while effect:
+        try:
+            effects[effect]()
+        except BaseException as error:
+            failure = error
+            state, effect = step(state, False)
+        else:
+            state, effect = step(state, True)
+    if state == 'retain_backups':
+        raise RecoveryFailed(failure)
+    if state == 'restored':
+        sys.exit(f'failed; restored checkout: {failure}')
+
+
 def sync(target, dry_run, scratch):
     head = line('rev-parse', 'HEAD')
     if head == target:
@@ -139,24 +225,7 @@ def sync(target, dry_run, scratch):
         raise Refused('not a fast-forward')
     records, paths, messages = plan(target)
     if not dry_run:
-        paths.extend([Path('.git/index'), Path('.git/ORIG_HEAD')])
-        missing = save(paths, scratch)
-        try:
-            # Match incoming index entries so Git leaves live records in place.
-            if records:
-                git('update-index', '-z', '--index-info', data=b''.join(records.values()))
-            git('merge', '--ff-only', '--no-autostash', '--no-overwrite-ignore', target)
-            if line('rev-parse', 'HEAD') != target:
-                raise Refused('HEAD does not match origin')
-            for path in records:
-                if path.is_symlink() or path.read_bytes() != (scratch / path).read_bytes():
-                    raise Refused(f'record changed: {path}')
-        except BaseException as error:
-            try:
-                restore(paths, missing, scratch, head, target)
-            except BaseException as failure:
-                raise RecoveryFailed(failure) from error
-            sys.exit(f'failed; restored checkout: {error}')
+        apply(records, paths, scratch, head, target)
     for message in messages:
         print(message)
     print('would sync' if dry_run else 'synced', target)

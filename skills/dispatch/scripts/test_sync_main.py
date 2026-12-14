@@ -66,6 +66,9 @@ class SyncMainTest(unittest.TestCase):
         (self.repo / '.claude/settings.json').write_text('private')
         self.git(self.repo, 'add', '.claude/settings.json')
         before = self.snapshot()
+        record = self.repo / 'questions/q'
+        link = self.repo.parent / 'original'
+        os.link(record, link)
         stub = self.repo.parent / 'git'
         stub.write_text(f'''#!/bin/sh
 if [ "$1" = merge ]; then
@@ -78,6 +81,23 @@ exec {shutil.which('git')} "$@"
         stub.chmod(0o755)
         self.assertIn('injected', self.sync(code=1))
         self.assertEqual(self.snapshot(), before)
+        self.assertTrue(record.samefile(link))
+
+    def test_late_answer_blocks_merge_but_is_not_deleted_by_rollback(self):
+        self.publish({'questions/late': 'open', 'questions/q': 'pending'})
+        (self.repo / 'questions/q').write_text('answered')
+        stub = self.repo.parent / 'git'
+        stub.write_text(f'''#!/bin/sh
+if [ "$1" = merge ]; then
+    echo answered > questions/late
+fi
+exec {shutil.which('git')} "$@"
+''')
+        stub.chmod(0o755)
+        before = self.snapshot()
+        self.sync(code=1)
+        before[2][Path('questions/late')] = 'answered\n'.encode()
+        self.assertEqual(self.snapshot(), before)
 
     def test_dry_run_sees_remote_without_updating_checkout(self):
         self.publish({'questions/q': 'pending'})
@@ -88,6 +108,21 @@ exec {shutil.which('git')} "$@"
         self.assertIn('would sync', out)
         self.assertEqual((self.snapshot(), self.git(self.repo, 'show-ref')), before)
         self.assertFalse((self.repo / '.git/FETCH_HEAD').exists())
+
+    def test_noncolliding_records_are_reported(self):
+        self.publish({'code': 'new'})
+        (self.repo / 'questions/q').write_text('answered')
+        (self.repo / 'builds/t').mkdir(parents=True)
+        (self.repo / 'builds/t/report.md').write_text('local')
+        output = self.sync()
+        self.assertIn('kept questions/q', output)
+        self.assertIn('kept builds/t/report.md', output)
+
+    def test_hidden_edit_cannot_be_overwritten(self):
+        self.publish({'questions/q': 'pending'})
+        self.git(self.repo, 'update-index', '--assume-unchanged', 'questions/q')
+        (self.repo / 'questions/q').write_text('answered')
+        self.refused('questions/q')
 
     def test_unmanaged_collision(self):
         self.publish({'questions/q': 'pending', 'code': 'new'})
