@@ -285,6 +285,10 @@ def approved(a):
 def check_retire(a):
     build(a)
     require((a.close or a.keep or '').strip(), 'supply a reason')
+    if a.waits_on:
+        require(a.waits_on not in ([a.ticket] if a.only_primary else a.tickets), 'cannot wait on itself')
+        dependency = json.loads(output('docket', 'show', a.waits_on, '--json'))
+        require(dependency['status'] != 'closed', f'{a.waits_on} is closed')
     pr = json.loads(output('gh', 'pr', 'view', a.branch, '--json', 'state,url,headRefName,baseRefName'))
     require(pr['state'] == 'MERGED' and pr['headRefName'] == a.branch and pr['baseRefName'] == a.base
             and pr['url'], f'need a MERGED pull request for {a.branch} into {a.base}')
@@ -306,6 +310,28 @@ def verify_merged(a):
         require(git('.', 'merge-base', tip, 'HEAD') == tip, f'{a.branch} tip not merged into {a.base}')
 
 
+def owner_ask(a, target):
+    if a.step:
+        resume = a.then or f'Read the result and close or continue {target}.'
+        fields = dict(ticket=target, state='open', instruction=a.step, then=resume, copy=a.copy)
+        records = json.loads(output('docket', 'step', 'list', '--json'))
+        create = ['step', 'create', a.step, '--ticket', target, '--then', resume]
+        if a.copy:
+            create.extend(['--copy', a.copy])
+    else:
+        kind = 'choice' if a.option else 'confirm'
+        fields = dict(ticket=target, status='open', kind=kind, title=a.keep, ask=a.question, options=a.option)
+        records = json.loads(output('docket', 'question', 'ls', '--json'))
+        create = ['question', 'new', '--ticket', target, '--kind', kind, '--title', a.keep, '--ask', a.question]
+        for label in a.option:
+            create.extend(['--option', label])
+    # A previous retire may have created the ask but failed to hold or clean up.
+    for record in records:
+        if all(record.get(key) == value for key, value in fields.items()):
+            return record['id']
+    return json.loads(subprocess.check_output(['docket', *create, '--json']))['id']
+
+
 def ticket(a):
     for target in [a.ticket] if a.only_primary else a.tickets:
         status = json.loads(output('docket', 'show', target, '--json'))['status']
@@ -315,9 +341,12 @@ def ticket(a):
         else:
             if status != 'open':
                 run('docket', 'update', target, '--status', 'open')
-            holds = json.loads(output('docket', 'hold', '--list', '--json'))
-            if holds.get(target, {}).get('reason') != a.keep:
-                run('docket', 'hold', target, '--reason', a.keep)
+            if not a.waits_on:
+                print(f'{target}: {owner_ask(a, target)}', flush=True)
+            waits_on = a.waits_on or 'owner'
+            hold = json.loads(output('docket', 'hold', '--list', '--json')).get(target, {})
+            if hold.get('reason') != a.keep or hold.get('waits_on') != waits_on:
+                run('docket', 'hold', target, '--reason', a.keep, '--waits-on', waits_on)
     run('docket', 'check')
 
 
@@ -454,12 +483,25 @@ def main():
         command.add_argument('--approved-in-chat', action='store_true')
     reason = retire.add_mutually_exclusive_group(required=True)
     reason.add_argument('--close')
-    reason.add_argument('--keep')
+    forms = '--keep requires exactly one of --step, --question or --waits-on'
+    reason.add_argument('--keep', metavar='REASON', help=forms)
+    retire.add_argument('--step', help='what the owner should try and see')
+    retire.add_argument('--copy', help='command to copy for --step')
+    retire.add_argument('--then', help='how to resume after --step')
+    retire.add_argument('--question', help='ask the owner for confirmation or a choice')
+    retire.add_argument('--option', action='append', default=[], help='choice for --question (repeatable)')
+    retire.add_argument('--waits-on', metavar='TICKET', help='wait for a non-closed ticket')
     retire.add_argument('--only-primary', action='store_true')
     records = commands.add_parser('records')
     records.add_argument('--ticket', required=True)
     records.add_argument('--title', required=True)
     a = parser.parse_args()
+    if a.command == 'retire':
+        selected = [v for v in (a.step, a.question, a.waits_on) if v is not None]
+        if (len(selected) != int(a.keep is not None) or any(not v.strip() for v in selected)
+                or a.waits_on == 'owner' or (a.option and not a.question)
+                or ((a.copy is not None or a.then is not None) and not a.step)):
+            parser.exit(2, f'refused: {forms}; --copy/--then need --step, --option needs --question\n')
     plan = PLANS[a.command]
     index, effect = step(plan, -1, True)
     while effect:
