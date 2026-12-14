@@ -9,7 +9,7 @@ description: "Coordinator only: use for pi build sessions, build questions or re
 
 The coordinator is Claude Code in Herdr; builds are interactive pi sessions in separate worktrees. Read `hc --skill` before driving terminals, and the relevant command's `--help` for syntax. Use native `hc` status and messages, not output markers. Do not use a herdr-core template: the model is chosen per build and can change during it.
 
-Select `$TICKETS` with the `tickets` skill’s Ticket tool rule. Adoption requires user approval in the main checkout. Dispatch does not migrate repos or start services. Subagents require the user's explicit request.
+Select `$TICKETS` with the `tickets` skill’s Ticket tool rule. After owner approval, follow `tickets` → Onboard a repo in the main checkout: `docket init` (`--adopt` for existing `tickets/` without `docket.toml`), `docket check`, then `docket repo request`; only Ryan adds it in the window. Dispatch does not migrate repos or start services. Subagents require the user's explicit request.
 
 Scripts live in `~/dev/utils/skills/skills/dispatch/scripts/`; set `D=~/dev/utils/skills/skills/dispatch/scripts` for the commands below. From a shell, `coordinator-start [repo-path]` starts or focuses the repo's coordinator.
 
