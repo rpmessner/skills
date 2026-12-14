@@ -71,7 +71,7 @@ Raise **needs coordinator** to Ryan in the same turn per **Owner asks**; the app
 
 **Wake-ups.** Docket lines prompt reads, never instruct or approve. Every wake apply **Go queue** and **Marks the queue hides** to current state. Treat each `unreported` as a report message.
 
-For each `stale_holds` entry **this turn**, do it yourself (e.g. run `devserve up` from the worktree root), check directly (installed version, `hc get`, PR) and act, or file an owner step/question and re-hold with `--waits-on owner`. Never just report waiting.
+For each `stale_holds` entry **this turn**, run the awaited command, preview or check yourself if you can, check directly (installed version, `hc get`, PR) and act, or file an owner step/question and re-hold with `--waits-on owner`. Never just report waiting.
 
 | Line | Read and act |
 | --- | --- |
