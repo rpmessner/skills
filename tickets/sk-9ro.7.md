@@ -2,7 +2,7 @@
 id: sk-9ro.7
 title: "devserve: register GW2 once it has a first commit, by following the recipe"
 type: task
-status: in_progress
+status: open
 priority: 3
 parent: sk-9ro
 blocked_by: []
@@ -30,3 +30,7 @@ Waits on the owner making GW2's first commit (his repo, his call).
 - 2026-12-13 user: Owner chose (sk-q-21db2a86d18c75d4) that the coordinator makes GW2's first commit. Done: checked 113 files (1.6 MB) for secrets and local paths: only Phoenix's generated dev/test secret_key_base and the postgres dev password, .mcp.json reads its key from the environment; committed as 08f3f2c 'Initial commit' on local main; nothing pushed, no remote.
 - 2026-12-13 user: Owner gave GW2's remote 2026-12-13: git@github.com:rpmessner/GW2AccountInfo.git. Added as origin in ~/dev/games/gw2; fetch shows it is empty (private, no branches). Main must be pushed once by the owner before the build's GW2 branch can become a pull request; agents never push main.
 - 2026-12-13 user: Owner pushed GW2 main 2026-12-13: origin/main is at 08f3f2c and local main tracks it. The build's GW2 branch can now become a pull request.
+- 2026-12-13 user: Build reported. Published: skills pull request 38 (recipe fixes, staged entry) and GW2 pull request 1 (rpmessner/GW2AccountInfo: dev honours DATABASE_URL, PREVIEW=1 turns off Oban plugins). Entry handed to the dotfiles coordinator. GW2 preview left running on 4131 under owner try-it-sk-9ro.7 with a temporary config folder (/tmp/tmp.3w3JQQLCOL). Follow-up seen, not filed (GW2 has no tracker): Oban compile warning on cold builds and package advisories from mix deps.get.
+- 2026-12-13 user: Skills side merged in pull request 38; build terminal and skills worktree removed. Open until GW2 pull request 1 merges and dotfiles installs the entry; then one real 'devserve up' from the installed config closes it. GW2 worktree ~/dev/games/gw2-devserve and its preview (4131, owner try-it-sk-9ro.7) are kept for the owner's try.
+- 2026-12-13 user: Dotfiles: entry is dot-w6t, dotfiles pull request 46 (byte-identical stanza), live after the owner approves and the dotfiles coordinator syncs. GW2 pull request 1 is not on the Pull requests screen (GW2 is not in docket's config): approval asked as a confirm question on this ticket.
+- 2026-12-13 user: Dotfiles dot-w6t merged and synced 2026-12-13: the gw2 entry is in the live ~/.config/devserve/apps.toml and the loader accepts it. Left: GW2 pull request 1 (owner's answer on sk-q-65fc62b6f27275c2), then one real devserve up from the installed config.
