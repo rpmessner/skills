@@ -30,14 +30,20 @@ with open(os.environ['LOG'], 'a') as log:
 if name == 'hc' and args == ['ls', '--label', 'role=coordinator', '--json']:
     if os.environ['LIST'] == 'error':
         sys.exit(1)
-    print(os.environ['LIST'])
+    listing = json.loads(os.environ['LIST'])
+    listing['terminals'] = [t for t in listing['terminals'] if t.get('role', 'coordinator') == 'coordinator']
+    print(json.dumps(listing))
 elif name == 'hc' and args[0] == 'run':
     print(json.dumps({'address': 't9', 'state': 'live'}))
 elif name == 'herdr-app' and os.environ['APP'] == 'off':
-    sys.exit(1)
+    print('app unavailable', file=sys.stderr)
+    sys.exit('connection refused')
 elif name == 'herdr-app' and args == ['ls']:
     print(os.environ['LAYOUT'])
 elif name == 'herdr-app' and args[:2] == ['do', 'agent.focus']:
+    if os.environ['APP'] == 'reject':
+        print(json.dumps({'error': 'focus refused'}, indent=2))
+        sys.exit(1)
     print('{}')
 else:
     sys.exit(2)
@@ -58,7 +64,57 @@ else:
         result = subprocess.run([sys.executable, SCRIPT, *args], cwd=self.repo,
                                 env=env, capture_output=True, text=True)
         self.calls = [json.loads(line) for line in self.log.read_text().splitlines()]
+        if '--expect' in args:
+            self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
         return result
+
+    def test_expect_requires_focus(self):
+        result = self.launch('--expect', 't4', self.repo)
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stdout, '')
+        self.assertIn('--expect requires --focus', result.stderr)
+        self.assertEqual(self.calls, [])
+
+    def expect(self, rows, app='on'):
+        return self.launch('--focus', '--expect', 't4', self.repo,
+                           listing=json.dumps({'terminals': rows}), app=app)
+
+    def test_expect_focuses_exact_address_even_if_listed_second(self):
+        row = {'state': 'live', 'cwd': str(self.repo)}
+        result = self.expect([dict(row, address='t5'), dict(row, address='t4')])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, 'demo: focused t4\n')
+        self.assertEqual(result.stderr, '')
+        self.assertEqual([c for c in self.calls if 'agent.focus' in c],
+                         [['herdr-app', 'do', 'agent.focus', '--terminal', 't4']])
+
+    def test_expect_refuses_anything_but_the_live_repo_coordinator(self):
+        target = {'state': 'live', 'address': 't4', 'cwd': str(self.repo)}
+        for case, rows in {
+            'gone': [],
+            'replacement': [dict(target, address='t5')],
+            'finished': [dict(target, state='finished')],
+            'wrong repo': [dict(target, cwd=str(self.root))],
+            'wrong role': [dict(target, role='builder')],
+        }.items():
+            with self.subTest(case=case):
+                self.log.write_text('')
+                result = self.expect(rows)
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(result.stdout, '')
+                self.assertRegex(result.stderr, r'^coordinator-start: .*t4.*\n$')
+                self.assertFalse(any('agent.focus' in c for c in self.calls))
+
+    def test_expect_reports_app_failure_without_claiming_focus(self):
+        row = {'state': 'live', 'address': 't4', 'cwd': str(self.repo)}
+        for app, reason in [('off', 'app unavailable'), ('reject', 'focus refused')]:
+            with self.subTest(app=app):
+                self.log.write_text('')
+                result = self.expect([row], app=app)
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(result.stdout, '')
+                self.assertEqual(len(result.stderr.splitlines()), 1)
+                self.assertIn(reason, result.stderr)
 
     def test_unreadable_core_never_means_empty(self):
         result = self.launch(listing='error')
