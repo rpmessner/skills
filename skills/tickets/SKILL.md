@@ -39,7 +39,7 @@ One ask, one record. An open question or step already counts as waiting on Ryan.
 
 On `[docket step <id>] done` or `cannot do`, read `docket step show <id> --json`. If done, independently check the result where possible before resuming the ticket in `then`. If the check fails, stop. For `cannot_do`, read `reason` and replan.
 
-Use `docket hold <id> --reason '<text>'` for approved work waiting on a fact. For just a fact from Ryan with no open question or step, add `--waits-on owner`. He sees the reason as an action: write his instruction, not a note to yourself. For a ticket dependency add `--waits-on <ticket-id>`. A hold ends on release, a linked owner step’s outcome or settled closure, not merely a queue refresh.
+Use `docket hold <id> --reason '<text>'` for approved work waiting on a fact. For just a fact from Ryan with no open question or step, add `--waits-on owner`. He sees the reason as an action: write his instruction, not a note to yourself. Beside an existing ask, use only `--waits-on <question-id|step-id>`. For a ticket dependency add `--waits-on <ticket-id>`. A hold ends on release, a linked owner step’s outcome or settled closure, not merely a queue refresh.
 
 ### Fallback: `tickets/` without `docket.toml`
 

@@ -5,7 +5,7 @@ Run in a docket repo's main checkout. stdout is JSON:
   go_outside_queue  tickets carrying their own go mark that are open or deferred
                     but neither in `docket ready --go` nor running
   unreported        stopped builds with a current report but no open PR
-  stale_holds       holds over an hour old not waiting on the owner or an unfinished ticket
+  stale_holds       duplicate asks immediately; other holds over an hour old without a live wait
   finished_epics    unclosed epics with at least one child and all children closed
   needs_attention   stopped builds not covered by a wait or review
   skipped           stopped builds needing manual PR checks, if any
@@ -41,21 +41,27 @@ def ticket_rows(*args, cwd=None):
     return rows
 
 
-def hold_state(tickets):
+def hold_state(tickets, asks):
     holds = read(['docket', 'hold', '--list', '--json'])
     if not isinstance(holds, dict):
         raise ValueError('invalid docket hold list')
     now = datetime.now(timezone.utc)
-    candidates = []
+    waiting = set()
+    dependencies = {}
     for key, hold in holds.items():
-        age = now - datetime.fromisoformat(hold['at'])
-        if age > timedelta(hours=1) and hold['waits_on'] != 'owner':
-            candidates.append({'id': key, 'reason': hold['reason'],
-                               'age_minutes': age // timedelta(minutes=1)})
+        target = hold['waits_on']
+        if target == 'owner':
+            waiting.add(key)
+        elif target in asks or hold.get('ask_text') or re.match(r'^[^-]+-[qs]-', target):
+            # Docket retains remote or inconclusive links until it confirms closure.
+            if asks.get(target, True):
+                waiting.add(key)
+        elif target != 'rescope':
+            dependencies[key] = target
 
     # A ticket dependency may belong to another configured checkout.
     statuses = {t['id']: t['status'] for t in tickets}
-    missing = {h['waits_on'] for h in holds.values()} - statuses.keys() - {'rescope', 'owner'}
+    missing = set(dependencies.values()) - statuses.keys()
     if missing:
         config = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / 'docket/config.toml'
         repos = tomllib.loads(config.read_text())['repos'] if config.exists() else []
@@ -70,9 +76,17 @@ def hold_state(tickets):
             missing.difference_update(statuses)
             if not missing:
                 break
-    waiting = {key for key, hold in holds.items() if hold['waits_on'] == 'owner'
-               or statuses.get(hold['waits_on'], 'closed') != 'closed'}
-    return waiting, [row for row in candidates if row['id'] not in waiting]
+    waiting.update(key for key, target in dependencies.items()
+                   if statuses.get(target, 'closed') != 'closed')
+    stale = []
+    for key, hold in holds.items():
+        age = now - datetime.fromisoformat(hold['at'])
+        duplicate = hold.get('other_open_ask')
+        if duplicate or (key not in waiting and age > timedelta(hours=1)):
+            stale.append({'id': key, 'reason': hold['reason'],
+                          'age_minutes': age // timedelta(minutes=1),
+                          **({'other_open_ask': duplicate} if duplicate else {})})
+    return waiting, stale
 
 
 def unreported(tickets, excluded):
@@ -173,13 +187,18 @@ def main():
             running = set(capacity["ids"])
             outside = [row for row in outside if row["id"] not in running]
         # A second failed PR read must not hide builds flagged for manual checks.
-        manual = {row['id'] for row in skipped}
-        waiting, stale = hold_state(tickets)
-        waiting.update(q['ticket'] for q in ticket_rows('question', 'ls')
-                       if q['status'] == 'open' and 'ticket' in q)
-        waiting.update(s['ticket'] for s in ticket_rows('step', 'list')
-                       if s['state'] == 'open' and 'ticket' in s)
-        reports = unreported(tickets, manual | waiting)
+        excluded = {row['id'] for row in skipped}
+        asks = {}
+        for rows, field in ((ticket_rows('question', 'ls'), 'status'),
+                            (ticket_rows('step', 'list'), 'state')):
+            for row in rows:
+                is_open = row[field] == 'open'
+                if 'id' in row:
+                    asks[row['id']] = is_open
+                if is_open and 'ticket' in row:
+                    excluded.add(row['ticket'])
+        waiting, stale = hold_state(tickets, asks)
+        reports = unreported(tickets, excluded | waiting)
         finished = finished_epics(tickets)
         work = work or bool(finished)
     except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
