@@ -242,6 +242,39 @@ class CloseoutTest(unittest.TestCase):
         self.assertFalse(self.tree.exists())
         self.assertEqual(self.calls.read_text().count('docket close'), 1)
 
+    def test_hidden_edit(self):
+        self.git(self.tree, 'update-index', '--assume-unchanged', 'code')
+        (self.tree/'code').write_text('private edit')
+        self.cli(*RETIRE, code=2)
+        self.assertEqual((self.tree/'code').read_text(), 'private edit')
+
+    def test_post_merge_commit(self):
+        self.publish()
+        self.git(self.tree, 'push', '-q', 'origin', 'HEAD:main')
+        self.git(self.tree, 'commit', '-q', '--allow-empty', '-m', 'not merged')
+        self.assertIn('not merged', self.cli(*RETIRE, code=1))
+        self.assertEqual(self.status.read_text(), 'in_progress')
+        self.assertNotIn('hc kill', self.calls.read_text())
+        self.assertTrue(self.tree.exists())
+
+    def test_merge_conflict_stays_in_tree(self):
+        for repo, value in [(self.repo, 'default'), (self.tree, 'build')]:
+            (repo/'code').write_text(value)
+            self.git(repo, 'commit', '-qam', value)
+        self.git(self.repo, 'push', '-q', 'origin', 'main')
+        self.assertIn('failed at merge', self.publish(1))
+        self.assertIn('UU code', self.git(self.tree, 'status', '--porcelain'))
+        self.assertNotIn('feat/demo', self.git(self.remote, 'branch'))
+
+    def test_sync_failure_keeps_ticket_and_terminal(self):
+        (self.tree/'code').write_text('remote')
+        self.git(self.tree, 'commit', '-qam', 'remote')
+        self.git(self.tree, 'push', '-q', 'origin', 'HEAD:main')
+        (self.repo/'code').write_text('local')
+        self.assertIn('failed at sync_main', self.cli(*RETIRE, code=1))
+        self.assertEqual(self.status.read_text(), 'in_progress')
+        self.assertNotIn('hc kill', self.calls.read_text())
+
     def test_no_records(self):
         self.git(self.repo, 'add', 'builds')
         self.git(self.repo, 'commit', '-qm', 'records')

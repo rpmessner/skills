@@ -90,6 +90,10 @@ def clean(a):
             and git(tree, 'branch', '--show-current') == a.branch, 'wrong worktree or branch')
     require(not Path(git(tree, 'rev-parse', '--absolute-git-dir'), 'MERGE_HEAD').exists(),
             'merge in progress')
+    # Git status can hide local edits that worktree remove would discard.
+    entries = git(tree, 'ls-files', '-vz').split('\0')
+    require(all(not item or item.startswith('H ') for item in entries),
+            'cannot verify worktree with hidden or unmerged index entries')
     runtime = tree / RUNTIME
     allow = (runtime.is_dir() and not runtime.is_symlink()
              and not git(tree, 'ls-files', '-z', '--', RUNTIME))
@@ -209,6 +213,13 @@ def sync_main(a):
     run(sys.executable, SCRIPTS/'sync-main.py', Path.cwd())
 
 
+def verify_merged(a):
+    # branch -d by itself may only check the feature's upstream, not main.
+    if git('.', 'branch', '--list', a.branch):
+        tip = git('.', 'rev-parse', 'refs/heads/' + a.branch)
+        require(git('.', 'merge-base', tip, 'HEAD') == tip, f'{a.branch} tip not merged into {a.base}')
+
+
 def ticket(a):
     status = json.loads(output('docket', 'show', a.ticket, '--json'))['status']
     if a.close:
@@ -251,8 +262,7 @@ def remove_tree(a):
 
 def remove_branch(a):
     if git('.', 'branch', '--list', a.branch):
-        # branch -d by itself may only check the feature's upstream, not main.
-        run('git', 'merge-base', '--is-ancestor', 'refs/heads/' + a.branch, 'HEAD')
+        verify_merged(a)
         run('git', 'branch', '-d', a.branch)
     print(f'Retired {a.ticket}: {"closed" if a.close else "open on hold"}')
 
@@ -322,7 +332,7 @@ Closed tickets: {', '.join(closed) or 'none'}.
 PLANS = {
     'publish': (check_publish, merge, documents, gates, push, pull_request),
     'records': (check_records, records_tree, records_commit, push, pull_request, remove_tree),
-    'retire': (check_retire, sync_main, ticket, build_previews, try_it_previews,
+    'retire': (check_retire, sync_main, verify_merged, ticket, build_previews, try_it_previews,
                remove_terminals, remove_tree, remove_branch),
 }
 
