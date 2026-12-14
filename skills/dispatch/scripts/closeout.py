@@ -160,8 +160,12 @@ def commit_files(a, subject):
 
 
 def documents(a):
-    a.body = a.tree / a.pr
-    a.body_changed = not a.body.exists() or a.body.read_bytes() != a.pr.read_bytes()
+    a.body = safe_path(a.tree, a.pr)
+    # Keep the edit pending across a failed gate, push or gh call, not across
+    # successful publishes (a later GitHub-only edit belongs to its author).
+    a.pending = Path(git(a.tree, 'rev-parse', '--absolute-git-dir')) / 'closeout-body-pending'
+    if not a.body.exists() or a.body.read_bytes() != a.pr.read_bytes():
+        a.pending.touch()
     commit_files(a, f'docs({a.ticket}): publish change documents')
 
 
@@ -178,19 +182,18 @@ def push(a):
 
 def pull_request(a):
     prs = json.loads(output('gh', 'pr', 'list', '--head', a.branch, '--state', 'open',
-                            '--json', 'url,baseRefName,body'))
+                            '--json', 'url,baseRefName'))
     require(isinstance(prs, list) and len(prs) <= 1, 'ambiguous pull requests')
     if prs:
         require(prs[0]['baseRefName'] == a.base, 'existing PR targets a different base')
         url = prs[0]['url']
-        if a.command == 'publish':
-            # A prior edit may have failed after the branch was pushed.
-            remote = prs[0].get('body')
-            if a.body_changed or (remote is not None and remote.splitlines() != a.body.read_text().splitlines()):
-                run('gh', 'pr', 'edit', url, '--body-file', a.body)
+        if a.command == 'publish' and a.pending.exists():
+            run('gh', 'pr', 'edit', url, '--body-file', a.body)
     else:
         url = output('gh', 'pr', 'create', '--base', a.base, '--head', a.branch,
                      '--title', a.title, '--body-file', a.body)
+    if a.command == 'publish':
+        a.pending.unlink(missing_ok=True)
     a.url = url
 
 
@@ -404,10 +407,9 @@ def main():
     index, effect = step(plan, -1, True)
     while effect:
         try:
-            if effect is remove_terminals and not a.terminal:
-                index, effect = step(plan, index, True)
-                continue
             effect(a)
+            if effect is check_retire and not a.terminal:
+                plan = tuple(f for f in plan if f is not remove_terminals)
             result = 'ok'
             if effect is ticket:
                 result = 'closed' if a.close else 'open on hold'

@@ -129,6 +129,8 @@ def prepare(args):
         raise ValueError(f'symlink worktree target: {target}')
     tree = target.resolve()
     tickets = [args.ticket, *args.also]
+    if not all(re.fullmatch(r'[a-zA-Z0-9][\w.-]*', ticket) for ticket in tickets):
+        raise ValueError('invalid ticket')
     if len(set(tickets)) != len(tickets):
         raise ValueError('duplicate ticket')
     available(args.name, tickets, tree)

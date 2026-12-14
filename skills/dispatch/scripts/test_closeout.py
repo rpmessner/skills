@@ -167,12 +167,21 @@ class CloseoutTest(unittest.TestCase):
         self.cli(*PUBLISH, '--gate', 'true')
         self.assertEqual((self.root/'body').read_bytes(), self.body.read_bytes())
         self.assertEqual(self.git(self.remote, 'show', 'feat/demo:builds/x-1/pr.md'), self.body.read_text().strip())
-        self.env['PRS'] = json.dumps([dict(pr, body=self.body.read_text())])
+        self.env['PRS'] = json.dumps([dict(pr, body='human edit on GitHub')])
         self.cli(*PUBLISH, '--gate', 'true')
         calls = self.calls.read_text()
         self.assertEqual(calls.count('gh pr edit'), 1)
         self.assertIn(f'gh pr edit {URL} --body-file {self.tree}/builds/x-1/pr.md', calls)
         self.assertNotIn('gh pr create', calls)
+
+    def test_retry_after_body_commit(self):
+        self.prepare('--self')
+        self.cli(*PUBLISH, '--gate', 'true')
+        self.env['PRS'] = json.dumps([dict(url=URL, baseRefName='main')])
+        self.body.write_text(self.body.read_text().replace('Demo', 'Corrected'))
+        self.cli(*PUBLISH, '--gate', 'false', code=1)
+        self.cli(*PUBLISH, '--gate', 'true')
+        self.assertEqual((self.root/'body').read_bytes(), self.body.read_bytes())
 
     def test_existing_pr(self):
         self.env['PRS'] = json.dumps([dict(url=URL, baseRefName='main')])
@@ -213,7 +222,7 @@ class CloseoutTest(unittest.TestCase):
         brief = Path(self.prepare('--also', 'x-2'))
         self.report.write_text('tested')
         self.assertIn('missing Terminal in loop.md', self.publish(2))
-        self.assertIn('missing Terminal in loop.md', self.cli(*RETIRE, code=2))
+        self.assertIn('refused at check_retire x-1: missing Terminal in loop.md', self.cli(*RETIRE, code=2))
         brief.write_text(re.sub('<<FILL: .*?>>', 'done', brief.read_text()))
         self.launch('start', 'x-1')
         self.assertIn(URL, self.publish())
@@ -242,6 +251,14 @@ class CloseoutTest(unittest.TestCase):
         self.assertEqual(self.git(self.remote, 'show', 'docs/second:builds/x-1/pr-r2.md'), body.read_text().strip())
         for path, content in first.items():
             self.assertEqual(path.read_bytes(), content)
+
+    def test_self_keep_all_after_preview_failure(self):
+        self.prepare('--self', '--also', 'x-2')
+        self.env['FAIL_PREVIEW'] = '1'
+        out = self.cli('retire', 'x-1', '--keep', 'more work', code=1)
+        self.assertNotIn('remove_terminals', out)
+        for ticket in ('x-1', 'x-2'):
+            self.assertIn(f'docket hold {ticket} --reason more work', self.calls.read_text())
 
     def test_only_primary(self):
         self.prepare('--self', '--also', 'x-2')

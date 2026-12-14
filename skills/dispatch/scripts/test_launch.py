@@ -189,6 +189,10 @@ else:
         self.env['CAPACITY'] = '{"running":"unknown","next":["demo-1"]}'
         self.refuse_start()
 
+    def test_also_cannot_expand_to_extra_tickets(self):
+        self.assertIn('invalid ticket', self.prepare('--also', 'demo-2 demo-3', code=2))
+        self.assertFalse(self.tree.exists())
+
     def test_no_loop_field_injection(self):
         self.prepare('--model', 'provider/model\n- Tickets: demo-1 demo-9', code=2)
         self.assertFalse(self.tree.exists())
