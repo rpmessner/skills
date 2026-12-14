@@ -13,6 +13,7 @@ One rationalized agent skill set for Claude Code and pi, built from pinned upstr
 
 ## Rules
 
+- This repo’s coordinator treats friction in its own loop as a defect in the skills and files a lesson ticket here.
 - Sources live read-only in `~/dev/utils/skill-sources/`; never edit them, never link them into a harness.
 - Adopted skills are vendored copies, byte-identical to the pinned source except a provenance comment. Adapted and merged skills carry a provenance comment listing every source ref and pin.
 - One skill per job. Before adding a skill, check `catalog.toml` for an existing job; extend that skill instead.

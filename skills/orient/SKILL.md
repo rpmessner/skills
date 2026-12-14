@@ -32,6 +32,8 @@ Read-only except the capture-only ticket filing in step 6: no launches, terminal
 
    Read referenced report files and `git -C <workdir> status --short`. Distinguish a current report message plus existing file from a file alone, an old report, unreviewed work, reviewed-but-uncommitted work and committed work. If no current source establishes review status, say unknown. Follow-up that requires re-announcing a coordinator address belongs to `dispatch`, not this assessment.
 
+   For outstanding owner asks in chat or a handoff in a docket repo (except merge approvals), check `docket question ls --json` and `docket hold --list --json` against `dispatch` → **Owner asks**. Under **Needs you**, mark asks with no matching record **unrecorded** (unknown if reads failed). Do not file them during orient.
+
    Under **Needs you**, surface blocked/error states, explicit questions, stopped builds without a current report, and ownership/report discrepancies. Include the terminal, ticket, evidence and decision needed; order by observed timestamp where available, otherwise mark age unknown. Finish with every build and outstanding report accounted for. If the successful scan finds no live builds and no unclassified possible builds, say **No builds running**; still run every remaining step. Otherwise state the count and any classification gaps.
 
 3. **Frontier.** Run the existing dispatch read (path relative to this skill directory):
