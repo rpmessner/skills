@@ -40,7 +40,8 @@ DEVSERVE_INTEGRATION=1 python3 -m unittest discover -s skills/devserve/scripts
 python3 scripts/check.py
 ```
 
-Run these from the skills repo root. Integration tests require the local throwaway-test PostgreSQL login
+Run these from the skills repo root. The default suite runs `test_up.py` on a private tmux socket with stub
+PostgreSQL tools when tmux is installed. Opt-in integration tests require the local throwaway-test PostgreSQL login
 `postgres/postgres` on localhost, tmux, and a working user systemd manager. They create only `devserve_test*`
 databases, their own transient units, and scratch `tmux -L devserve-test-<pid>` servers, then clean them up.
 The tmux suite runs under `DEVSERVE_BACKEND=tmux` on Linux; it does not require a macOS host.
