@@ -33,7 +33,9 @@ You should see `approved` with this pull request's URL and the merge command on 
 - Review found and fixed: an old merged pull request for the same branch name masked an open one; a brief with private permissions became world-readable after fill.
 - 129 dispatch script tests and `python3 scripts/check.py` were rerun by `closeout.py publish` on the merged branch.
 
-**Not verified:** neither command has been used on a real merge or a real brief yet; both tickets stay open until the coordinator has done each once.
+- Live, right after this pull request was opened and before any approval: `closeout.py approved sk-nda.14` exited 2 with `no answer for this PR … need an answered accept for https://github.com/rpmessner/skills/pull/53`. This line was added by rerunning `closeout.py publish` with a changed body, which is the first real use of the body-update path (sk-nda.9).
+
+**Not verified:** the approved path on a real merge (it runs when this one is approved) and `fill` on a real brief; both tickets stay open until the coordinator has done each once.
 
 ## Merge Danger
 
