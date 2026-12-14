@@ -2,7 +2,7 @@
 id: sk-8d0
 title: "Guards: hooks that protect repos are tested on Claude Code and pi"
 type: epic
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "All three children merged (pull requests 26 and 35): pi enforces the branch ticket-id rule, the docket owner rule on bash, edit and write, and lint approval. README updated for readers in pull request 36."
 ---
 
 ## Goal

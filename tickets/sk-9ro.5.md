@@ -2,7 +2,7 @@
 id: sk-9ro.5
 title: "Register GW2 and We Go Next with devserve"
 type: task
-status: in_progress
+status: closed
 priority: 1
 parent: sk-9ro
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "Owner tried the real We Go Next preview at http://127.0.0.1:4120 and accepted (sk-q-e3dbccc49418532d). Proven: devserve up from a We Go Next worktree with the installed, dotfiles-linked configuration; four pages HTTP 200; teardown left 0 units and 0 preview databases; loader accepts both entries and refuses overlapping ranges (pull requests 22 and 24). Not met, moved to sk-9ro.7: GW2 registration (its repo has no commits) and the recipe followed by a non-author."
 ---
 
 ## Context

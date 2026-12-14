@@ -2,7 +2,7 @@
 id: sk-qvy
 title: "devserve integration tests assume no other previews exist"
 type: task
-status: open
+status: closed
 priority: 3
 parent: sk-9ro
 blocked_by: ["sk-9ro.5"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-10-20
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "Last line shown 2026-12-13: with a real, unrelated We Go Next preview running (owner try-it-sk-9ro.5, port 4120), the coordinator's DEVSERVE_INTEGRATION=1 run passed 46 of 46 (at sk-nda.3 close-out), and the preview was listed unchanged afterwards. Row filter merged in pull request 12."
 ---
 
 ## What to build

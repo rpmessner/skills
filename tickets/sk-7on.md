@@ -2,7 +2,7 @@
 id: sk-7on
 title: "preview-cleanup reports failure when devserve ls runs during an async drop"
 type: task
-status: open
+status: closed
 priority: 3
 parent: sk-9ro
 blocked_by: ["sk-9ro.5"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-10-20
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "Last line shown 2026-12-13: preview-cleanup.py try-it-sk-9ro.5 passed on its first run against a real We Go Next preview with a database (unit removed; 0 units and 0 preview databases after). The original failure was never reproduced (1,222 concurrent reads succeeded); pull request 13 added diagnostics that would name the cause if it recurs."
 ---
 
 ## What happened

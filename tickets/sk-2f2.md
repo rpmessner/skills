@@ -19,3 +19,6 @@ close_reason: null
 The standing chores of the house skill set: porting reviewed upstream changes, keeping the README the one the owner wants, and the reports that tell us where agents go wrong.
 
 This epic is a standing group, not a project: close children as they finish; close the epic when nothing is left under it.
+
+## Notes
+- 2026-12-13 user: 2026-12-13: old worktree ~/dev/utils/sk-worksync removed on the owner's answer (sk-q-08e75fba4c2eb664); its four untracked leftover files were deleted with it; branch merge/work-fork was already merged.
