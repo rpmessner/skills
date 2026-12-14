@@ -60,6 +60,11 @@ elif tool == 'hc':
     terms = json.loads(path.read_text())
     if args[0] == 'ls':
         assert '--all' in args or ('--label' in args and not terms)
+        for i, arg in enumerate(args):
+            if arg == '--label':
+                key, value = args[i+1].split('=', 1)
+                terms = [t for t in terms if t.get('listed_labels', t.get('labels', {})).get(key) == value]
+        for t in terms: t.pop('labels', None)
         print(json.dumps(dict(terminals=terms)))
     elif args[0] == 'run':
         path.write_text(os.environ['TERMS'])
@@ -467,6 +472,32 @@ class CloseoutTest(unittest.TestCase):
         self.assertIn('docket hold x-1 --reason needs review', self.calls.read_text())
         self.assertNotIn('question ls', self.calls.read_text())
 
+    def test_finished_scratch(self):
+        labels = dict(ticket='x-1', scratch='1')
+        self.terminals[1]['labels'] = labels  # also a child: remove only once
+        self.terminals.extend(dict(address=t, state='finished', labels=labels) for t in ('t3', 't4'))
+        self.terms.write_text(json.dumps(self.terminals))
+        out = self.cli(*RETIRE)
+        self.assertEqual(json.loads(self.terms.read_text()), [])
+        self.assertIn('remove_terminals t1: ok removed t2 t1 t3 t4', out.splitlines())
+
+    def test_live_scratch_refuses_before_removal(self):
+        self.terminals.append(dict(address='t3', state='live', labels=dict(ticket='x-1', scratch='1')))
+        self.terms.write_text(json.dumps(self.terminals))
+        self.assertIn('live scratch terminal t3', self.cli(*RETIRE, code=2))
+        self.assertEqual(json.loads(self.terms.read_text()), self.terminals)
+        self.assertNotIn('hc rm', self.calls.read_text())
+
+    def test_scratch_requires_both_labels_at_get(self):
+        # Labels changed since the filtered listing. Neither terminal is ours.
+        listed = dict(ticket='x-1', scratch='1')
+        unrelated = [dict(address='t3', state='finished', listed_labels=listed, labels=dict(ticket='x-1')),
+                     dict(address='t4', state='live', listed_labels=listed, labels=dict(scratch='1')),
+                     dict(address='t5', state='finished')]
+        self.terms.write_text(json.dumps(self.terminals + unrelated))
+        self.cli(*RETIRE)
+        self.assertEqual(json.loads(self.terms.read_text()), unrelated)
+
     def test_live_child(self):
         self.terminals[1]['state'] = 'live'
         self.terms.write_text(json.dumps(self.terminals))
@@ -494,7 +525,7 @@ class CloseoutTest(unittest.TestCase):
         out = self.cli(*RETIRE)
         self.assertIn('build_previews build: ok', out)
         self.assertIn('try_it_previews try-it-x-1: ok', out)
-        self.assertIn('remove_terminals t1: ok', out)
+        self.assertIn('remove_terminals t1: ok removed t2 t1', out.splitlines())
         self.assertFalse(self.tree.exists())
         self.assertNotIn('feat/demo', self.git(self.repo, 'branch'))
         self.assertEqual(self.terms.read_text(), '[]')

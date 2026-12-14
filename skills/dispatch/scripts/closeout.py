@@ -223,7 +223,24 @@ def terminals(a):
     require(parent or not children, 'cannot verify orphaned children')
     for child in children:
         require(child['state'] == 'finished', f'live child {child["address"]}')
-    return parent, children
+    targets = children + ([parent] if parent else [])
+    known = {row['address'] for row in targets}
+    scratch = json.loads(output('hc', 'ls', '--all', '--label', f'ticket={a.ticket}',
+                                '--label', 'scratch=1', '--json'))['terminals']
+    require(isinstance(scratch, list), 'invalid scratch listing')
+    for row in scratch:
+        address = row['address']
+        if address in known:
+            continue
+        info = json.loads(output('hc', 'get', address))
+        require(info['address'] == address, f'cannot verify ownership of {address}')
+        labels = info.get('labels', {})
+        if labels.get('ticket') != a.ticket or labels.get('scratch') != '1':
+            continue
+        require(info['state'] == 'finished', f'live scratch terminal {address}')
+        targets.append(info)
+        known.add(address)
+    return targets
 
 
 def require_approval(a, url):
@@ -313,14 +330,17 @@ def try_it_previews(a):
 
 
 def remove_terminals(a):
-    parent, children = terminals(a)
-    for child in children:
-        run('hc', 'rm', child['address'])
-    if parent:
-        if parent['state'] == 'live':
-            run('hc', 'kill', a.terminal)
-        run('hc', 'rm', a.terminal)
-    require(terminals(a) == (None, []), f'{a.terminal} not removed')
+    removed = []
+    for row in terminals(a):
+        address = row['address']
+        if address == a.terminal and row['state'] == 'live':
+            run('hc', 'kill', address)
+        run('hc', 'rm', address)
+        removed.append(address)
+    remaining = terminals(a)
+    if remaining:
+        raise ValueError(f'{remaining[0]["address"]} not removed')
+    return removed
 
 
 def remove_tree(a):
@@ -444,10 +464,12 @@ def main():
     index, effect = step(plan, -1, True)
     while effect:
         try:
-            effect(a)
+            detail = effect(a)
             if effect is check_retire and not a.terminal:
                 plan = tuple(f for f in plan if f is not remove_terminals)
             result = 'ok'
+            if effect is remove_terminals and detail:
+                result += ' removed ' + ' '.join(detail)
             if effect is ticket:
                 result = 'closed' if a.close else 'open on hold'
             if effect is not approved:
