@@ -15,7 +15,7 @@ Start with `flow` if you don't know which step comes next. For a bug, start with
 | Build one slice | `dispatch`, `implement`, `tdd` | The Claude Code coordinator gives a pi session a brief and its own worktree. The builder tests the change and reports back. |
 | Check the result | `verify-before-claiming`, `code-review` | The coordinator reruns the checks and compares the diff with the brief. |
 | Try it | `devserve`, `walkthrough` | For user-facing work, try the preview and review the recording before publication. |
-| Publish | `dispatch`, `pr` | The coordinator pushes the feature branch and opens a PR. Ryan approves that specific PR before merge. |
+| Publish | `dispatch`, `pr` | The coordinator pushes the feature branch and opens a PR. Ryan approves that specific PR on docket's Pull requests screen before merge. |
 
 ## Find a skill
 
@@ -157,4 +157,4 @@ Review new skills and missing paths too. Record decisions in tickets and give ea
 
 ## Find a build
 
-Start with the ticket ID in [tickets/](tickets/). The coordinator keeps the brief, builder's report, and review in `builds/<ticket-id>/`. See [one build with review rounds](builds/sk-fol.1/). [Project specs](docs/specs/) describe the intended behavior across tickets. Older records also live in [briefs](docs/briefs/) and [sessions](docs/sessions/).
+Start with the ticket ID in [tickets/](tickets/). The coordinator keeps the brief, builder's report, and review in `builds/<ticket-id>/`. Each build is started and finished by commands in [skills/dispatch/scripts/](skills/dispatch/scripts/): `launch.py` writes the brief from [one template](skills/dispatch/brief-template.md) and starts the session, `closeout.py` opens the PR, and after Ryan approves it retires the build, and `sync-main.py` brings the main checkout level after a merge. Ticket and question records reach `main` in their own PR at epic close or handoff, not in feature PRs. See [one build with review rounds](builds/sk-fol.1/). [Project specs](docs/specs/) describe the intended behavior across tickets. Older records also live in [briefs](docs/briefs/) and [sessions](docs/sessions/).
