@@ -310,30 +310,44 @@ def verify_merged(a):
         require(git('.', 'merge-base', tip, 'HEAD') == tip, f'{a.branch} tip not merged into {a.base}')
 
 
-def owner_ask(a, target):
+def owner_ask(a, target, hold):
     if a.step:
         resume = a.then or f'Read the result and close or continue {target}.'
         fields = dict(ticket=target, state='open', instruction=a.step, then=resume, copy=a.copy)
-        records = json.loads(output('docket', 'step', 'list', '--json'))
         create = ['step', 'create', a.step, '--ticket', target, '--then', resume]
         if a.copy:
             create.extend(['--copy', a.copy])
     else:
         kind = 'choice' if a.option else 'confirm'
-        fields = dict(ticket=target, status='open', kind=kind, title=a.keep, ask=a.question, options=a.option)
-        records = json.loads(output('docket', 'question', 'ls', '--json'))
-        create = ['question', 'new', '--ticket', target, '--kind', kind, '--title', a.keep, '--ask', a.question]
+        fields = dict(ticket=target, status='open', kind=kind, ask=a.question, options=a.option)
+        create = ['question', 'new', '--ticket', target, '--kind', kind, '--title', a.question, '--ask', a.question]
         for label in a.option:
             create.extend(['--option', label])
-    # A previous retire may have created the ask but failed to hold or clean up.
-    for record in records:
-        if all(record.get(key) == value for key, value in fields.items()):
-            return record['id']
-    return json.loads(subprocess.check_output(['docket', *create, '--json']))['id']
+    steps = json.loads(output('docket', 'step', 'list', '--json'))
+    questions = json.loads(output('docket', 'question', 'ls', '--json'))
+    # An owner hold is itself listed as a step; retire replaces it.
+    pending = [s for s in steps if s.get('ticket') == target and s['state'] == 'open'
+               and not (hold.get('waits_on') == 'owner' and f'-s-hold-{target}-' in s['id'])]
+    pending.extend(q for q in questions if q.get('ticket') == target and q['status'] == 'open')
+    for record in pending:
+        # Older retires used the keep reason as the question title.
+        if (all(record.get(key) == value for key, value in fields.items())
+                and (a.step or record['title'] in (a.question, a.keep))):
+            return record['id'], None
+    if pending:
+        print(f"refused: {target}: reuse or finish {pending[0]['id']} first", file=sys.stderr)
+        raise SystemExit(2)
+    return None, ['docket', *create, '--json']
 
 
 def ticket(a):
-    for target in [a.ticket] if a.only_primary else a.tickets:
+    targets = [a.ticket] if a.only_primary else a.tickets
+    if a.step or a.question:
+        # Check every target before changing any ticket.
+        holds = json.loads(output('docket', 'hold', '--list', '--json'))
+        asks = {t: owner_ask(a, t, holds.get(t, {})) for t in targets}
+        a.ask_ids = []
+    for target in targets:
         status = json.loads(output('docket', 'show', target, '--json'))['status']
         if a.close:
             if status != 'closed':
@@ -341,12 +355,19 @@ def ticket(a):
         else:
             if status != 'open':
                 run('docket', 'update', target, '--status', 'open')
-            if not a.waits_on:
-                print(f'{target}: {owner_ask(a, target)}', flush=True)
-            waits_on = a.waits_on or 'owner'
-            hold = json.loads(output('docket', 'hold', '--list', '--json')).get(target, {})
-            if hold.get('reason') != a.keep or hold.get('waits_on') != waits_on:
-                run('docket', 'hold', target, '--reason', a.keep, '--waits-on', waits_on)
+            if a.waits_on:
+                hold = json.loads(output('docket', 'hold', '--list', '--json')).get(target, {})
+                if hold.get('reason') != a.keep or hold.get('waits_on') != a.waits_on:
+                    run('docket', 'hold', target, '--reason', a.keep, '--waits-on', a.waits_on)
+            else:
+                ask, create = asks[target]
+                if holds.get(target, {}).get('waits_on') == 'owner':
+                    run('docket', 'release', target)
+                if create:
+                    ask = json.loads(subprocess.check_output(create))['id']
+                a.ask_ids.append(ask)
+                print(f'{target}: {ask}', flush=True)
+                run('docket', 'note', target, a.keep)
     run('docket', 'check')
 
 
@@ -513,7 +534,7 @@ def main():
             if effect is remove_terminals and detail:
                 result += ' removed ' + ' '.join(detail)
             if effect is ticket:
-                result = 'closed' if a.close else 'open on hold'
+                result = 'closed' if a.close else 'open on hold' if a.waits_on else f"open, waiting on the owner ({', '.join(a.ask_ids)})"
             if effect is not approved:
                 print(f'{effect.__name__} {target(a, effect)}: {result}', flush=True)
             if effect is pull_request:
