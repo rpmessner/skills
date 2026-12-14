@@ -34,7 +34,8 @@ You should see `SKILL.md` at 9,736 bytes beside the four phase files, then the "
 - **Before:** after a context summary the coordinator kept only a cut-off copy of this skill and acted from it several times on 2026-12-13. Five fresh sessions given only the old `SKILL.md`: 0 of 5 named a file to read on a ready line or a report message (there was none to name).
   **After:** 5 of 5 named `launch.md` for the ready line and `closeout.md` for the report message; 5 of 5 before and after file no question to get a pull request approved.
 - No rule lost: the report's ledger maps every non-blank line of the old file to its new place; five lines changed only a link, a "below", or a name.
-- The missing-record test failed first for both commands with the raw error, then passed. 98 dispatch script tests and `python3 scripts/check.py` (token budget unchanged) were rerun by `closeout.py publish` on the merged branch before it opened this pull request.
+- Found live and fixed in this branch: this build was the first launched by `launch.py` and closed out by `closeout.py`, and publish refused because one writes the loop record field `Tickets` and the other read `Ticket`. A test now builds its loop record with `launch.py prepare` itself, then publishes and retires from it; a missing field refuses by name.
+- The missing-record test failed first for both commands with the raw error, then passed. 101 dispatch script tests and `python3 scripts/check.py` (token budget unchanged) were rerun by `closeout.py publish` on the merged branch before it opened this pull request.
 
 **Not verified:** the sessions measure which file a coordinator says it will read, not a real context summary or the phase being carried out. The size target in the brief was 8,000 bytes; the rules that bind every turn come to 9,123 bytes alone, so the file is 9,736 and no rule was cut to fit.
 

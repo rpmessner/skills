@@ -2,7 +2,7 @@
 id: sk-t9u.3
 title: "dispatch: close-out is two commands, publish and retire"
 type: task
-status: open
+status: closed
 priority: 1
 parent: sk-t9u
 blocked_by: ["sk-t9u.1"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "Merged in pull request 44. closeout.py verified against temporary Git remotes (22 tests, each failing first) and used live to publish and retire this build after approval and merge."
 ---
 
 ## Incident
@@ -26,3 +26,6 @@ Close-out was typed by hand about twenty times on 2026-12-13: merge main into th
 - [ ] Unit tests with fake gh, hc and docket for the refusals (unmerged, wrong pull URL, declined, dirty worktree, live child)
 - [ ] dispatch Close out steps 6 to 9 shrink to the two commands plus the judgment steps (review, try-it)
 - [ ] One real build closed out with it
+
+## Notes
+- 2026-12-13 user: Owner chose the records rule (sk-q-5bc104963b2a51a4): a small records-only pull request at epic close or session handoff; feature pull requests carry only their own report and body. Build it into close-out: publish stops adding coordinator records; a third command opens the records pull request.
