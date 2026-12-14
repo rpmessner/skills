@@ -2,7 +2,7 @@
 id: sk-nda.6
 title: "Asks to the owner repeated in chat instead of recorded in docket -> every ask leaves the turn as a docket record"
 type: chore
-status: in_progress
+status: closed
 priority: 1
 parent: sk-nda
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["lesson"]
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "Merged in pull request 37. Fresh sessions: old text 0/5 recorded the asks and 5/5 re-asked in chat; new text 5/5 filed two docket questions and pointed at them. lessons no longer reads or writes harness memory; AGENTS.md states the self-hosting rule. Follow-ups in other repos: docket-ghb (owner steps; then replace the interim confirm-question clause) and dot-o0t (reminder hook). Not done here: turning Claude Code's memory off and moving memories stored for other repos."
 ---
 
 ## Incident (2026-12-13)
