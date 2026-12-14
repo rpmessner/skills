@@ -1,3 +1,12 @@
+## Sent back
+
+On a `sent back` wake-up, first run `docket pull sent-back <url> --json`. Match the notice’s short SHA to the record and compare its head with the current PR branch head. If the record is missing or stale, say so and stop. Handle every recorded reason:
+
+- **checks failed:** Read the failing check logs. Send the findings to the original build as a fix round with a new report path (below). If its terminal is gone, follow `recovery.md` or prepare a separate coordinator change with `launch.py prepare --self` per `launch.md` and integrate the fix into the PR branch. Never replace an active loop.
+- **conflicts with BASE:** Merge BASE into the PR branch (`closeout.py publish` does this). Resolve a small conflict yourself; send a large one back to the build as a fix round.
+
+Repeat close-out, rerun the gates and push the fix with `closeout.py publish` (step 6). A send-back is neither approval nor a request to merge. Never file a question about it. Existing approval stays on record. Only after the push and passing checks on the new head, verify approval with `docket pull show <url>` and follow step 6’s merge rules.
+
 ## Close out
 
 Use the primary ticket’s `loop.md` throughout. For each fix round, update `- Report:` to the absolute path from `docket doc path report <ticket> --next`. For `--self`, review your own diff against the loop’s base SHA and skip report and terminal steps only.
