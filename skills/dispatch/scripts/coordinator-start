@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Start or focus the coordinator for a repository's main checkout."""
+"""Start or focus the global coordinator or a repository's main checkout coordinator."""
 
 import argparse
 from datetime import datetime
@@ -13,19 +13,29 @@ import time
 from uuid import uuid4
 
 
-COMMAND = ['claude', (
+REPO_PROMPT = (
     'You are the coordinator for this repo. Run the orient skill read-only, consulting a standing '
     'handoff only if present. After orient, you have my approval to switch to the dispatch skill '
     'without waiting: read docket ready --go --json and go-state.py now, act on this repo’s '
     'go queue under dispatch rules, then report actions and blockers.'
-)]
+)
 
+GLOBAL_PROMPT = (
+    'You are the global coordinator. Read and follow ~/dev/utils/skills/skills/dispatch/global.md '
+    'instead of repo dispatch. Wait for notices.'
+)
 
 RESUME_PROMPT = (
     'Your terminal was closed. This session has resumed in a new terminal. Your address changed: '
     'read $HC_TERMINAL_ID. Before anything else, follow dispatch/recovery.md: re-read '
     'docket ready --go --json and go-state.py, find your builds, send each live build you own '
     'your new address, then continue.'
+)
+
+
+GLOBAL_RESUME_PROMPT = (
+    'You have resumed as the global coordinator. Read your new address from $HC_TERMINAL_ID, '
+    'then re-read and follow ~/dev/utils/skills/skills/dispatch/global.md instead of repo dispatch.'
 )
 
 
@@ -58,9 +68,9 @@ def docket_matches(repo, expected):
         return False
 
 
-def existing(repo, expected=None):
-    reported = expected is not None and docket_matches(repo, expected)
-    labels = [] if reported else ['--label', 'role=coordinator']
+def existing(repo, role, expected):
+    reported = role == 'coordinator' and expected is not None and docket_matches(repo, expected)
+    labels = [] if reported else ['--label', f'role={role}']
     history = ['--all'] if expected is None else []
     result = subprocess.check_output(['hc', 'ls', *history, *labels, '--json'],
                                      stderr=subprocess.PIPE if expected is not None else None)
@@ -80,8 +90,8 @@ def existing(repo, expected=None):
             continue
         if terminal['state'] != 'live' or not terminal['address']:
             raise ValueError('incomplete hc terminal record')
-        if reported:
-            return expected, []
+        if reported or role == 'global-coordinator':
+            return terminal['address'], []
         cwd = Path(terminal['cwd'])
         if not cwd.is_absolute():
             raise ValueError('incomplete hc terminal record')
@@ -130,7 +140,7 @@ def resume_id(repo, terminal):
     return session, ''
 
 
-def recovery(repo, finished, fresh):
+def recovery(repo, name, finished, fresh):
     # hc ls omits both finished_ms and labels. Never skip a newer normal exit.
     records = (json.loads(subprocess.check_output(['hc', 'get', address, '--json']))
                for address in finished)
@@ -145,34 +155,38 @@ def recovery(repo, finished, fresh):
     session, reason = (None, '--fresh') if fresh else resume_id(repo, last)
     when = datetime.fromtimestamp(last['finished_ms'] / 1000).astimezone().isoformat(timespec='seconds')
     suffix = f'; starting fresh ({reason})' if reason else ''
-    print(f"{repo.name}: last coordinator {last['address']} ended by {cause} at {when}{suffix}")
+    print(f"{name}: last coordinator {last['address']} ended by {cause} at {when}{suffix}")
     return session, last['address']
 
 
-def start(repo, space, session):
+def start(repo, name, role, space, session):
     if session:
-        command = ['claude', '--resume', session, RESUME_PROMPT]
+        prompt = GLOBAL_RESUME_PROMPT if role == 'global-coordinator' else RESUME_PROMPT
+        command = ['claude', '--resume', session, prompt]
     else:
+        prompt = GLOBAL_PROMPT if role == 'global-coordinator' else REPO_PROMPT
         # Probe the core's Claude, not the caller's PATH, before creating a terminal.
         session = str(uuid4())
         probe = subprocess.run(['hc', 'exec', '--', 'claude', '--session-id', session, '--help'],
                                capture_output=True, text=True)
         if not probe.returncode and re.search(r'(?m)^\s*--session-id\s', probe.stdout):
-            command = ['claude', '--session-id', session, COMMAND[1]]
+            command = ['claude', '--session-id', session, prompt]
         else:
             session = None
-            command = COMMAND
+            command = ['claude', prompt]
     labels = ['--label', f'session={session}'] if session else []
     result = subprocess.check_output([
-        'hc', 'run', '--bg', '--outlive-parent', '--json', '--name', repo.name,
-        '--cwd', str(repo), '--label', 'role=coordinator', '--label', f'herdr.space={space}',
+        'hc', 'run', '--bg', '--outlive-parent', '--json', '--name', name,
+        '--cwd', str(repo), '--label', f'role={role}', '--label', f'herdr.space={space}',
         *labels, '--', *command])
     return json.loads(result)['address']
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('repo', nargs='?', default='.')
+    parser.add_argument('repo', nargs='?')
+    parser.add_argument('--global', dest='global_role', action='store_true',
+                        help='use the global coordinator instead of a repo')
     parser.add_argument('--focus', action='store_true', help='also focus a newly started coordinator')
     parser.add_argument('--expect', metavar='ADDRESS',
                         help='with --focus, focus only this coordinator and never start one')
@@ -180,16 +194,22 @@ def main():
     args = parser.parse_args()
     if args.expect is not None and not args.focus:
         parser.error('--expect requires --focus')
-    repo = main_checkout(args.repo)
-    address, finished = existing(repo, args.expect)
+    if args.global_role and args.repo is not None:
+        parser.error('--global cannot be used with a repo')
+    if args.global_role:
+        repo, name, role = Path.home(), 'global', 'global-coordinator'
+    else:
+        repo = main_checkout(args.repo if args.repo is not None else '.')
+        name, role = repo.name, 'coordinator'
+    address, finished = existing(repo, role, args.expect)
     if args.expect is not None:
         if address is None:
-            raise ValueError(f'{args.expect} is not a live coordinator for {repo.name}')
+            raise ValueError(f'{args.expect} is not a live coordinator for {name}')
         try:
             focus(address)
         except ValueError as exc:
             raise ValueError(' '.join(str(exc).splitlines())) from exc
-        print(f'{repo.name}: focused {address}')
+        print(f'{name}: focused {address}')
         return
 
     try:
@@ -199,12 +219,13 @@ def main():
 
     reuse = address is not None
     if reuse:
-        print(f'{repo.name}: already running at {address}')
+        print(f'{name}: already running at {address}')
     else:
-        session, previous = recovery(repo, finished, args.fresh)
-        address = start(repo, launch_space(repo, layout), session)
+        session, previous = recovery(repo, name, finished, args.fresh)
+        space = name if args.global_role else launch_space(repo, layout)
+        address = start(repo, name, role, space, session)
         action = f'resumed {previous}' if session else 'started'
-        print(f'{repo.name}: {action} at {address}')
+        print(f'{name}: {action} at {address}')
 
     if layout is None:
         print('herdr-app unavailable; running in the background', file=sys.stderr)
