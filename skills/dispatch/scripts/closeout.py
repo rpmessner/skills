@@ -445,14 +445,13 @@ def main():
     while effect:
         try:
             effect(a)
-            if effect is approved:
-                return 0
             if effect is check_retire and not a.terminal:
                 plan = tuple(f for f in plan if f is not remove_terminals)
             result = 'ok'
             if effect is ticket:
                 result = 'closed' if a.close else 'open on hold'
-            print(f'{effect.__name__} {target(a, effect)}: {result}', flush=True)
+            if effect is not approved:
+                print(f'{effect.__name__} {target(a, effect)}: {result}', flush=True)
             if effect is pull_request:
                 owner_line(a)
         except (ValueError, KeyError, TypeError, IndexError, OSError, subprocess.SubprocessError,
