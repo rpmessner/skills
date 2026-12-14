@@ -6,7 +6,7 @@ import sys
 import tempfile
 import unittest
 
-SCRIPT = Path(__file__).with_name('go-state.py')
+SCRIPT = Path(__file__).resolve().with_name('go-state.py')
 GO = {'by': 'owner', 'at': '2026-12-13T21:47:13Z'}
 
 
@@ -16,23 +16,29 @@ def ticket(ticket_id, status, go=None, kind='task', blocked_by=()):
 
 
 class GoStateTest(unittest.TestCase):
-    def run_script(self, tickets, queued=(), running=()):
+    def run_script(self, tickets, queued=(), running=(), ready=(), pickup=None):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
+        subprocess.run(['git', 'init', '-q', temp.name], check=True)
         docket = Path(temp.name) / 'docket'
         docket.write_text(
             f'#!{sys.executable}\nimport json,sys\n'
-            f'tickets={tickets!r}\nqueued={queued!r}\n'
+            f'tickets={tickets!r}\nqueued={queued!r}\nready={ready!r}\npickup={pickup or {}!r}\n'
             'if sys.argv[1:]==["ls","--json"]: print(json.dumps(tickets))\n'
             'elif sys.argv[1:]==["ready","--go","--json"]:\n'
             '    if queued is None: sys.exit(2)\n'
-            '    print(json.dumps([t for t in tickets if t["id"] in queued]))\n'
+            '    print(json.dumps([dict(t, pickup=pickup.get(t["id"], "unclaimed"))\n'
+            '                      for t in tickets if t["id"] in queued]))\n'
+            'elif sys.argv[1:]==["ready","--json"]:\n'
+            '    if ready is None: sys.exit(2)\n'
+            '    if ready == {}: print("{}"); sys.exit()\n'
+            '    print(json.dumps([t for t in tickets if t["id"] in ready or t["id"] in queued]))\n'
             'elif sys.argv[1:]==["capacity","--json"]:\n'
             f'    print(json.dumps({{"ids": {running!r}, "running": {len(running) if running is not None else None}}}))\n'
             'else: sys.exit(2)\n')
         docket.chmod(0o755)
         result = subprocess.run([sys.executable, str(SCRIPT)], capture_output=True, text=True,
-                                env={**os.environ, 'PATH': temp.name})
+                                cwd=temp.name, env={**os.environ, 'PATH': temp.name})
         return result, (json.loads(result.stdout) if result.stdout else None)
 
     def test_only_hidden_marks_need_attention_without_herdr(self):
@@ -41,12 +47,35 @@ class GoStateTest(unittest.TestCase):
              ticket('a-3', 'open'), ticket('a-4', 'closed', go=GO),
              ticket('a-5', 'open', go=GO, kind='epic')], queued=['a-2'])
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(out, {'go_outside_queue': []})
+        self.assertEqual(out, {'go_outside_queue': [], 'board': 'work'})
+
+    def test_no_available_pickup_is_empty(self):
+        pickup = {'a-1': 'held', 'a-2': 'waiting_on_you', 'a-3': 'building'}
+        result, out = self.run_script(
+            [ticket(key, 'open', go=GO) for key in pickup] +
+            [ticket('a-4', 'open', blocked_by=['a-1']), ticket('a-5', 'deferred'),
+             ticket('a-6', 'open', kind='epic')], queued=list(pickup), pickup=pickup)
+        self.assertEqual(result.returncode, 4, result.stderr)
+        self.assertEqual(out, {'go_outside_queue': [], 'board': 'empty'})
+
+    def test_unapproved_ready_ticket_is_work(self):
+        result, out = self.run_script([ticket('a-1', 'open')], ready=['a-1'])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(out['board'], 'work')
+
+    def test_unreadable_ready_or_unknown_pickup_is_not_empty(self):
+        for args in ({'ready': None}, {'ready': {}}, {'queued': ['a-1'], 'pickup': {'a-1': 'unknown'}}):
+            with self.subTest(args=args):
+                result, out = self.run_script([ticket('a-1', 'open')], **args)
+                self.assertEqual(result.returncode, 1)
+                self.assertIsNone(out)
+                self.assertIn('go-state:', result.stderr)
 
     def test_go_mark_on_blocked_or_deferred_ticket_is_reported(self):
         result, out = self.run_script(
             [ticket('a-1', 'open', go=GO, blocked_by=['a-9']), ticket('a-2', 'deferred', go=GO)])
         self.assertEqual(result.returncode, 3)
+        self.assertEqual(out['board'], 'empty')
         self.assertEqual([(r['id'], r['status'], r['blocked_by']) for r in out['go_outside_queue']],
                          [('a-1', 'open', ['a-9']), ('a-2', 'deferred', [])])
 
@@ -54,7 +83,7 @@ class GoStateTest(unittest.TestCase):
         result, out = self.run_script(
             [ticket('a-1', 'open', go=GO), ticket('a-2', 'open', go=GO),
              ticket('a-3', 'open', go=GO, blocked_by=['a-1'])],
-            queued=['a-2'], running=['a-1'])
+            queued=['a-2'], running=['a-1'], pickup={'a-2': 'held'})
         self.assertEqual(result.returncode, 3, result.stderr)
         self.assertEqual([r['id'] for r in out['go_outside_queue']], ['a-3'])
 
