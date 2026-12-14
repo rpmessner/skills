@@ -24,7 +24,7 @@ import tomllib
 
 
 STOPPED = {'turn_ended', 'build_blocked', 'build_error'}
-PICKUPS = {'unclaimed', 'building', 'held', 'waiting_on_you', *STOPPED}
+PICKUPS = {'unclaimed', 'building', 'held', 'waiting_on_you', 'waiting_for_slot', *STOPPED}
 
 
 def read(command, cwd=None):
