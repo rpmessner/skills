@@ -400,6 +400,48 @@ class CloseoutTest(unittest.TestCase):
         self.assertNotIn('feat/demo', self.git(self.remote, 'branch'))
         self.publish()
 
+    def approval_build(self):
+        self.use_real_documents()
+        brief = Path(self.prepare())
+        brief.write_text('ready')
+        self.launch('start', 'x-1')
+        self.pr = dict(url=URL, state='OPEN', headRefName='feat/demo', baseRefName='main')
+        self.env['PRS'] = json.dumps([self.pr])
+        self.calls.write_text('')
+
+    def test_approved(self):
+        self.approval_build()
+        old = dict(self.pr, state='MERGED', url=URL+'0')
+        self.env['PRS'] = json.dumps([old, self.pr])
+        self.assertEqual(self.cli('approved', 'x-1'), f'approved {URL}\ngh pr merge 1 --merge\n')
+        self.assertNotIn('gh pr merge', self.calls.read_text())
+
+    def test_approved_refusals(self):
+        self.approval_build()
+        for answers, reason in [([], 'no answer'), ([dict(self.answer, status='open')], 'no answer'),
+                                ([dict(self.answer, answer='decline')], 'declined'),
+                                ([dict(self.answer, pull=URL+'0')], 'wrong URL')]:
+            with self.subTest(reason=reason, answers=answers):
+                self.env['ANSWERS'] = json.dumps(answers)
+                error = self.cli('approved', 'x-1', '--approved-in-chat', code=2)
+                self.assertIn(reason, error)
+                self.assertNotIn('gh pr merge', error)
+
+    def test_approved_pr_state(self):
+        self.approval_build()
+        self.env['PRS'] = '[]'
+        self.assertIn('no pull request', self.cli('approved', 'x-1', code=2))
+        self.env.update(PRS=json.dumps([dict(self.pr, state='MERGED')]), ANSWERS='[]')
+        self.assertEqual(self.cli('approved', 'x-1'), f'already merged {URL}\n')
+
+    def test_approved_chat(self):
+        self.approval_build()
+        self.config.write_text('repos = []')
+        self.assertIn('--approved-in-chat', self.cli('approved', 'x-1', code=2))
+        self.assertEqual(self.cli('approved', 'x-1', '--approved-in-chat'),
+                         f'approved {URL}\ngh pr merge 1 --merge\n')
+        self.assertNotIn('question ls', self.calls.read_text())
+
     def test_unmerged(self):
         self.env['STATE'] = 'OPEN'
         self.assertIn('MERGED', self.cli(*RETIRE, code=2))
