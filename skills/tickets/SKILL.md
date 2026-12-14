@@ -12,16 +12,28 @@ description: Use for tickets, doc paths, docket questions, steps, go marks, capa
 Choose in the repo that owns the tickets or documents, not necessarily the code repo.
 
 - **`docket.toml` present:** set `TICKETS=docket`. Read `docket --skill` for ready work, owner questions (`docket question new` and `wait`), go marks and capacity before dispatch. For stages, see `docket stage --help`.
-- **Only `tickets/`:** use the fallback below.
-- **Neither:** untracked. Stop and ask for owner approval before onboarding in the main checkout. See `docket init --help`. Never migrate as part of another task.
+- **Only `tickets/`:** use the fallback below until approved docket adoption.
+- **Neither:** untracked. Stop unless the owner approves onboarding.
 
 Across skills, `$TICKETS ready` lists unblocked work, not approval. Inspect warnings and run `$TICKETS check` after edits. The coordinator creates tickets in the main checkout and closes them after verification and any authorized commit. Builders report new work and send questions to the coordinator (`dispatch`), who raises them with the owner and waits for an answer.
 
+### Onboard a repo to docket
+
+Never migrate as part of another task. Get Ryan’s approval first, by docket question in a configured repo or in chat. Then, in the target repo’s **main checkout**:
+
+1. Run `docket init` for a new repo, or `docket init --adopt` for `tickets/` without `docket.toml`. Skip this step if `docket.toml` exists.
+2. Run `docket check`. Stop if it fails.
+3. Run `docket repo request`. Only Ryan adds the repo from the docket window. Never edit his config.
+
+See `docket --skill` → Onboard a repo.
+
 ### Owner asks (docket coordinators)
+
+If `docket question new`, `docket step create` or `docket hold` warns on stderr that the repo isn’t in Ryan’s config, the record won’t reach him. Request the repo as above or ask in chat.
 
 - Decision: `docket question new` with a recommendation and, for a choice, options.
 - Action only Ryan can take: from the asking Herdr terminal run `docket step create 'Run <command> and report <expected result>' --ticket <id> --copy '<command>' --then 'Resume <id>: <next action>'`. Use one line per field. Omit `--copy` if there's no command or path to copy.
-- PR approval: neither. Use the Pull requests screen (see Boundaries).
+- PR approval: use the Pull requests screen (see Boundaries). If the repo isn’t listed, name the PR to Ryan in chat or request the repo. Never file a merge question; docket refuses it.
 
 On `[docket step <id>] done` or `cannot do`, read `docket step show <id> --json`. If done, independently check the result where possible before resuming the ticket in `then`. If the check fails, stop. For `cannot_do`, read `reason` and replan.
 
@@ -31,7 +43,7 @@ Use `docket hold <id> --reason '<fact needed>'` for approved work waiting on a f
 
 Set `TICKETS=foreman`. Use only offline ticket and document verbs (`foreman ready`, `show`, `ls`, `tree`, `new`, `update`, `note`, `dep`, `close`, `reopen`, `check`, `doc path`). Never run foreman service verbs or start its units. Ask the owner in chat.
 
-For legacy repos, check `~/.config/foreman/foreman.toml` or `foreman.local.toml` for merge policy. Generated machine docs live in `docs/machines/<name>.md`. Only use `foreman adopt` for explicitly approved legacy onboarding in the main checkout: conversion from beads is one-way.
+For legacy repos, check `~/.config/foreman/foreman.toml` or `foreman.local.toml` for merge policy. Generated machine docs live in `docs/machines/<name>.md`. `foreman adopt` is only for explicitly approved, one-way beads conversion in the main checkout, not docket onboarding.
 
 ## Documents
 
@@ -85,4 +97,4 @@ the file and the `$TICKETS doc path` command for its replacement.
 
 ## Boundaries
 
-- A coordinator may push a named feature branch (`git push -u origin <branch>:<branch>`, destination spelled out; create branches with `--no-track`) and open a PR; main and master are never pushed. Send Ryan the PR link and wait. Never file a merge question. Approve on docket’s Pull requests screen records Ryan’s answer. Verify it for this PR before merging (`dispatch`, [Close out](../dispatch/closeout.md) step 6); chat approval of this PR counts only with the merge-approval rule off. Build sessions never push.
+- A coordinator may push a named feature branch (`git push -u origin <branch>:<branch>`, destination spelled out; create branches with `--no-track`) and open a PR; main and master are never pushed. Send Ryan the PR link and wait. Approve on docket’s Pull requests screen records Ryan’s answer. Verify it for this PR before merging (`dispatch`, [Close out](../dispatch/closeout.md) step 6); chat approval of this PR counts only with the merge-approval rule off. Build sessions never push.
