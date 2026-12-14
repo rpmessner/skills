@@ -31,13 +31,15 @@ See `docket --skill` → Onboard a repo.
 
 If `docket question new`, `docket step create` or `docket hold` warns on stderr that the repo isn’t in Ryan’s config, the record won’t reach him. Request the repo as above or ask in chat.
 
+One ask, one record. An open question or step already counts as waiting on Ryan. Never add the other or an owner hold. In the title and question, step or owner hold, say what to open, do and expect in plain words, without ticket shorthand.
+
 - Decision: `docket question new` with a recommendation and, for a choice, options.
-- Action only Ryan can take: from the asking Herdr terminal run `docket step create 'Run <command> and report <expected result>' --ticket <id> --copy '<command>' --then 'Resume <id>: <next action>'`. Use one line per field. Omit `--copy` if there's no command or path to copy.
+- Something only Ryan can try or run: from the asking Herdr terminal run `docket step create 'Run <command> and report <expected result>' --ticket <id> --copy '<command>' --then 'Resume <id>: <next action>'`. Use one line per field. Omit `--copy` if there's no command or path to copy.
 - PR approval: use the Pull requests screen (see Boundaries). If the repo isn’t listed, name the PR to Ryan in chat or request the repo. Never file a merge question; docket refuses it.
 
 On `[docket step <id>] done` or `cannot do`, read `docket step show <id> --json`. If done, independently check the result where possible before resuming the ticket in `then`. If the check fails, stop. For `cannot_do`, read `reason` and replan.
 
-Use `docket hold <id> --reason '<fact needed>'` for approved work waiting on a fact. Add `--waits-on <ticket-id>` for a ticket dependency. A hold ends on release, a linked owner step’s outcome or settled closure, not merely a queue refresh.
+Use `docket hold <id> --reason '<text>'` for approved work waiting on a fact. For just a fact from Ryan with no open question or step, add `--waits-on owner`. He sees the reason as an action: write his instruction, not a note to yourself. For a ticket dependency add `--waits-on <ticket-id>`. A hold ends on release, a linked owner step’s outcome or settled closure, not merely a queue refresh.
 
 ### Fallback: `tickets/` without `docket.toml`
 
