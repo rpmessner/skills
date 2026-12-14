@@ -60,19 +60,9 @@ def main_checkout(path):
     return Path(first[0].removeprefix('worktree ')).resolve(strict=True)
 
 
-def docket_matches(repo, expected):
-    try:
-        result = subprocess.check_output(['docket', 'coordinator', '--json'], stderr=subprocess.DEVNULL)
-        return json.loads(result)[str(repo)]['address'] == expected
-    except (OSError, subprocess.CalledProcessError, ValueError, KeyError, TypeError):
-        return False
-
-
 def existing(repo, role, expected):
-    reported = role == 'coordinator' and expected is not None and docket_matches(repo, expected)
-    labels = [] if reported else ['--label', f'role={role}']
     history = ['--all'] if expected is None else []
-    result = subprocess.check_output(['hc', 'ls', *history, *labels, '--json'],
+    result = subprocess.check_output(['hc', 'ls', *history, '--label', f'role={role}', '--json'],
                                      stderr=subprocess.PIPE if expected is not None else None)
     terminals = json.loads(result)['terminals']
     if not isinstance(terminals, list):
@@ -90,7 +80,7 @@ def existing(repo, role, expected):
             continue
         if terminal['state'] != 'live' or not terminal['address']:
             raise ValueError('incomplete hc terminal record')
-        if reported or role == 'global-coordinator':
+        if role == 'global-coordinator':
             return terminal['address'], []
         cwd = Path(terminal['cwd'])
         if not cwd.is_absolute():

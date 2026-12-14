@@ -26,7 +26,6 @@ class CoordinatorStartTest(unittest.TestCase):
                              finished_ms=1700000000000, reason='killed', exit_code=129,
                              labels={'session': SESSION})
         self.docket = '{}'
-        self.docket_fail = ''
         (self.root / 'git').symlink_to(shutil.which('git'))
         for name in ('hc', 'herdr-app', 'docket'):
             stub = self.root / name
@@ -39,8 +38,6 @@ with open(os.environ['LOG'], 'a') as log:
     print(json.dumps([name, *args]), file=log)
 if name == 'docket' and args == ['coordinator', '--json']:
     print(os.environ['DOCKET_REPLY'])
-    if os.environ.get('DOCKET_FAIL'):
-        sys.exit('docket unavailable')
 elif name == 'hc' and args == ['ls', '--json']:
     print(os.environ['LIST'])
 elif name == 'hc' and args[0] == 'get':
@@ -87,7 +84,7 @@ else:
             {'id': 'sp3', 'name': 'demo', 'tabs': [{'terminals': [{'terminal': 't3'}]}]},
         ]
         env = dict(os.environ, PATH=str(self.root), DOCKET_REPLY=self.docket,
-                   DOCKET_FAIL=self.docket_fail, HOME=str(self.root), HELP=help_text, TZ='UTC',
+                   HOME=str(self.root), HELP=help_text, TZ='UTC',
                    LIST=listing, LOG=str(self.log), APP=app, LAYOUT=json.dumps({'spaces': spaces}))
         env.pop('HC_TERMINAL_ID', None)
         if caller:
@@ -276,17 +273,6 @@ else:
         return self.launch('--focus', '--expect', 't4', self.repo,
                            listing=json.dumps({'terminals': rows}), app=app)
 
-    def test_expect_focuses_docket_coordinator_outside_repo(self):
-        row = {'state': 'live', 'address': 't4', 'cwd': str(self.root), 'role': None}
-        for source in ('global', 'agent', 'config', 'label'):
-            with self.subTest(source=source):
-                self.docket = json.dumps({str(self.repo): {'source': source, 'address': 't4'}})
-                result = self.expect([row])
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(result.stdout, 'demo: focused t4\n')
-                self.assertEqual(result.stderr, '')
-                self.assertIn(['herdr-app', 'do', 'agent.focus', '--terminal', 't4'], self.calls)
-
     def assert_refused(self, rows):
         result = self.expect(rows)
         self.assertEqual(result.returncode, 1)
@@ -294,39 +280,20 @@ else:
         self.assertEqual(result.stderr, 'coordinator-start: t4 is not a live coordinator for demo\n')
         self.assertFalse(any('agent.focus' in c for c in self.calls))
 
-    def test_expect_docket_match_requires_live_address(self):
-        self.docket = json.dumps({str(self.repo): {'source': 'global', 'address': 't4'}})
-        row = {'address': 't4', 'cwd': str(self.root), 'role': None, 'state': 'finished'}
+    def test_expect_refuses_global_address_for_repo(self):
+        row = dict(state='live', address='t4', cwd=str(self.root), role='global-coordinator')
+        for entry in ({'source': 'global', 'address': 't4'},  # legacy fallback
+                      {'source': 'covered', 'global_address': 't4'}):
+            with self.subTest(entry=entry):
+                self.docket = json.dumps({'global': {'source': 'global', 'address': 't4'},
+                                          str(self.repo): entry})
+                self.assert_refused([row])
+
+    def test_expect_refuses_config_address_without_repo_role_and_checkout(self):
+        self.docket = json.dumps({str(self.repo): {'source': 'repo_config', 'address': 't4'}})
+        row = dict(state='live', address='t4', cwd=str(self.repo), role=None)
         self.assert_refused([row])
-        self.assert_refused([dict(row, address='t5', state='live')])
-
-    def test_expect_docket_match_is_specific_to_repo_and_address(self):
-        other = {'state': 'live', 'address': 't4', 'cwd': str(self.root)}
-        mapping = {str(self.root): {'source': 'label', 'address': 't4'}}
-        self.docket = json.dumps(mapping)
-        self.assert_refused([other])
-        mapping[str(self.repo)] = {'source': 'global', 'address': 't5'}
-        self.docket = json.dumps(mapping)
-        self.assert_refused([dict(other, role=None)])
-        result = self.expect([dict(other, cwd=str(self.repo))])
-        self.assertEqual(result.stdout, 'demo: focused t4\n')
-
-    def test_expect_unavailable_docket_keeps_label_and_cwd_rule(self):
-        row = {'state': 'live', 'address': 't4', 'cwd': str(self.repo)}
-        for case in ('junk', '[]', 'failure', 'missing'):
-            with self.subTest(case=case):
-                self.docket = case
-                if case == 'failure':
-                    self.docket = json.dumps({str(self.repo): {'source': 'global', 'address': 't4'}})
-                    self.docket_fail = '1'
-                if case == 'missing':
-                    (self.root / 'docket').unlink()
-                result = self.expect([row])
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(result.stdout, 'demo: focused t4\n')
-                self.assertEqual(result.stderr, '')
-                self.assert_refused([dict(row, role=None)])
-                self.assert_refused([dict(row, cwd=str(self.root))])
+        self.assert_refused([dict(row, cwd=str(self.root), role='coordinator')])
 
     def test_expect_focuses_exact_address_even_if_listed_second(self):
         row = {'state': 'live', 'cwd': str(self.repo)}
