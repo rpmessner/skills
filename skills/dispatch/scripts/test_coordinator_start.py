@@ -53,13 +53,13 @@ elif name == 'hc' and args[0] == 'exec':
     if os.environ['HELP'] == 'error':
         sys.exit(1)
     print(os.environ['HELP'])
-elif name == 'hc' and args in (['ls', '--label', 'role=coordinator', '--json'],
-                               ['ls', '--all', '--label', 'role=coordinator', '--json']):
+elif name == 'hc' and args[0] == 'ls' and '--label' in args:
+    role = args[args.index('--label') + 1].removeprefix('role=')
     if os.environ['LIST'] == 'error':
         sys.exit('hc unavailable')
     listing = json.loads(os.environ['LIST'])
     listing['terminals'] = [t for t in listing['terminals']
-                            if not isinstance(t, dict) or t.get('role', 'coordinator') == 'coordinator']
+                            if not isinstance(t, dict) or t.get('role', 'coordinator') == role]
     if '--all' not in args:
         listing['terminals'] = [t for t in listing['terminals'] if not t or t['state'] == 'live']
     print(json.dumps(listing))
@@ -179,6 +179,91 @@ else:
         self.assertFalse(any(c[1] in ('get', 'read', 'run') for c in self.calls))
         self.assert_refused([self.finished])
         self.assertFalse(any('--all' in c or c[1] in ('get', 'read') for c in self.calls))
+
+    def test_global_start(self):
+        out, run = self.after(args=['--global', '--focus'])
+        self.assertEqual(out, 'global: started at t9\n')
+        command, flag, session, prompt = run[run.index('--') + 1:]
+        self.assertEqual((command, flag, UUID(session).version), ('claude', '--session-id', 4))
+        self.assertEqual(run[:run.index('--')], [
+            'hc', 'run', '--bg', '--outlive-parent', '--json', '--name', 'global',
+            '--cwd', str(self.root), '--label', 'role=global-coordinator', '--label',
+            'herdr.space=global', '--label', f'session={session}'])
+        self.assertIn('dispatch/global.md', prompt)
+        self.assertNotIn('ready --go', prompt)
+        self.assertIn(['herdr-app', 'do', 'agent.focus', '--terminal', 't9'], self.calls)
+
+    def test_global_reuse(self):
+        rows = [dict(state='live', address='t4', cwd=str(self.root), role='global-coordinator')]
+        result = self.launch('--global', '--fresh', listing=json.dumps({'terminals': rows}))
+        self.assertEqual(result.stdout, 'global: already running at t4\n')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(['herdr-app', 'do', 'agent.focus', '--terminal', 't4'], self.calls)
+        self.assertFalse(any('run' in c for c in self.calls))
+
+    def test_global_and_repo_never_adopt_each_other(self):
+        home = dict(state='live', address='t4', cwd=str(self.root))
+        rows = [home, dict(home, address='t5', role=None)]
+        result = self.launch('--global', listing=json.dumps({'terminals': rows}))
+        self.assertEqual(result.stdout, 'global: started at t9\n')
+        for cwd in (self.root, self.repo):
+            out, _ = self.after(dict(home, cwd=str(cwd), role='global-coordinator'))
+            self.assertEqual(out, 'demo: started at t9\n')
+
+    def global_expect(self, *rows, app='on'):
+        return self.launch('--global', '--focus', '--expect', 't4', app=app,
+                           listing=json.dumps({'terminals': rows}))
+
+    def test_global_focus_exact(self):
+        row = dict(state='live', cwd=str(self.root), role='global-coordinator')
+        result = self.global_expect(dict(row, address='t5'), dict(row, address='t4'))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, 'global: focused t4\n')
+        self.assertIn(['herdr-app', 'do', 'agent.focus', '--terminal', 't4'], self.calls)
+
+    def test_global_focus_refuses_wrong_target_even_if_docket_reports_it(self):
+        self.docket = json.dumps({str(self.root): {'source': 'global', 'address': 't4'}})
+        row = dict(state='live', cwd=str(self.root), role='global-coordinator', address='t4')
+        for other in [dict(row, address='t5'), dict(row, state='finished'),
+                      dict(row, role='coordinator'), dict(row, role=None)]:
+            result = self.global_expect(other)
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(result.stdout, '')
+            self.assertEqual(result.stderr, 'coordinator-start: t4 is not a live coordinator for global\n')
+            self.assertFalse(any('agent.focus' in c for c in self.calls))
+
+    def test_global_focus_refused_by_app(self):
+        row = dict(state='live', cwd=str(self.root), role='global-coordinator', address='t4')
+        result = self.global_expect(row, app='reject')
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, '')
+        self.assertEqual(len(result.stderr.splitlines()), 1)
+        self.assertIn('focus refused', result.stderr)
+
+    def test_global_resume(self):
+        last = dict(self.finished, role='global-coordinator', cwd=str(self.root))
+        out, run = self.after(last, args=['--global'])
+        self.assertEqual(out, 'global: last coordinator t4 ended by hang-up at 2023-11-14T22:13:20+00:00\n'
+                         'global: resumed t4 at t9\n')
+        self.assertEqual(run[run.index('--') + 1:-1], ['claude', '--resume', SESSION])
+        self.assertIn(f'session={SESSION}', run)
+        self.assertRegex(run[-1], r'resumed.*\$HC_TERMINAL_ID.*dispatch/global\.md')
+        self.assertNotIn('find your builds', run[-1])
+
+    def test_global_fresh(self):
+        last = dict(self.finished, role='global-coordinator', cwd=str(self.root))
+        out, run = self.after(last, args=['--global', '--fresh'])
+        self.assertEqual(out, 'global: last coordinator t4 ended by hang-up at 2023-11-14T22:13:20+00:00'
+                         '; starting fresh (--fresh)\nglobal: started at t9\n')
+        self.assertIn('--session-id', run)
+        self.assertNotIn(SESSION, run)
+        self.assertIn('dispatch/global.md', run[-1])
+
+    def test_global_rejects_repo_argument(self):
+        result = self.launch('--global', '.')
+        self.assertEqual(result.returncode, 2)
+        self.assertIn('--global cannot be used with a repo', result.stderr)
+        self.assertEqual(self.calls, [])
 
     def test_expect_requires_focus(self):
         result = self.launch('--expect', 't4', self.repo)

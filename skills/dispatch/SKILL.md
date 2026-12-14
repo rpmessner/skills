@@ -11,7 +11,7 @@ The coordinator is Claude Code in Herdr; builds are interactive pi sessions in s
 
 Select `$TICKETS` with the `tickets` skill’s Ticket tool rule. After owner approval, follow `tickets` → Onboard a repo in the main checkout: `docket init` (`--adopt` for existing `tickets/` without `docket.toml`), `docket check`, then `docket repo request`; only Ryan adds it in the window. Dispatch does not migrate repos or start services. Subagents require the user's explicit request.
 
-Scripts live in `~/dev/utils/skills/skills/dispatch/scripts/`; set `D=~/dev/utils/skills/skills/dispatch/scripts` for the commands below. From a shell, `coordinator-start [repo-path]` starts or focuses the repo's coordinator.
+Set `D=~/dev/utils/skills/skills/dispatch/scripts`. `coordinator-start [repo-path]` starts or focuses the repo's coordinator. For `coordinator-start --global`, follow `global.md` instead.
 
 Never push a default branch. **Never file a question to merge or approve a PR**, including `--pull` or a URL as evidence. Ryan’s Approve on docket’s Pull requests screen records the answer.
 
