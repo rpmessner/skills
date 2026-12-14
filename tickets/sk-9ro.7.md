@@ -2,7 +2,7 @@
 id: sk-9ro.7
 title: "devserve: register GW2 once it has a first commit, by following the recipe"
 type: task
-status: open
+status: in_progress
 priority: 3
 parent: sk-9ro
 blocked_by: []
@@ -27,3 +27,6 @@ Waits on the owner making GW2's first commit (his repo, his call).
 
 ## Notes
 - 2026-12-13 user: Owner set Go 2026-12-13. GW2 state: no commits on main, 12 untracked top-level entries, no remote; runtime.exs reads PORT (default 4002) and reads DATABASE_URL only in prod. First commit is the owner's call: sk-q question filed. Then one build: follow the recipe, add DATABASE_URL/PREVIEW handling in dev on a GW2 branch, prove up/down.
+- 2026-12-13 user: Owner chose (sk-q-21db2a86d18c75d4) that the coordinator makes GW2's first commit. Done: checked 113 files (1.6 MB) for secrets and local paths: only Phoenix's generated dev/test secret_key_base and the postgres dev password, .mcp.json reads its key from the environment; committed as 08f3f2c 'Initial commit' on local main; nothing pushed, no remote.
+- 2026-12-13 user: Owner gave GW2's remote 2026-12-13: git@github.com:rpmessner/GW2AccountInfo.git. Added as origin in ~/dev/games/gw2; fetch shows it is empty (private, no branches). Main must be pushed once by the owner before the build's GW2 branch can become a pull request; agents never push main.
+- 2026-12-13 user: Owner pushed GW2 main 2026-12-13: origin/main is at 08f3f2c and local main tracks it. The build's GW2 branch can now become a pull request.
