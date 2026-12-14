@@ -40,12 +40,13 @@ def main_checkout(path):
 
 
 def existing(repo, expected=None):
-    result = subprocess.check_output(['hc', 'ls', '--label', 'role=coordinator', '--json'])
+    result = subprocess.check_output(['hc', 'ls', '--label', 'role=coordinator', '--json'],
+                                     stderr=subprocess.PIPE if expected is not None else None)
     terminals = json.loads(result)['terminals']
     if not isinstance(terminals, list):
         raise ValueError('invalid hc terminal list')
     for terminal in terminals:
-        if expected is not None and terminal.get('address') != expected:
+        if expected is not None and terminal['address'] != expected:
             continue
         if terminal['state'] == 'finished':
             continue

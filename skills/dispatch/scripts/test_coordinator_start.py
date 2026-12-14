@@ -29,9 +29,10 @@ with open(os.environ['LOG'], 'a') as log:
     print(json.dumps([name, *args]), file=log)
 if name == 'hc' and args == ['ls', '--label', 'role=coordinator', '--json']:
     if os.environ['LIST'] == 'error':
-        sys.exit(1)
+        sys.exit('hc unavailable')
     listing = json.loads(os.environ['LIST'])
-    listing['terminals'] = [t for t in listing['terminals'] if t.get('role', 'coordinator') == 'coordinator']
+    listing['terminals'] = [t for t in listing['terminals']
+                            if not isinstance(t, dict) or t.get('role', 'coordinator') == 'coordinator']
     print(json.dumps(listing))
 elif name == 'hc' and args[0] == 'run':
     print(json.dumps({'address': 't9', 'state': 'live'}))
@@ -61,6 +62,7 @@ else:
         env.pop('HC_TERMINAL_ID', None)
         if caller:
             env['HC_TERMINAL_ID'] = caller
+        self.log.write_text('')
         result = subprocess.run([sys.executable, SCRIPT, *args], cwd=self.repo,
                                 env=env, capture_output=True, text=True)
         self.calls = [json.loads(line) for line in self.log.read_text().splitlines()]
@@ -98,7 +100,6 @@ else:
             'wrong role': [dict(target, role='builder')],
         }.items():
             with self.subTest(case=case):
-                self.log.write_text('')
                 result = self.expect(rows)
                 self.assertEqual(result.returncode, 1)
                 self.assertEqual(result.stdout, '')
@@ -109,12 +110,20 @@ else:
         row = {'state': 'live', 'address': 't4', 'cwd': str(self.repo)}
         for app, reason in [('off', 'app unavailable'), ('reject', 'focus refused')]:
             with self.subTest(app=app):
-                self.log.write_text('')
                 result = self.expect([row], app=app)
                 self.assertEqual(result.returncode, 1)
                 self.assertEqual(result.stdout, '')
                 self.assertEqual(len(result.stderr.splitlines()), 1)
                 self.assertIn(reason, result.stderr)
+
+    def test_expect_reports_one_line_if_core_lookup_fails(self):
+        for listing in ('error', '{"terminals":[null]}'):
+            with self.subTest(listing=listing):
+                result = self.launch('--focus', '--expect', 't4', self.repo, listing=listing)
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(result.stdout, '')
+                self.assertEqual(len(result.stderr.splitlines()), 1)
+                self.assertFalse(any('agent.focus' in c for c in self.calls))
 
     def test_unreadable_core_never_means_empty(self):
         result = self.launch(listing='error')
@@ -143,7 +152,8 @@ else:
     def test_launch_is_named_labelled_and_interactive_without_focus(self):
         result = self.launch()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('t9', result.stdout)
+        self.assertEqual(result.stdout, 'demo: started at t9\n')
+        self.assertEqual(result.stderr, '')
         launches = [c for c in self.calls if c[:2] == ['hc', 'run']]
         self.assertEqual(len(launches), 1)
         args = launches[0]
@@ -158,6 +168,8 @@ else:
     def test_join_callers_matching_space_in_a_new_tab(self):
         result = self.launch('--focus', caller='t3')
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, 'demo: started at t9\n')
+        self.assertEqual(result.stderr, '')
         run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
         self.assertEqual([arg for arg in run if arg.startswith('herdr.')], ['herdr.space=sp3'])
         self.assertIn(['herdr-app', 'do', 'agent.focus', '--terminal', 't9'], self.calls)
@@ -185,6 +197,7 @@ else:
         row = {'state': 'live', 'cwd': str(alias), 'address': 't4'}
         result = self.launch(listing=json.dumps({'terminals': [row]}), caller='t3')
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('t4', result.stdout)
+        self.assertEqual(result.stdout, 'demo: already running at t4\n')
+        self.assertEqual(result.stderr, '')
         self.assertIn(['herdr-app', 'do', 'agent.focus', '--terminal', 't4'], self.calls)
         self.assertFalse(any(call[:2] == ['hc', 'run'] for call in self.calls))
