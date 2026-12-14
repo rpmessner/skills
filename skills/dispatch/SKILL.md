@@ -19,7 +19,7 @@ From the coordinator’s Herdr terminal in the docket repo’s main checkout:
 
 ```bash
 python3 "$D/launch.py" prepare <ticket> --name <build> --branch <type/ticket-slug> \
-  [--also <ticket> ...] [--worktree <existing-path>] [--model <provider/model>]
+  [--also <ticket> ...] [--worktree <path>] [--model <provider/model>]
 ```
 
 Pick a unique short kebab-case name. The new sibling worktree takes that name; Herdr uses the folder as the visible space title. For an existing worktree (even in another repo), confirm sole ownership and supply its actual branch. Choose an available, authenticated model (`pi --list-models`) per [Billing and fallback](#billing-and-fallback). Use `--also` for tickets carried by this build.

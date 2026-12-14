@@ -41,7 +41,19 @@ def check_branch(tree, branch):
                              capture_output=True, text=True, check=False)
     if default.returncode not in (0, 1):
         raise ValueError('cannot determine default branch')
-    if branch in ('main', 'master', default.stdout.strip().removeprefix('refs/remotes/origin/')):
+    remote = default.stdout.strip().removeprefix('refs/remotes/origin/')
+    if not remote and 'origin' in git(tree, 'remote').splitlines():
+        url = git(tree, 'remote', 'get-url', 'origin')
+        if 'github.com' in url:
+            remote = output('gh', 'repo', 'view', '--json', 'defaultBranchRef',
+                            '--jq', '.defaultBranchRef.name', cwd=tree)
+        else:
+            head = git(tree, 'ls-remote', '--symref', 'origin', 'HEAD')
+            prefix = 'ref: refs/heads/'
+            remote = head.split('\t', 1)[0].removeprefix(prefix) if head.startswith(prefix) else ''
+        if not remote:
+            raise ValueError('cannot determine remote default branch')
+    if branch in ('main', 'master', remote):
         raise ValueError(f'default branch: {branch}')
 
 
@@ -77,7 +89,10 @@ def prepare(args):
     repo = Path.cwd()
     if not re.fullmatch(r'[a-z0-9]+(-[a-z0-9]+)*', args.name):
         raise ValueError('expected a kebab-case build name')
-    tree = args.worktree.resolve(strict=True) if args.worktree else repo.parent / args.name
+    target = args.worktree or repo.parent / args.name
+    if target.is_symlink():
+        raise ValueError(f'symlink worktree target: {target}')
+    tree = target.resolve()
     tickets = [args.ticket, *args.also]
     if len(set(tickets)) != len(tickets):
         raise ValueError('duplicate ticket')
@@ -92,7 +107,9 @@ def prepare(args):
     header, template = TEMPLATE.read_text().split('\n\n', 1)
     model = args.model or header.split(': ', 1)[1]
     coordinator = os.environ['HC_TERMINAL_ID']
-    if not args.worktree:
+    if any('\n' in str(v) or '\r' in str(v) for v in (tree, repo, model, coordinator, *tickets)):
+        raise ValueError('multiline loop field')
+    if not args.worktree or not tree.exists():
         check_branch(repo, args.branch)
         if tree.exists() or tree.is_symlink():
             raise ValueError(f'worktree path in use: {tree}')
@@ -119,7 +136,30 @@ def note(record, key, value):
     record.flush()
 
 
+# Startup has one pending state. Settled states have no outgoing transitions:
+# a failed check never sends a second run or a second prompt.
+STARTUP = {
+    ('pending', 'deadline'): ('unconfirmed', 'diagnose'),
+    ('pending', 'not-live'): ('unconfirmed', 'diagnose'),
+    ('pending', 'active'): ('confirmed', 'hold'),
+    ('pending', 'idle'): ('pending', 'wait'),
+}
+
+
+def step(phase, state, status, turn, expired):
+    if expired:
+        event = 'deadline'
+    elif state != 'live':
+        event = 'not-live'
+    elif status == 'working' or turn >= 1:
+        event = 'active'
+    else:
+        event = 'idle'
+    return STARTUP[phase, event]
+
+
 def confirm(address, record, deadline):
+    phase = 'pending'
     last = None
     while time.monotonic() < deadline:
         row = json.loads(output('hc', 'get', address, '--json', timeout=deadline - time.monotonic()))
@@ -129,13 +169,17 @@ def confirm(address, record, deadline):
         if evidence != last:
             note(record, 'Startup', evidence)
             last = evidence
-        if state != 'live' or time.monotonic() >= deadline:
+        phase, effect = step(phase, state, status, turn, time.monotonic() >= deadline)
+        if effect == 'diagnose':
             break
-        if status == 'working' or turn >= 1:
+        if effect == 'hold':
             return
         # wait can return immediately for idle agents. Bound both wait and retry rate.
         then = time.monotonic()
-        output('hc', 'wait', address, '--timeout', '1', '--json', timeout=deadline - then)
+        try:
+            output('hc', 'wait', address, '--timeout', '1', '--json', timeout=deadline - then)
+        except subprocess.TimeoutExpired:
+            break
         time.sleep(max(0, min(then + 0.25, deadline) - time.monotonic()))
     raise ValueError(f'startup unconfirmed for {address}: {last}')
 
@@ -144,6 +188,8 @@ def start(ticket):
     loop = document(ticket, 'loop')
     with loop.open('r+') as record:
         fcntl.flock(record, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if os.fstat(record.fileno()).st_nlink != 1:
+            raise ValueError('loop must be a private file')
         fields = dict(re.findall(r'^- ([^:\n]+): (.+)$', record.read(), re.MULTILINE))
         if 'Launch' in fields or 'Terminal' in fields:
             raise ValueError(f'already attempted; inspect {loop}')
@@ -162,7 +208,7 @@ def start(ticket):
             raise ValueError('worktree HEAD changed since prepare')
         available(name, tickets, tree)
         capacity = json.loads(output('docket', 'capacity', '--json'))
-        if capacity['running'] is None:
+        if type(capacity['running']) is not int or capacity['running'] < 0:
             raise ValueError('Herdr unreadable; cannot check capacity')
         if not isinstance(capacity['next'], list) or ticket not in capacity['next']:
             raise ValueError(f'{ticket} not in docket capacity next')
@@ -176,6 +222,8 @@ def start(ticket):
         deadline = time.monotonic() + 60
         try:
             address = json.loads(output(*command, timeout=60))['address']
+            if not isinstance(address, str) or not address.strip():
+                raise ValueError('missing hc run address')
             note(record, 'Terminal', address)
             print(address, flush=True)
             confirm(address, record, deadline)

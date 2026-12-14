@@ -53,7 +53,9 @@ elif name == 'docket' and args == ['capacity', '--json']:
 elif name == 'docket' and args[0] == 'hold':
     sys.exit(int(os.getenv('HOLD_ERROR','0')))
 elif name == 'hc' and args[0] == 'run':
-    print('{"address":"t9"}')
+    print(json.dumps({'address':os.getenv('ADDRESS','t9')}))
+elif name == 'gh' and args[:2] == ['repo','view']:
+    print('trunk')
 elif name == 'hc' and args == ['get','t9','--json']:
     print(os.getenv('GET', '{"state":"live","status":{"state":"working"},"turn":0}'))
 else:
@@ -154,6 +156,42 @@ else:
         self.env['HOLD_ERROR'] = '2'
         self.assertIn('demo-2', self.cli('start', 'demo-1', code=1))
         self.assertIn('Terminal: t9', self.loop.read_text())
+
+    def test_missing_address_is_not_confirmation(self):
+        self.prepare()
+        self.fill()
+        self.env['ADDRESS'] = ''
+        self.cli('start', 'demo-1', code=1)
+        self.assertFalse(any(c[:2] == ['hc', 'get'] for c in self.calls))
+
+    def test_uncached_remote_default(self):
+        self.git('remote', 'add', 'origin', 'https://github.com/example/example.git')
+        self.assertIn('default', self.prepare(branch='trunk', code=2))
+        self.assertFalse(self.tree.exists())
+
+    def test_malformed_capacity(self):
+        self.prepare()
+        self.fill()
+        self.env['CAPACITY'] = '{"running":"unknown","next":["demo-1"]}'
+        self.refuse_start()
+
+    def test_no_loop_field_injection(self):
+        self.prepare('--model', 'provider/model\n- Tickets: demo-1 demo-9', code=2)
+        self.assertFalse(self.tree.exists())
+
+    def test_explicit_new_path(self):
+        target = self.root / 'another folder'
+        self.prepare('--worktree', target)
+        self.assertEqual(self.git('branch', '--show-current', cwd=target), 'feat/demo-1-launch')
+        self.assertIn(str(target), self.loop.read_text())
+
+    def test_shared_loop_cannot_append_to_another_file(self):
+        self.prepare()
+        self.fill()
+        original = self.loop.read_bytes()
+        os.link(self.loop, self.repo / 'unrelated')
+        self.refuse_start()
+        self.assertEqual((self.repo / 'unrelated').read_bytes(), original)
 
     def test_default_branch(self):
         self.assertIn('default', self.prepare(branch='main', code=2))
