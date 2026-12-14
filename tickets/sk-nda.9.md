@@ -2,7 +2,7 @@
 id: sk-nda.9
 title: "closeout.py output: print one line per step, not the raw JSON of docket and hc; update the pull request when pr.md changes"
 type: task
-status: open
+status: closed
 priority: 3
 parent: sk-nda
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "Merged in pull request 48. Live: retire reads as ten one-line steps (sk-nda.8, .10 to .13); a body corrected after publish was pushed by rerunning closeout.py publish on sk-nda.14: the body of pull request 53 changed, the branch got a second documents commit, and the branch still has exactly one pull request."
 ---
 
 ## Incident
