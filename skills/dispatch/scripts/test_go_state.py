@@ -47,6 +47,7 @@ class GoStateTest(unittest.TestCase):
             gh.write_text(
                 f'#!{sys.executable}\nimport json,sys\n'
                 'assert sys.argv[1:4] == ["pr", "list", "--head"]\n'
+                f'if {published is None}: sys.exit(1)\n'
                 'assert sys.argv[5:7] == ["--state", "open"]\n'
                 f'print(json.dumps([{{}}] if sys.argv[4] in {published!r} else []))\n')
             gh.chmod(0o755)
@@ -168,6 +169,15 @@ class GoStateTest(unittest.TestCase):
                 self.assertEqual(out['board'], 'work')
                 self.assertEqual(out['needs_attention'], [])
                 self.assertEqual(out['skipped'], [{'id': 'a-1', **evidence, 'reason': reason}])
+
+    def test_failed_pr_read_cannot_hide_skipped_build_with_report(self):
+        result, out = self.run_script(
+            [ticket('a-1', 'in_progress', go=GO)], builds=[('a-1', 'done', True)], published=None,
+            stalled=[{'id': 'a-1', 'accounted': {'kind': 'turn_ended', 'terminal': 't0'}}],
+            skipped=['Pull request read skipped.'])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(out['skipped'][0]['id'], 'a-1')
+        self.assertEqual(out['unreported'], [])
 
     def test_unapproved_ready_ticket_is_work(self):
         result, out = self.run_script([ticket('a-1', 'open')], ready=['a-1'])

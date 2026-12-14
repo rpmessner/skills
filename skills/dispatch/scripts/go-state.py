@@ -158,7 +158,9 @@ def main():
                 raise ValueError("cannot verify live ticket labels")
             running = set(capacity["ids"])
             outside = [row for row in outside if row["id"] not in running]
-        reports = unreported(tickets)
+        # A second failed PR read must not hide builds flagged for manual checks.
+        manual = {row['id'] for row in skipped}
+        reports = unreported(t for t in tickets if t['id'] not in manual)
         stale = stale_holds(tickets)
     except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
         print(f"go-state: {error}", file=sys.stderr)
