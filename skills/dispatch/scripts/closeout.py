@@ -71,7 +71,11 @@ def build(a):
     except FileNotFoundError as exc:
         raise ValueError(f'no build recorded for {a.ticket}: nothing to publish or retire') from exc
     fields = dict(re.findall(r'^- ([\w ]+): (.+)$', loop, re.M))
-    require(fields['Ticket'] == a.ticket, 'wrong ticket in loop.md')
+    if 'Tickets' not in fields and 'Ticket' in fields:
+        fields['Tickets'] = fields['Ticket']
+    for key in ('Tickets', 'Build name', 'Terminal', 'Worktree', 'Branch', 'Report'):
+        require(fields.get(key, '').strip(), f'missing {key} in loop.md')
+    require(fields['Tickets'].split()[0] == a.ticket, 'wrong ticket in loop.md')
     a.name = fields['Build name']
     a.terminal = fields['Terminal'].split()[0]
     require(re.fullmatch(r't[0-9a-z]+', a.terminal) and re.fullmatch(r'[\w][\w.-]*', a.name),
