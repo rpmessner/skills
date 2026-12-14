@@ -222,6 +222,29 @@ else:
         self.assertEqual(self.loop.read_bytes(), original)
         self.assertFalse(self.tree.exists())
 
+    def test_build_limit_refusal(self):
+        self.prepare()
+        self.fill()
+        for status, remaining, advice in (
+                ('global limit unset', None, 'owner must set the build limit'),
+                ('limit reached', 0, 'wait for a running build to finish')):
+            self.env['CAPACITY'] = json.dumps({'status': status, 'running': 1,
+                                               'remaining': remaining, 'next': []})
+            for pickup in ('waiting_for_slot', 'unclaimed'):
+                with self.subTest(status=status, pickup=pickup):
+                    self.env['READY'] = json.dumps([{'id': 'demo-1', 'pickup': pickup}])
+                    error = self.cli('start', 'demo-1', code=2)
+                    self.assertIn(status, error)
+                    self.assertIn(advice, error)
+        self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
+
+    def test_legacy_capacity_uses_next(self):
+        self.prepare()
+        self.fill()
+        self.env['CAPACITY'] = json.dumps({'status': 'no limit configured', 'running': 0,
+                                           'remaining': None, 'next': ['demo-1']})
+        self.assertIn('t9', self.cli('start', 'demo-1'))
+
     def test_no_capacity(self):
         self.prepare()
         self.fill()

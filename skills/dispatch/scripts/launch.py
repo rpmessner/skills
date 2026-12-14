@@ -315,10 +315,16 @@ def start(ticket):
                                  'question or error; no second build launched')
         if 'held' in pickups:
             raise ValueError(f'{ticket} is held; review before running docket release {ticket}')
+        in_next = isinstance(capacity['next'], list) and ticket in capacity['next']
+        if not in_next and pickups in (['waiting_for_slot'], ['unclaimed']):
+            if capacity.get('status') == 'global limit unset':
+                raise ValueError(f'{ticket}: global limit unset; the owner must set the build limit')
+            if capacity.get('status') == 'limit reached':
+                raise ValueError(f'{ticket}: limit reached; wait for a running build to finish')
         if pickups != ['unclaimed']:
             raise ValueError(f'{ticket} not unclaimed in docket ready --go')
         available(name, tickets, tree)
-        if not isinstance(capacity['next'], list) or ticket not in capacity['next']:
+        if not in_next:
             raise ValueError(f'{ticket} not in docket capacity next')
 
         # Even a failed hc run can leave a live terminal. Never retry automatically.

@@ -6,9 +6,10 @@ Run in a docket repo's main checkout. stdout is JSON:
                     but neither in `docket ready --go` nor running
   unreported        stopped builds with a current report but no open PR
   stale_holds       holds over an hour old not waiting on the owner or an unfinished ticket
+  finished_epics    unclosed epics with at least one child and all children closed
   needs_attention   stopped builds not covered by a wait or review
   skipped           stopped builds needing manual PR checks, if any
-  board             work for either list or unclaimed/unapproved ready tickets, else empty
+  board             work for finished_epics, needs_attention, skipped or unclaimed/unapproved ready tickets, else empty
 Exit 1: read failed (unknown). Hidden marks (3) take precedence over empty (4).
 Exit 0: work with no hidden marks.
 """
@@ -23,7 +24,7 @@ import tomllib
 
 
 STOPPED = {'turn_ended', 'build_blocked', 'build_error'}
-PICKUPS = {'unclaimed', 'building', 'held', 'waiting_on_you', *STOPPED}
+PICKUPS = {'unclaimed', 'building', 'held', 'waiting_on_you', 'waiting_for_slot', *STOPPED}
 
 
 def read(command, cwd=None):
@@ -40,7 +41,7 @@ def ticket_rows(*args, cwd=None):
     return rows
 
 
-def stale_holds(tickets):
+def hold_state(tickets):
     holds = read(['docket', 'hold', '--list', '--json'])
     if not isinstance(holds, dict):
         raise ValueError('invalid docket hold list')
@@ -48,14 +49,13 @@ def stale_holds(tickets):
     candidates = []
     for key, hold in holds.items():
         age = now - datetime.fromisoformat(hold['at'])
-        target = hold['waits_on']
-        if age > timedelta(hours=1) and target != 'owner':
-            candidates.append((target, {'id': key, 'reason': hold['reason'],
-                                        'age_minutes': age // timedelta(minutes=1)}))
+        if age > timedelta(hours=1) and hold['waits_on'] != 'owner':
+            candidates.append({'id': key, 'reason': hold['reason'],
+                               'age_minutes': age // timedelta(minutes=1)})
 
     # A ticket dependency may belong to another configured checkout.
     statuses = {t['id']: t['status'] for t in tickets}
-    missing = {target for target, _ in candidates} - statuses.keys() - {'rescope'}
+    missing = {h['waits_on'] for h in holds.values()} - statuses.keys() - {'rescope', 'owner'}
     if missing:
         config = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / 'docket/config.toml'
         repos = tomllib.loads(config.read_text())['repos'] if config.exists() else []
@@ -70,10 +70,12 @@ def stale_holds(tickets):
             missing.difference_update(statuses)
             if not missing:
                 break
-    return [row for target, row in candidates if statuses.get(target, 'closed') == 'closed']
+    waiting = {key for key, hold in holds.items() if hold['waits_on'] == 'owner'
+               or statuses.get(hold['waits_on'], 'closed') != 'closed'}
+    return waiting, [row for row in candidates if row['id'] not in waiting]
 
 
-def unreported(tickets):
+def unreported(tickets, excluded):
     # The loop names the current round's file but records no acknowledgement.
     # An open PR proves publication; until then a report may surface again.
     terminals = None
@@ -82,6 +84,8 @@ def unreported(tickets):
         if ticket['status'] != 'in_progress' or ticket['type'] == 'epic':
             continue
         key = ticket['id']
+        if key in excluded:
+            continue
         loop = Path(read(['docket', 'doc', 'path', 'loop', key, '--json'])['path'])
         if not loop.is_file() or loop.resolve() != Path.cwd() / 'builds' / key / 'loop.md':
             continue
@@ -106,6 +110,16 @@ def unreported(tickets):
         if not prs:
             reports.append({'id': key, 'report': str(report)})
     return reports
+
+
+def finished_epics(tickets):
+    children = {}
+    for ticket in tickets:
+        if parent := ticket.get('parent'):
+            children.setdefault(parent, []).append(ticket['status'])
+    return [{'id': t['id'], 'title': t['title'], 'children': len(children[t['id']])}
+            for t in tickets if t['type'] == 'epic' and t['status'] != 'closed'
+            and t['id'] in children and all(s == 'closed' for s in children[t['id']])]
 
 
 def stopped_builds():
@@ -160,14 +174,20 @@ def main():
             outside = [row for row in outside if row["id"] not in running]
         # A second failed PR read must not hide builds flagged for manual checks.
         manual = {row['id'] for row in skipped}
-        reports = unreported(t for t in tickets if t['id'] not in manual)
-        stale = stale_holds(tickets)
+        waiting, stale = hold_state(tickets)
+        waiting.update(q['ticket'] for q in ticket_rows('question', 'ls')
+                       if q['status'] == 'open' and 'ticket' in q)
+        waiting.update(s['ticket'] for s in ticket_rows('step', 'list')
+                       if s['state'] == 'open' and 'ticket' in s)
+        reports = unreported(tickets, manual | waiting)
+        finished = finished_epics(tickets)
+        work = work or bool(finished)
     except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
         print(f"go-state: {error}", file=sys.stderr)
         return 1
     print(json.dumps({"go_outside_queue": outside, "board": "work" if work else "empty",
                       "needs_attention": attention, **({'skipped': skipped} if skipped else {}),
-                      "unreported": reports, "stale_holds": stale}, indent=2))
+                      "unreported": reports, "stale_holds": stale, "finished_epics": finished}, indent=2))
     if outside:
         return 3
     return 0 if work else 4

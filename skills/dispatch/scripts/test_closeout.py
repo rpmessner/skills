@@ -30,6 +30,7 @@ if tool == 'gh':
         (root/'body').write_bytes(Path(args[args.index('--body-file')+1]).read_bytes())
         print(os.environ['URL'])
     elif args[:2] == ['pr','view']:
+        if os.getenv('NO_PR'): sys.exit('no pull requests found for branch')
         print(json.dumps(dict(url=os.environ['URL'],state=os.getenv('STATE','MERGED'),
                               headRefName='feat/demo',baseRefName='main')))
     else: sys.exit(95)
@@ -53,7 +54,13 @@ elif tool == 'docket':
         if args[1] == 'x-404': sys.exit('ticket not found')
         status = (root/'status').read_text() if args[1]=='x-1' else 'in_progress'
         if args[1] == 'x-3': status = 'closed'
-        print(json.dumps(dict(status=status)))
+        print(json.dumps(dict(status=status, parent=os.getenv('EPIC'))))
+    elif args == ['ls', '--json']:
+        if os.getenv('FAIL_LS'): sys.exit(96)
+        parent = os.environ['EPIC']
+        print(json.dumps([dict(id=parent, type='epic', status='open'),
+                          dict(id='x-1', parent=parent, status=(root/'status').read_text()),
+                          dict(id='x-2', parent=parent, status=os.environ['SIBLING'])]))
     elif args[0] == 'close':
         (root/'status').write_text('closed')
         print('{"status":"closed"}')
@@ -621,12 +628,73 @@ class CloseoutTest(unittest.TestCase):
         self.cli(*RETIRE, code=2)
         self.publish(2)
 
+    def build_without_pr(self):
+        with (self.docs/'loop.md').open('a') as loop:
+            print('- Base SHA:', self.git(self.tree, 'rev-parse', 'HEAD'), file=loop)
+        self.env.update(NO_PR='1', ANSWERS='[]')
+
+    def assert_retired_without_changes(self, out):
+        self.assertIn('retired a build with no changes', out)
+        self.assertNotIn('gh pr', self.calls.read_text())
+        self.assertNotIn('verify_merged', out)
+        self.assertIn('sync_main main: ok', out)
+        self.assertIn('build_previews build: ok', out)
+        self.assertIn('try_it_previews try-it-x-1: ok', out)
+        self.assertEqual(self.terms.read_text(), '[]')
+        self.assertFalse(self.tree.exists())
+        self.assertNotIn('feat/demo', self.git(self.repo, 'branch'))
+
+    def test_no_pr_close_at_base(self):
+        self.build_without_pr()
+        (self.tree/'.pi').mkdir()
+        (self.tree/'.pi/log').touch()
+        self.assert_retired_without_changes(self.cli(*RETIRE))
+        self.assertEqual(self.status.read_text(), 'closed')
+
+    def test_no_pr_keep_at_base(self):
+        self.build_without_pr()
+        out = self.cli(*KEEP, '--question', 'Proceed?')
+        self.assert_retired_without_changes(out)
+        self.assertEqual(self.status.read_text(), 'open')
+        self.assertIn('x-1: x-q-123', out)
+        calls = self.calls.read_text()
+        self.assertEqual(calls.count('docket question new'), 1)
+        self.assertNotIn('docket step create', calls)
+        self.assertNotIn('docket hold x-1', calls)
+        self.assertIn('docket note x-1 needs review', calls)
+
+    def test_no_pr_refuses_even_empty_commit(self):
+        self.build_without_pr()
+        self.git(self.tree, 'commit', '-q', '--allow-empty', '-m', 'new commit')
+        self.assertIn('no pull requests found', self.cli(*RETIRE, code=2))
+
+    def test_no_pr_refuses_dirty_tree(self):
+        self.build_without_pr()
+        (self.tree/'code').write_text('unsaved')
+        self.assertIn('dirty worktree', self.cli(*RETIRE, code=2))
+
+    def test_retire_announces_last_child_once(self):
+        self.env.update(EPIC='x-0', SIBLING='closed')
+        self.assertIn('finished_epic x-0: all 2 children closed', self.cli(*RETIRE).splitlines())
+        self.assertNotIn('finished_epic', self.cli(*RETIRE))
+        self.assertNotIn('docket close x-0', self.calls.read_text())
+
+    def test_failed_epic_lookup_does_not_interrupt_retire(self):
+        self.env.update(EPIC='x-0', FAIL_LS='1')
+        self.assertIn('could not check finished epics', self.cli(*RETIRE))
+        self.assertFalse(self.tree.exists())
+
+    def test_retire_with_open_sibling(self):
+        self.env.update(EPIC='x-0', SIBLING='open')
+        self.assertNotIn('finished_epic', self.cli(*RETIRE))
+
     def test_retire(self):
         (self.tree/'.pi').mkdir()
         (self.tree/'.pi/log').touch()
         self.publish()
         self.git(self.tree, 'push', '-q', 'origin', 'HEAD:main')
         out = self.cli(*RETIRE)
+        self.assertNotIn('finished_epic', out)
         self.assertIn('build_previews build: ok', out)
         self.assertIn('try_it_previews try-it-x-1: ok', out)
         self.assertIn('remove_terminals t1: ok removed t2 t1', out.splitlines())

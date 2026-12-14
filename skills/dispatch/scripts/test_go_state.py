@@ -18,7 +18,7 @@ def ticket(ticket_id, status, go=None, kind='task', blocked_by=()):
 
 class GoStateTest(unittest.TestCase):
     def run_script(self, tickets, queued=(), running=(), ready=(), pickup=None, builds=(),
-                   published=(), holds=None, other=(), stalled=(), skipped=()):
+                   published=(), holds=None, other=(), stalled=(), skipped=(), questions=(), steps=()):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         subprocess.run(['git', 'init', '-q', temp.name], check=True)
@@ -60,6 +60,11 @@ class GoStateTest(unittest.TestCase):
             'if sys.argv[1:]==["ls","--json"]: print(json.dumps(tickets))\n'
             'elif sys.argv[1:]==["stalled","--json"]:\n'
             f'    print(json.dumps({{"tickets": {stalled!r}, "skipped": {skipped!r}}}))\n'
+            'elif sys.argv[1:] in (["question","ls","--json"], ["step","list","--json"]):\n'
+            '    Path(sys.argv[1]).touch(exist_ok=False)\n'
+            f'    rows = {questions!r} if sys.argv[1] == "question" else {steps!r}\n'
+            '    if rows is None: sys.exit(2)\n'
+            '    print(json.dumps(rows))\n'
             'elif sys.argv[1:]==["hold","--list","--json"]:\n'
             f'    holds={holds if holds is not None else {}!r}\n'
             '    if holds == "fail": sys.exit(2)\n'
@@ -100,6 +105,35 @@ class GoStateTest(unittest.TestCase):
             {'id': 'a-7', 'reason': 'b-done', 'age_minutes': 90},
         ])
 
+    def test_reports_waiting_on_owner_or_unfinished_ticket_are_not_unreported(self):
+        now = datetime.now(timezone.utc).isoformat()
+        holds = {f'a-{i}': {'at': now, 'waits_on': target, 'reason': target}
+                 for i, target in enumerate(['owner', 'a-open', 'rescope', 'a-done', 'b-busy'])}
+        result, out = self.run_script(
+            [ticket(key, 'in_progress') for key in holds] +
+            [ticket('a-open', 'open'), ticket('a-done', 'closed')],
+            builds=[(key, 'idle', True) for key in holds], holds=holds,
+            other=[ticket('b-busy', 'in_progress')])
+        self.assertEqual(result.returncode, 4, result.stderr)
+        self.assertEqual([r['id'] for r in out['unreported']], ['a-2', 'a-3'])
+
+    def test_only_open_questions_and_steps_suppress_reports_without_holds(self):
+        keys = ['a-1', 'a-2', 'a-3', 'a-4']
+        result, out = self.run_script(
+            [ticket(key, 'in_progress') for key in keys],
+            builds=[(key, 'done', True) for key in keys],
+            questions=[dict(ticket='a-1', status='open'), dict(ticket='a-2', status='answered')],
+            steps=[dict(ticket='a-3', state='open'), dict(ticket='a-4', state='done')])
+        self.assertEqual(result.returncode, 4, result.stderr)
+        self.assertEqual([r['id'] for r in out['unreported']], ['a-2', 'a-4'])
+
+    def test_failed_ask_lists_are_unknown(self):
+        for name in ('questions', 'steps'):
+            with self.subTest(name=name):
+                result, out = self.run_script([], **{name: None})
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIsNone(out)
+
     def test_unreadable_holds_are_unknown(self):
         for holds in ('fail', [], {'a-1': {'at': 'invalid', 'waits_on': 'rescope', 'reason': 'x'}}):
             with self.subTest(holds=holds):
@@ -117,6 +151,21 @@ class GoStateTest(unittest.TestCase):
         self.assertEqual([r['id'] for r in out['unreported']], ['a-1'])
         self.assertTrue(out['unreported'][0]['report'].endswith('/a-1/report-r2.md'))
 
+    def test_only_unclosed_epics_with_children_all_closed_are_work(self):
+        result, out = self.run_script([
+            dict(ticket('a', 'open', kind='epic'), title='Search'),
+            ticket('b', 'deferred', kind='epic'), ticket('c', 'closed', kind='epic'),
+            ticket('d', 'open', kind='epic'), ticket('e', 'open', kind='epic'),
+            ticket('f', 'open'), dict(ticket('sibling', 'open'), parent='d'),
+            dict(ticket('a-2', 'closed'), parent='a'),
+            *[dict(ticket(f'{parent}-1', 'closed'), parent=parent)
+              for parent in ('a', 'b', 'c', 'd', 'f')]])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(out['board'], 'work')
+        self.assertEqual(out['finished_epics'], [
+            {'id': 'a', 'title': 'Search', 'children': 2},
+            {'id': 'b', 'title': 'b', 'children': 1}])
+
     def test_only_hidden_marks_need_attention_without_herdr(self):
         result, out = self.run_script(
             [ticket('a-1', 'in_progress', go=GO), ticket('a-2', 'open', go=GO),
@@ -124,7 +173,18 @@ class GoStateTest(unittest.TestCase):
              ticket('a-5', 'open', go=GO, kind='epic')], queued=['a-2'])
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(out, {'go_outside_queue': [], 'board': 'work', 'unreported': [],
-                               'stale_holds': [], 'needs_attention': []})
+                               'stale_holds': [], 'needs_attention': [], 'finished_epics': []})
+
+    def test_waiting_for_slot_is_accounted_not_work(self):
+        for why in ('limit_unset', 'limit_reached'):
+            with self.subTest(why=why):
+                state = {'kind': 'waiting_for_slot', 'why': why}
+                result, out = self.run_script(
+                    [ticket('a-1', 'open', go=GO)], queued=['a-1'],
+                    pickup={'a-1': 'waiting_for_slot'}, stalled=[{'id': 'a-1', 'accounted': state}])
+                self.assertEqual(result.returncode, 4, result.stderr)
+                self.assertEqual(out['board'], 'empty')
+                self.assertEqual(out['needs_attention'], [])
 
     def test_no_available_pickup_is_empty(self):
         pickup = {'a-1': 'held', 'a-2': 'waiting_on_you', 'a-3': 'building'}
@@ -134,7 +194,7 @@ class GoStateTest(unittest.TestCase):
              ticket('a-6', 'open', kind='epic')], queued=list(pickup), pickup=pickup)
         self.assertEqual(result.returncode, 4, result.stderr)
         self.assertEqual(out, {'go_outside_queue': [], 'board': 'empty', 'unreported': [],
-                               'stale_holds': [], 'needs_attention': []})
+                               'stale_holds': [], 'needs_attention': [], 'finished_epics': []})
 
     def test_stopped_build_needs_attention_even_outside_ready(self):
         for kind in ('turn_ended', 'build_blocked', 'build_error'):
