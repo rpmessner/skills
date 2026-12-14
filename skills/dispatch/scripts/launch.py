@@ -276,6 +276,24 @@ def fill(ticket, source):
         print(f'filled {brief}')
 
 
+def stopped_advice(ticket):
+    lookup = f'hc ls --label ticket={ticket}'
+    try:
+        report = json.loads(output('docket', 'stalled', '--json', timeout=30))
+        for row in report['tickets']:
+            if row['id'] == ticket and row['accounted'].get('terminal'):
+                return f"hc read {row['accounted']['terminal']}"
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
+        pass  # Try the live label just as when a review masks the terminal.
+    try:
+        rows = json.loads(output('hc', 'ls', '--label', f'ticket={ticket}', '--json'))['terminals']
+        if len(rows) == 1 and rows[0]['address']:
+            return f"hc read {rows[0]['address']}"
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
+        pass
+    return f'find the build with {lookup}, then hc read <address>'
+
+
 def start(ticket):
     with prepared(ticket) as (record, fields, brief):
         name = fields['Build name']
@@ -286,16 +304,20 @@ def start(ticket):
         tree = Path(fields['Worktree'])
         if check_tree(tree, fields['Branch']) != fields['Base SHA']:
             raise ValueError('worktree HEAD changed since prepare')
-        available(name, tickets, tree)
         capacity = json.loads(output('docket', 'capacity', '--json'))
         if type(capacity['running']) is not int or capacity['running'] < 0:
             raise ValueError('Herdr unreadable; cannot check capacity')
         ready = json.loads(output('docket', 'ready', '--go', '--json'))
         pickups = [row['pickup'] for row in ready if row['id'] == ticket]
+        for pickup in pickups:
+            if pickup in ('turn_ended', 'build_blocked', 'build_error'):
+                raise ValueError(f'{ticket} {pickup}; {stopped_advice(ticket)} for the report, '
+                                 'question or error; no second build launched')
         if 'held' in pickups:
             raise ValueError(f'{ticket} is held; review before running docket release {ticket}')
         if pickups != ['unclaimed']:
             raise ValueError(f'{ticket} not unclaimed in docket ready --go')
+        available(name, tickets, tree)
         if not isinstance(capacity['next'], list) or ticket not in capacity['next']:
             raise ValueError(f'{ticket} not in docket capacity next')
 
