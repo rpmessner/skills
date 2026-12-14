@@ -145,7 +145,12 @@ symlinkSync("../notes.md", join(repo, "questions/linked.md"));
 for (const tool of ["edit", "write"]) {
 	const input = (path: string, content = "3") => tool === "write" ? { path, content }
 		: { path, edits: [{ oldText: "2", newText: content }] };
-	for (const [path, text] of records) await verdict("block", tool, input(path, text), owner);
+	// File tools are judged by destination only. Go marks live in the go store, so a ticket
+	// file whose text mentions go is an ordinary ticket edit (dot-qgq); the shell rule above stays.
+	for (const [path, text] of records) {
+		if (path === "tickets/demo-1.md") await verdict("allow", tool, input(path, text), "", { label: "legacy go text" });
+		else await verdict("block", tool, input(path, text), owner);
+	}
 	for (const path of ["alias", "questions/linked.md", "@.git/docket/build-limit", `file://${repo}/questions/q.md`,
 		join(repo, "questions/owner's file.md"), "~/.config/docket/config.toml"]) {
 		await verdict("block", tool, input(path), owner);
@@ -154,6 +159,12 @@ for (const tool of ["edit", "write"]) {
 	for (const path of ["notes.md", "tickets/demo-1.md"]) {
 		await verdict("allow", tool, input(path, "title: revised"));
 	}
+	// Prose is not a record: the destination decides, never the text (dot-qgq, sk-nda.12).
+	for (const text of ["description: Use for tickets, doc paths, docket questions, steps, go marks, capacity or stages.",
+		"docket check --clean-go --owner"]) {
+		await verdict("allow", tool, input("skills/tickets/SKILL.md", text), "", { label: "prose" });
+	}
+	await verdict("block", tool, input("steps/s.json", "{}"), owner);
 }
 
 const lintBin = join(repo, "lint-bin");
