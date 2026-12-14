@@ -24,7 +24,10 @@ use absolute executables or configure a non-secret PATH in `env` (services do no
 At load time devserve expands that first component once to the current user's home, then requires an
 absolute path. It does not expand `~user`, other variables, or anything in `start`, `migrate`, `seed` or `env`.
 App port ranges are inclusive, 1024–65535, and must not overlap.
-Worktrees match by git common directory, not branch or basename.
+Worktrees match by Git common directory, not branch or basename. Set `path` to the app folder in the main checkout.
+`up` maps that folder into the target worktree. With one app, run it from anywhere in the worktree.
+With several, the closest enclosing app wins. Outside all of them, `up` lists the folders to choose from.
+The mapped app folder is the working directory and the `worktree` path used for preview identity.
 
 `data = "copy"` requires `source_database`, a PostgreSQL database name, never a credential-bearing URL.
 `data = "fresh"` requires `seed`, an argv array: create → migrate → seed. Copy uses
@@ -56,8 +59,9 @@ The worker builds DATABASE_URL in memory; database tools receive authentication 
 The unit's `Environment` contains only non-secret metadata, PORT, PREVIEW, and plain `env` variables.
 The EnvironmentFile path is visible in `systemctl show`; its values are not. Applications and configured
 commands must not print secrets or put DATABASE_URL in subprocess argv. The tool cannot make an
-arbitrary application's logging safe. Preparation errors report the executable and exit code, suppressing
-potentially secret-bearing child diagnostics.
+arbitrary application's logging safe. On failure, `up` names the step (create database, migrate, seed or start)
+and shows its output (last 100 lines for start). The worker replaces literal `DATABASE_URL`, PostgreSQL password
+and `env_file` values with `***` in diagnostics and app logs. Do not rely on this to catch transformed secrets.
 
 ## App contract
 

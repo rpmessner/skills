@@ -37,7 +37,7 @@ The coordinator creates new tickets in the main checkout and closes them after v
 
 ## Browser checks
 <<FILL: Browser checks>>
-For a registered app, use `devserve`. For user-facing work, start from this worktree with `DEVSERVE_OWNER=try-it-{ticket} devserve up`; otherwise use the launch owner {name}. Confirm `devserve ls --json` shows this worktree and owner; report unit, URL, database and browser evidence. Report startup or ownership failure rather than improvising a server. For user-facing work, use `walkthrough` to write `builds/{ticket}/walkthrough.json`, seed this preview and run `walkthrough record` against it. Leave the preview running for coordinator close-out; screenshots remain required.
+For a registered app, use `devserve`. It finds the app folder from anywhere in the worktree. If it lists several apps, choose the one under test. For user-facing work, start from this worktree with `DEVSERVE_OWNER=try-it-{ticket} devserve up`; otherwise use the launch owner {name}. Confirm `devserve ls --json` shows this worktree and owner; report unit, URL, database and browser evidence. Report startup or ownership failure rather than improvising a server. For user-facing work, use `walkthrough` to write `builds/{ticket}/walkthrough.json`, seed this preview and run `walkthrough record` against it. Leave the preview running for coordinator close-out; screenshots remain required.
 For an unregistered app, use separate ports and a database unique to this worktree. Registration needs operator approval.
 
 ## Build loop

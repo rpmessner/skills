@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Worktree previews; Python stdlib, systemd or tmux, and PostgreSQL tools."""
 import argparse
+from collections import deque
 import base64
 import fcntl
 import getpass
@@ -14,6 +15,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import tomllib
 from pathlib import Path
@@ -157,19 +159,29 @@ def step(state, event):
         raise ValueError(f'invalid lifecycle event: {state}/{event}') from None
 
 
+class CommandFailed(ValueError):
+    # Keep raw child output out of str(error), including for non-preview callers.
+    def __init__(self, argv, status, output):
+        super().__init__(f'{Path(argv[0]).name} failed (exit {status})')
+        self.output = output
+
+
 def run(argv, **kwargs):
     data = kwargs.pop('input', None)
     with subprocess.Popen(argv, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                           stdin=subprocess.PIPE if data is not None else subprocess.DEVNULL,
                           start_new_session=True, **kwargs) as process:
         try:
-            stdout, _ = process.communicate(input=data, timeout=120)
+            stdout, stderr = process.communicate(input=data, timeout=120)
+        except subprocess.TimeoutExpired:
+            terminate(process)
+            stdout, stderr = process.communicate(timeout=5)
+            raise CommandFailed(argv, 'timeout', stdout + '\n' + stderr) from None
         except BaseException:
             terminate(process)
             raise
         if process.returncode:
-            # Child diagnostics may contain credentials. Journald is not a secret transport.
-            raise ValueError(f'{Path(argv[0]).name} failed (exit {process.returncode})')
+            raise CommandFailed(argv, process.returncode, stdout + '\n' + stderr)
         return stdout.strip()
 
 
@@ -262,6 +274,32 @@ def app_environment(meta):
     return env
 
 
+def redactor(meta):
+    # Use effective values: systemd and tmux handle quoting differently.
+    keys = {key for key in os.environ if key.startswith('PG') and 'PASS' in key}
+    keys.add('DATABASE_URL')
+    path = meta['config'].get('env_file')
+    if path:
+        keys.update(re.findall(r'^\s*(?:export\s+)?(\w+)\s*=', Path(path).read_text(), re.M))
+    secrets = {app_environment(meta)['DATABASE_URL']}
+    for key in keys:
+        value = os.environ.get(key, '')
+        secrets.update(value.splitlines())
+        secrets.add(quote(value, safe=''))
+    secrets.discard('')
+    pattern = re.compile('|'.join(map(re.escape, sorted(secrets, key=len, reverse=True))))
+    return lambda text: pattern.sub('***', text)
+
+
+def relay_logs(stream, redact, tail):
+    # Drain throughout the app lifetime so a full pipe cannot block readiness.
+    with stream:
+        for line in stream:
+            safe = redact(line)
+            tail.append(safe)
+            print(safe, end='', flush=True)
+
+
 def prepare(meta):
     exists = database_status(meta)
     database = meta['database']
@@ -271,6 +309,7 @@ def prepare(meta):
         else:
             sql(f'CREATE DATABASE "{database}";')
         sql(f"COMMENT ON DATABASE \"{database}\" IS '{ownership(meta)}';")
+    stage = 'create database'
     try:
         app = meta['config']
         if not exists and app['data'] == 'copy':
@@ -279,10 +318,13 @@ def prepare(meta):
                 run(['pg_dump', '--format=custom', '--no-owner', '--no-acl', '--file', dump, app['source_database']])
                 run(['pg_restore', '--exit-on-error', '--no-owner', '--no-acl', '--dbname', database, dump])
         env = app_environment(meta)
+        stage = 'migrate'
         run(app['migrate'], cwd=meta['worktree'], env=env)
         if not exists and app['data'] == 'fresh':
+            stage = 'seed'
             run(app['seed'], cwd=meta['worktree'], env=env)
-    except BaseException:
+    except BaseException as error:
+        error.stage = stage
         if not exists:
             drop_database(meta)
         raise
@@ -316,6 +358,10 @@ def worker(meta, publish=notify, tmux=False):
     child = None
     created = False
     events = []
+    stage = 'create database'
+    tail = deque(maxlen=100)
+    reader = None
+    redact = redactor(meta)
 
     def stop_requested(*_):
         if state == 'starting':
@@ -328,15 +374,20 @@ def worker(meta, publish=notify, tmux=False):
         signal.signal(signal.SIGINT, stop_requested)
 
     def transition(event):
-        nonlocal state, child, created
+        nonlocal state, child, created, stage, reader
         state, effects = step(state, event)
         try:
             for effect in effects:
                 if effect == 'prepare':
                     created = prepare(meta)
                 elif effect == 'launch':
+                    stage = 'start'
                     child = subprocess.Popen(meta['config']['start'], cwd=meta['worktree'],
-                                             env=app_environment(meta), start_new_session=True)
+                                             env=app_environment(meta), start_new_session=True,
+                                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                             text=True, errors='replace')
+                    reader = threading.Thread(target=relay_logs, args=(child.stdout, redact, tail), daemon=True)
+                    reader.start()
                 elif effect == 'terminate':
                     terminate(child)
                 elif effect == 'rollback':
@@ -353,6 +404,8 @@ def worker(meta, publish=notify, tmux=False):
             if events:
                 transition(events.pop(0))
             elif child.poll() is not None:
+                if state == 'starting':
+                    raise ValueError(f'exit {child.returncode}')
                 transition('error')
             elif state == 'starting':
                 try:
@@ -360,14 +413,23 @@ def worker(meta, publish=notify, tmux=False):
                         transition('ready')
                 except OSError:
                     if time.monotonic() >= deadline:
-                        transition('error')
+                        raise ValueError('no listener after 30 seconds') from None
             time.sleep(0.05)
     except StartupCancelled:
         transition('down')
-    except BaseException:
-        if state in ('starting', 'running'):
-            transition('error')
-        print('devserve: preview setup failed; check commands and database access', file=sys.stderr)
+    except BaseException as error:
+        try:
+            if state in ('starting', 'running'):
+                transition('error')
+        finally:
+            if reader:
+                reader.join(timeout=2)
+            stage = getattr(error, 'stage', stage)
+            detail = redact(str(error) + '\n' + getattr(error, 'output', '')).strip()
+            message = f'{stage} failed: {detail}'
+            print('devserve: ' + message, file=sys.stderr)
+            if meta.get('diagnostic'):
+                Path(meta['diagnostic']).write_text(message + '\n' + ''.join(tail.copy()))
     finally:
         terminate(child)
     return 0
@@ -401,8 +463,38 @@ def wait_state(unit, wanted, timeout=150):
     raise ValueError('preview transition timed out; inspect devserve ls/logs')
 
 
-def common_dir(path):
-    return Path(run(['git', '-C', str(path), 'rev-parse', '--path-format=absolute', '--git-common-dir'])).resolve()
+def checkout(path):
+    try:
+        output = run(['git', '-C', str(path), 'rev-parse', '--path-format=absolute',
+                      '--git-common-dir', '--show-toplevel'])
+    except ValueError:
+        return None, None  # Not a checkout, or a stale registration.
+    common, root = output.splitlines()
+    return Path(common).resolve(), Path(root).resolve()
+
+
+def resolve_app(apps, folder):
+    folder = Path(folder).resolve()
+    common, root = checkout(folder)
+    matches = []
+    for app in apps:
+        path = Path(app['path']).resolve()
+        repo, main = checkout(path)
+        if common and repo == common:
+            matches.append((app, root / path.relative_to(main)))
+    if not matches:
+        paths = ', '.join(app['path'] for app in apps) or '(none)'
+        raise ValueError(f'no matching app; registered paths: {paths}')
+    inside = [pair for pair in matches if folder.is_relative_to(pair[1])]
+    if inside:
+        deepest = max(len(path.parts) for _, path in inside)
+        matches = [pair for pair in inside if len(pair[1].parts) == deepest]
+    if len(matches) != 1:
+        raise ValueError('run up inside one of: ' + ', '.join(str(path) for _, path in matches))
+    app, path = matches[0]
+    if path.resolve() != path or checkout(path) != (common, root):
+        raise ValueError(f'expected app folder in this worktree: {path}')
+    return app, path
 
 
 def preview_owner():
@@ -410,12 +502,7 @@ def preview_owner():
 
 
 def up(apps, worktree):
-    worktree = Path(worktree).resolve()
-    common = common_dir(worktree)
-    matches = [app for app in apps if common_dir(app['path']) == common]
-    if len(matches) != 1:
-        raise ValueError('worktree must match exactly one configured app by git common dir')
-    app = matches[0]
+    app, worktree = resolve_app(apps, worktree)
     unit, database = names(app['name'], worktree)
     rows = registry()
     existing = next((row for row in rows if row['unit'] == unit), None)
@@ -435,12 +522,21 @@ def up(apps, worktree):
                 branch=run(['git', '-C', str(worktree), 'rev-parse', '--abbrev-ref', 'HEAD']),
                 owner=preview_owner(), port=port,
                 url=f'http://127.0.0.1:{port}', config=app, state=initial)
+    # Private, per-attempt channel: never scrape old logs or publish output in ls.
+    with tempfile.TemporaryDirectory(prefix='devserve-up-') as directory:
+        meta['diagnostic'] = str(Path(directory) / 'failure')
+        launch_preview(meta, backend)
+    print(meta['url'])
+
+
+def launch_preview(meta, backend):
+    unit = meta['unit']
     if backend == 'tmux':
         tmux_backend().launch(meta)
     else:
         run(service_command(meta) + ['--unit=' + unit, '--description=' + unit,
             '--remain-after-exit', '--service-type=exec', '--property=NotifyAccess=all',
-            '--property=TimeoutStopSec=15', '--working-directory=' + str(worktree),
+            '--property=TimeoutStopSec=15', '--working-directory=' + meta['worktree'],
             sys.executable, str(Path(__file__).resolve()), '_worker'])
     try:
         row = wait_state(unit, {'running', 'failed', 'stopped'})
@@ -454,8 +550,9 @@ def up(apps, worktree):
             tmux_backend().wait_exit(unit)
         else:
             wait_worker_exit(unit)
-        raise ValueError(f'preview failed: {unit}; use logs, then down --drop-db')
-    print(meta['url'])
+        path = Path(meta['diagnostic'])
+        reason = path.read_text().strip() if path.exists() else 'start failed'
+        raise ValueError(f'{reason}\npreview failed: {unit}; use logs, then down --drop-db')
 
 
 def wait_worker_exit(unit):
@@ -565,7 +662,7 @@ def main():
             argv += ['-f']
         os.execvp(argv[0], argv)
     if args.command == 'ls':
-        previews = [{k: v for k, v in row.items() if k not in ('config', 'pid', 'window', 'server', 'token', 'socket', 'previous')} for row in registry()]
+        previews = [{k: v for k, v in row.items() if k not in ('config', 'pid', 'window', 'server', 'token', 'socket', 'previous', 'diagnostic')} for row in registry()]
         mains = [dict(app=app['name'], unit=unit, state=properties(unit).get('ActiveState', 'unknown'))
                  for app in apps for unit in app['main_units'] if sys.platform == 'linux']
         if args.json:

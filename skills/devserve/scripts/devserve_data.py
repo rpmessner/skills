@@ -87,5 +87,9 @@ def gc(d, app, known, hashes, stopped, protected):
 def worktree_hashes(d, app):
     output = d.run(['git', '-C', app['path'], 'worktree', 'list', '--porcelain', '-z'])
     paths = [item[len('worktree '):] for item in output.split('\0') if item.startswith('worktree ')]
-    return [hashlib.sha256(str(Path(path).resolve()).encode()).hexdigest()
-            for path in paths if Path(path).is_dir()]
+    main = d.run(['git', '-C', app['path'], 'rev-parse', '--show-toplevel'])
+    subpath = Path(app['path']).resolve().relative_to(Path(main).resolve())
+    # Keep both pre-fix root identities and previews started at the app folder.
+    roots = {Path(path).resolve() for path in paths if Path(path).is_dir()}
+    return [hashlib.sha256(str(path).encode()).hexdigest()
+            for path in roots | {root / subpath for root in roots}]
