@@ -21,6 +21,14 @@ COMMAND = ['claude', (
 )]
 
 
+RESUME_PROMPT = (
+    'Your terminal was closed. This session has resumed in a new terminal. Your address changed: '
+    'read $HC_TERMINAL_ID. Before anything else, follow dispatch/recovery.md: re-read '
+    'docket ready --go --json and go-state.py, find your builds, send each live build you own '
+    'your new address, then continue.'
+)
+
+
 def focus(address):
     # The window adopts hc terminals asynchronously, even after hc reports live.
     deadline = time.monotonic() + 2
@@ -143,7 +151,7 @@ def recovery(repo, finished, fresh):
 
 def start(repo, space, session):
     if session:
-        command = ['claude', '--resume', session]
+        command = ['claude', '--resume', session, RESUME_PROMPT]
     else:
         # Probe the core's Claude, not the caller's PATH, before creating a terminal.
         session = str(uuid4())

@@ -106,16 +106,22 @@ else:
         run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
         return result.stdout, run
 
+    def assert_resume(self, run):
+        self.assertEqual(run[run.index('--') + 1:-1], ['claude', '--resume', SESSION])
+        self.assertRegex(run[-1], r'closed.*resumed.*new terminal.*\$HC_TERMINAL_ID.*dispatch/recovery\.md'
+                         r'.*docket ready --go --json.*go-state\.py.*find your builds.*each live build.*new address')
+
     def test_resume_latest_finished_by_time_in_callers_space(self):
         old = dict(self.finished, address='t2', finished_ms=1, exit_code=0)
         other = dict(old, address='t3', finished_ms=1800000000000, cwd=str(self.root))
         out, run = self.after(other, self.finished, old, caller='t3')
         self.assertEqual(out, 'demo: last coordinator t4 ended by hang-up at 2023-11-14T22:13:20+00:00\n'
                          'demo: resumed t4 at t9\n')
-        self.assertEqual(run, ['hc', 'run', '--bg', '--outlive-parent', '--json', '--name', 'demo',
-                               '--cwd', str(self.repo), '--label', 'role=coordinator', '--label',
-                               'herdr.space=sp3', '--label', f'session={SESSION}', '--',
-                               'claude', '--resume', SESSION])
+        self.assert_resume(run)
+        self.assertEqual(run[:run.index('--')], [
+            'hc', 'run', '--bg', '--outlive-parent', '--json', '--name', 'demo',
+            '--cwd', str(self.repo), '--label', 'role=coordinator', '--label',
+            'herdr.space=sp3', '--label', f'session={SESSION}'])
         self.assertFalse(any(c[1] == 'read' for c in self.calls))
 
     def test_fresh_override_or_normal_exit_never_revives_old_session(self):
@@ -125,6 +131,7 @@ else:
                 out, run = self.after(*rows, args=args)
                 self.assertIn('--session-id', run)
                 self.assertNotIn(SESSION, run)
+                self.assertRegex(run[-1], r'orient.*dispatch.*ready --go --json.*report')
                 self.assertEqual('hang-up' in out, bool(args))
                 self.assertTrue(out.endswith('demo: started at t9\n'))
 
@@ -143,7 +150,7 @@ else:
             self.assertIn('no valid resume footer', out)
             self.assertNotIn('--resume', run)
         out, run = self.after(dict(row, screen='prior\n' + footer + '\n'))
-        self.assertEqual(run[-3:], ['claude', '--resume', SESSION])
+        self.assert_resume(run)
         self.assertIn(f'session={SESSION}', run)
 
     def test_relative_history_is_not_the_callers_checkout(self):
@@ -156,7 +163,7 @@ else:
             with self.subTest(code=code, signal=signal):
                 out, run = self.after(dict(self.finished, signal=signal, exit_code=code))
                 self.assertIn('hang-up' if signal == 1 else 'termination', out)
-                self.assertEqual(run[-3:], ['claude', '--resume', SESSION])
+                self.assert_resume(run)
 
     def test_unsupported_flag_keeps_original_launch(self):
         for help_text in ['error', '--resume <uuid>']:
