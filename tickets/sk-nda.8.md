@@ -2,7 +2,7 @@
 id: sk-nda.8
 title: "closeout.py: a coordinator's own small change (no build) can be published and cleaned up with the same checks"
 type: task
-status: open
+status: closed
 priority: 2
 parent: sk-nda
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "Merged in pull request 48. Live: sk-nda.12 (pull request 50) was prepared with 'launch.py prepare --self', published with closeout.py publish (six ok lines, body and gates checked) and retired with closeout.py retire (no terminal steps; worktree and branch removed, ticket closed)."
 ---
 
 ## Incident

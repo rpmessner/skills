@@ -2,7 +2,7 @@
 id: sk-9ro.7
 title: "devserve: register GW2 once it has a first commit, by following the recipe"
 type: task
-status: open
+status: closed
 priority: 3
 parent: sk-9ro
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "GW2 pull request 1 merged (owner accept gw2-q-b8b33c58b887e845; mix precommit 54 tests, 0 failures). From the installed apps.toml, in the GW2 worktree: 'devserve up' printed http://127.0.0.1:4130 and the dashboard page returned 200; 'devserve down --drop-db <unit>' left no gw2 unit and no gw2_preview database. Recipe fixes merged in skills pull request 38; entry installed by dotfiles. GW2 onboarded to docket (pull request 2). Worktrees and branches removed."
 ---
 
 ## Context
@@ -34,3 +34,4 @@ Waits on the owner making GW2's first commit (his repo, his call).
 - 2026-12-13 user: Skills side merged in pull request 38; build terminal and skills worktree removed. Open until GW2 pull request 1 merges and dotfiles installs the entry; then one real 'devserve up' from the installed config closes it. GW2 worktree ~/dev/games/gw2-devserve and its preview (4131, owner try-it-sk-9ro.7) are kept for the owner's try.
 - 2026-12-13 user: Dotfiles: entry is dot-w6t, dotfiles pull request 46 (byte-identical stanza), live after the owner approves and the dotfiles coordinator syncs. GW2 pull request 1 is not on the Pull requests screen (GW2 is not in docket's config): approval asked as a confirm question on this ticket.
 - 2026-12-13 user: Dotfiles dot-w6t merged and synced 2026-12-13: the gw2 entry is in the live ~/.config/devserve/apps.toml and the loader accepts it. Left: GW2 pull request 1 (owner's answer on sk-q-65fc62b6f27275c2), then one real devserve up from the installed config.
+- 2026-12-13 user: Owner approved onboarding GW2 to docket (sk-q-f8745cfac222f373). Done 2026-12-14 in ~/dev/games/gw2: docket init --prefix gw2, docket check valid, docket repo request -> Requested. docket.toml published as GW2 pull request 2 (branch chore/gw2-docket-onboarding, worktree ~/dev/games/gw2-docket); the main checkout holds an identical untracked docket.toml that must be removed before fast-forwarding after the merge. Once the owner adds the repo, pull requests 1 and 2 show on his tab.

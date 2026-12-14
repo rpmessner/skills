@@ -2,7 +2,7 @@
 id: sk-d3m
 title: "One command starts a repo's coordinator, and the skills say what each docket wake-up line means"
 type: feature
-status: open
+status: closed
 priority: 1
 parent: sk-nda
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "Owner's real try done (step sk-s-hold-sk-d3m-…, 2026-12-14): 'coordinator-start --focus .' in dotfiles, which had no labelled coordinator, started terminal t16s named dotfiles with role=coordinator in the main checkout; with no further input it oriented, read its Go queue and is handling build reports (dot-9tp, dot-6el.*). One live coordinator terminal in that checkout. Script tests cover the already-running case; wake-up line text was tested with fresh sessions in pull requests 31 and 34."
 stage: "Waiting on owner: try a real launch"
 ---
 
