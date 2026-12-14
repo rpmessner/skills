@@ -88,6 +88,24 @@ start = ["{sys.executable}", "server.py"]
         for path in (self.tree, self.tree / 'web'):
             self.assertIn(hashlib.sha256(str(path).encode()).hexdigest(), hashes)
 
+    def test_rollback_failure_preserves_migration_diagnostic(self):
+        (self.root / 'psql').write_text('''#!/bin/sh
+if test -f "$DEVSERVE_CONFIG_DIR/migrated"; then
+    echo "rollback unavailable: $PGPASSWORD" >&2
+    exit 2
+fi
+''')
+        (self.root / 'test').write_text('''#!/bin/sh
+touch "$DEVSERVE_CONFIG_DIR/migrated"
+echo "missing migration" >&2
+exit 3
+''')
+        (self.root / 'test').chmod(0o700)
+        error = self.cli('up', status=1)
+        self.assertIn('migrate failed', error)
+        self.assertIn('missing migration', error)
+        self.assertIn('rollback unavailable: ***', error)
+
     def test_setup_failures_name_step_and_redact_both_streams(self):
         fail = self.root / 'fail'
         fail.write_text('''#!/bin/sh

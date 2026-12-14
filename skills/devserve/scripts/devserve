@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Worktree previews; Python stdlib, systemd or tmux, and PostgreSQL tools."""
 import argparse
-from collections import deque
 import base64
+from collections import deque
 import fcntl
 import getpass
 import hashlib
@@ -160,7 +160,7 @@ def step(state, event):
 
 
 class CommandFailed(ValueError):
-    # Keep raw child output out of str(error), including for non-preview callers.
+    """Only the preview worker may expose output, after redaction."""
     def __init__(self, argv, status, output):
         super().__init__(f'{Path(argv[0]).name} failed (exit {status})')
         self.output = output
@@ -168,7 +168,7 @@ class CommandFailed(ValueError):
 
 def run(argv, **kwargs):
     data = kwargs.pop('input', None)
-    with subprocess.Popen(argv, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    with subprocess.Popen(argv, text=True, errors='replace', stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                           stdin=subprocess.PIPE if data is not None else subprocess.DEVNULL,
                           start_new_session=True, **kwargs) as process:
         try:
@@ -300,7 +300,14 @@ def relay_logs(stream, redact, tail):
             print(safe, end='', flush=True)
 
 
-def prepare(meta):
+def failure_detail(error, redact):
+    detail = str(error)
+    if isinstance(error, CommandFailed):
+        detail += '\n' + error.output.strip()
+    return redact(detail).strip()
+
+
+def create_database(meta):
     exists = database_status(meta)
     database = meta['database']
     if not exists:
@@ -309,26 +316,14 @@ def prepare(meta):
         else:
             sql(f'CREATE DATABASE "{database}";')
         sql(f"COMMENT ON DATABASE \"{database}\" IS '{ownership(meta)}';")
-    stage = 'create database'
-    try:
-        app = meta['config']
-        if not exists and app['data'] == 'copy':
-            with tempfile.TemporaryDirectory(prefix='devserve-dump-') as directory:
-                dump = str(Path(directory) / 'data.dump')
-                run(['pg_dump', '--format=custom', '--no-owner', '--no-acl', '--file', dump, app['source_database']])
-                run(['pg_restore', '--exit-on-error', '--no-owner', '--no-acl', '--dbname', database, dump])
-        env = app_environment(meta)
-        stage = 'migrate'
-        run(app['migrate'], cwd=meta['worktree'], env=env)
-        if not exists and app['data'] == 'fresh':
-            stage = 'seed'
-            run(app['seed'], cwd=meta['worktree'], env=env)
-    except BaseException as error:
-        error.stage = stage
-        if not exists:
-            drop_database(meta)
-        raise
     return not exists
+
+
+def copy_database(source, database):
+    with tempfile.TemporaryDirectory(prefix='devserve-dump-') as directory:
+        dump = str(Path(directory) / 'data.dump')
+        run(['pg_dump', '--format=custom', '--no-owner', '--no-acl', '--file', dump, source])
+        run(['pg_restore', '--exit-on-error', '--no-owner', '--no-acl', '--dbname', database, dump])
 
 
 def terminate(child):
@@ -373,13 +368,26 @@ def worker(meta, publish=notify, tmux=False):
         signal.signal(signal.SIGHUP, stop_requested)
         signal.signal(signal.SIGINT, stop_requested)
 
+    def prepare():
+        nonlocal created, stage
+        app = meta['config']
+        created = create_database(meta)
+        if created and app['data'] == 'copy':
+            copy_database(app['source_database'], meta['database'])
+        env = app_environment(meta)
+        stage = 'migrate'
+        run(app['migrate'], cwd=meta['worktree'], env=env)
+        if created and app['data'] == 'fresh':
+            stage = 'seed'
+            run(app['seed'], cwd=meta['worktree'], env=env)
+
     def transition(event):
-        nonlocal state, child, created, stage, reader
+        nonlocal state, child, stage, reader
         state, effects = step(state, event)
         try:
             for effect in effects:
                 if effect == 'prepare':
-                    created = prepare(meta)
+                    prepare()
                 elif effect == 'launch':
                     stage = 'start'
                     child = subprocess.Popen(meta['config']['start'], cwd=meta['worktree'],
@@ -418,18 +426,18 @@ def worker(meta, publish=notify, tmux=False):
     except StartupCancelled:
         transition('down')
     except BaseException as error:
+        starting = state == 'starting'
+        message = f'{stage} failed: {failure_detail(error, redact)}'
         try:
             if state in ('starting', 'running'):
                 transition('error')
-        finally:
+        except Exception as cleanup:
+            message += '\ncleanup failed: ' + failure_detail(cleanup, redact)
+        print('devserve: ' + message, file=sys.stderr)
+        if starting and meta.get('diagnostic'):
             if reader:
                 reader.join(timeout=2)
-            stage = getattr(error, 'stage', stage)
-            detail = redact(str(error) + '\n' + getattr(error, 'output', '')).strip()
-            message = f'{stage} failed: {detail}'
-            print('devserve: ' + message, file=sys.stderr)
-            if meta.get('diagnostic'):
-                Path(meta['diagnostic']).write_text(message + '\n' + ''.join(tail.copy()))
+            Path(meta['diagnostic']).write_text(message + '\n' + ''.join(tail.copy()))
     finally:
         terminate(child)
     return 0
