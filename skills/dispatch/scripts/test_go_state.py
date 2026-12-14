@@ -100,6 +100,18 @@ class GoStateTest(unittest.TestCase):
             {'id': 'a-7', 'reason': 'b-done', 'age_minutes': 90},
         ])
 
+    def test_reports_waiting_on_owner_or_unfinished_ticket_are_not_unreported(self):
+        now = datetime.now(timezone.utc).isoformat()
+        holds = {f'a-{i}': {'at': now, 'waits_on': target, 'reason': target}
+                 for i, target in enumerate(['owner', 'a-open', 'rescope', 'a-done', 'b-busy'])}
+        result, out = self.run_script(
+            [ticket(key, 'in_progress') for key in holds] +
+            [ticket('a-open', 'open'), ticket('a-done', 'closed')],
+            builds=[(key, 'idle', True) for key in holds], holds=holds,
+            other=[ticket('b-busy', 'in_progress')])
+        self.assertEqual(result.returncode, 4, result.stderr)
+        self.assertEqual([r['id'] for r in out['unreported']], ['a-2', 'a-3'])
+
     def test_unreadable_holds_are_unknown(self):
         for holds in ('fail', [], {'a-1': {'at': 'invalid', 'waits_on': 'rescope', 'reason': 'x'}}):
             with self.subTest(holds=holds):
