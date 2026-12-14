@@ -186,6 +186,8 @@ def confirm(address, record, deadline):
 
 def start(ticket):
     loop = document(ticket, 'loop')
+    if not loop.exists():
+        raise ValueError(f'no build prepared for {ticket}: run launch.py prepare first')
     with loop.open('r+') as record:
         fcntl.flock(record, fcntl.LOCK_EX | fcntl.LOCK_NB)
         if os.fstat(record.fileno()).st_nlink != 1:
