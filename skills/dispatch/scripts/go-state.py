@@ -6,7 +6,8 @@ Run in a docket repo's main checkout. stdout is JSON:
                     but neither in `docket ready --go` nor running
   unreported        stopped builds with a current report but no open PR
   stale_holds       holds over an hour old not waiting on the owner or an unfinished ticket
-  board             work if any ready ticket is unclaimed or unapproved, else empty
+  finished_epics    unclosed epics with at least one child and all children closed
+  board             work for finished epics or any unclaimed or unapproved ready ticket, else empty
 Exit 1: read failed (unknown). Hidden marks (3) take precedence over empty (4).
 Exit 0: work with no hidden marks.
 """
@@ -102,6 +103,16 @@ def unreported(tickets):
     return reports
 
 
+def finished_epics(tickets):
+    children = {}
+    for ticket in tickets:
+        if parent := ticket.get('parent'):
+            children.setdefault(parent, []).append(ticket['status'])
+    return [{'id': t['id'], 'title': t['title'], 'children': len(children[t['id']])}
+            for t in tickets if t['type'] == 'epic' and t['status'] != 'closed'
+            and t['id'] in children and all(s == 'closed' for s in children[t['id']])]
+
+
 def main():
     try:
         tickets = ticket_rows("ls")
@@ -130,11 +141,13 @@ def main():
             outside = [row for row in outside if row["id"] not in running]
         reports = unreported(tickets)
         stale = stale_holds(tickets)
+        finished = finished_epics(tickets)
+        work = work or bool(finished)
     except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
         print(f"go-state: {error}", file=sys.stderr)
         return 1
     print(json.dumps({"go_outside_queue": outside, "board": "work" if work else "empty",
-                      "unreported": reports, "stale_holds": stale}, indent=2))
+                      "unreported": reports, "stale_holds": stale, "finished_epics": finished}, indent=2))
     if outside:
         return 3
     return 0 if work else 4
