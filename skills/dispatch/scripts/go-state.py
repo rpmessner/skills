@@ -4,11 +4,14 @@
 Run in a docket repo's main checkout. stdout is JSON:
   go_outside_queue  tickets carrying their own go mark that are open or deferred
                     but neither in `docket ready --go` nor running
+  unreported        stopped builds with a current report but no open PR
   board             work if any ready ticket is unclaimed or unapproved, else empty
 Exit 1: read failed (unknown). Hidden marks (3) take precedence over empty (4).
 Exit 0: work with no hidden marks.
 """
 import json
+from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -25,6 +28,41 @@ def ticket_rows(*args):
     if not isinstance(rows, list):
         raise ValueError(f"docket {' '.join(args)} did not return a ticket list")
     return rows
+
+
+def unreported(tickets):
+    # The loop names the current round's file but records no acknowledgement.
+    # An open PR proves publication; until then a report may surface again.
+    terminals = None
+    reports = []
+    for ticket in tickets:
+        if ticket['status'] != 'in_progress' or ticket['type'] == 'epic':
+            continue
+        key = ticket['id']
+        loop = Path(read(['docket', 'doc', 'path', 'loop', key, '--json'])['path'])
+        if not loop.is_file() or loop.resolve() != Path.cwd() / 'builds' / key / 'loop.md':
+            continue
+        fields = dict(re.findall(r'^- ([\w ]+): (.+)$', loop.read_text(), re.M))
+        if not all(fields.get(k) for k in ('Report', 'Terminal', 'Branch')):
+            continue
+        report = Path(fields['Report'])
+        if (report.parent != loop.parent or report.resolve() != report
+                or not re.fullmatch(r'report(?:-r(?:[2-9]|[1-9][0-9]+))?\.md', report.name)
+                or not report.is_file()):
+            continue
+        if terminals is None:
+            rows = read(['hc', 'ls', '--all', '--json'])['terminals']
+            terminals = {t['address']: t for t in rows}
+        build = terminals.get(fields['Terminal'])
+        if not build or (build['state'] != 'finished' and build.get('status') not in
+                         ('idle', 'done', 'blocked', 'error')):
+            continue
+        prs = read(['gh', 'pr', 'list', '--head', fields['Branch'], '--state', 'open', '--json', 'url'])
+        if not isinstance(prs, list):
+            raise ValueError(f'invalid pull request list for {key}')
+        if not prs:
+            reports.append({'id': key, 'report': str(report)})
+    return reports
 
 
 def main():
@@ -53,10 +91,12 @@ def main():
                 raise ValueError("cannot verify live ticket labels")
             running = set(capacity["ids"])
             outside = [row for row in outside if row["id"] not in running]
+        reports = unreported(tickets)
     except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
         print(f"go-state: {error}", file=sys.stderr)
         return 1
-    print(json.dumps({"go_outside_queue": outside, "board": "work" if work else "empty"}, indent=2))
+    print(json.dumps({"go_outside_queue": outside, "board": "work" if work else "empty",
+                      "unreported": reports}, indent=2))
     if outside:
         return 3
     return 0 if work else 4

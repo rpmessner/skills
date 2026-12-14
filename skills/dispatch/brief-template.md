@@ -11,8 +11,10 @@ Default model: openai-codex/gpt-6.3-astra
 - Start every terminal with `hc run --label ticket={ticket} --label scratch=1` so retire can find it in any space.
 - Never stop or restart herdr-core or quit Herdr. Never interrupt or kill a terminal you did not start. Terminal removal belongs to the coordinator: stop your own test sessions with `hc kill`, one plain command per line, and list their addresses in the report. Send only to your coordinator or your own authorized children.
 - If a guard refuses a command, read the refusal. If it states the accepted form, use that form; otherwise do not route around it in any form, and report the exact command and refusal. Run `git commit` as its own command with `git -C <literal path>`, never chained after `cd` or other commands.
-- A question for Ryan goes to the coordinator: `hc send {coordinator} "[{ticket} question] <question, options and recommendation>"`. Then wait for the answer in your own terminal; do not guess on anything that changes what gets built. If delivery fails, retain the question and report the blocker; silence is not an answer.
-- Write your report to {report}, not inside this worktree. Then run `hc send {coordinator} "[{ticket} report] {report}"`. A failed send does not erase the report: retain its path for recovery.
+- A question for Ryan goes to the coordinator: `hc send {coordinator} "[{ticket} question] <question, options and recommendation>"`. Then wait for the answer in your own terminal; do not guess on anything that changes what gets built. Silence is not an answer.
+- Write your report to {report}, not inside this worktree. Then run `hc send {coordinator} "[{ticket} report] {report}"`.
+- If a report or question send is refused or fails, stay in this turn. Retry the same plain `hc send` every 3 minutes until delivered or 20 retries (one hour). Check `hc read` first if delivery is uncertain. Never use `--force`: it can answer the coordinator's dialog.
+- After an hour of failed retries, stop and report the blocker locally with the retained report path or question.
 - If the coordinator re-announces its address, use that address for subsequent questions and reports.
 
 ## Goal
