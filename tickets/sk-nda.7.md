@@ -2,7 +2,7 @@
 id: sk-nda.7
 title: "Filed a docket question to merge a pull request in a repo outside docket's config -> never a question for a pull request, in any repo"
 type: chore
-status: open
+status: closed
 priority: 1
 parent: sk-nda
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["lesson"]
 created: 2026-12-13
-closed: null
-close_reason: null
+closed: 2026-12-13
+close_reason: "Merged in pull request 39: dispatch says never a question for a pull request, in any repo; a repo outside docket's config is approved in chat or added to the config. No fresh-session test of the wording. Stronger check is docket-u03 in the docket repo."
 ---
 
 ## Incident (2026-12-13)
@@ -32,3 +32,7 @@ dispatch Close out step 6: the never-a-question rule holds in every repo and who
 - [ ] dispatch states it; python3 scripts/check.py passes
 - [ ] Check request sent to the docket coordinator, id noted here
 Build state: skill text built by the coordinator on docs/<this id>-...; docket check filed with its coordinator
+
+## Notes
+- 2026-12-13 user: Docket-side check filed by its coordinator: docket-u03 (refuse merge or approve questions for a pull request; planted and must-pass cases included); needs the owner's Go there. The docket coordinator is asking the owner whether GW2 and we_go_next_dev go on the Pull requests tab.
+- 2026-12-13 user: Docket coordinator: notice-noise kinks are docket-pbu; two-ticket label is docket-kaw.

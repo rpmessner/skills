@@ -75,6 +75,6 @@ Use these short sections; no raw JSON or full backlog dump:
 - **Unpushed:** repo/branch ahead counts, unknowns, cached-ref caveat.
 - **Stale previews:** try-it units and reasons, or none/unknown from the fresh scan.
 - **Repo extras** (only when an extras file exists): its findings and the tickets it filed.
-- **Next:** one recommended action with a reason. Prefer unblocking a human decision or closing out a report before another build; otherwise pick ready work with its dependency payoff.
+- **Next:** one recommended action with a reason. Prefer unblocking a human decision or closing out a report before another build; otherwise pick ready work with its dependency payoff. For `board: empty`, recommend the coordinator’s **Next Go** sweep in `dispatch` → **Go queue** without filing tickets here.
 
 Done when every section has fresh evidence or an explicit unknown, and the answer ends with one recommendation rather than taking action. This is a current assessment, not `handoff`'s summary of the preceding conversation.
