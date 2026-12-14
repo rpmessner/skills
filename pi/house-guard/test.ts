@@ -3,7 +3,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { check } from "./index.ts";
+import guard, { check } from "./index.ts";
 
 const repo = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "house-guard-"));
 const git = (...a: string[]) => execFileSync("git", ["-C", repo, ...a], { stdio: "pipe" });
@@ -94,6 +94,63 @@ const closed = spawnSync(process.execPath, ["-e", `import("${join(import.meta.di
 if (closed.status !== 0) failed++;
 console.log(`${closed.status === 0 ? "ok  " : "FAIL"} block ls with hooks missing (fail closed)`);
 
+type Input = { command?: string; path?: string };
+type Handler = (event: { type: "tool_call"; toolName: string; input: Input }, ctx: { cwd: string }) =>
+	Promise<{ block: boolean; reason: string } | undefined>;
+function register(extension: typeof guard) {
+	let call: Handler;
+	extension({ on(name: string, handler: Handler) { if (name === "tool_call") call = handler; } } as Parameters<typeof guard>[0]);
+	return call!;
+}
+const call = register(guard);
+const verdict = async (want: "allow" | "block", toolName: string, input: Input, reason = "",
+	{ handler = call, cwd = repo, label = "" } = {}) => {
+	const result = await handler({ type: "tool_call", toolName, input }, { cwd });
+	const ok = want === "allow" ? result === undefined : result?.block === true && result.reason.includes(reason);
+	if (!ok) failed++;
+	console.log(`${ok ? "ok  " : "FAIL"} ${want} ${toolName} ${input.command ?? input.path} ${label}`);
+	if (!ok && result) console.log(result);
+	return result?.reason;
+};
+process.env.HOME = repo;
+process.env.XDG_CONFIG_HOME = join(repo, ".config");
+mkdirSync(join(repo, ".config/docket"), { recursive: true });
+writeFileSync(join(repo, ".config/docket/config.toml"), `repos = [${JSON.stringify(repo)}]\n`);
+const owner = "ask the owner through a docket question";
+const records = [
+	[".git/docket/go/demo-1", "owner"], [".git/docket/migrated/demo-1", "1"],
+	[".git/docket/build-limit", "3"], ["questions/q.md", "answer: accept\nstatus: answered"],
+	["tickets/demo-1.md", "go: true"], ["~/.config/docket/config.toml", "builds = 3"],
+];
+for (const command of ["docket go demo-1 --owner", "docket ui send go demo-1", "docket ui send ungo demo-1",
+	"docket ui send answer q accept", ...records.map(([path, text]) => `printf '${text}' > ${path}`)]) {
+	await verdict("block", "bash", { command }, owner);
+}
+for (const verb of ["ready", "show demo-1", "note demo-1 progress", "close demo-1 --reason done",
+	"question new --title test --ask why", "hold demo-1"]) {
+	await verdict("allow", "bash", { command: `docket ${verb}` });
+}
+
+const previous = process.env.HOUSE_GUARD_HOOKS_DIR;
+process.env.HOUSE_GUARD_HOOKS_DIR = join(repo, "missing");
+const missing = register((await import(new URL("./index.ts?missing", import.meta.url).href)).default);
+if (previous === undefined) delete process.env.HOUSE_GUARD_HOOKS_DIR;
+else process.env.HOUSE_GUARD_HOOKS_DIR = previous;
+symlinkSync(".git/docket/go/demo-1", join(repo, "alias"));
+for (const tool of ["edit", "write"]) {
+	const input = (path: string, content = "3") => tool === "write" ? { path, content }
+		: { path, edits: [{ oldText: "2", newText: content }] };
+	for (const [path, text] of records) await verdict("block", tool, input(path, text), owner);
+	for (const path of ["alias", "@.git/docket/build-limit", `file://${repo}/questions/q.md`,
+		join(repo, "questions/owner's file.md"), "~/.config/docket/config.toml"]) {
+		await verdict("block", tool, input(path), owner);
+	}
+	await verdict("block", tool, input("notes.md"), "docket-owner.py", { handler: missing, label: "missing hook" });
+	for (const path of ["notes.md", "tickets/demo-1.md"]) {
+		await verdict("allow", tool, input(path, "title: revised"));
+	}
+}
+
 // check() has resolved the real hooks. Isolate their switch, PATH and question store.
 const bin = join(repo, "bin");
 mkdirSync(bin);
@@ -101,7 +158,6 @@ for (const tool of ["bash", "cat", "dirname", "jq", "grep", "sed", "python3"]) {
 	const path = execFileSync("sh", ["-c", `command -v ${tool}`], { encoding: "utf8" }).trim();
 	symlinkSync(path, join(bin, tool));
 }
-process.env.HOME = repo;
 process.env.PATH = bin;
 process.env.GH_HOST = "github.com";
 const merge = "gh pr merge 42 --squash";
@@ -109,7 +165,6 @@ const url = "https://github.com/example/project/pull/42";
 const stub = (name: string, body: string) => writeFileSync(join(bin, name), `#!/bin/sh\n[ "$PWD" = "$HOME" ] || exit 1\n${body}\n`, { mode: 0o755 });
 stub("gh", `[ "$*" = 'repo view --json url' ] || exit 1\necho '{"url":"https://github.com/example/project"}'`);
 expect("allow", merge, repo);
-mkdirSync(join(repo, ".config/docket"), { recursive: true });
 writeFileSync(join(repo, ".config/docket/require-merge-approval"), "");
 expect("block", merge, repo, "docket question ls --json failed"); // docket missing
 stub("docket", `[ "$*" = 'question ls --json' ] || exit 1\ncat questions.json`);
