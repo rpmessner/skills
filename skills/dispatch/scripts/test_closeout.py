@@ -12,6 +12,7 @@ URL = 'https://github.com/test/demo/pull/1'
 FOOTER = '🤖 Generated with [Claude Code](https://claude.com/claude-code)'
 PUBLISH = ('publish', 'x-1', '--title', 'Demo')
 RETIRE = ('retire', 'x-1', '--close', 'verified')
+KEEP = ('retire', 'x-1', '--keep', 'needs review')
 RECORDS = ('records', '--ticket', 'x-1', '--title', 'Records')
 
 FAKE = '''
@@ -43,14 +44,22 @@ elif tool == 'docket':
         suffix = '-r2' if '--next' in args and args[2] in ('brief','report') and (docs/'report.md').exists() else ''
         print(docs/(args[2]+suffix+'.md'))
     elif args[0] == 'capacity': print('{"running":0,"next":["x-1"]}')
+    elif args[:2] == ['step', 'list']: print(os.getenv('STEPS', '[]'))
+    elif args[:2] == ['step', 'create']: print('{"id":"x-s-123"}')
+    elif args[:2] == ['question', 'new']:
+        if os.getenv('REFUSE_PR'): sys.exit('Use the Pull requests screen')
+        print('{"id":"x-q-123"}')
     elif args[0] == 'show':
+        if args[1] == 'x-404': sys.exit('ticket not found')
         status = (root/'status').read_text() if args[1]=='x-1' else 'in_progress'
+        if args[1] == 'x-3': status = 'closed'
         print(json.dumps(dict(status=status)))
     elif args[0] == 'close':
         (root/'status').write_text('closed')
         print('{"status":"closed"}')
     elif args[0] == 'update': (root/'status').write_text(args[-1])
-    elif args[:2] == ['hold','--list']: print('{}')
+    elif args[:2] == ['hold','--list']: print(os.getenv('HOLDS', '{}'))
+    elif args[0] == 'hold' and os.getenv('FAIL_HOLD'): sys.exit('hold failed')
     elif args[0] not in ('hold','check'): sys.exit(96)
 elif tool == 'devserve':
     if os.getenv('FAIL_PREVIEW'): sys.exit(97)
@@ -326,13 +335,67 @@ class CloseoutTest(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in self.docs.iterdir()),
                          ['brief-r2.md', 'brief.md', 'loop.md', 'pr.md', 'report-r2.md', 'report.md'])
 
+    def test_keep_requires_one_form_before_any_calls(self):
+        for args in [(), ('--step', 'Try', '--question', 'OK?'), ('--step', ' '),
+                     ('--waits-on', 'owner'), ('--question', 'OK?', '--copy', 'run')]:
+            with self.subTest(args=args):
+                out = self.cli(*KEEP, *args, code=2)
+                self.assertEqual(len(out.splitlines()), 1)
+                self.assertRegex(out, '--step.*--question.*--waits-on')
+                self.assertEqual(self.calls.read_text(), '')
+
+    def test_keep_step(self):
+        out = self.cli(*KEEP, '--step', 'Run demo; see green', '--copy', 'demo', '--then', 'Ship')
+        self.assertIn('x-s-123', out)
+        calls = self.calls.read_text()
+        self.assertIn('docket step create Run demo; see green --ticket x-1 --then Ship --copy demo --json', calls)
+        self.assertIn('docket hold x-1 --reason needs review --waits-on owner', calls)
+
+    def test_keep_hold_failure_and_retry(self):
+        self.env['FAIL_HOLD'] = '1'
+        out = self.cli(*KEEP, '--step', 'Try demo', code=1)
+        self.assertIn('hold failed', out)
+        self.assertIn('x-s-123', out)
+        resume = 'Read the result and close or continue x-1.'
+        self.assertIn(f'--then {resume} --json', self.calls.read_text())
+        del self.env['FAIL_HOLD']
+        self.env['STEPS'] = json.dumps([dict(id='x-s-123', ticket='x-1', instruction='Try demo',
+                                             then=resume, copy=None, state='open')])
+        self.assertIn('x-s-123', self.cli(*KEEP, '--step', 'Try demo'))
+        self.assertEqual(self.calls.read_text().count('step create'), 1)
+
+    def test_keep_confirm(self):
+        self.assertIn('x-q-123', self.cli(*KEEP, '--question', 'Ready?'))
+        self.assertIn('question new --ticket x-1 --kind confirm --title needs review --ask Ready? --json',
+                      self.calls.read_text())
+
+    def test_keep_choice(self):
+        out = self.cli(*KEEP, '--question', 'Which?', '--option', 'One', '--option', 'Two')
+        self.assertIn('x-q-123', out)
+        calls = self.calls.read_text()
+        self.assertIn('docket question new --ticket x-1 --kind choice --title needs review '
+                      '--ask Which? --option One --option Two --json', calls)
+        self.assertIn('docket hold x-1 --reason needs review --waits-on owner', calls)
+
+    def test_keep_question_refusal(self):
+        self.env['REFUSE_PR'] = '1'
+        self.assertIn('Use the Pull requests screen', self.cli(*KEEP, '--question', 'Merge '+URL, code=1))
+        self.assertNotIn('docket hold x-1', self.calls.read_text())
+
+    def test_keep_requires_live_dependency(self):
+        for dep, error in [('x-3', 'closed'), ('x-404', 'ticket not found')]:
+            with self.subTest(dep=dep):
+                self.assertIn(error, self.cli(*KEEP, '--waits-on', dep, code=2))
+                self.assertNotIn('docket hold', self.calls.read_text())
+
     def test_self_keep_all_after_preview_failure(self):
         self.prepare('--self', '--also', 'x-2')
         self.env['FAIL_PREVIEW'] = '1'
-        out = self.cli('retire', 'x-1', '--keep', 'more work', code=1)
+        self.env['HOLDS'] = json.dumps({'x-1': {'reason': 'more work', 'waits_on': None}})
+        out = self.cli('retire', 'x-1', '--keep', 'more work', '--waits-on', 'x-4', code=1)
         self.assertNotIn('remove_terminals', out)
         for ticket in ('x-1', 'x-2'):
-            self.assertIn(f'docket hold {ticket} --reason more work', self.calls.read_text())
+            self.assertIn(f'docket hold {ticket} --reason more work --waits-on x-4', self.calls.read_text())
 
     def test_only_primary(self):
         self.prepare('--self', '--also', 'x-2')
@@ -467,7 +530,7 @@ class CloseoutTest(unittest.TestCase):
     def test_chat_and_hold(self):
         self.config.write_text('repos = []')
         self.assertIn('--approved-in-chat', self.cli(*RETIRE, code=2))
-        self.cli('retire', 'x-1', '--keep', 'needs review', '--approved-in-chat')
+        self.cli(*KEEP, '--step', 'Try demo', '--approved-in-chat')
         self.assertEqual(self.status.read_text(), 'open')
         self.assertIn('docket hold x-1 --reason needs review', self.calls.read_text())
         self.assertNotIn('question ls', self.calls.read_text())
