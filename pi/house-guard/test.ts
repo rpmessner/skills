@@ -1,8 +1,8 @@
 // Run: node pi/house-guard/test.ts  (Node >= 23 strips the types). Exits 1 on any wrong verdict.
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import guard, { check } from "./index.ts";
 
 const repo = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "house-guard-"));
@@ -151,7 +151,122 @@ for (const tool of ["edit", "write"]) {
 	}
 }
 
+const lintBin = join(repo, "lint-bin");
+mkdirSync(lintBin);
+const docket = join(repo, "docket");
+mkdirSync(docket);
+const run = (...args: string[]) => execFileSync("git", ["-C", docket, ...args], { stdio: "pipe" });
+const commit = () => run("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "fixture");
+const add = (name: string, content: string) => {
+	const path = join(docket, name);
+	mkdirSync(dirname(path), { recursive: true });
+	writeFileSync(path, content);
+	run("add", "--", name);
+};
+const lint = async (want: "allow" | "block", label: string, reason = "This commit changes docket lint configuration") =>
+	verdict(want, "bash", { command: "git commit -m fixture" }, reason, { cwd: docket, label });
+const root = '[workspace.lints.clippy]\nunwrap_used="deny"\nall={level="warn",priority=-1}\n[profile.release]\noverflow-checks=true\n';
+const member = "[lints]\nworkspace=true\n";
+const priorPath = process.env.PATH;
+process.env.PATH = `${lintBin}:/usr/bin:/bin`;
+const questionFile = join(repo, "lint-question.json");
+writeFileSync(join(lintBin, "docket"), `#!/bin/sh
+[ "$PWD" = "$HOME/docket" ] || exit 1
+case "$*" in
+  'question ls --json') echo '['; cat "$HOME/lint-question.json"; echo ']' ;;
+  'question show docket-q-0123456789abcdef --json') cat "$HOME/lint-question.json" ;;
+  *) exit 1 ;;
+esac\n`, { mode: 0o755 });
+writeFileSync(questionFile, "");
+run("init", "-q");
+add("Cargo.toml", root);
+add("member/Cargo.toml", member);
+add("approved", "accept");
+process.env.DOCKET_APPROVED = "yes";
+const refusal = await lint("block", "bootstrap: local file and environment are not approval");
+delete process.env.DOCKET_APPROVED;
+const digest = refusal?.match(/Fingerprint: ([a-f0-9]{64})/)?.[1];
+if (!digest) throw Error(`No lint fingerprint: ${refusal}`);
+writeFileSync(questionFile, JSON.stringify({ id: "docket-q-0123456789abcdef", kind: "confirm", status: "answered",
+	answer: "accept", ask: `Approve ${digest}?` }));
+await lint("allow", "accepted bootstrap fingerprint");
+commit();
+add("Cargo.toml", root.replace("deny", "warn"));
+writeFileSync(join(docket, "Cargo.toml"), root);
+await lint("block", "staged unwrap_used change, restored worktree, stale approval");
+add("Cargo.toml", root + '[dependencies]\na="1"');
+writeFileSync(join(docket, "Cargo.toml"), root.replace("deny", "warn"));
+await lint("allow", "staged dependency, unstaged lint");
+for (const [label, text] of [
+	["removed lint", root.replace('unwrap_used="deny"', "")],
+	["new allow", root.replace("[profile.release]", 'foo="allow"\n[profile.release]')],
+	["priority", root.replace("-1", "0")],
+	["dotted key", 'workspace.lints.clippy.unwrap_used="allow"'],
+	["inline table", 'workspace={lints={clippy={unwrap_used="allow"}}}'],
+	["release overflow", root.replace("true", "false")],
+	["nested profile", root + "[profile.dev.package.foo]\noverflow-checks=false"],
+	["mixed dependency and lint", root.replace("deny", "warn") + '[dependencies]\na="1"'],
+]) {
+	add("Cargo.toml", text);
+	await lint("block", label);
+}
+add("Cargo.toml", "broken = [");
+await lint("block", "invalid TOML", "Cannot verify docket lint approval");
+add("Cargo.toml", `workspace.lints.clippy = {all={priority=-1,level='warn'}, unwrap_used='deny'}
+profile.release.overflow-checks = true # same policy`);
+await lint("allow", "equivalent formatting");
+add("Cargo.toml", root);
+add("member/Cargo.toml", "");
+await lint("block", "removed member inheritance");
+for (const version of ["1", "2", ""]) {
+	const deps = version ? `[dependencies]\na="${version}"\n[target.'cfg(unix)'.dependencies]\nb="${version}"\n` : "";
+	add("Cargo.toml", root + deps + (version ? `[workspace.dependencies]\nc="${version}"` : ""));
+	add("member/Cargo.toml", member + deps);
+	add("Cargo.lock", `# ${version}`);
+	await lint("allow", `dependencies and lock: ${version || "remove"}`);
+	commit();
+}
+add("src/lib.rs", "pub fn draw() {}");
+await lint("allow", "ordinary source");
+add("src/lib.rs", '#[expect(clippy::float_arithmetic, reason = "pixels")]\npub fn draw() {}');
+await lint("allow", "reasoned source expectation");
+add("new/src/lib.rs", "pub fn sample() {}");
+for (const text of ["", member + "extra=true", "lints.workspace=false"]) {
+	add("new/Cargo.toml", text);
+	await lint("block", `new member: ${text || "missing inheritance"}`);
+}
+add("new/Cargo.toml", member);
+await lint("allow", "new member inherits exactly");
+commit();
+for (const path of ["clippy.toml", ".clippy.toml", "rustfmt.toml", ".rustfmt.toml", "deny.toml", "rust-toolchain",
+	"rust-toolchain.toml", "mise.toml", ".mise.toml", ".cargo/config.toml", "guard/lints.floor.toml",
+	"guard/text-baseline.toml", "scripts/sub/check", ".github/workflows/test.yml"]) {
+	add(path, "x=true");
+	await lint("block", `add ${path}`);
+	commit();
+	add(path, "x=false");
+	await lint("block", `edit ${path}`);
+	commit();
+	run("rm", "-q", "--", path);
+	await lint("block", `delete ${path}`);
+	commit();
+}
+add("clippy.toml", "x=true");
+commit();
+run("mv", "clippy.toml", "ordinary");
+await lint("block", "rename out");
+commit();
+run("mv", "ordinary", "clippy.toml");
+await lint("block", "rename in");
+commit();
+run("update-index", "--chmod=+x", "clippy.toml");
+await lint("block", "executable mode");
+unlinkSync(join(docket, "clippy.toml"));
+symlinkSync("Cargo.toml", join(docket, "clippy.toml"));
+run("add", "clippy.toml");
+await lint("block", "symlink mode");
 // check() has resolved the real hooks. Isolate their switch, PATH and question store.
+process.env.PATH = priorPath;
 const bin = join(repo, "bin");
 mkdirSync(bin);
 for (const tool of ["bash", "cat", "dirname", "jq", "grep", "sed", "python3"]) {
