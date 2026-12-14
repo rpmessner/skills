@@ -50,6 +50,8 @@ elif name == 'hc' and args[0] == 'ls':
     print(json.dumps({'terminals':rows}))
 elif name == 'docket' and args == ['capacity', '--json']:
     print(os.getenv('CAPACITY', '{"running":0,"next":["demo-1"]}'))
+elif name == 'docket' and args == ['ready', '--go', '--json']:
+    print(os.getenv('READY', '[{"id":"demo-1","pickup":"unclaimed"}]'))
 elif name == 'docket' and args[0] == 'hold':
     sys.exit(int(os.getenv('HOLD_ERROR','0')))
 elif name == 'hc' and args[0] == 'run':
@@ -114,6 +116,27 @@ else:
     def test_blank(self):
         self.prepare()
         self.refuse_start()
+
+    def test_held_despite_capacity(self):
+        self.prepare()
+        self.fill()
+        self.env['READY'] = '[{"id":"demo-1","pickup":"held"}]'
+        self.assertIn('docket release', self.cli('start', 'demo-1', code=2))
+        self.assertNotIn('Launch:', self.loop.read_text())
+        self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
+
+    def test_missing_pickup(self):
+        self.prepare()
+        self.fill()
+        self.env['READY'] = '[{"id":"other","pickup":"unclaimed"}]'
+        self.refuse_start()
+
+    def test_unretired_self_change(self):
+        self.prepare('--self')
+        original = self.loop.read_bytes()
+        self.cli('prepare', 'demo-1', '--name', 'second', '--branch', 'feat/second', code=2)
+        self.assertEqual(self.loop.read_bytes(), original)
+        self.assertFalse((self.root/'second').exists())
 
     def test_no_capacity(self):
         self.prepare()

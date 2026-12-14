@@ -34,6 +34,10 @@ if tool == 'gh':
     else: sys.exit(95)
 elif tool == 'docket':
     if args == ['question','ls','--json']: print(os.environ['ANSWERS'])
+    elif args == ['ready','--go','--json']: print('[{"id":"x-1","pickup":"unclaimed"}]')
+    elif 'DOCKET_PATH' in os.environ and args[0] in ('doc', 'check'):
+        os.environ['PATH'] = os.environ['DOCKET_PATH']
+        os.execvp('docket', ['docket', *args])
     elif args[:2] == ['doc', 'path']:
         docs = Path.cwd()/'builds'/args[3]
         suffix = '-r2' if '--next' in args and args[2] in ('brief','report') and (docs/'report.md').exists() else ''
@@ -155,7 +159,19 @@ class CloseoutTest(unittest.TestCase):
         self.assertEqual(self.calls.read_text().count('gh pr create'), 1)
         self.assertEqual((self.root/'body').read_bytes(), self.body.read_bytes())
         self.assertTrue((self.tree/'.pi/log').exists())
-        self.assertNotIn('docket', self.calls.read_text())
+        self.assertFalse(any(line.startswith('docket ') and not line.startswith('docket doc path ')
+                             for line in self.calls.read_text().splitlines()))
+
+    def test_conventional_merge(self):
+        for cwd in (self.repo, self.tree):
+            self.git(cwd, 'commit', '-q', '--allow-empty', '-m', cwd.name)
+        self.git(self.repo, 'push', '-q', 'origin', 'main')
+        hook = self.repo/'.git/hooks/commit-msg'
+        hook.write_text('#!/bin/sh\ngrep -Eq "^(chore|docs)\\(.+\\): " "$1"\n')
+        hook.chmod(0o755)
+        self.publish()
+        self.assertEqual(self.git(self.tree, 'log', '--merges', '--format=%s'),
+                         'chore(x-1): merge main into feat/demo')
 
     def test_corrected_body(self):
         self.prepare('--self')
@@ -231,7 +247,36 @@ class CloseoutTest(unittest.TestCase):
         self.assertEqual(self.status.read_text(), 'closed')
         self.assertIn('docket close x-2 --reason verified', self.calls.read_text())
 
-    def test_second_change_preserves_first_round(self):
+    def test_fix_round(self):
+        brief = Path(self.prepare())
+        brief.write_text('ready')
+        self.launch('start', 'x-1')
+        self.report.write_text('obsolete')
+        corrected = self.docs/'report-r2.md'
+        corrected.write_text('verified')
+        loop = self.docs/'loop.md'
+        with loop.open('a') as record:
+            record.write(f'- Report: {corrected}\n')
+        self.cli(*PUBLISH, '--gate', 'test ! -e builds/x-1/report.md')
+        self.assertEqual(self.git(self.remote, 'show', 'feat/demo:builds/x-1/report-r2.md'), 'verified')
+        self.git(self.tree, 'push', '-q', 'origin', 'HEAD:main')
+        self.cli(*RETIRE)
+        self.assertFalse(self.tree.exists())
+
+    def test_report_must_belong_to_ticket(self):
+        loop = self.docs/'loop.md'
+        original = loop.read_text()
+        for bad in ('../x-2/report-r2.md', 'nested/report.md', 'report-rx.md', 'pr.md'):
+            loop.write_text(original.replace(str(self.report), str(self.docs/bad)))
+            self.assertIn('unexpected report path', self.cli(*RETIRE, code=2))
+
+    def test_second_change(self):
+        self.env['DOCKET_PATH'] = os.environ['PATH']
+        subprocess.check_output(['docket', 'init', '--prefix', 'x'], cwd=self.repo)
+        subprocess.check_output(['docket', 'new', 'Fixture'], cwd=self.repo)
+        self.git(self.repo, 'add', 'docket.toml', 'tickets')
+        self.git(self.repo, 'commit', '-qm', 'init docket')
+        self.git(self.repo, 'push', '-q', 'origin', 'main')
         brief = Path(self.prepare())
         brief.write_text('ready')
         self.launch('start', 'x-1')
@@ -239,18 +284,29 @@ class CloseoutTest(unittest.TestCase):
         self.publish()
         self.git(self.tree, 'push', '-q', 'origin', 'HEAD:main')
         self.cli(*RETIRE)
-        first = {p: p.read_bytes() for p in self.docs.iterdir()}
-        self.launch('prepare', 'x-1', '--self', '--name', 'second', '--branch', 'docs/second')
-        self.assertIn('Author: coordinator', (self.docs/'loop-r2.md').read_text())
-        self.status.write_text('in_progress')
-        self.calls.write_text('')
-        self.assertIn('pr-r2.md', self.cli(*PUBLISH, '--gate', 'true', code=2))
-        body = self.docs/'pr-r2.md'
-        body.write_text(self.body.read_text().replace('Demo', 'Second'))
-        self.cli(*PUBLISH, '--gate', 'true')
-        self.assertEqual(self.git(self.remote, 'show', 'docs/second:builds/x-1/pr-r2.md'), body.read_text().strip())
-        for path, content in first.items():
-            self.assertEqual(path.read_bytes(), content)
+        second = Path(self.launch('prepare', 'x-1', '--name', 'build', '--branch', 'feat/demo'))
+        second.write_text('ready again')
+        self.launch('start', 'x-1')
+        corrected = self.docs/'report-r2.md'
+        corrected.write_text('second')
+        self.body.write_text(self.body.read_text().replace('Demo', 'Second'))
+        # Docket checks indexed paths, not untracked files.
+        self.git(self.repo, 'add', 'builds')
+        result = subprocess.run(['docket', 'check', '--json'], cwd=self.repo, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue(json.loads(result.stdout)['valid'])
+        self.git(self.repo, 'restore', '--staged', 'builds')
+        self.assertIn(f'- Report: {corrected}', (self.docs/'loop.md').read_text())
+        self.cli(*PUBLISH, '--gate', 'docket check')
+        self.assertEqual((self.tree/'builds/x-1/report-r2.md').read_text(), 'second')
+        self.assertEqual((self.root/'body').read_bytes(), self.body.read_bytes())
+        self.git(self.tree, 'push', '-q', 'origin', 'HEAD:main')
+        self.cli(*RETIRE)
+        self.launch('prepare', 'x-1', '--self', '--name', 'third', '--branch', 'docs/third')
+        self.assertIn('Author: coordinator', (self.docs/'loop.md').read_text())
+        self.assertEqual(self.report.read_text(), 'first')
+        self.assertEqual(sorted(p.name for p in self.docs.iterdir()),
+                         ['brief-r2.md', 'brief.md', 'loop.md', 'pr.md', 'report-r2.md', 'report.md'])
 
     def test_self_keep_all_after_preview_failure(self):
         self.prepare('--self', '--also', 'x-2')

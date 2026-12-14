@@ -18,7 +18,7 @@ import tomllib
 
 SCRIPTS = Path(__file__).resolve().parent
 SYNC = runpy.run_path(str(SCRIPTS / 'sync-main.py'))
-latest_loop = runpy.run_path(str(SCRIPTS / 'launch.py'))['latest_loop']
+document = runpy.run_path(str(SCRIPTS / 'launch.py'))['document']
 RUNTIME = '.pi'
 FOOTER = '🤖 Generated with [Claude Code](https://claude.com/claude-code)'
 TRAILER = 'Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>'
@@ -65,8 +65,7 @@ def safe_path(root, relative):
 
 def build(a):
     checkout(a)
-    a.docs = Path('builds') / a.ticket
-    path = latest_loop(safe_path(Path.cwd(), a.docs))
+    path = document(a.ticket, 'loop')
     try:
         loop = path.read_text()
     except FileNotFoundError as exc:
@@ -96,10 +95,13 @@ def build(a):
     require(a.branch not in ('main', 'master', a.base), 'never operate on a default branch')
     require(not a.branch.startswith('-'), 'invalid branch')
     git('.', 'check-ref-format', 'refs/heads/' + a.branch)
-    a.report = a.docs / path.name.replace('loop', 'report', 1)
-    a.pr = a.docs / path.name.replace('loop', 'pr', 1)
+    a.pr = document(a.ticket, 'pr').relative_to(Path.cwd())
     if not coordinator:
-        require(Path(fields['Report']) == Path.cwd()/a.report, 'unexpected report path')
+        report = Path(fields['Report'])
+        require(report.parent == path.parent and report.resolve() == report
+                and re.fullmatch(r'report(?:-r(?:[2-9]|[1-9][0-9]+))?\.md', report.name),
+                'unexpected report path')
+        a.report = report.relative_to(Path.cwd())
 
 
 def clean(a):
@@ -140,7 +142,8 @@ def check_publish(a):
 
 
 def merge(a):
-    run('git', 'merge', '--no-edit', a.target, cwd=a.tree)
+    subject = f'chore({a.ticket}): merge {a.base} into {a.branch}'
+    run('git', 'merge', '--no-ff', '-m', subject, a.target, cwd=a.tree)
     clean(a)
 
 
