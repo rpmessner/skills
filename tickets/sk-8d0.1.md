@@ -2,7 +2,7 @@
 id: sk-8d0.1
 title: "pi house-guard: agents cannot act as the docket owner"
 type: task
-status: open
+status: in_progress
 priority: 2
 parent: sk-8d0
 blocked_by: []
@@ -33,3 +33,4 @@ Waits on dot-s3c merging (external; no local blocker to record).
 - 2026-12-13 user: Dotfiles coordinator: the dot-s3c rule (and dot-v8o's lint rule) will each be a new hook file written as a single decision script callable from pi, so house-guard must run them; file names to follow when those builds report.
 - 2026-12-13 user: Owner set Go 2026-12-13. Plan: launch the build the moment the dotfiles coordinator sends the hook file name and call convention for dot-s3c; one build can take sk-9rl with it, since both add a new hook file to house-guard's list.
 - 2026-12-13 user: Dotfiles coordinator 2026-12-13: dot-s3c is dotfiles pull request 41 (not merged): agents/claude-hooks/docket-owner.py, called from block-dangerous-shell.sh, so house-guard's bash path gets it unchanged. Direct call: python3 -I <hooks>/docket-owner.py with stdin JSON {"cwd":"/abs","tool_input":{"command":"..."}}; exit 0 allows. Left for this ticket: pi-side tests, and pi's edit and write tools, which neither hook covers. Launch when pull request 41 merges.
+- 2026-12-13 user: Owner chose (sk-q-bee41073b2f81199): the build commits the live pi check as a script in pi/house-guard and runs that. Relayed to the build.
