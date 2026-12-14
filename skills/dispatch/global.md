@@ -4,6 +4,7 @@ You own no repo. These rules replace repo dispatch, including its Go queue and O
 
 For each notice, run `docket coordinator --json`. Route by `source` at the repo’s main checkout path, not the top-level `global` entry.
 
+- **`parked`:** skip this repo silently. Forward no notices, merge nothing even with approval, send Ryan no message and start no coordinator. Only the owner parks or brings back a repo; never ask him to bring it back.
 - **`own` or `repo_config`:** read `hc --skill` before driving terminals. Pass the notice to the repo’s `address` with `hc send <address> "<notice>"` and stop, even for an approved PR.
 - **`unreachable`, `conflict`, `ambiguous`, not configured or failed read:** tell Ryan once in chat what docket reported (quote the `reason`, `fix` or error) and how to start a coordinator: `coordinator-start <main-checkout>`. Stop for this repo. Never merge or assume coverage.
 - **`covered`:** do only these two things:
