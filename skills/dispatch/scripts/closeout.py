@@ -92,6 +92,7 @@ def build(a):
     require(a.tree.is_absolute() and a.tree.resolve() == a.tree and a.tree != Path.cwd(),
             'invalid build worktree, not the default checkout')
     a.branch = fields['Branch']
+    a.base_sha = fields.get('Base SHA')
     require(a.branch not in ('main', 'master', a.base), 'never operate on a default branch')
     require(not a.branch.startswith('-'), 'invalid branch')
     git('.', 'check-ref-format', 'refs/heads/' + a.branch)
@@ -289,10 +290,13 @@ def check_retire(a):
         require(a.waits_on not in ([a.ticket] if a.only_primary else a.tickets), 'cannot wait on itself')
         dependency = json.loads(output('docket', 'show', a.waits_on, '--json'))
         require(dependency['status'] != 'closed', f'{a.waits_on} is closed')
-    pr = json.loads(output('gh', 'pr', 'view', a.branch, '--json', 'state,url,headRefName,baseRefName'))
-    require(pr['state'] == 'MERGED' and pr['headRefName'] == a.branch and pr['baseRefName'] == a.base
-            and pr['url'], f'need a MERGED pull request for {a.branch} into {a.base}')
-    require_approval(a, pr['url'])
+    a.unchanged = (bool(a.base_sha) and bool(git('.', 'branch', '--list', a.branch))
+                   and git('.', 'rev-parse', 'refs/heads/' + a.branch) == a.base_sha)
+    if not a.unchanged:
+        pr = json.loads(output('gh', 'pr', 'view', a.branch, '--json', 'state,url,headRefName,baseRefName'))
+        require(pr['state'] == 'MERGED' and pr['headRefName'] == a.branch and pr['baseRefName'] == a.base
+                and pr['url'], f'need a MERGED pull request for {a.branch} into {a.base}')
+        require_approval(a, pr['url'])
     if os.path.lexists(a.tree):
         clean(a)
     if a.terminal:
@@ -402,7 +406,10 @@ def remove_tree(a):
 
 def remove_branch(a):
     if git('.', 'branch', '--list', a.branch):
-        verify_merged(a)
+        if a.unchanged:
+            require(git('.', 'rev-parse', 'refs/heads/' + a.branch) == a.base_sha, 'branch moved during retire')
+        else:
+            verify_merged(a)
         run('git', 'branch', '-d', a.branch)
 
 
@@ -528,13 +535,18 @@ def main():
     while effect:
         try:
             detail = effect(a)
-            if effect is check_retire and not a.terminal:
-                plan = tuple(f for f in plan if f is not remove_terminals)
+            if effect is check_retire:
+                if a.unchanged:
+                    plan = tuple(f for f in plan if f is not verify_merged)
+                if not a.terminal:
+                    plan = tuple(f for f in plan if f is not remove_terminals)
             result = 'ok'
             if effect is remove_terminals and detail:
                 result += ' removed ' + ' '.join(detail)
             if effect is ticket:
                 result = 'closed' if a.close else 'open on hold'
+            if effect is remove_branch and a.unchanged:
+                result = 'retired a build with no changes'
             if effect is not approved:
                 print(f'{effect.__name__} {target(a, effect)}: {result}', flush=True)
             if effect is pull_request:
