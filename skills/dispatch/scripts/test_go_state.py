@@ -126,6 +126,17 @@ class GoStateTest(unittest.TestCase):
         self.assertEqual(out, {'go_outside_queue': [], 'board': 'work', 'unreported': [],
                                'stale_holds': [], 'needs_attention': []})
 
+    def test_waiting_for_slot_is_accounted_not_work(self):
+        for why in ('limit_unset', 'limit_reached'):
+            with self.subTest(why=why):
+                state = {'kind': 'waiting_for_slot', 'why': why}
+                result, out = self.run_script(
+                    [ticket('a-1', 'open', go=GO)], queued=['a-1'],
+                    pickup={'a-1': 'waiting_for_slot'}, stalled=[{'id': 'a-1', 'accounted': state}])
+                self.assertEqual(result.returncode, 4, result.stderr)
+                self.assertEqual(out['board'], 'empty')
+                self.assertEqual(out['needs_attention'], [])
+
     def test_no_available_pickup_is_empty(self):
         pickup = {'a-1': 'held', 'a-2': 'waiting_on_you', 'a-3': 'building'}
         result, out = self.run_script(
