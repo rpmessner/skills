@@ -39,8 +39,18 @@ def main_checkout(path):
     return Path(first[0].removeprefix('worktree ')).resolve(strict=True)
 
 
+def docket_matches(repo, expected):
+    try:
+        result = subprocess.check_output(['docket', 'coordinator', '--json'], stderr=subprocess.DEVNULL)
+        return json.loads(result)[str(repo)]['address'] == expected
+    except (OSError, subprocess.CalledProcessError, ValueError, KeyError, TypeError):
+        return False
+
+
 def existing(repo, expected=None):
-    result = subprocess.check_output(['hc', 'ls', '--label', 'role=coordinator', '--json'],
+    reported = expected is not None and docket_matches(repo, expected)
+    labels = [] if reported else ['--label', 'role=coordinator']
+    result = subprocess.check_output(['hc', 'ls', *labels, '--json'],
                                      stderr=subprocess.PIPE if expected is not None else None)
     terminals = json.loads(result)['terminals']
     if not isinstance(terminals, list):
@@ -50,8 +60,12 @@ def existing(repo, expected=None):
             continue
         if terminal['state'] == 'finished':
             continue
+        if terminal['state'] != 'live' or not terminal['address']:
+            raise ValueError('incomplete hc terminal record')
+        if reported:
+            return expected
         cwd = Path(terminal['cwd'])
-        if terminal['state'] != 'live' or not cwd.is_absolute() or not terminal['address']:
+        if not cwd.is_absolute():
             raise ValueError('incomplete hc terminal record')
         if cwd.resolve() == repo:
             return terminal['address']
