@@ -156,7 +156,7 @@ if present (the `pr` skill writes the body). Report the commands, or the
 URL if you were asked to open it.
 
 After sharing the URL, wait for Ryan to approve that PR on docket’s Pull requests screen.
-Never file a merge question. Follow `dispatch` Close out step 6 before merging. In a
+Never file a merge question. Follow `dispatch` [Close out](../dispatch/closeout.md) step 6 before merging. In a
 human-merge repo the PR is the end of the work: report its URL and that it waits for a
 person to merge it on GitHub.
 
