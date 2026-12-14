@@ -247,7 +247,16 @@ class CloseoutTest(unittest.TestCase):
         self.assertEqual(self.status.read_text(), 'closed')
         self.assertIn('docket close x-2 --reason verified', self.calls.read_text())
 
+    def use_real_documents(self):
+        self.env['DOCKET_PATH'] = os.environ['PATH']
+        subprocess.check_output(['docket', 'init', '--prefix', 'x'], cwd=self.repo)
+        subprocess.check_output(['docket', 'new', 'Fixture'], cwd=self.repo)
+        self.git(self.repo, 'add', 'docket.toml', 'tickets')
+        self.git(self.repo, 'commit', '-qm', 'init docket')
+        self.git(self.repo, 'push', '-q', 'origin', 'main')
+
     def test_fix_round(self):
+        self.use_real_documents()
         brief = Path(self.prepare())
         brief.write_text('ready')
         self.launch('start', 'x-1')
@@ -262,6 +271,9 @@ class CloseoutTest(unittest.TestCase):
         self.git(self.tree, 'push', '-q', 'origin', 'HEAD:main')
         self.cli(*RETIRE)
         self.assertFalse(self.tree.exists())
+        next_brief = self.launch('prepare', 'x-1', '--name', 'another', '--branch', 'feat/another')
+        self.assertEqual(Path(next_brief), self.docs/'brief-r2.md')
+        self.assertIn(f'- Report: {self.docs}/report-r3.md', loop.read_text())
 
     def test_report_must_belong_to_ticket(self):
         loop = self.docs/'loop.md'
@@ -271,12 +283,7 @@ class CloseoutTest(unittest.TestCase):
             self.assertIn('unexpected report path', self.cli(*RETIRE, code=2))
 
     def test_second_change(self):
-        self.env['DOCKET_PATH'] = os.environ['PATH']
-        subprocess.check_output(['docket', 'init', '--prefix', 'x'], cwd=self.repo)
-        subprocess.check_output(['docket', 'new', 'Fixture'], cwd=self.repo)
-        self.git(self.repo, 'add', 'docket.toml', 'tickets')
-        self.git(self.repo, 'commit', '-qm', 'init docket')
-        self.git(self.repo, 'push', '-q', 'origin', 'main')
+        self.use_real_documents()
         brief = Path(self.prepare())
         brief.write_text('ready')
         self.launch('start', 'x-1')

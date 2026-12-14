@@ -138,6 +138,14 @@ else:
         self.assertEqual(self.loop.read_bytes(), original)
         self.assertFalse((self.root/'second').exists())
 
+    def test_retirement_stopped_before_branch_removal(self):
+        self.prepare('--self')
+        original = self.loop.read_bytes()
+        self.git('worktree', 'remove', self.tree)
+        self.assertIn('inspect existing build', self.prepare('--self', branch='feat/second', code=2))
+        self.assertEqual(self.loop.read_bytes(), original)
+        self.assertFalse(self.tree.exists())
+
     def test_no_capacity(self):
         self.prepare()
         self.fill()
