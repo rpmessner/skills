@@ -71,6 +71,8 @@ elif name == 'docket' and args[:2] == ['doc', 'path']:
 elif name == 'hc' and args[0] == 'ls':
     rows = []
     if '--label' in args:
+        if os.getenv('LIVE') and 'ticket=demo-1' in args:
+            rows.extend(json.loads(os.environ['TERMINALS']))
         if args[args.index('--label') + 1] == os.getenv('LABEL'):
             rows.append({'state':'live', 'name':'other', 'address':'t8'})
     elif os.getenv('TERMINALS'):
@@ -101,12 +103,24 @@ elif name == 'docket' and args == ['stalled', '--json']:
     print(os.getenv('STALLED', '{"tickets":[],"skipped":[]}'))
 elif name == 'docket' and args[0] == 'hold':
     sys.exit(int(os.getenv('HOLD_ERROR','0')))
+elif name == 'hc' and args[0] == 'send':
+    if os.getenv('SEND_ERROR'):
+        sys.exit(9)
+    Path('sent').touch()
+elif name == 'hc' and args[0] == 'wait' and os.getenv('LIVE'):
+    Path('waited').touch()
 elif name == 'hc' and args[0] == 'run':
     print(json.dumps({'address':os.getenv('ADDRESS','t9')}))
 elif name == 'gh' and args[:2] == ['repo','view']:
     print('trunk')
 elif name == 'hc' and args == ['get',os.getenv('ADDRESS','t9'),'--json']:
-    print(os.getenv('GET', '{"state":"live","status":{"state":"working"},"turn":0}'))
+    if os.getenv('LIVE'):
+        status = os.environ['LIVE']
+        if Path('sent').exists() and status == 'idle':
+            status = 'working'
+        print(json.dumps(dict(state='live', status=dict(state=status), turn=5 if Path('waited').exists() else 4)))
+    else:
+        print(os.getenv('GET', '{"state":"live","status":{"state":"working"},"turn":0}'))
 else:
     sys.exit(3)
 ''')
@@ -148,8 +162,53 @@ else:
         self.env.update(ADDRESS='t10', HC_TERMINAL_ID='t76', READY=json.dumps([CLAIM]),
                         CAPACITY='{"running":0,"next":[],"remaining":1,"status":"available"}')
 
+    def live_build(self, status):
+        self.park()
+        row = dict(address='t9', name='demo-build', state='live', cwd=str(self.tree))
+        self.env.update(ADDRESS='t9', LIVE=status, TERMINALS=json.dumps([row]),
+                        READY='[{"id":"demo-1","pickup":"turn_ended"}]',
+                        STALLED='{"tickets":[{"id":"demo-1","accounted":{"kind":"turn_ended","terminal":"t9"}}]}',
+                        CAPACITY='{"running":1,"next":[],"remaining":0,"status":"limit reached"}')
+        self.log.write_text('')
+
+    def test_round_sends_brief_to_idle_build_once(self):
+        self.live_build('idle')
+        self.brief = Path(self.cli('round', 'demo-1'))
+        self.assertEqual(self.brief, self.docs/'brief-r2.md')
+        self.fill_from(dict(self.sections(), Design=NONE))
+        self.assertEqual(self.cli('start', 'demo-1'), 't9')
+        self.unchanged('start', 'already attempted')
+        self.assertEqual([c for c in self.calls if c[:2] in (['hc', 'send'], ['hc', 'run'])],
+                         [['hc', 'send', 't9', f'Read {self.brief} and do what it says.']])
+        loop = self.loop.read_text()
+        for line in ('Terminal: t9', 'Fix rounds: 1', f'Report: {self.docs}/report-r2.md',
+                     'Startup: state=live status=working turn=4'):
+            self.assertIn(f'- {line}\n', loop)
+
+    def test_round_refuses_mid_turn_at_prepare_and_start(self):
+        self.live_build('working')
+        self.unchanged('round', 'mid-turn')
+        self.env['LIVE'] = 'idle'
+        self.brief = Path(self.cli('round', 'demo-1'))
+        self.fill()
+        self.env['LIVE'] = 'working'
+        self.unchanged('start', 'mid-turn')
+        self.assertFalse(any(c[:2] == ['hc', 'send'] for c in self.calls))
+
+    def test_failed_send_retries_same_round_and_confirms_only_new_turn(self):
+        self.live_build('done')
+        self.brief = Path(self.cli('round', 'demo-1'))
+        self.fill()
+        self.env['SEND_ERROR'] = '1'
+        self.unchanged('start', 'send')
+        del self.env['SEND_ERROR']
+        self.assertEqual(self.cli('start', 'demo-1'), 't9')
+        self.assertIn('Startup: state=live status=done turn=5', self.loop.read_text())
+        self.assertEqual(self.loop.read_text().count('Fix rounds: 1'), 1)
+
     def test_resume_parked_build(self):
         self.park()
+        self.env['TERMINALS'] = '[{"address":"t9","name":"demo-build","state":"finished"}]'
         # Every pi build leaves its harness log folder at the worktree root.
         (self.tree/'.pi').mkdir()
         (self.tree/'.pi/jev-lens.log').touch()
@@ -179,7 +238,7 @@ else:
         self.assertEqual(loop.count('- Design: '), 1)
         self.assertEqual(loop.count('- Startup: '), 2)
         (self.docs/'report-r2.md').write_text('second report')
-        self.env.update(BRIEF_SUFFIX='-r3', REPORT_SUFFIX='-r3')
+        self.env.update(BRIEF_SUFFIX='-r3', REPORT_SUFFIX='-r3', TERMINALS='[]')
         third = Path(self.cli('round', 'demo-1'))
         self.assertIn(str(self.docs/'report-r2.md'), third.read_text())
         loop = self.loop.read_text()
