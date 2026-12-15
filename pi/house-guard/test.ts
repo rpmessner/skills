@@ -15,7 +15,9 @@ const shfmt = execFileSync("sh", ["-c", `case $(command -v shfmt) in
 	*/mise/shims/*) mise which shfmt ;;
 	*) command -v shfmt ;;
 esac`], { cwd: hooksDir, encoding: "utf8" }).trim();
+process.env.PATH = `${dirname(shfmt)}:${process.env.PATH}`;
 process.env.HOME = repo;
+delete process.env.XDG_DATA_HOME;
 process.env.XDG_CONFIG_HOME = join(repo, ".config");
 const git = (...a: string[]) => execFileSync("git", ["-C", repo, ...a], { stdio: "pipe" });
 git("init", "-q");
@@ -105,7 +107,7 @@ const closed = spawnSync(process.execPath, ["-e", `import("${join(import.meta.di
 if (closed.status !== 0) failed++;
 console.log(`${closed.status === 0 ? "ok  " : "FAIL"} block ls with hooks missing (fail closed)`);
 
-type Input = { command?: string; path?: string };
+type Input = { command?: string; path?: string; content?: string; edits?: unknown[] };
 type Handler = (event: { type: "tool_call"; toolName: string; input: Input }, ctx: { cwd: string }) =>
 	Promise<{ block: boolean; reason: string } | undefined>;
 function register(extension: typeof guard) {
@@ -139,6 +141,43 @@ for (const verb of ["ready", "show demo-1", "note demo-1 progress", "close demo-
 	"question new --title test --ask why", "hold demo-1"]) {
 	await verdict("allow", "bash", { command: `docket ${verb}` });
 }
+
+const approval = "Only the docket window writes approvals. The owner approves on docket's Pull requests tab.";
+const linked = join(repo, "linked");
+git("worktree", "add", "-q", "--detach", linked);
+const common = execFileSync("git", ["-C", linked, "rev-parse", "--git-common-dir"], { encoding: "utf8" }).trim();
+expect("block", "touch ~/.local/share/docket/approvals/pr", repo, approval);
+process.env.XDG_DATA_HOME = join(repo, "data home");
+for (const base of [common, process.env.XDG_DATA_HOME]) {
+	const folder = join(base, "docket/approvals");
+	const path = `${folder}/org/project/42/head.json`;
+	const alias = join(linked, base === common ? "local" : "watch");
+	symlinkSync(folder, alias);
+	for (const target of [folder, path, `${alias}/new/pr`]) {
+		await verdict("block", "write", { path: target, content: "{}" }, approval, { cwd: linked });
+		await verdict("block", "edit", { path: target, edits: [] }, approval, { cwd: linked });
+	}
+	const file = `"${path}"`;
+	for (const command of [`mkdir -p "${folder}"`, `echo x >${file}`, `cat x >> ${file}`, `echo x | tee ${file}`,
+		`mv x ${file}`, `cp x ${file}`, `/usr/bin/rm ${file}`, `touch ${alias}/new`, `ln -s x ${file}`,
+		`install x ${file}`, `sed -i s/a/b/ ${file}`, `python3 -c 'open(${file}, "w")'`, `unknown ${file}`]) {
+		expect("block", command, linked, approval);
+	}
+	for (const command of [`cat ${file}`, `ls "${folder}"`, `jq . ${file} > notes`, `echo x > "${folder}-old"`]) {
+		expect("allow", command, linked);
+	}
+}
+expect("block", 'touch "$XDG_DATA_HOME/docket/approvals/pr"', repo, approval);
+expect("block", 'touch "$(git rev-parse --git-common-dir)/docket/approvals/pr"', linked, approval);
+expect("block", "cd .git && touch docket/other/../approvals/pr", repo, approval);
+expect("allow", "touch docket/approvals/pr", repo);
+expect("block", 'bash -c "touch .git/docket/approvals/pr"', repo, approval);
+expect("block", `python <<'PY'\nopen(".git/docket/approvals/pr", "w")\nPY`, repo, approval);
+expect("block", "cp -t.git/docket/approvals x", repo, approval);
+expect("allow", `python -c 'print("${"a".repeat(500)}")'`, repo);
+expect("allow", `bash -c "cat .git/docket/approvals/pr"`, repo);
+expect("block", "echo >", repo, "Could not verify shell destinations");
+await verdict("block", "write", { path: ".git/docket/other/../approvals/pr", content: "{}" }, approval);
 
 const previous = process.env.HOUSE_GUARD_HOOKS_DIR;
 process.env.HOUSE_GUARD_HOOKS_DIR = join(repo, "missing");
@@ -175,6 +214,7 @@ for (const tool of ["edit", "write"]) {
 
 const lintBin = join(repo, "lint-bin");
 mkdirSync(lintBin);
+symlinkSync(shfmt, join(lintBin, "shfmt"));
 const docket = join(repo, "docket");
 mkdirSync(docket);
 const run = (...args: string[]) => execFileSync("git", ["-C", docket, ...args], { stdio: "pipe" });
@@ -338,7 +378,8 @@ for (const cmd of spellings) expect("block", cmd, repo, absent);
 questions(accepted);
 for (const cmd of spellings) expect("allow", cmd, repo);
 expect("allow", `cd ${repo} && gh pr merge 42 ${pin}`);
-expect("block", "gh pr merge", repo, "Cannot identify pull request");
+expect("block", "gh pr merge", repo);
+expect("block", `gh pr merge ${pin}`, repo, "Cannot identify pull request");
 expect("allow", "gh pr view 42 --json mergeStateStatus", repo);
 for (const cmd of ["gh pr merge --squash", "gh pr merge $PR", "gh pr merge 42 43",
 	"gh pr merge --body 42 43", "gh pr merge -R other/project 42", `gh pr merge ${url}0`,
