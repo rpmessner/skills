@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+import runpy
 import shutil
 import subprocess
 import sys
@@ -181,6 +182,16 @@ exec {shutil.which('git')} "$@"
         (self.repo / 'questions/q').write_text('answered')
         (self.repo / 'code').write_text('mine')
         self.refused('code')
+
+    def test_local_records_excludes_gate_logs_but_keeps_report(self):
+        build = Path('builds/t')
+        (self.repo/build).mkdir(parents=True)
+        (self.repo/build/'gate-fail-12.log').write_text('local diagnostics')
+        (self.repo/build/'report.md').write_text('tested')
+        self.addCleanup(os.chdir, Path.cwd())
+        os.chdir(self.repo)
+        files, _ = runpy.run_path(str(SCRIPT))['local_records']()
+        self.assertEqual(files, [build/'report.md'])
 
     def test_evidence_is_not_managed(self):
         name = 'builds/t/evidence/file'
