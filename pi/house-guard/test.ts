@@ -372,7 +372,7 @@ unlinkSync(join(docket, "clippy.toml"));
 symlinkSync("Cargo.toml", join(docket, "clippy.toml"));
 run("add", "clippy.toml");
 await lint("block", "symlink mode");
-// check() has resolved the real hooks. Isolate their switch, PATH and question store.
+// check() has resolved the real hooks. Use only the scratch checkout and tools for merge lookups.
 process.env.PATH = priorPath;
 const bin = join(repo, "bin");
 mkdirSync(bin);
@@ -389,41 +389,54 @@ const pin = `--match-head-commit ${head}`;
 const merge = `gh pr merge 42 --squash ${pin}`;
 const url = "https://github.com/example/project/pull/42";
 const stub = (name: string, body: string) => writeFileSync(join(bin, name), `#!/bin/sh\n[ "$PWD" = "$HOME" ] || exit 1\n${body}\n`, { mode: 0o755 });
-stub("gh", `case "$*" in
-  'repo view --json url') echo '{"url":"https://github.com/example/project"}' ;;
-  'pr view ${url} --json headRefOid,state') cat live.json ;;
-  *) exit 1 ;;
-esac`);
-const live = (oid: string) => writeFileSync(join(repo, "live.json"), JSON.stringify({ state: "OPEN", headRefOid: oid }));
-live(head);
+stub("gh", `[ "$*" = 'repo view --json url' ] || exit 1
+echo '{"url":"https://github.com/example/project"}'`);
 expect("allow", merge, repo);
 writeFileSync(join(repo, ".config/docket/require-merge-approval"), "");
-expect("block", merge, repo, `Could not read merge approvals for ${url}`); // docket missing
-stub("docket", `[ "$*" = 'question ls --json' ] || exit 1\ncat questions.json`);
-const questions = (...items: unknown[]) => writeFileSync(join(repo, "questions.json"), JSON.stringify(items));
-questions();
+const unreadable = `Could not read approval for ${url}`;
+const unexpected = `Unexpected approval response for ${url}`;
 const absent = `No approval on record for ${url}`;
+expect("block", merge, repo, unreadable); // docket missing
+const record = (value: unknown, status = 0) => {
+	writeFileSync(join(repo, "record.json"), typeof value === "string" ? value : JSON.stringify(value));
+	stub("docket", `[ "$#" = 4 ] && [ "$*" = 'pull show ${url} --json' ] || exit 1
+cat record.json || exit 1
+exit ${status}`);
+};
+const approved = { version: 1, pull: url, head, approved: true, reason: "owner_approved" };
+const noApproval = { ...approved, approved: false, reason: "missing" };
+const moved = "b".repeat(40);
+record(noApproval);
 expect("block", merge, repo, absent);
-const accepted = { kind: "confirm", status: "answered", answer: "accept", evidence: [url], history: [{ action: "accept", head }] };
-for (const changes of [
-	{ status: "open", answer: null }, { answer: { write: "no" } }, { answer: { write: "accept" } },
-	{ kind: "text" }, { evidence: [url + "0"] }, { evidence: [url.replace("example", "another")] },
-	{ evidence: url }, { status: "open", history: [{ action: "accept" }] },
-]) {
-	questions({ ...accepted, ...changes });
-	expect("block", merge, repo, absent);
+for (const [changes, reason] of [
+	[{ approved: 1 }, absent], [{ reason: "missing" }, absent],
+	[{ version: true }, unexpected], [{ extra: true }, unexpected],
+	[{ pull: url + "0" }, unexpected], [{ pull: url.replace("example", "another") }, unexpected],
+	[{ head: undefined }, unexpected], [{ head: moved }, `Wrong head pin for ${url}`],
+] as const) {
+	record({ ...approved, ...changes });
+	expect("block", merge, repo, reason);
 }
-writeFileSync(join(repo, "questions.json"), "not JSON");
-expect("block", merge, repo, `Could not read merge approvals for ${url}`);
+record({ ...noApproval, head: moved, reason: "stale" });
+expect("block", merge.replace(head, moved), repo, absent);
+record(approved, 1); // Even valid stdout cannot override a failed lookup.
+expect("block", merge, repo, unreadable);
+record(`{"approved":false,${JSON.stringify(approved).slice(1)}`);
+expect("block", merge, repo, unreadable);
+record("not JSON");
+expect("block", merge, repo, unreadable);
 const spellings = ["gh pr merge 42 --squash", "true && /usr/bin/gh pr merge -sd 42", `gh pr merge '${url}' -d`,
 	`gh pr merge ${url} --merge`, "gh pr merge -R example/project --subject 'release 43' 42",
 	"gh --repo=example/project pr merge 42", "gh pr merge 42 --repo example/project"].map(cmd => `${cmd} ${pin}`);
-questions();
+record(noApproval);
 for (const cmd of spellings) expect("block", cmd, repo, absent);
-questions(accepted);
+record(approved);
 for (const cmd of spellings) expect("allow", cmd, repo);
 expect("allow", `cd ${repo} && gh pr merge 42 ${pin}`);
 expect("block", "gh pr merge", repo);
+expect("block", "gh pr merge 42 --squash", repo, "Require --match-head-commit");
+expect("block", `${merge} ${pin}`, repo, "Duplicate head pin");
+expect("block", `${merge} --auto`, repo, "Remove --auto");
 expect("block", `gh pr merge ${pin}`, repo, "Cannot identify pull request");
 expect("allow", "gh pr view 42 --json mergeStateStatus", repo);
 for (const cmd of ["gh pr merge --squash", "gh pr merge $PR", "gh pr merge 42 43",
@@ -437,27 +450,14 @@ const scratch = await import(new URL("./index.ts?scratch", import.meta.url).href
 if (previous === undefined) delete process.env.HOUSE_GUARD_HOOKS_DIR;
 else process.env.HOUSE_GUARD_HOOKS_DIR = previous;
 writeFileSync(join(bin, "block-sensitive-commit.sh"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
-writeFileSync(join(bin, "block-dangerous-shell.sh"), `#!/bin/sh
-cd "$HOME" || exit 2
-current=$(gh pr view ${url} --json headRefOid,state 2>/dev/null) || exit 2
-jq -e --argjson live "$current" '.[0].history[-1].head == $live.headRefOid' questions.json >/dev/null || exit 2
-`, { mode: 0o755 });
-const silent = (label: string, command: string, allow = false) => {
-	const reason = scratch.check(command, repo);
-	const ok = allow ? reason === undefined : reason?.startsWith("BLOCKED:");
+const shellHook = join(bin, "block-dangerous-shell.sh");
+for (const status of [0, 2]) {
+	writeFileSync(shellHook, `#!/bin/sh\nexit ${status}\n`, { mode: 0o755 });
+	const reason = scratch.check(merge, repo);
+	const ok = reason === (status === 0 ? undefined : `BLOCKED: ${shellHook} refused the command.`);
 	if (!ok) failed++;
-	console.log(`${ok ? "ok  " : "FAIL"} scratch hook: ${label}`);
-};
-silent("matching head", merge, true);
-const moved = "b".repeat(40);
-live(moved);
-silent("moved even with updated pin", merge.replace(head, moved));
-live(head);
-questions({ ...accepted, history: [{ action: "accept" }] });
-silent("missing recorded head", merge);
-questions(accepted);
-unlinkSync(join(repo, "live.json"));
-silent("failed lookup", merge);
+	console.log(`${ok ? "ok  " : "FAIL"} scratch hook: silent exit ${status}`);
+}
 
 execFileSync("/usr/bin/rm", ["-rf", repo]);
 console.log(failed ? `${failed} FAILED` : "all ok");
