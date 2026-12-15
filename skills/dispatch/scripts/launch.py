@@ -18,6 +18,7 @@ import time
 # Isolated Python omits the script directory from the import path.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import loop_record
+import docket_query
 
 
 SYNC = runpy.run_path(str(Path(__file__).resolve().with_name('sync-main.py')))
@@ -40,9 +41,9 @@ def document(ticket, kind):
     return path
 
 
-def check_retired(loop, terminals):
+def check_retired(ticket, loop, terminals):
     previous = loop.read_text()
-    fields = loop_record.fields(previous)
+    fields = loop_record.read(ticket, previous)
     tree = Path(fields['Worktree'])
     terminal = fields.get('Terminal', '').split()
     if (not tree.is_absolute() or os.path.lexists(tree) or loop.stat().st_nlink != 1
@@ -130,7 +131,21 @@ def design_error(reason):
     raise ValueError(f'Design: {reason}; the owner must pick a pictured option on the design question')
 
 
-def check_approval(lines, tickets, *, launching=False):
+def verified(line):
+    code, verdict = docket_query.result('pull', 'verify-design', line, allowed=(0, 1))
+    if verdict is None:
+        return False  # Legacy docket.
+    gaps = verdict.get('gaps')
+    if type(verdict.get('version')) is not int or verdict['version'] != 1 or not isinstance(gaps, list):
+        design_error('invalid verify-design result')
+    if gaps:
+        design_error('; '.join(f"{gap['subject']}: {gap['reason']} {gap['item']}" for gap in gaps))
+    if code or verdict.get('complete') is not True:
+        design_error('incomplete verify-design result')
+    return True
+
+
+def check_approval(lines, tickets, *, launching=False, records=True):
     """Read live ticket marks and docket's derived verdict, never question history."""
     def read(*args):
         try:
@@ -163,6 +178,11 @@ def check_approval(lines, tickets, *, launching=False):
         if ticket not in requests:
             continue
         question, proposal, option = requests[ticket]
+        if verified(f'{ticket} {question} {proposal} {option}'):
+            # Only publication needs the picked question's changes and images.
+            approved[ticket] = read('question', 'show', question) if records else None
+            continue
+        # Legacy docket: compare the pick to the question record directly.
         record = read('question', 'show', question)
         expected = dict(ticket=ticket, kind='design', status='answered', answer={'pick': [option]},
                         proposal=proposal, approved_option=option)
@@ -196,12 +216,12 @@ def prepare(args):
         if not args.design:
             design_error(f'--self requires --design none, --design round or --design "{DESIGN_FORM}"')
         design = [{'none': NO_DESIGN, 'round': DESIGN_ROUND}.get(line, line) for line in args.design]
-        check_approval(design, tickets, launching=True)
+        check_approval(design, tickets, launching=True, records=False)
     elif args.design is not None:
         raise ValueError('--design is for --self; fill ## Design in the brief')
     terminals = available(args.name, tickets, tree)
     loop = document(args.ticket, 'loop')
-    previous = check_retired(loop, terminals) if loop.exists() else None
+    previous = check_retired(args.ticket, loop, terminals) if loop.exists() else None
     if not args.self or design == [DESIGN_ROUND]:
         report = document(args.ticket, 'report')
         if report.exists():
@@ -273,19 +293,19 @@ def record_design(ticket, lines):
     with loop.open('r+') as record:
         fcntl.flock(record, fcntl.LOCK_EX | fcntl.LOCK_NB)
         text = record.read()
-        fields = loop_record.fields(text)
+        fields = loop_record.read(ticket, text)
         if os.fstat(record.fileno()).st_nlink != 1 or fields.get('Tickets', '').split()[:1] != [ticket]:
             raise ValueError(f'inspect existing build: {loop}')
         if not os.path.lexists(fields['Worktree']):
             raise ValueError(f'{ticket}: build is retired; prepare a new one with its design')
-        old = re.findall(r'^- Design: *(.*)$', text, re.M)
+        old = fields['Design']
         if old == [DESIGN_ROUND]:
             raise ValueError(f'{ticket}: a design round never takes a pick; retire it and launch the change')
         if not old:
             raise ValueError(f'{ticket}: not launched yet; put the pick under ## Design in its brief')
         if any(line in (NO_DESIGN, NO_DESIGN.rstrip('.'), DESIGN_ROUND, 'none', 'round') for line in lines):
             design_error(f'expected one {DESIGN_FORM} per design ticket; a build cannot drop its design')
-        check_approval(lines, fields['Tickets'].split())
+        check_approval(lines, fields['Tickets'].split(), records=False)
         if old == lines:
             return
         replace_design(record, text, old, lines)
@@ -421,21 +441,18 @@ def prepared(ticket, event):
         if os.fstat(record.fileno()).st_nlink != 1:
             raise ValueError('loop must be a private file')
         text = record.read()
-        fields = loop_record.fields(text)
+        fields = loop_record.read(ticket, text)
         if fields.get('Author') == 'coordinator':
             raise ValueError('coordinator change: no build brief')
         tickets = fields['Tickets'].split()
         if not tickets or tickets[0] != ticket:
             raise ValueError(f'ticket mismatch; inspect {loop}')
-        phase = 'launched' if 'Launch' in fields or 'Terminal' in fields else 'prepared'
-        if 'Round HEAD' in fields:
-            phase = 'round ' + phase
-        phase, effect = lifecycle_step(phase, event)
+        phase, effect = lifecycle_step(fields['State'], event)
         if effect == 'verify terminal gone':
             terminal = fields.get('Terminal', '').split()
             if not terminal or not re.fullmatch(r't[0-9a-z]+', terminal[0]):
                 raise ValueError(f'no valid Terminal; inspect {loop}')
-            if DESIGN_ROUND in re.findall(r'^- Design: *(.*)$', text, re.M):
+            if DESIGN_ROUND in fields['Design']:
                 raise ValueError(f'design round; inspect {loop}')
             available(fields['Build name'], tickets, Path(fields['Worktree']), previous=terminal[0])
             phase, effect = lifecycle_step(phase, event)
@@ -621,9 +638,9 @@ def start(ticket):
                    '--cwd', tree, '--label', f'ticket={ticket}', '--label', f'herdr.space={name}',
                    '--', 'env', f'DEVSERVE_OWNER={name}', 'pi', '--model', fields['Model'],
                    f'Read {brief} and do what it says.']
-        approved = check_approval(design, tickets, launching=not resuming)
+        approved = check_approval(design, tickets, launching=not resuming, records=False)
         if resuming:
-            old = re.findall(r'^- Design: *(.*)$', loop_text, re.M)
+            old = fields['Design']
             none = ([NO_DESIGN], [NO_DESIGN.rstrip('.')])
             if not old and design in none:
                 # Records from before launches wrote Design lines mean no design.

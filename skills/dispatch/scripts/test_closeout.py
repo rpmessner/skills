@@ -51,7 +51,13 @@ if tool == 'gh':
                               isCrossRepository=bool(os.getenv('FORK')),baseRefName=os.getenv('PR_BASE','main'))))
     else: sys.exit(95)
 elif tool == 'docket':
-    if args == ['pull','show',os.environ['URL'],'--json']:
+    if args == ['guard','paths','--json'] or args == ['pull','checkout',os.environ['URL'],'--json']:
+        key = 'GUARD' if args[0] == 'guard' else 'CHECKOUT'
+        if key not in os.environ:
+            print('error: unknown command ' + args[1], file=sys.stderr)
+            sys.exit(2)
+        print(os.environ[key])
+    elif args == ['pull','show',os.environ['URL'],'--json']:
         assert Path.cwd() == root/'demo'
         print(os.environ['RECORD'], flush=True)
         if os.getenv('HANG'):
@@ -69,7 +75,13 @@ elif tool == 'docket':
         sys.exit(int(os.getenv('CHECK_BODY_EXIT', '0')))
     elif args == ['question','ls','--json']: print(os.environ['ANSWERS'])
     elif args == ['ready','--go','--json']: print('[{"id":"x-1","pickup":"unclaimed"}]')
-    elif args == ['stalled','--json']: print('{"tickets":[],"skipped":[]}')
+    elif args == ['stalled','--json']: print(os.getenv('STALLED', '{"tickets":[],"skipped":[]}'))
+    elif args == ['doc','show','loop','x-1','--json'] and ('DOCKET_PATH' not in os.environ or 'LEGACY_LOOP' in os.environ):
+        if 'LOOP' in os.environ:
+            print(os.environ['LOOP'])
+        else:
+            print('error: unknown command show', file=sys.stderr)
+            sys.exit(2)
     elif 'DOCKET_PATH' in os.environ and args[0] in ('doc', 'check'):
         os.environ['PATH'] = os.environ['DOCKET_PATH']
         os.execvp('docket', ['docket', *args])
@@ -83,6 +95,9 @@ elif tool == 'docket':
     elif args[:2] == ['question', 'new']:
         if os.getenv('REFUSE_PR'): sys.exit('Use the Pull requests screen')
         print('{"id":"x-q-123"}')
+    elif args[:2] == ['pull','verify-design']:
+        print('error: unknown command verify-design', file=sys.stderr)
+        sys.exit(2)
     elif args == ['question','show','x-q-1','--json']:
         design = json.loads(os.environ['DESIGN'])
         if (root/'reopened').exists(): design['design_approved'] = False
@@ -544,7 +559,8 @@ class CloseoutTest(unittest.TestCase):
         self.assertEqual((self.root/'body').read_bytes(), self.body.read_bytes())
         self.assertTrue((self.tree/'.pi/log').exists())
         self.assertTrue(nested.exists())
-        self.assertFalse(any(line.startswith('docket ') and not line.startswith('docket doc path ')
+        self.assertFalse(any(line.startswith('docket ') and not line.startswith(('docket doc path ', 'docket doc show loop ',
+                                                                 'docket guard paths --json'))
                              for line in self.calls.read_text().splitlines()))
 
     def test_conventional_merge(self):
@@ -829,6 +845,11 @@ No'''
         self.cli(*PUBLISH, '--gate', 'test ! -e builds/x-1/report.md')
         self.assertEqual(self.git(self.remote, 'show', 'feat/demo:builds/x-1/report-r2.md'), 'verified')
 
+    def test_retire_rejects_invalid_docket_loop(self):
+        self.env['LOOP'] = 'null'
+        self.assertIn('invalid docket doc show', self.cli(*RETIRE, code=2))
+        self.assertTrue(self.tree.exists())
+
     def test_fix_round(self):
         self.use_real_documents()
         brief = Path(self.prepare())
@@ -840,6 +861,8 @@ No'''
         loop = self.docs/'loop.md'
         with loop.open('a') as record:
             record.write(f'- Report: {corrected}\n')
+        # Only legacy docket permits an appended singleton override.
+        self.env['LEGACY_LOOP'] = '1'
         self.cli(*PUBLISH, '--gate', 'test ! -e builds/x-1/report.md')
         self.assertEqual(self.git(self.remote, 'show', 'feat/demo:builds/x-1/report-r2.md'), 'verified')
         self.git(self.tree, 'push', '-q', 'origin', 'HEAD:main')
@@ -1186,6 +1209,23 @@ fi
         self.env.update(PRS=json.dumps([dict(self.pr, state='MERGED')]), ANSWERS='[]')
         self.assertEqual(self.cli('approved', 'x-1'), f'already merged {PULL}\n')
 
+    def test_guard_config_path(self):
+        self.env['GUARD'] = json.dumps(dict(config='relative'))
+        self.assertIn('config', self.publish(2))
+        self.env['GUARD'] = json.dumps(dict(config=str(self.root/'absent.toml')))
+        self.assertIn('Outside docket config', self.publish())
+
+    def test_docket_pull_checkout(self):
+        self.approval_build()
+        for path, reason in ((None, 'watch_only'), (str(self.repo), 'ambiguous'),
+                             (str(self.tree), 'tracked'), ('.', 'tracked')):
+            self.env['CHECKOUT'] = json.dumps(dict(checkout=path, reason=reason))
+            self.assertNotIn('gh pr merge', self.cli('approved', 'x-1', code=2))
+        self.assertNotIn('pull show', self.calls.read_text())
+        self.env.update(ORIGIN='not parsed', CHECKOUT=json.dumps(dict(checkout=str(self.repo), reason='tracked')))
+        self.assertIn(f'--match-head-commit {HEAD}', self.cli('approved', 'x-1'))
+        self.assertIn(f'docket pull show {PULL} --json', self.calls.read_text())
+
     def test_approved_checkout(self):
         self.approval_build()
         for config in ('repos = []', "watch = ['~/demo']"):
@@ -1351,6 +1391,10 @@ fi
         self.build_without_pr()
         (self.tree/'code').write_text('unsaved')
         self.assertIn('dirty worktree', self.cli(*RETIRE, code=2))
+
+    def test_retire_defers_to_docket_for_open_grandchild(self):
+        self.env.update(EPIC='x-0', SIBLING='closed', STALLED='{"finished_epics":[]}')
+        self.assertNotIn('finished_epic', self.cli(*RETIRE))
 
     def test_retire_announces_last_child_once(self):
         self.env.update(EPIC='x-0', SIBLING='closed')

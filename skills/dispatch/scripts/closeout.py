@@ -19,6 +19,7 @@ import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import house_toml
 import loop_record
+from docket_query import config_path, query, unique_keys
 
 SCRIPTS = Path(__file__).resolve().parent
 SYNC = runpy.run_path(str(SCRIPTS / 'sync-main.py'))
@@ -61,11 +62,16 @@ def checkout(a):
     a.protected = a.target if a.separate else 'HEAD'
     if a.command in ('publish', 'records') and not a.separate:
         require(git('.', 'rev-parse', 'HEAD') == a.target, 'sync main with origin first')
-    config = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home()/'.config') / 'docket/config.toml'
+    if a.command != 'approved':
+        a.repos = configured_repos()
+        a.configured = Path.cwd() in a.repos
+
+
+def configured_repos():
+    config = config_path()
     repos = house_toml.loads(config.read_text()).get('repos', []) if config.exists() else []
     require(isinstance(repos, list), 'invalid docket repos')
-    a.repos = [Path(repo).expanduser().resolve() for repo in repos]
-    a.configured = Path.cwd() in a.repos
+    return [Path(repo).expanduser().resolve() for repo in repos]
 
 
 def safe_path(root, relative):
@@ -81,7 +87,7 @@ def build(a):
         loop = path.read_text()
     except FileNotFoundError as exc:
         raise ValueError(f'no build recorded for {a.ticket}: nothing to publish or retire') from exc
-    fields = loop_record.fields(loop)
+    fields = loop_record.read(a.ticket, loop)
     if 'Tickets' not in fields and 'Ticket' in fields:
         fields['Tickets'] = fields['Ticket']
     coordinator = fields.get('Author') == 'coordinator'
@@ -104,7 +110,7 @@ def build(a):
             'invalid build worktree, not the default checkout')
     a.branch = fields['Branch']
     a.base_sha = fields.get('Base SHA')
-    a.design = re.findall(r'^- Design: *(.*)$', loop, re.M)
+    a.design = fields['Design']
     a.mockups = a.design == [LAUNCH['DESIGN_ROUND']]
     a.retiring_tip = fields.get('Retiring design tip')
     if a.command == 'publish':
@@ -457,22 +463,20 @@ def terminals(a):
     return targets
 
 
-def unique_keys(pairs):
-    obj = dict(pairs)
-    require(len(obj) == len(pairs), 'duplicate JSON key')
-    return obj
-
-
 def require_approval(a, url, *, listed_head=None):
     pull = re.fullmatch(r'https://github\.com/([A-Za-z0-9_-]+)/([A-Za-z0-9_.-]+)/pull/([1-9][0-9]*)', url)
     require(pull and pull[2] not in ('.', '..') and int(pull[3]) < 2**64, 'invalid pull request URL')
-    require(a.configured, 'need a configured docket ticket repo; watch-only is not supported')
-    # Bind the numbered gh command to this checkout. Docket checks uniqueness
-    # across repos and watch, then checks the live URL, OPEN state and head.
-    slug = f'{pull[1]}/{pull[2]}'.lower()
-    origin = output('git', 'remote', 'get-url', '--all', 'origin').lower().removesuffix('/').removesuffix('.git')
-    require(origin in (f'https://github.com/{slug}', f'git@github.com:{slug}', f'ssh://git@github.com/{slug}'),
-            'pull request does not match a single checkout origin')
+    target = query('pull', 'checkout', url)
+    if target is None:
+        # Legacy docket: bind the numbered gh command to a configured origin.
+        require(Path.cwd() in configured_repos(), 'need a configured docket ticket repo; watch-only is not supported')
+        slug = f'{pull[1]}/{pull[2]}'.lower()
+        origin = output('git', 'remote', 'get-url', '--all', 'origin').lower().removesuffix('/').removesuffix('.git')
+        require(origin in (f'https://github.com/{slug}', f'git@github.com:{slug}', f'ssh://git@github.com/{slug}'),
+                'pull request does not match a single checkout origin')
+    else:
+        require(target.get('reason') == 'tracked' and target.get('checkout') == str(Path.cwd()),
+                'pull request does not match this tracked checkout')
     # GH_REPO or gh's default remote can redirect a bare PR number.
     target_url = output('gh', 'repo', 'view', '--json', 'url', '--jq', '.url')
     require(target_url == url.rsplit('/pull/', 1)[0], 'gh target differs from the pull request repo')
@@ -609,6 +613,15 @@ def verify_merged(a):
 
 def report_finished_epics(parents):
     try:
+        report = query('stalled')
+        if report is not None and 'finished_epics' in report:
+            if not isinstance(report['finished_epics'], list):
+                raise ValueError('invalid finished_epics')
+            for row in report['finished_epics']:
+                if row['id'] in parents:
+                    print(f"finished_epic {row['id']}: all {row['children']} children closed")
+            return
+        # Legacy docket only checked direct children here.
         tickets = json.loads(output('docket', 'ls', '--json'))
         children = {parent: [] for parent in parents}
         for row in tickets:

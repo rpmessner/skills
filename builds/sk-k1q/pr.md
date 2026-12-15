@@ -1,41 +1,39 @@
 ## Summary
 
-First part of sk-k1q: the board check now agrees with docket on which holds are stale and which epics are finished, and the three scripts read a build record through one parser. Replacing these rules with docket's new queries (epic docket-hp7) is a later round; the ticket stays open for it.
+Second part of sk-k1q: the dispatch scripts now ask docket for the answers they used to re-derive. With the installed docket the Python rules are no longer what decides; against an older docket each script falls back to exactly what it did before.
 
-```diff
- go-state.py stale_holds
--  any hold with no live wait, once it is over an hour old
-+  a hold whose ticket target is confirmed closed: at once
-+  a rescope hold: after an hour (the only one with a grace period, as in docket)
-+  a hold on a ticket that cannot be found: still waiting, not stale (as in docket)
-   duplicate asks, and an owner hold beside a pull request in review: at once, as before
+```text
+go-state.py        board, stale holds, finished epics, hidden marks, stopped and unreported builds
+                     ← one read of `docket stalled --json`; output keys and exit codes unchanged
+closeout.py retire "epic finished" notice ← the same finished-epics answer (was: direct children only)
+loop_record.read   every reader of a build record ← `docket doc show loop <ticket> --json`
+launch.py          is this design pick approved? ← `docket pull verify-design "<line>" --json`;
+                     the refusal lists docket's gaps
+closeout.py        which checkout a pull request belongs to ← `docket pull checkout <url> --json`;
+                     where the owner's config is ← `docket guard paths --json`
 
- go-state.py finished_epics
--  every direct child closed
-+  no open ticket anywhere beneath it
-
- loop.md
--  three copies of the field regex, two different
-+  loop_record.fields(), one regex, used by launch.py, closeout.py and go-state.py
+old docket (the command answers "unknown command")  →  the previous Python rule, marked as legacy
+any other failure, malformed or duplicate-key JSON  →  refuse; never a silent fallback
 ```
 
-The stricter of the two old regexes was kept (field names are words and spaces); no record written by the launcher uses anything else.
+Not in this pull request: docket's pull request body check at the end of publish. That is pull request 111 (sk-kle).
 
 ## Evidence
 
-- **Before:** tests showed no stale hold for a dependency closed five minutes ago, a stale hold for a two-hour-old wait on a ticket that could not be found, and an epic reported finished with an open grandchild.
-  **After:** all three pass. The docket source lines the rules were read from are quoted in the build's report.
-- The isolated-start test lists the new module's importers and passes.
-- `nice -n 19 python3 -m unittest discover -s skills/dispatch/scripts` → OK (rerun at publish) and 268 tests OK under Python 3.9 (build's run); `scripts/check.py` 0 errors.
+- Each switch-over has a test with the new command present and one with it absent, failing first. The drifted cases from round 1 (closed dependency, open grandchild) now pass through docket's answer.
+- In the main checkout, the old and new `go-state.py` printed identical JSON and exit code on the live board.
+- A scratch repo with the real docket ran a parked build through another round to publish.
+- Run over every real build record in this repo, docket's reader accepts 77 of 84. The seven it refuses are old records of closed tickets (missing `# Loop:` heading, a non-numeric `Fix rounds`, a missing Worktree); nothing reads them today.
+- `nice -n 19 python3 -m unittest discover -s skills/dispatch/scripts` → OK (rerun at publish) and 284 tests OK under Python 3.9 (build's run); `scripts/check.py` 0 errors; scripts still start under `python -I`.
 
-**Not covered:** the "epic finished" line that `closeout.py retire` prints still looks at direct children only; it is recorded on the ticket for the docket-hp7.1 round.
+**Not verified:** a real fix round and a real retire with docket's reader in the path; the next builds here will be the first.
 
 ## Merge Danger
 
 **Door:** two-way
 
-**Blast Radius:** board
+**Blast Radius:** dispatch
 
-A hold whose target ticket closed now shows as stale at the next wake-up rather than an hour later, and the Stop hook will ask for it to be acted on.
+Docket's record reader is stricter than the old regex: a build record with a duplicated single-value line (for example a second `- Report:` appended by hand) is now refused with docket's message where it used to be read as "last one wins". If docket's board answer is wrong, the Stop hook and the coordinator are wrong with it; that is the point of having one definition.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
