@@ -82,7 +82,7 @@ def build(a):
         loop = path.read_text()
     except FileNotFoundError as exc:
         raise ValueError(f'no build recorded for {a.ticket}: nothing to publish or retire') from exc
-    fields = loop_record.fields(loop)
+    fields = loop_record.read(a.ticket, loop)
     if 'Tickets' not in fields and 'Ticket' in fields:
         fields['Tickets'] = fields['Ticket']
     coordinator = fields.get('Author') == 'coordinator'
@@ -105,7 +105,7 @@ def build(a):
             'invalid build worktree, not the default checkout')
     a.branch = fields['Branch']
     a.base_sha = fields.get('Base SHA')
-    a.design = re.findall(r'^- Design: *(.*)$', loop, re.M)
+    a.design = fields['Design']
     a.mockups = a.design == [LAUNCH['DESIGN_ROUND']]
     a.retiring_tip = fields.get('Retiring design tip')
     if a.command == 'publish':

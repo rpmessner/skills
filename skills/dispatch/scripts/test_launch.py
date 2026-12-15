@@ -57,6 +57,11 @@ if name == 'docket' and args == ['branch', '--json']:
         print('{"work_branch":"integration","default_branch":"main"}')
     else:
         print(os.environ['BRANCHES'])
+elif name == 'docket' and args == ['doc', 'show', 'loop', 'demo-1', '--json']:
+    if 'LOOP' not in os.environ:
+        print('error: unknown command show', file=sys.stderr)
+        sys.exit(2)
+    print(os.environ['LOOP'])
 elif name == 'docket' and args[:2] == ['doc', 'path']:
     kind, ticket = args[2:4]
     assert args[4:] == ([] if kind == 'loop' else ['--next'])
@@ -180,6 +185,13 @@ else:
         before = self.loop.read_bytes()
         self.assertIn(reason, self.cli(event, 'demo-1', code=2))
         self.assertEqual(self.loop.read_bytes(), before)
+
+    def test_start_uses_docket_loop_state(self):
+        self.prepare()
+        self.env['LOOP'] = json.dumps(dict(ticket='demo-1', tickets=['demo-1'], state='launched', design=[]))
+        self.unchanged('start', 'already attempted')
+        self.env['LOOP'] = 'null'
+        self.unchanged('start', 'invalid docket doc show')
 
     def test_round_requires_launched_build(self):
         self.prepare()

@@ -70,6 +70,8 @@ class GoStateTest(unittest.TestCase):
             f'    holds={holds if holds is not None else {}!r}\n'
             '    if holds == "fail": sys.exit(2)\n'
             '    print(json.dumps(holds))\n'
+            'elif sys.argv[1:4]==["doc","show","loop"]:\n'
+            '    print("error: unknown command show", file=sys.stderr); sys.exit(2)\n'
             'elif sys.argv[1:4]==["doc","path","loop"]:\n'
             f'    print(json.dumps({{"path": "{root}/builds/" + sys.argv[4] + "/loop.md"}}))\n'
             'elif sys.argv[1:]==["ready","--go","--json"]:\n'

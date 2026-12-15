@@ -128,7 +128,7 @@ def unreported(tickets, excluded):
         loop = Path(read(['docket', 'doc', 'path', 'loop', key, '--json'])['path'])
         if not loop.is_file() or loop.resolve() != Path.cwd() / 'builds' / key / 'loop.md':
             continue
-        fields = loop_record.fields(loop.read_text())
+        fields = loop_record.read(key, loop.read_text())
         if not all(fields.get(k) for k in ('Report', 'Terminal', 'Branch')):
             continue
         report = Path(fields['Report'])

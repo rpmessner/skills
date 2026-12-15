@@ -40,9 +40,9 @@ def document(ticket, kind):
     return path
 
 
-def check_retired(loop, terminals):
+def check_retired(ticket, loop, terminals):
     previous = loop.read_text()
-    fields = loop_record.fields(previous)
+    fields = loop_record.read(ticket, previous)
     tree = Path(fields['Worktree'])
     terminal = fields.get('Terminal', '').split()
     if (not tree.is_absolute() or os.path.lexists(tree) or loop.stat().st_nlink != 1
@@ -201,7 +201,7 @@ def prepare(args):
         raise ValueError('--design is for --self; fill ## Design in the brief')
     terminals = available(args.name, tickets, tree)
     loop = document(args.ticket, 'loop')
-    previous = check_retired(loop, terminals) if loop.exists() else None
+    previous = check_retired(args.ticket, loop, terminals) if loop.exists() else None
     if not args.self or design == [DESIGN_ROUND]:
         report = document(args.ticket, 'report')
         if report.exists():
@@ -273,12 +273,12 @@ def record_design(ticket, lines):
     with loop.open('r+') as record:
         fcntl.flock(record, fcntl.LOCK_EX | fcntl.LOCK_NB)
         text = record.read()
-        fields = loop_record.fields(text)
+        fields = loop_record.read(ticket, text)
         if os.fstat(record.fileno()).st_nlink != 1 or fields.get('Tickets', '').split()[:1] != [ticket]:
             raise ValueError(f'inspect existing build: {loop}')
         if not os.path.lexists(fields['Worktree']):
             raise ValueError(f'{ticket}: build is retired; prepare a new one with its design')
-        old = re.findall(r'^- Design: *(.*)$', text, re.M)
+        old = fields['Design']
         if old == [DESIGN_ROUND]:
             raise ValueError(f'{ticket}: a design round never takes a pick; retire it and launch the change')
         if not old:
@@ -421,21 +421,18 @@ def prepared(ticket, event):
         if os.fstat(record.fileno()).st_nlink != 1:
             raise ValueError('loop must be a private file')
         text = record.read()
-        fields = loop_record.fields(text)
+        fields = loop_record.read(ticket, text)
         if fields.get('Author') == 'coordinator':
             raise ValueError('coordinator change: no build brief')
         tickets = fields['Tickets'].split()
         if not tickets or tickets[0] != ticket:
             raise ValueError(f'ticket mismatch; inspect {loop}')
-        phase = 'launched' if 'Launch' in fields or 'Terminal' in fields else 'prepared'
-        if 'Round HEAD' in fields:
-            phase = 'round ' + phase
-        phase, effect = lifecycle_step(phase, event)
+        phase, effect = lifecycle_step(fields['State'], event)
         if effect == 'verify terminal gone':
             terminal = fields.get('Terminal', '').split()
             if not terminal or not re.fullmatch(r't[0-9a-z]+', terminal[0]):
                 raise ValueError(f'no valid Terminal; inspect {loop}')
-            if DESIGN_ROUND in re.findall(r'^- Design: *(.*)$', text, re.M):
+            if DESIGN_ROUND in fields['Design']:
                 raise ValueError(f'design round; inspect {loop}')
             available(fields['Build name'], tickets, Path(fields['Worktree']), previous=terminal[0])
             phase, effect = lifecycle_step(phase, event)
@@ -623,7 +620,7 @@ def start(ticket):
                    f'Read {brief} and do what it says.']
         approved = check_approval(design, tickets, launching=not resuming)
         if resuming:
-            old = re.findall(r'^- Design: *(.*)$', loop_text, re.M)
+            old = fields['Design']
             none = ([NO_DESIGN], [NO_DESIGN.rstrip('.')])
             if not old and design in none:
                 # Records from before launches wrote Design lines mean no design.
