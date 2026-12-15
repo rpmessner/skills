@@ -51,7 +51,13 @@ if tool == 'gh':
                               isCrossRepository=bool(os.getenv('FORK')),baseRefName=os.getenv('PR_BASE','main'))))
     else: sys.exit(95)
 elif tool == 'docket':
-    if args == ['pull','show',os.environ['URL'],'--json']:
+    if args == ['guard','paths','--json'] or args == ['pull','checkout',os.environ['URL'],'--json']:
+        key = 'GUARD' if args[0] == 'guard' else 'CHECKOUT'
+        if key not in os.environ:
+            print('error: unknown command ' + args[1], file=sys.stderr)
+            sys.exit(2)
+        print(os.environ[key])
+    elif args == ['pull','show',os.environ['URL'],'--json']:
         assert Path.cwd() == root/'demo'
         print(os.environ['RECORD'], flush=True)
         if os.getenv('HANG'):
@@ -519,7 +525,8 @@ class CloseoutTest(unittest.TestCase):
         self.assertEqual((self.root/'body').read_bytes(), self.body.read_bytes())
         self.assertTrue((self.tree/'.pi/log').exists())
         self.assertTrue(nested.exists())
-        self.assertFalse(any(line.startswith('docket ') and not line.startswith(('docket doc path ', 'docket doc show loop '))
+        self.assertFalse(any(line.startswith('docket ') and not line.startswith(('docket doc path ', 'docket doc show loop ',
+                                                                 'docket guard paths --json'))
                              for line in self.calls.read_text().splitlines()))
 
     def test_conventional_merge(self):
@@ -1167,6 +1174,23 @@ fi
         self.assertIn('no pull request', self.cli('approved', 'x-1', code=2))
         self.env.update(PRS=json.dumps([dict(self.pr, state='MERGED')]), ANSWERS='[]')
         self.assertEqual(self.cli('approved', 'x-1'), f'already merged {PULL}\n')
+
+    def test_guard_config_path(self):
+        self.env['GUARD'] = json.dumps(dict(config='relative'))
+        self.assertIn('config', self.publish(2))
+        self.env['GUARD'] = json.dumps(dict(config=str(self.root/'absent.toml')))
+        self.assertIn('Outside docket config', self.publish())
+
+    def test_docket_pull_checkout(self):
+        self.approval_build()
+        for path, reason in ((None, 'watch_only'), (str(self.repo), 'ambiguous'),
+                             (str(self.tree), 'tracked'), ('.', 'tracked')):
+            self.env['CHECKOUT'] = json.dumps(dict(checkout=path, reason=reason))
+            self.assertNotIn('gh pr merge', self.cli('approved', 'x-1', code=2))
+        self.assertNotIn('pull show', self.calls.read_text())
+        self.env.update(ORIGIN='not parsed', CHECKOUT=json.dumps(dict(checkout=str(self.repo), reason='tracked')))
+        self.assertIn(f'--match-head-commit {HEAD}', self.cli('approved', 'x-1'))
+        self.assertIn(f'docket pull show {PULL} --json', self.calls.read_text())
 
     def test_approved_checkout(self):
         self.approval_build()

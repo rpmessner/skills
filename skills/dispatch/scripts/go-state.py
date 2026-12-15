@@ -18,7 +18,6 @@ Exit 0: work with no hidden marks.
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 import json
-import os
 from pathlib import Path
 import re
 import subprocess
@@ -26,7 +25,7 @@ import sys
 
 # python -I (as the Stop hook runs these) leaves the script's folder off the import path.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from docket_query import query
+from docket_query import config_path, query
 import house_toml
 import loop_record
 
@@ -84,7 +83,7 @@ def hold_state(tickets, asks, in_review=frozenset()):
     statuses = {t['id']: t['status'] for t in tickets}
     missing = set(dependencies.values()) - statuses.keys()
     if missing:
-        config = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / 'docket/config.toml'
+        config = config_path()
         repos = house_toml.loads(config.read_text())['repos'] if config.exists() else []
         if not isinstance(repos, list):
             raise ValueError('invalid docket repos')

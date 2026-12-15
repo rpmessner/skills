@@ -1,6 +1,19 @@
 """Read optional docket commands. Only an unknown command means legacy docket."""
 import json
+import os
+from pathlib import Path
 import subprocess
+
+
+def config_path():
+    paths = query('guard', 'paths')
+    if paths is None or 'config' not in paths:
+        # Legacy docket used the XDG default.
+        return Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / 'docket/config.toml'
+    config = paths['config']
+    if not isinstance(config, str) or not Path(config).is_absolute():
+        raise ValueError('invalid docket guard config path')
+    return Path(config)
 
 
 def unique_keys(pairs):
