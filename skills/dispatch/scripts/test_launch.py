@@ -11,7 +11,13 @@ SCRIPT = Path(__file__).resolve().with_name('launch.py')
 
 
 NONE = 'None: nothing a user sees changes.'
-QUESTION = dict(ticket='demo-1', status='answered', answer='accept', evidence=['view.png'])
+PROPOSAL = 'a' * 64
+LINE = f'demo-1 demo-q-1 {PROPOSAL} Keep colour'
+IMAGE = f'https://github.com/test/demo/blob/{"b" * 40}/demo-1/badge/view.png?raw=true'
+QUESTION = dict(id='demo-q-1', ticket='demo-1', kind='design', status='answered',
+                answer={'pick': ['Keep colour']}, design_approved=True, proposal=PROPOSAL,
+                approved_option='Keep colour', options=['Keep colour'], evidence=[IMAGE],
+                design_options={'Keep colour': {'badge': [IMAGE]}})
 
 
 class LaunchTest(unittest.TestCase):
@@ -54,8 +60,12 @@ elif name == 'hc' and args[0] == 'ls':
     print(json.dumps({'terminals':rows}))
 elif name == 'docket' and args == ['question', 'show', 'demo-q-1', '--json']:
     print(os.environ['QUESTION'])
-elif name == 'docket' and args == ['show', 'demo-1', '--json']:
-    print('{"parent":"demo-epic"}')
+    sys.exit(int(os.getenv('QUESTION_EXIT', '0')))
+elif name == 'docket' and args == ['question', 'show', 'demo-q-2', '--json']:
+    print(os.environ['SECOND'])
+elif name == 'docket' and args[0] == 'show' and args[2:] == ['--json']:
+    labels = ['design'] if args[1] in os.getenv('MARKED', '').split() else []
+    print(json.dumps(dict(id=args[1], labels=labels, parent='demo-epic')))
 elif name == 'docket' and args == ['capacity', '--json']:
     print(os.getenv('CAPACITY', '{"running":0,"next":["demo-1"]}'))
 elif name == 'docket' and args == ['ready', '--go', '--json']:
@@ -176,43 +186,54 @@ else:
 
     def test_design_required(self):
         self.prepare()
-        for section in ('', '## Design\nNone', '## Design\nApproved: demo-q-1'):
+        self.env['MARKED'] = 'demo-1'
+        for section in ('', '## Design\nNone', '## Design\nApproved: demo-q-1', '## Design\n' + NONE):
             with self.subTest(section=section):
                 self.brief.write_text('## Goal\nwork\n' + section + '\n## Done when\ntested')
-                self.assertIn('design images', self.cli('start', 'demo-1', code=2))
+                error = self.cli('start', 'demo-1', code=2)
+                self.assertIn('pictured option', error)
+                if 'Approved:' in section:
+                    self.assertIn('TICKET QUESTION PROPOSAL OPTION', error)
         self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
 
     def test_design_approval(self):
         self.prepare()
-        self.fill('Approved: demo-q-1\nview.png')
-        (self.repo/'view.png').touch()
-        for change in (dict(status='open'), dict(answer='decline'), dict(ticket='demo-2'),
-                       dict(answer={'pick': []}), dict(answer={'pick': [True]}),
-                       dict(evidence=['missing.png', 'README.md']), dict(evidence=['https://[bad.png']),
-                       dict(evidence=['https://example.org/view', 'file:///view.png'])):
+        self.fill(LINE)
+        self.env['QUESTION'] = json.dumps(QUESTION)
+        self.refuse_start()  # unmarked
+        self.env['MARKED'] = 'demo-1'
+        self.env['QUESTION_EXIT'] = '1'
+        self.refuse_start()
+        del self.env['QUESTION_EXIT']
+        for change in (dict(id='other'), dict(ticket='demo-epic'), dict(kind='choice'),
+                       dict(status='open'), dict(answer='accept'), dict(answer={'pick': ['B']}),
+                       dict(answer={'pick': ['Keep colour', 'B']}), dict(design_approved=False),
+                       dict(design_approved=1), dict(proposal='b'*64), dict(approved_option='B'), None):
             with self.subTest(change=change):
-                self.env['QUESTION'] = json.dumps(dict(QUESTION, **change))
-                self.assertIn('design images', self.cli('start', 'demo-1', code=2))
+                record = QUESTION.copy()
+                if change:
+                    record.update(change)
+                else:
+                    del record['design_approved']
+                self.env['QUESTION'] = json.dumps(record)
+                self.assertIn('pictured option', self.cli('start', 'demo-1', code=2))
         self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
-        self.env['QUESTION'] = json.dumps(dict(QUESTION, ticket='demo-epic', answer={'pick': ['A']}))
+        self.env['QUESTION'] = json.dumps(QUESTION)
         self.assertIn('t9', self.cli('start', 'demo-1'))
-        self.assertIn('- Design: Approved: demo-q-1', self.loop.read_text())
-
-    def test_design_pack(self):
-        self.prepare('--also', 'demo-2')
-        self.fill('Approved: demo-q-1\nhttps://example.org/view.png?raw=true')
-        (self.repo/'layout.design.md').touch()
-        self.env['QUESTION'] = json.dumps(dict(QUESTION, ticket='demo-2', evidence=['layout.design.md']))
-        self.assertIn('t9', self.cli('start', 'demo-1'))
+        self.assertIn('- Design: ' + LINE, self.loop.read_text())
 
     def test_self_design(self):
         self.assertIn('--design', self.prepare('--self', code=2))
-        self.env['QUESTION'] = json.dumps(QUESTION)
-        self.assertIn('design images', self.prepare('--self', '--design', 'demo-q-1', code=2))
+        self.env.update(MARKED='demo-1 demo-2', QUESTION=json.dumps(QUESTION),
+                        SECOND=json.dumps(QUESTION).replace('demo-1', 'demo-2').replace('demo-q-1', 'demo-q-2'))
+        args = ('--self', '--also', 'demo-2', '--design')
+        for value in ('none', 'demo-q-1', LINE):
+            self.assertIn('pictured option', self.prepare(*args, value, code=2))
         self.assertFalse(self.tree.exists())
-        self.env['QUESTION'] = json.dumps(dict(QUESTION, evidence=['https://example.org/view.png']))
-        self.prepare('--self', '--design', 'demo-q-1')
-        self.assertIn('- Design: Approved: demo-q-1', self.loop.read_text())
+        second = LINE.replace('demo-1', 'demo-2').replace('demo-q-1', 'demo-q-2')
+        self.prepare(*args, LINE, '--design', second)
+        for line in (LINE, second):
+            self.assertIn('- Design: ' + line, self.loop.read_text())
 
     def test_blank(self):
         self.prepare()
