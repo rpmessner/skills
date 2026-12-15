@@ -131,6 +131,9 @@ else:
 
     def test_resume_parked_build(self):
         self.park()
+        # Every pi build leaves its harness log folder at the worktree root.
+        (self.tree/'.pi').mkdir()
+        (self.tree/'.pi/jev-lens.log').touch()
         self.assertIn('already attempted', self.cli('start', 'demo-1', code=2))
         self.brief = self.docs/'brief-r2.md'
         self.assertEqual(self.cli('round', 'demo-1'), str(self.brief))
@@ -190,6 +193,13 @@ else:
         dirty.touch()
         self.unchanged('round', 'dirty')
         dirty.unlink()
+        # Only the pi harness folder at the build root is runtime state, as in closeout.
+        (self.tree/'sub/.pi').mkdir(parents=True)
+        (self.tree/'sub/.pi/log').touch()
+        self.unchanged('round', 'dirty')
+        (self.tree/'sub/.pi/log').unlink()
+        (self.tree/'sub/.pi').rmdir()
+        (self.tree/'sub').rmdir()
         self.git('branch', '-m', 'wrong', cwd=self.tree)
         self.unchanged('round', 'expected branch')
         self.git('worktree', 'remove', self.tree)

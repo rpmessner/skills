@@ -359,8 +359,12 @@ def round_tree(fields):
     if not tree.is_dir() or tree.resolve() != tree:
         raise ValueError(f'inspect missing or invalid worktree: {tree}')
     head = check_tree(tree, fields['Branch'])
-    if git(tree, 'status', '--porcelain', '--untracked-files=all'):
-        raise ValueError(f'dirty worktree: {tree}')
+    # As in closeout: only a real, untracked .pi/ at the build root is runtime state.
+    runtime = tree / '.pi'
+    allow = runtime.is_dir() and not runtime.is_symlink() and not git(tree, 'ls-files', '-z', '--', '.pi')
+    for item in git(tree, 'status', '--porcelain=v1', '-z', '-uall', '--ignore-submodules=none').split('\0'):
+        if item and not (allow and item.startswith('?? .pi/')):
+            raise ValueError(f'dirty worktree: {tree}: {item}')
     return head
 
 
