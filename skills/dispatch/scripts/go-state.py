@@ -23,6 +23,8 @@ import re
 import subprocess
 import sys
 
+# python -I (as the Stop hook runs these) leaves the script's folder off the import path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import house_toml
 
 
