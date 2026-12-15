@@ -84,11 +84,15 @@ def check_tree(tree, branch):
     return git(tree, 'rev-parse', 'HEAD')
 
 
-def available(name, tickets, tree):
+def available(name, tickets, tree, *, previous=None):
     rows = json.loads(output('hc', 'ls', '--all', '--json'))['terminals']
     if not isinstance(rows, list):
         raise ValueError('invalid hc terminal list')
     for row in rows:
+        if previous and row['address'] == previous:
+            if row['state'] != 'finished':
+                raise ValueError(f'inspect recorded terminal: hc get {previous}')
+            continue
         if row.get('name') == name:
             raise ValueError(f'name in use: {name}')
         if row['state'] != 'finished' and Path(row['cwd']).resolve() == tree:
@@ -267,15 +271,39 @@ def record_design(ticket, lines):
         check_approval(lines, fields['Tickets'].split())
         if old == lines:
             return
-        kept = re.sub(r'^- Design: .*\n', '', text, flags=re.M)
-        stamp = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
-        added = [f'- Design: {line}\n' for line in lines]
-        added.append(f'- Design replaced: {" | ".join(old)} at {stamp}\n')
-        # One write of the whole record, then cut any tail of the old one.
-        record.seek(0)
-        record.write(kept + ''.join(added))
-        record.truncate()
-        record.flush()
+        replace_design(record, text, old, lines)
+
+
+def rewrite(record, text):
+    # One write under the loop lock, then cut any tail of the old record.
+    record.seek(0)
+    record.write(text)
+    record.truncate()
+    record.flush()
+
+
+def replace_design(record, text, old, lines):
+    kept = re.sub(r'^- Design: .*\n?', '', text, flags=re.M)
+    stamp = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+    added = [f'- Design: {line}\n' for line in lines]
+    added.append(f'- Design replaced: {" | ".join(old)} at {stamp}\n')
+    rewrite(record, kept + ''.join(added))
+
+
+# The loop fields encode the phase. Only a fresh terminal check can prove parking.
+LIFECYCLE = {
+    ('prepared', 'fill'): ('prepared', 'fill'),
+    ('prepared', 'start'): ('launched', 'launch'),
+    ('launched', 'round'): ('parked', 'verify terminal gone'),
+    ('round launched', 'round'): ('parked', 'verify terminal gone'),
+    ('parked', 'round'): ('round prepared', 'write round'),
+    ('round prepared', 'fill'): ('round prepared', 'fill'),
+    ('round prepared', 'start'): ('round launched', 'resume'),
+}
+
+
+def lifecycle_step(phase, event):
+    return LIFECYCLE.get((phase, event), (phase, 'refuse'))
 
 
 # Startup has one pending state. Settled states have no outgoing transitions:
@@ -326,8 +354,18 @@ def confirm(address, record, deadline):
     raise ValueError(f'startup unconfirmed for {address}: {last}')
 
 
+def round_tree(fields):
+    tree = Path(fields['Worktree'])
+    if not tree.is_dir() or tree.resolve() != tree:
+        raise ValueError(f'inspect missing or invalid worktree: {tree}')
+    head = check_tree(tree, fields['Branch'])
+    if git(tree, 'status', '--porcelain', '--untracked-files=all'):
+        raise ValueError(f'dirty worktree: {tree}')
+    return head
+
+
 @contextmanager
-def prepared(ticket):
+def prepared(ticket, event):
     loop = document(ticket, 'loop')
     if not loop.exists():
         raise ValueError(f'no build prepared for {ticket}: run launch.py prepare first')
@@ -335,22 +373,70 @@ def prepared(ticket):
         fcntl.flock(record, fcntl.LOCK_EX | fcntl.LOCK_NB)
         if os.fstat(record.fileno()).st_nlink != 1:
             raise ValueError('loop must be a private file')
-        fields = dict(re.findall(r'^- ([^:\n]+): (.+)$', record.read(), re.MULTILINE))
+        text = record.read()
+        fields = dict(re.findall(r'^- ([^:\n]+): (.+)$', text, re.MULTILINE))
         if fields.get('Author') == 'coordinator':
             raise ValueError('coordinator change: no build brief')
-        if 'Launch' in fields or 'Terminal' in fields:
-            raise ValueError(f'already attempted; inspect {loop}')
         tickets = fields['Tickets'].split()
-        if not tickets or tickets[0] != ticket or fields['Coordinator'] != os.environ['HC_TERMINAL_ID']:
+        if not tickets or tickets[0] != ticket:
+            raise ValueError(f'ticket mismatch; inspect {loop}')
+        phase = 'launched' if 'Launch' in fields or 'Terminal' in fields else 'prepared'
+        if 'Round HEAD' in fields:
+            phase = 'round ' + phase
+        phase, effect = lifecycle_step(phase, event)
+        if effect == 'verify terminal gone':
+            terminal = fields.get('Terminal', '').split()
+            if not terminal or not re.fullmatch(r't[0-9a-z]+', terminal[0]):
+                raise ValueError(f'no valid Terminal; inspect {loop}')
+            if DESIGN_ROUND in re.findall(r'^- Design: *(.*)$', text, re.M):
+                raise ValueError(f'design round; inspect {loop}')
+            available(fields['Build name'], tickets, Path(fields['Worktree']), previous=terminal[0])
+            phase, effect = lifecycle_step(phase, event)
+        if effect == 'refuse':
+            reason = 'no launched terminal' if event == 'round' else 'already attempted'
+            raise ValueError(f'{reason}; inspect {loop}')
+        if effect != 'write round' and fields['Coordinator'] != os.environ['HC_TERMINAL_ID']:
             raise ValueError('ticket or coordinator mismatch')
         brief = Path(fields['Brief'])
         if brief.parent != loop.parent or brief.is_symlink():
             raise ValueError('unexpected brief path')
-        yield record, fields, brief
+        yield record, fields, brief, text, effect
+
+
+def prepare_round(ticket):
+    with prepared(ticket, 'round') as (record, fields, _, text, _):
+        head = round_tree(fields)
+        brief = document(ticket, 'brief')
+        report = document(ticket, 'report')
+        if brief.exists() or report.exists():
+            raise ValueError(f'inspect existing brief or report: {brief}, {report}')
+        match = re.fullmatch(r'brief(-r(?:[2-9]|[1-9][0-9]+)\.md)', brief.name)
+        if not match or report.name != 'report' + match[1]:
+            raise ValueError(f'inspect mismatched round paths: {brief}, {report}')
+        coordinator = os.environ['HC_TERMINAL_ID']
+        if '\n' in coordinator or '\r' in coordinator:
+            raise ValueError('invalid coordinator address')
+        template = TEMPLATE.read_text().split('\n\n', 1)[1]
+        template = template.replace('## Read first\n', '## This round\n<<FILL: This round>>\n\n'
+                                    '## Read first\n- {previous_report}\n')
+        body = template.format(ticket=ticket, tickets=', '.join(fields['Tickets'].split()),
+                               coordinator=coordinator, worktree=fields['Worktree'], branch=fields['Branch'],
+                               repo=Path.cwd(), report=report, previous_report=fields['Report'],
+                               base=fields['Base SHA'], name=fields['Build name'])
+        updates = {'Coordinator': coordinator, 'Brief': brief, 'Report': report,
+                   'Fix rounds': int(fields['Fix rounds']) + 1, 'Round HEAD': head}
+        kept = re.sub(r'^- (?:Coordinator|Brief|Report|Fix rounds|Round HEAD|Launch|Terminal): .*\n?',
+                      '', text, flags=re.M)
+        updates['Previous terminal'] = fields['Terminal'].split()[0]
+        updated = kept.rstrip('\n') + '\n' + ''.join(f'- {key}: {value}\n' for key, value in updates.items())
+        with brief.open('x') as file:
+            file.write(body)
+        rewrite(record, updated)
+        print(brief)
 
 
 def fill(ticket, source):
-    with prepared(ticket) as (_, _, brief):
+    with prepared(ticket, 'fill') as (_, _, brief, _, _):
         if not re.fullmatch(r'brief(?:-r[0-9]+)?\.md', brief.name):
             raise ValueError('unexpected brief path')
         marker = re.compile(r'^<<FILL: (.+?)>>(\r?\n|\Z)', re.MULTILINE)
@@ -406,8 +492,26 @@ def stopped_advice(ticket):
     return f'find the build with {lookup}, then hc read <address>'
 
 
+def check_round_pickup(ticket, ready, shown, stalled):
+    if ready is None:
+        raise ValueError(f"{ticket} absent from docket ready --go; docket show: {shown['status']}")
+    pickup = ready['pickup']
+    kind = stalled['accounted']['kind'] if stalled else None
+    if ready.get('hold') is not None or kind == 'held':
+        raise ValueError(f'{ticket} is held; review before running docket release {ticket}')
+    # ready --go accounts for inherited Go and closed dependencies. Only hc can
+    # confirm a stale claim has no writer, so start still checks every ticket.
+    allowed = {'unclaimed': True, 'building': ready.get('stale_claim') is True}
+    if not allowed.get(pickup):
+        raise ValueError(f'{ticket}: cannot resume pickup {pickup}; inspect docket ready --go')
+    if kind in ('turn_ended', 'build_blocked', 'build_error', 'waiting_on_you', 'asked',
+                'in_review', 'needs_design', 'waiting_for_slot'):
+        raise ValueError(f'{ticket}: inspect docket stalled ({kind})')
+
+
 def start(ticket):
-    with prepared(ticket) as (record, fields, brief):
+    with prepared(ticket, 'start') as (record, fields, brief, loop_text, effect):
+        resuming = effect == 'resume'
         name = fields['Build name']
         tickets = fields['Tickets'].split()
         text = brief.read_text()
@@ -415,7 +519,8 @@ def start(ticket):
         if not text.strip() or '<<FILL:' in text:
             raise ValueError(f'fill all slots in {brief}')
         tree = Path(fields['Worktree'])
-        if check_tree(tree, fields['Branch']) != fields['Base SHA']:
+        head = round_tree(fields) if resuming else check_tree(tree, fields['Branch'])
+        if head != fields.get('Round HEAD', fields['Base SHA']):
             raise ValueError('worktree HEAD changed since prepare')
         capacity = json.loads(output('docket', 'capacity', '--json'))
         if isinstance(capacity, dict) and capacity.get('status') == 'parked':
@@ -423,7 +528,8 @@ def start(ticket):
         if type(capacity['running']) is not int or capacity['running'] < 0:
             raise ValueError('Herdr unreadable; cannot check capacity')
         ready = json.loads(output('docket', 'ready', '--go', '--json'))
-        pickups = [row['pickup'] for row in ready if row['id'] == ticket]
+        rows = [row for row in ready if row['id'] == ticket]
+        pickups = [row['pickup'] for row in rows]
         for pickup in pickups:
             if pickup in ('turn_ended', 'build_blocked', 'build_error'):
                 raise ValueError(f'{ticket} {pickup}; {stopped_advice(ticket)} for the report, '
@@ -447,20 +553,36 @@ def start(ticket):
                 raise ValueError(f'{ticket}: global limit unset; the owner must set the build limit')
             if capacity.get('status') == 'limit reached':
                 raise ValueError(f'{ticket}: limit reached; wait for a running build to finish')
-        if not proposal and pickups != ['unclaimed']:
+        if resuming:
+            if len(rows) > 1:
+                raise ValueError(f'{ticket}: ambiguous docket ready --go')
+            shown = json.loads(output('docket', 'show', ticket, '--json')) if not rows else None
+            stalled = json.loads(output('docket', 'stalled', '--json'))['tickets'] if rows else []
+            accounted = next((row for row in stalled if row['id'] == ticket), None)
+            check_round_pickup(ticket, rows[0] if rows else None, shown, accounted)
+        elif not proposal and pickups != ['unclaimed']:
             raise ValueError(f'{ticket} not unclaimed in docket ready --go')
-        available(name, tickets, tree)
+        available(name, tickets, tree, previous=fields.get('Previous terminal') if resuming else None)
         if not proposal and not in_next:
-            raise ValueError(f'{ticket} not in docket capacity next')
+            remaining = capacity.get('remaining')
+            if not (resuming and capacity.get('status') == 'available' and type(remaining) is int and remaining > 0):
+                raise ValueError(f'{ticket} not in docket capacity next')
 
         # Even a failed hc run can leave a live terminal. Never retry automatically.
         command = ['hc', 'run', '--bg', '--outlive-parent', '--json', '--name', name,
                    '--cwd', tree, '--label', f'ticket={ticket}', '--label', f'herdr.space={name}',
                    '--', 'env', f'DEVSERVE_OWNER={name}', 'pi', '--model', fields['Model'],
                    f'Read {brief} and do what it says.']
-        check_approval(design, tickets, launching=True)
-        for line in design:
-            note(record, 'Design', line)
+        approved = check_approval(design, tickets, launching=not resuming)
+        if resuming:
+            old = re.findall(r'^- Design: *(.*)$', loop_text, re.M)
+            if design != old:
+                if not approved or old not in ([NO_DESIGN], [NO_DESIGN.rstrip('.')]):
+                    design_error('round must match loop.md')
+                replace_design(record, loop_text, old, design)
+        else:
+            for line in design:
+                note(record, 'Design', line)
         note(record, 'Launch', 'attempted')
         deadline = time.monotonic() + 60
         try:
@@ -476,7 +598,7 @@ def start(ticket):
                 note(record, 'Held', other)
         except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
             note(record, 'Check launch', exc)
-            print(f'launch: {exc}; inspect {loop}, do not relaunch', file=sys.stderr)
+            print(f'launch: {exc}; inspect {record.name}, do not relaunch', file=sys.stderr)
             return 1
 
 
@@ -495,7 +617,7 @@ def main():
     fill_cmd.add_argument('--from', dest='source', required=True, type=Path)
     design_cmd = commands.add_parser('design', help='record an approved pick for a running build')
     design_cmd.add_argument('--design', action='append', required=True, help=f'repeat {DESIGN_FORM}')
-    for command in (prep, fill_cmd, design_cmd, commands.add_parser('start')):
+    for command in (prep, fill_cmd, design_cmd, commands.add_parser('start'), commands.add_parser('round')):
         command.add_argument('ticket')
     args = parser.parse_args()
     if Path.cwd() != main_checkout(Path.cwd()):
@@ -504,6 +626,8 @@ def main():
         raise ValueError('run from the coordinator terminal')
     if args.command == 'prepare':
         prepare(args)
+    elif args.command == 'round':
+        prepare_round(args.ticket)
     elif args.command == 'fill':
         fill(args.ticket, args.source)
     elif args.command == 'design':

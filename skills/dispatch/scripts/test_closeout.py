@@ -53,6 +53,7 @@ elif tool == 'docket':
         sys.exit(int(os.getenv('EXIT', '0')))
     elif args == ['question','ls','--json']: print(os.environ['ANSWERS'])
     elif args == ['ready','--go','--json']: print('[{"id":"x-1","pickup":"unclaimed"}]')
+    elif args == ['stalled','--json']: print('{"tickets":[],"skipped":[]}')
     elif 'DOCKET_PATH' in os.environ and args[0] in ('doc', 'check'):
         os.environ['PATH'] = os.environ['DOCKET_PATH']
         os.execvp('docket', ['docket', *args])
@@ -557,6 +558,20 @@ No'''
         self.git(self.repo, 'add', 'docket.toml', 'tickets')
         self.git(self.repo, 'commit', '-qm', 'init docket')
         self.git(self.repo, 'push', '-q', 'origin', 'main')
+
+    def test_publish_after_parked_round(self):
+        self.use_real_documents()
+        Path(self.prepare()).write_text(NONVISUAL)
+        self.launch('start', 'x-1')
+        self.report.write_text('obsolete')
+        self.terms.write_text('[]')
+        brief = Path(self.launch('round', 'x-1'))
+        self.assertEqual(brief, self.docs/'brief-r2.md')
+        brief.write_text(NONVISUAL)
+        self.launch('start', 'x-1')
+        (self.docs/'report-r2.md').write_text('verified')
+        self.cli(*PUBLISH, '--gate', 'test ! -e builds/x-1/report.md')
+        self.assertEqual(self.git(self.remote, 'show', 'feat/demo:builds/x-1/report-r2.md'), 'verified')
 
     def test_fix_round(self):
         self.use_real_documents()
