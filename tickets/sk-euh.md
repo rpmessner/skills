@@ -2,7 +2,7 @@
 id: sk-euh
 title: "Leftovers from the ticket approval parts change: stale example in to-tickets references and a pointer in triage"
 type: chore
-status: deferred
+status: closed
 priority: 3
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-14
-closed: null
-close_reason: null
+closed: 2026-12-14
+close_reason: "Merged in pull request 92 at head 2534064: briefs authorize their own read-only test sessions (sk-jmo); to-tickets reference and triage point at docket's approval parts (sk-euh). 224 tests. Wording not tested with fresh sessions; the next build needing test sessions is the first evidence."
 ---
 
 ## For you

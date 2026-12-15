@@ -2,7 +2,7 @@
 id: sk-10a
 title: "Dispatch skill is at its size cap: move Go queue detail to a file loaded on demand and retest the shortened bullets"
 type: task
-status: deferred
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-14
-closed: null
-close_reason: null
+closed: 2026-12-14
+close_reason: "Merged in pull request 93 at head 20687ce: dispatch SKILL.md 9,784 to 7,514 bytes; Go queue cases in go-queue.md behind a must-read wake checklist. Fresh sessions 5 of 5 on four scenarios after (empty board 0 of 5 before); 20 of 20 opened the reference."
 ---
 
 ## For you
