@@ -17,6 +17,28 @@ Choose in the repo that owns the tickets or documents, not necessarily the code 
 
 Across skills, `$TICKETS ready` lists unblocked work, not approval. Inspect warnings and run `$TICKETS check` after edits. The coordinator creates tickets in the main checkout and closes them after verification and any authorized commit. Builders report new work and send questions to the coordinator (`dispatch`), who raises them with the owner and waits for an answer.
 
+### Docket approval parts
+
+File every ticket, even chores and epic children, with `docket new "$title" --body "$proposal"` (see `docket new --help`). Write a specific answer below each exact heading in order, before any `## Notes`:
+
+```markdown
+## For you
+## Why now
+## Touches
+## Leaves alone
+## How to check
+## Risk or cost
+## Visual change
+```
+
+Under `## Visual change` write **one word only**, without punctuation or explanation:
+- `Yes` for visible changes including interface copy. Include `design` in `--labels`.
+- `No` otherwise. Omit `design`.
+
+Describe visible changes under `## Touches`. Put supporting material under `## Details` after the answers, before Notes.
+
+`update` and `reopen` require the same parts. Before `docket update "$id" --body "$proposal"`, read `docket show "$id"`. Preserve Notes and existing labels: `--body` and `--labels` replace rather than append. On refusal fix every named gap together before retrying.
+
 ### Onboard a repo to docket
 
 Never migrate as part of another task. Get Ryan’s approval first, by docket question in a configured repo or in chat. Then, in the target repo’s **main checkout**:

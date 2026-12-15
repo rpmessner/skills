@@ -90,7 +90,7 @@ def scan(catalog, args):
                     out.append(f"```\n{stat}\n```\n")
                     candidates.append((f"sync: re-vendor adopted {name} from {sname}@{head[:7]}",
                                        f"Upstream changed {', '.join(files)} ({pin[:7]}..{head[:7]}). "
-                                       f"Re-vendor byte-identical, keep the provenance comment, then bump the pin."))
+                                       "Decide whether to re-vendor byte-identical, keep the provenance comment and bump the pin."))
                 else:
                     diff = git(root, "diff", pin, head, "--", *files)
                     out.append(f"### {name} ({mode}): digest\n")
@@ -129,7 +129,21 @@ def file_tickets(candidates, report):
              and ticket.get("status") == "open" and "sync" in ticket.get("labels", [])]
     parent = epics[0]["id"] if epics else None
     for title, desc in candidates:
-        cmd = ["docket", "new", title, "--json", "--type", "task", "--body", f"{desc} Report: {report}",
+        proposal = f"""## For you
+{desc}
+## Why now
+Resolve this finding from {report} before the next pin update.
+## Touches
+Review of {title}.
+## Leaves alone
+Installed skills and upstream repositories stay unchanged during review.
+## How to check
+Compare the report with the upstream tree and record the decision on this ticket.
+## Risk or cost
+Review time; skipping the comparison could miss changes that conflict with local guidance.
+## Visual change
+No"""
+        cmd = ["docket", "new", title, "--json", "--type", "task", "--body", proposal,
                "--labels", "sync"] + (["--parent", parent] if parent else [])
         ticket = json.loads(subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, check=True).stdout)["id"]
         print(f"filed {ticket}: {title}")
