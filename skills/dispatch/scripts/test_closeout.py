@@ -59,6 +59,14 @@ elif tool == 'docket':
             time.sleep(30)
         if os.getenv('ERROR'): sys.exit(os.environ['ERROR'])
         sys.exit(int(os.getenv('EXIT', '0')))
+    elif args[:2] == ['pull','check-body']:
+        if 'CHECK_BODY' not in os.environ:
+            # A docket from before docket-hp7.2.
+            print("error: unknown command 'check-body'. Did you mean 'docket pull show'?", file=sys.stderr)
+            sys.exit(2)
+        (root/'checked').write_text(' '.join(args[3:]) + chr(10) + Path(args[2]).read_text())
+        print(os.environ['CHECK_BODY'])
+        sys.exit(int(os.getenv('CHECK_BODY_EXIT', '0')))
     elif args == ['question','ls','--json']: print(os.environ['ANSWERS'])
     elif args == ['ready','--go','--json']: print('[{"id":"x-1","pickup":"unclaimed"}]')
     elif args == ['stalled','--json']: print('{"tickets":[],"skipped":[]}')
@@ -371,7 +379,33 @@ class CloseoutTest(unittest.TestCase):
         self.assertEqual(self.git(self.remote, 'rev-parse', 'feat/demo~2'), head)
         self.assertEqual(self.git(self.remote, 'rev-parse', 'feat/demo~1^2'), base)
         self.assertEqual(self.git(self.remote, 'show', 'feat/demo:builds/x-1/report.md'), 'final report')
-        self.assertEqual((self.root/'body').read_text(), body)
+        # Docket's window requires Captured to name the pull request's actual head.
+        final = self.git(self.remote, 'rev-parse', 'feat/demo')
+        self.assertEqual((self.root/'body').read_text(), body.replace(head, final))
+        self.assertEqual(self.body.read_text(), body)
+        self.assertFalse((self.root/'checked').exists())
+
+    def test_design_publish_asks_docket_to_check_the_posted_body(self):
+        base = self.work_branch()
+        _, head, body, _, _ = self.design_body(base)
+        self.body.write_text(body)
+        self.report.write_text('final report')
+        gap = dict(subject='x-1/badge', item='Captured', reason='stale or duplicate')
+        self.env.update(CHECK_BODY=json.dumps(dict(version=1, complete=False, gaps=[gap])), CHECK_BODY_EXIT='1')
+        failure = self.publish(1)
+        self.assertIn('x-1/badge: Captured: stale or duplicate', failure)
+        self.assertEqual(self.git(self.remote, 'branch', '--list', 'feat/demo'), '')
+        self.assertFalse((self.root/'body').exists())
+        for reply, code in (('{"version":1,"complete":true,"gaps":[]}', '1'), ('', '0'),
+                            ('{"version":2,"complete":true,"gaps":[]}', '0')):
+            self.env.update(CHECK_BODY=reply, CHECK_BODY_EXIT=code)
+            self.assertIn('docket pull check-body', self.publish(1))
+        self.env.update(CHECK_BODY='{"version":1,"complete":true,"gaps":[]}', CHECK_BODY_EXIT='0')
+        self.assertIn(URL, self.publish())
+        final = self.git(self.remote, 'rev-parse', 'feat/demo')
+        posted = body.replace(head, final)
+        self.assertEqual((self.root/'checked').read_text(), f'{base} {final} x-1 --json\n{posted}')
+        self.assertEqual((self.root/'body').read_text(), posted)
 
     def test_design_retry_after_documents(self):
         base = self.work_branch()

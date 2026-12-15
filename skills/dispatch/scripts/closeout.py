@@ -337,6 +337,39 @@ def gates(a):
         run('sh', '-ec', command, cwd=a.tree)
 
 
+def posted_body(a):
+    """The body sent to GitHub: docket requires Captured to name the pull request's head.
+
+    documents() proved nothing outside builds/ differs between the captured tip and that head.
+    """
+    return a.reviewed_body.replace(f'Captured: {a.target} {a.capture_head}',
+                                   f'Captured: {a.target} {a.head}')
+
+
+def check_posted_body(a):
+    """Ask docket for the verdict its Pull requests screen will give this body."""
+    with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', suffix='.md') as body:
+        body.write(posted_body(a))
+        body.flush()
+        result = subprocess.run(['docket', 'pull', 'check-body', body.name, a.target, a.head,
+                                 *a.tickets, '--json'], capture_output=True, text=True)
+    if result.returncode == 2 and result.stderr.startswith("error: unknown command 'check-body'"):
+        return  # A docket from before the command: the checks above are all there is.
+    try:
+        reply = json.loads(result.stdout)
+    except json.JSONDecodeError:
+        reply = None
+    gaps = reply.get('gaps') if isinstance(reply, dict) else None
+    if isinstance(gaps, list) and gaps and all(isinstance(gap, dict) for gap in gaps):
+        found = '; '.join(': '.join(str(gap.get(key, '')) for key in ('subject', 'item', 'reason')
+                                    if gap.get(key)) for gap in gaps)
+    else:
+        found = result.stderr.strip() or f'exit {result.returncode}, no verdict'
+    require(result.returncode == 0 and isinstance(reply, dict) and reply.get('version') == 1
+            and reply.get('complete') is True and gaps == [],
+            f'docket pull check-body: {found}')
+
+
 def push(a):
     clean(a)
     require(git(a.tree, 'rev-parse', 'HEAD') == a.head, 'commit changed before push')
@@ -346,6 +379,7 @@ def push(a):
         if approvals:
             require(a.pr.read_text() == a.reviewed_body, 'pr.md changed; review again')
             check_captures(a, approvals)
+            check_posted_body(a)
     run('git', 'push', '-u', 'origin', f'{a.branch}:{a.branch}', cwd=a.tree)
 
 
@@ -353,7 +387,7 @@ def pull_request(a):
     if a.command == 'publish' and a.marked:
         # gh must post the bytes we checked even if the working copy changes during push.
         with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8') as snapshot:
-            snapshot.write(a.reviewed_body)
+            snapshot.write(posted_body(a))
             snapshot.flush()
             a.body = snapshot.name
             return post_pull_request(a)
