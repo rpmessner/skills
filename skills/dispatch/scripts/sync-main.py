@@ -2,6 +2,7 @@
 """Fast-forward the main checkout without displacing local coordinator records."""
 import argparse
 import filecmp
+import json
 import os
 from pathlib import Path
 import shutil
@@ -10,7 +11,7 @@ import sys
 import tempfile
 
 
-class Refused(Exception):
+class Refused(ValueError):
     pass
 
 
@@ -22,7 +23,34 @@ def line(*args):
     return os.fsdecode(git(*args).rstrip(b'\n'))
 
 
-def default_branch():
+def branches():
+    """Return (default, work) in the coordinator checkout, or None for legacy docket."""
+    result = subprocess.run(['docket', 'branch', '--json'], capture_output=True, text=True)
+    if result.returncode:
+        if result.returncode == 2 and result.stderr.startswith("error: unknown command 'branch'."):
+            return None
+        raise Refused(result.stderr.strip() or result.stdout.strip() or 'docket branch --json failed')
+    try:
+        data = json.loads(result.stdout)
+        names = data['default_branch'], data['work_branch']
+        for name in names:
+            if not isinstance(name, str) or not name.strip() or name.startswith('-') or name == 'HEAD':
+                raise ValueError
+            git('check-ref-format', 'refs/heads/' + name)
+    except (KeyError, TypeError, ValueError, subprocess.CalledProcessError):
+        raise Refused('invalid docket branch --json: expected default_branch and work_branch names')
+    return names
+
+
+def remote_tip(branch):
+    ref = 'refs/remotes/origin/' + branch
+    try:
+        return line('rev-parse', '--verify', '--quiet', ref + '^{commit}')
+    except subprocess.CalledProcessError:
+        raise Refused(f'missing origin/{branch}; fetch origin and check the work branch')
+
+
+def checkout_base(*, dry_run=False):
     if any(os.environ.get(key) for key in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE')):
         raise Refused('explicit Git directory, worktree or index override')
     if line('rev-parse', '--show-toplevel') != str(Path.cwd()) or not Path('.git').is_dir():
@@ -35,7 +63,20 @@ def default_branch():
     branch = head.split('/', 2)[2].split('\t')[0]
     if line('branch', '--show-current') != branch:
         raise Refused(f'expected default branch {branch}')
-    return branch, advertised.partition('\t')[0]
+    if not dry_run:
+        git('fetch', '-q', '--prune', 'origin')
+    default, work = branches() or (branch, branch)
+    if default != branch:
+        raise Refused('docket default branch differs from origin HEAD')
+    if dry_run:
+        if work == default:
+            return default, work, advertised.partition('\t')[0]
+        target = line('ls-remote', 'origin', 'refs/heads/' + work).partition('\t')[0]
+        if not target:
+            raise Refused(f'missing origin/{work}')
+    else:
+        target = remote_tip(work)
+    return default, work, target
 
 
 FOLDERS = ('tickets', 'questions', 'steps', 'builds')
@@ -44,6 +85,36 @@ FOLDERS = ('tickets', 'questions', 'steps', 'builds')
 def managed(path):
     return (len(path.parts) > 1 and path.parts[0] in FOLDERS
             and not (path.parts[0] == 'builds' and path.parts[2:3] == ('evidence',)))
+
+
+def local_records(work_tip=None):
+    # Only local edits are candidates. Diffing against work directly would
+    # mistake records present only on work for local deletions.
+    tracked = git('diff', '--no-renames', '--name-only', '-z', 'HEAD', '--', *FOLDERS)
+    new = git('ls-files', '--others', '--exclude-standard', '-z', '--', *FOLDERS)
+    files = {Path(os.fsdecode(raw)) for raw in (tracked + new).split(b'\0') if raw}
+    files = {path for path in files if managed(path)}
+    identical = set()
+    if work_tip:
+        entries = git('ls-tree', '-rz', work_tip, '--', *FOLDERS)
+        blobs = {}
+        for entry in entries.split(b'\0')[:-1]:
+            meta, raw = entry.split(b'\t', 1)
+            mode, _, blob = meta.split()
+            blobs[Path(os.fsdecode(raw))] = mode, blob
+        for path in files:
+            if path.resolve() != Path.cwd()/path or path.is_symlink():
+                raise Refused(f'unsafe record path: {path}')
+            if path not in blobs:
+                if not path.exists():
+                    identical.add(path)
+                continue
+            mode, blob = blobs[path]
+            if not mode.startswith(b'100'):
+                raise Refused(f'not a regular record on work branch: {path}')
+            if path.is_file() and incoming_copy(path, blob):
+                identical.add(path)
+    return sorted(files - identical), sorted(identical)
 
 
 def plan(target):
@@ -139,7 +210,16 @@ def main():
     parser.add_argument('--dry-run', action='store_true')
     args = parser.parse_args()
     os.chdir(args.repo)
-    branch, target = default_branch()
+    default, branch, target = checkout_base(dry_run=args.dry_run)
+    if branch != default:
+        # Dropping a copy normally means advancing the index underneath it.
+        # Leave both intact here; records excludes copies already on this tip.
+        if not args.dry_run:
+            _, identical = local_records(target)
+            for path in identical:
+                print(f'already on origin/{branch}; skipped by records: {path}')
+        print(f'origin/{branch} {target}; main checkout and local records unchanged')
+        return
     scratch = Path(tempfile.mkdtemp(prefix='sync-main-')).resolve()
     try:
         if scratch.is_relative_to(Path.cwd()):
@@ -149,9 +229,6 @@ def main():
             os.environ['GIT_OBJECT_DIRECTORY'] = str(scratch)
             git('fetch', '-q', '--no-write-fetch-head', '--no-tags', '--refmap=',
                 '--no-auto-maintenance', '--no-recurse-submodules', 'origin', branch)
-        else:
-            git('fetch', '-q', 'origin', branch)
-            target = line('rev-parse', 'FETCH_HEAD')
         sync(target, args.dry_run, scratch)
     except RecoveryFailed as error:
         sys.exit(f'rollback failed: {error}; backups retained in {scratch}')

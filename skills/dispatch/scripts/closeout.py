@@ -53,7 +53,10 @@ def run(*args, cwd=None):
 def checkout(a):
     if a.ticket is not None:
         require(re.fullmatch(r'[a-zA-Z0-9][\w.-]*', a.ticket), 'invalid ticket')
-    a.base, a.target = SYNC['default_branch']()
+    a.default, a.base, a.target = SYNC['checkout_base']()
+    a.separate = a.base != a.default
+    if a.command in ('publish', 'records') and not a.separate:
+        require(git('.', 'rev-parse', 'HEAD') == a.target, 'sync main with origin first')
     config = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home()/'.config') / 'docket/config.toml'
     repos = house_toml.loads(config.read_text()).get('repos', []) if config.exists() else []
     require(isinstance(repos, list), 'invalid docket repos')
@@ -104,7 +107,7 @@ def build(a):
         require(LAUNCH['DESIGN_ROUND'] not in a.design,
                 'a design round never publishes; file the design question with its images')
     a.brief = fields.get('Brief')
-    require(a.branch not in ('main', 'master', a.base), 'never operate on a default branch')
+    require(a.branch not in ('main', 'master', a.default, a.base), 'never operate on a default branch or work branch')
     require(not a.branch.startswith('-'), 'invalid branch')
     git('.', 'check-ref-format', 'refs/heads/' + a.branch)
     a.pr = document(a.ticket, 'pr').relative_to(Path.cwd())
@@ -255,7 +258,6 @@ def check_publish(a):
     build(a)
     require(a.gate and all(g.strip() for g in a.gate), 'provide at least one --gate')
     clean(a)
-    require(git('.', 'rev-parse', 'HEAD') == a.target, 'sync main with origin first')
     a.deletions = set()
     a.files = [a.report] if a.terminal else []
     a.files.append(a.pr)
@@ -318,10 +320,10 @@ def gates(a):
 def push(a):
     clean(a)
     require(git(a.tree, 'rev-parse', 'HEAD') == a.head, 'commit changed before push')
+    require(SYNC['checkout_base']() == (a.default, a.base, a.target), 'base moved; sync and recapture')
     if a.command == 'publish' and a.design:
         approvals = LAUNCH['check_approval'](a.design, a.tickets)
         if approvals:
-            require(SYNC['default_branch']() == (a.base, a.target), 'base moved; sync and recapture')
             require(a.pr.read_text() == a.reviewed_body, 'pr.md changed; review again')
             check_captures(a, approvals)
     run('git', 'push', '-u', 'origin', f'{a.branch}:{a.branch}', cwd=a.tree)
@@ -484,9 +486,9 @@ def verify_images(a):
 def check_round_history(a):
     require(a.base_sha and git('.', 'merge-base', a.base_sha, a.tip) == a.base_sha,
             'unsafe design round base')
-    run('git', 'fetch', '--prune', 'origin')
     # Subtract protected history, not the prototype's own tracking ref or its alias.
-    history = git('.', 'rev-list', '--parents', a.tip, '--not', 'HEAD', '--exclude=origin/HEAD',
+    protected = a.target if a.separate else 'HEAD'
+    history = git('.', 'rev-list', '--parents', a.tip, '--not', protected, '--exclude=origin/HEAD',
                   '--exclude=origin/' + a.branch, '--remotes=origin')
     local = {sha: parents for sha, *parents in (line.split() for line in history.splitlines())}
     advice = '--discard-design-branch skips image proof only; push the base branch to origin or ask'
@@ -540,14 +542,17 @@ def check_retire(a):
 
 
 def sync_main(a):
-    run(sys.executable, SCRIPTS/'sync-main.py', Path.cwd())
+    if not a.separate:  # checkout_base already fetched and pinned the work tip.
+        run(sys.executable, SCRIPTS/'sync-main.py', Path.cwd())
 
 
 def verify_merged(a):
-    # branch -d by itself may only check the feature's upstream, not main.
+    # branch -d by itself may only check the feature's upstream, not the base.
     if git('.', 'branch', '--list', a.branch):
         tip = git('.', 'rev-parse', 'refs/heads/' + a.branch)
-        require(git('.', 'merge-base', tip, 'HEAD') == tip, f'{a.branch} tip not merged into {a.base}')
+        protected = a.target if a.separate else 'HEAD'
+        require(git('.', 'merge-base', tip, protected) == tip, f'{a.branch} tip not merged into {a.base}')
+        return tip
 
 
 def report_finished_epics(parents):
@@ -682,12 +687,14 @@ def remove_tree(a):
 
 def remove_branch(a):
     if git('.', 'branch', '--list', a.branch):
-        if getattr(a, 'mockups', False):
+        if a.mockups or a.separate:
+            # branch -d would check the default checkout or the feature upstream.
+            tip = a.tip if a.mockups else a.base_sha if a.unchanged else verify_merged(a)
             ref = 'refs/heads/' + a.branch
             require('branch ' + ref not in git('.', 'worktree', 'list', '--porcelain').splitlines(),
-                    'design branch still checked out')
+                    'branch still checked out')
             # Unlike branch -D, compare-and-delete only the inspected tip.
-            run('git', 'update-ref', '--no-deref', '-d', ref, a.tip)
+            run('git', 'update-ref', '--no-deref', '-d', ref, tip)
             return
         if a.unchanged:
             require(git('.', 'rev-parse', 'refs/heads/' + a.branch) == a.base_sha, 'branch moved during retire')
@@ -701,11 +708,9 @@ FOLDERS = SYNC['FOLDERS']
 
 def check_records(a):
     checkout(a)
-    require(git('.', 'rev-parse', 'HEAD') == a.target, 'sync main with origin first')
     a.branch = f'chore/{a.ticket}-records'
-    tracked = git('.', 'diff', '--no-renames', '--name-only', '-z', 'HEAD', '--', *FOLDERS)
-    new = git('.', 'ls-files', '--others', '--exclude-standard', '-z', '--', *FOLDERS)
-    a.files = sorted({Path(name) for name in (tracked + new).split('\0') if SYNC['managed'](Path(name))})
+    require(a.branch not in (a.default, a.base), 'records branch is the default or work branch')
+    a.files, _ = SYNC['local_records'](a.target if a.separate else None)
     require(a.files, 'nothing to publish')
     require(not git('.', 'branch', '--list', a.branch), f'inspect existing branch {a.branch}')
     require(not git('.', 'ls-files', '--unmerged', '-z', '--', *FOLDERS), 'unmerged records')

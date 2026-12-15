@@ -22,6 +22,13 @@ class SyncMainTest(unittest.TestCase):
             stub = root / name
             stub.write_text('#!/bin/sh\nexit 99\n')
             stub.chmod(0o755)
+        (root/'docket').write_text('''#!/bin/sh
+if [ "$*" != 'branch --json' ]; then exit 99; fi
+if [ -n "$FAIL_BRANCH" ]; then echo "$FAIL_BRANCH" >&2; exit 2; fi
+if [ -n "$BRANCHES" ]; then echo "$BRANCHES"; exit; fi
+echo "error: unknown command 'branch'. Did you mean 'docket graph'?" >&2
+exit 2
+''')
         self.git(root, 'init', '-qb', 'main', self.origin)
         self.git(self.origin, 'config', 'user.name', 'test')
         self.git(self.origin, 'config', 'user.email', 'test@example.org')
@@ -57,6 +64,33 @@ class SyncMainTest(unittest.TestCase):
         before = self.snapshot()
         self.assertIn(reason, self.sync(code=2))
         self.assertEqual(self.snapshot(), before)
+
+    def test_work_branch(self):
+        self.env['BRANCHES'] = '{"work_branch":"work","default_branch":"main"}'
+        self.git(self.origin, 'switch', '-qc', 'work')
+        self.publish({'questions/q': 'answered', 'code': 'new'})
+        target = self.git(self.origin, 'rev-parse', 'HEAD')
+        self.git(self.origin, 'switch', '-q', 'main')
+        (self.repo/'questions/q').write_text('answered')
+        before = self.snapshot()
+        self.assertIn(target, self.sync())
+        self.assertEqual(self.git(self.repo, 'rev-parse', 'origin/work'), target)
+        self.assertEqual(self.snapshot(), before)
+        self.git(self.origin, 'branch', '-D', 'work')
+        self.refused('origin/work')
+
+    def test_branch_read(self):
+        self.publish({'code': 'changed'})
+        self.env['FAIL_BRANCH'] = 'Cannot read branch setting.'
+        self.refused('Cannot read branch setting.')
+        del self.env['FAIL_BRANCH']
+        for raw in ('bad', '[]', '{}', '{"work_branch":"main"}',
+                    '{"work_branch":1,"default_branch":"main"}',
+                    '{"work_branch":"main","default_branch":" "}'):
+            self.env['BRANCHES'] = raw
+            self.refused('docket branch --json')
+        self.env['BRANCHES'] = '{"work_branch":"main","default_branch":"main"}'
+        self.assertIn('synced', self.sync())
 
     def test_failure_after_fast_forward_rolls_back_index_files_and_head(self):
         self.publish({'tickets/t': 'closed', 'questions/q': 'pending', 'code': 'new', 'added': 'new'})

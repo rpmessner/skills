@@ -25,6 +25,13 @@ from pathlib import Path
 root = Path.home()
 tool = Path(sys.argv[0]).name
 args = sys.argv[1:]
+if tool == 'docket' and args == ['branch', '--json']:
+    assert Path.cwd() == root/'demo'
+    if 'BRANCHES' not in os.environ:
+        print("error: unknown command 'branch'. Did you mean 'docket graph'?", file=sys.stderr)
+        sys.exit(2)
+    print(os.environ['BRANCHES'])
+    sys.exit(0)
 with (root/'calls').open('a') as f:
     print(tool, *args, file=f)
 if tool == 'gh':
@@ -40,7 +47,7 @@ if tool == 'gh':
     elif args[:2] == ['pr','view']:
         if os.getenv('NO_PR'): sys.exit('no pull requests found for branch')
         print(json.dumps(dict(url=os.environ['URL'],state=os.getenv('STATE','MERGED'),
-                              headRefName='feat/demo',baseRefName='main')))
+                              headRefName='feat/demo',baseRefName=os.getenv('PR_BASE','main'))))
     else: sys.exit(95)
 elif tool == 'docket':
     if args == ['pull','show',os.environ['URL'],'--json']:
@@ -197,7 +204,67 @@ class CloseoutTest(unittest.TestCase):
     def publish(self, code=0):
         return self.cli(*PUBLISH, '--gate', 'test -f builds/x-1/report.md', code=code)
 
-    def test_design_publish(self):
+    def work_branch(self):
+        self.env['BRANCHES'] = '{"work_branch":"work","default_branch":"main"}'
+        self.git(self.repo, 'switch', '-qc', 'work')
+        self.git(self.repo, 'commit', '-qm', 'integration', '--allow-empty')
+        self.git(self.repo, 'push', '-q', 'origin', 'work')
+        self.git(self.repo, 'switch', '-q', 'main')
+        return self.git(self.repo, 'rev-parse', 'origin/work')
+
+    def test_work_publish_retire(self):
+        base = self.work_branch()
+        main = self.git(self.repo, 'rev-parse', 'HEAD')
+        self.assertIn(URL, self.publish())
+        self.assertIn('gh pr create --base work', self.calls.read_text())
+        self.assertEqual(self.git(self.remote, 'merge-base', 'feat/demo', 'work'), base)
+        self.assertIn('into work', self.cli(*RETIRE, code=2))
+        self.env['PR_BASE'] = 'work'
+        self.git(self.remote, 'update-ref', 'refs/heads/work', 'feat/demo')
+        self.cli(*RETIRE)
+        self.assertEqual(self.git(self.repo, 'rev-parse', 'HEAD'), main)
+        self.assertFalse(self.tree.exists())
+
+    def test_work_approved(self):
+        self.approval_build()
+        self.work_branch()
+        self.assertIn('different base', self.cli('approved', 'x-1', code=2))
+        self.env['PRS'] = json.dumps([dict(self.pr, baseRefName='work')])
+        self.assertIn('gh pr merge', self.cli('approved', 'x-1'))
+
+    def test_work_records(self):
+        self.work_branch()
+        self.cli(*RECORDS)
+        self.assertIn('gh pr create --base work', self.calls.read_text())
+        self.assertEqual(self.git(self.remote, 'rev-parse', 'chore/x-1-records^'),
+                         self.git(self.remote, 'rev-parse', 'work'))
+        self.git(self.remote, 'update-ref', 'refs/heads/work', 'chore/x-1-records')
+        self.assertIn('nothing to publish', self.cli(*RECORDS, code=2))
+
+    def test_work_round(self):
+        self.git(self.tree, 'merge', '--ff-only', self.work_branch())
+        self.mockups()
+        self.cli('retire', 'x-1', '--design-round', '--discard-design-branch')
+        self.assertFalse(self.tree.exists())
+
+    def test_work_missing(self):
+        self.work_branch()
+        self.git(self.remote, 'update-ref', '-d', 'refs/heads/work')
+        before = self.git(self.tree, 'rev-parse', 'HEAD')
+        self.assertIn('origin/work', self.publish(2))
+        self.assertEqual(self.git(self.tree, 'rev-parse', 'HEAD'), before)
+        self.assertFalse(self.git(self.remote, 'branch', '--list', 'feat/demo'))
+
+    def test_work_capture(self):
+        base = self.work_branch()
+        self.git(self.tree, 'merge', '--ff-only', base)
+        _, head, body, _, _ = self.design_body(base)
+        self.body.write_text(body.replace(base, self.git(self.repo, 'rev-parse', 'HEAD')))
+        self.assertIn(f'Captured: {base} {head}', self.publish(2))
+        self.body.write_text(body)
+        self.assertIn(URL, self.publish())
+
+    def design_body(self, base):
         proposal = 'e' * 64
         line = f'x-1 x-q-1 {proposal} Keep colour'
         with (self.docs/'loop.md').open('a') as record:
@@ -214,7 +281,6 @@ class CloseoutTest(unittest.TestCase):
         report.write_bytes(self.report.read_bytes())
         self.git(self.tree, 'add', '.')
         self.git(self.tree, 'commit', '-qm', 'report')
-        base = self.git(self.repo, 'rev-parse', 'HEAD')
         head = self.git(self.tree, 'rev-parse', 'HEAD')
         summary = f'Tickets: x-1\nDesign: {line}'
         table = '| Change | Before | After |\n|---|---|---|'
@@ -224,6 +290,11 @@ class CloseoutTest(unittest.TestCase):
         evidence = f'Captured: {base} {head}\n\n{table}'
         example = '```markdown\n## Summary\nTickets: example\n```\n\n'
         body = self.body.read_text().replace('Demo', example + summary).replace('Tests', evidence)
+        return question, head, body, summary, table
+
+    def test_design_publish(self):
+        base = self.git(self.repo, 'rev-parse', 'HEAD')
+        question, head, body, summary, table = self.design_body(base)
         for bad in [body.replace(field, '') for field in summary.splitlines()] + [
                 body.replace(table, '```\n' + table + '\n```'), body.replace(table, '<!--\n' + table + '\n-->'),
                 body.replace(table, '### Not verified\n' + table), body.replace(head, base),
