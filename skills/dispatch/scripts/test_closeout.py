@@ -81,6 +81,9 @@ elif tool == 'docket':
     elif args[:2] == ['question', 'new']:
         if os.getenv('REFUSE_PR'): sys.exit('Use the Pull requests screen')
         print('{"id":"x-q-123"}')
+    elif args[:2] == ['pull','verify-design']:
+        print('error: unknown command verify-design', file=sys.stderr)
+        sys.exit(2)
     elif args == ['question','show','x-q-1','--json']:
         design = json.loads(os.environ['DESIGN'])
         if (root/'reopened').exists(): design['design_approved'] = False

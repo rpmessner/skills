@@ -11,13 +11,17 @@ def unique_keys(pairs):
 
 
 def query(*args):
+    return result(*args)[1]
+
+
+def result(*args, allowed=(0,)):
     command = ['docket', *args, '--json']
-    result = subprocess.run(command, capture_output=True, text=True, timeout=30)
-    if result.returncode == 2 and result.stderr.startswith('error: unknown command'):
-        return None
-    if result.returncode:
-        raise ValueError(result.stderr.strip() or f"{' '.join(command)} exited {result.returncode}")
-    data = json.loads(result.stdout, object_pairs_hook=unique_keys)
+    proc = subprocess.run(command, capture_output=True, text=True, timeout=30)
+    if proc.returncode == 2 and proc.stderr.startswith('error: unknown command'):
+        return proc.returncode, None
+    if proc.returncode not in allowed or (proc.returncode and not proc.stdout.strip()):
+        raise ValueError(proc.stderr.strip() or f"{' '.join(command)} exited {proc.returncode}")
+    data = json.loads(proc.stdout, object_pairs_hook=unique_keys)
     if not isinstance(data, dict):
         raise ValueError(f"invalid {' '.join(command)} result")
-    return data
+    return proc.returncode, data

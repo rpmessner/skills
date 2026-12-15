@@ -78,6 +78,12 @@ elif name == 'hc' and args[0] == 'ls':
     elif os.getenv('NAME'):
         rows.append({'state':'finished', 'name':os.environ['NAME']})
     print(json.dumps({'terminals':rows}))
+elif name == 'docket' and args[:2] == ['pull', 'verify-design']:
+    if 'VERIFY' not in os.environ:
+        print('error: unknown command verify-design', file=sys.stderr)
+        sys.exit(2)
+    print(os.environ['VERIFY'])
+    sys.exit(int(os.environ['VERIFY_EXIT']))
 elif name == 'docket' and args == ['question', 'show', 'demo-q-1', '--json']:
     print(os.environ['QUESTION'])
     sys.exit(int(os.getenv('QUESTION_EXIT', '0')))
@@ -497,6 +503,23 @@ else:
         self.env['QUESTION'] = json.dumps(QUESTION)
         self.assertIn('t9', self.cli('start', 'demo-1'))
         self.assertIn('- Design: ' + LINE, self.loop.read_text())
+
+    def test_verify_design(self):
+        args = ('--self', '--design', LINE)
+        gap = dict(subject='demo-1', item='option', reason='superseded')
+        self.env.update(MARKED='demo-1', VERIFY_EXIT='1',
+                        VERIFY=json.dumps(dict(version=1, complete=False, gaps=[gap])))
+        refusal = self.prepare(*args, code=2)
+        for value in gap.values():
+            self.assertIn(value, refusal)
+        self.env['VERIFY'] = json.dumps(dict(version=1, complete=True, gaps=[]))
+        for status in ('1', '2'):
+            self.env['VERIFY_EXIT'] = status
+            self.prepare(*args, code=2)
+        self.env['VERIFY_EXIT'] = '0'
+        self.prepare(*args)
+        self.assertIn(['docket', 'pull', 'verify-design', LINE, '--json'], self.calls)
+        self.assertNotIn(['docket', 'question', 'show', 'demo-q-1', '--json'], self.calls)
 
     def test_named_design(self):
         question = dict(QUESTION, design_options={'Keep colour': {'badge': {'after': IMAGE}}})
