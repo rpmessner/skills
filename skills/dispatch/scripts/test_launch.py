@@ -257,6 +257,12 @@ else:
         self.assertIn('t9', self.cli('start', 'demo-1'))
         self.assertIn('- Design: ' + LINE, self.loop.read_text())
 
+    def test_named_design(self):
+        question = dict(QUESTION, design_options={'Keep colour': {'badge': {'after': IMAGE}}})
+        self.env.update(MARKED='demo-1', QUESTION=json.dumps(question))
+        self.prepare('--self', '--design', LINE)
+        self.assertIn('- Design: ' + LINE, self.loop.read_text())
+
     def test_self_design(self):
         self.assertIn('--design', self.prepare('--self', code=2))
         self.env.update(MARKED='demo-1 demo-2', QUESTION=json.dumps(QUESTION),
