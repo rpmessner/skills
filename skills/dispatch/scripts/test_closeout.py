@@ -1108,6 +1108,7 @@ No'''
     def test_quiet_steps(self):
         self.prepare('--self')
         out = self.cli(*PUBLISH, '--gate', 'echo noise; echo warning >&2')
+        self.assertEqual(list(self.docs.glob('gate-fail-*.log')), [])
         self.assertEqual(out.splitlines(), [
             'check_publish x-1: ok', 'merge main: ok', 'documents x-1: ok',
             'gates feat/demo: ok', 'push feat/demo: ok', 'pull_request feat/demo: ok',
@@ -1126,6 +1127,51 @@ No'''
         self.assertIn('failed at gates feat/demo', out)
         self.assertIn('\ndetails\n', out)
         self.assertIn('\nproblem\n', out)
+
+    def check_gate_names(self, *failures):
+        (self.root/'output').write_text('\n'.join(failures) + '\n' + 'traceback detail\n' * 25)
+        out = self.cli(*PUBLISH, '--gate', 'cat "$HOME/output" >&2; exit 1', code=1)
+        for failure in failures:
+            self.assertIn(failure.strip(), out)
+        self.assertNotIn('traceback detail', out)
+
+    def test_gate_unittest(self):
+        self.check_gate_names('FAIL: test_load (demo.Tests.test_load)',
+                              'ERROR: test_save (demo.Tests.test_save)')
+
+    def test_gate_cargo(self):
+        self.check_gate_names('test store::tests::load ... FAILED')
+
+    def test_gate_exunit(self):
+        self.check_gate_names('  1) test loads a record (StoreTest)')
+
+    def test_gate_unknown_format_shows_last_twenty_lines(self):
+        (self.root/'output').write_text(''.join(f'line {i}\n' for i in range(25)))
+        out = self.cli(*PUBLISH, '--gate', 'cat "$HOME/output"; echo problem >&2; exit 2', code=1)
+        self.assertNotIn('line 5\n', out)
+        self.assertIn('line 6\n', out)
+        self.assertIn('line 24\nproblem\n', out)
+
+    def test_gate_logs_survive_retry(self):
+        command = 'cat "$HOME/stdout"; cat "$HOME/stderr" >&2; exit 7'
+        stdout = b'first\n' + b'progress\n' * 100 + b'last\xff\n'
+        (self.root/'stdout').write_bytes(stdout)
+        for n in (1, 2):
+            stderr = f'problem {n}\n'.encode()
+            (self.root/'stderr').write_bytes(stderr)
+            out = self.cli(*PUBLISH, '--gate', command, code=1)
+            path = self.docs/f'gate-fail-{n}.log'
+            self.assertIn(str(path), out)
+            data = path.read_bytes()
+            self.assertIn(stdout, data)
+            self.assertIn(stderr, data)
+            self.assertIn(command.encode(), data)
+            self.assertIn(b'exit: 7', data)
+            self.assertIn(self.git(self.tree, 'rev-parse', 'HEAD').encode(), data)
+            self.assertRegex(data, rb'time: \d{4}-\d\d-\d\dT\d\d:\d\d:')
+            if n == 1:
+                first = data
+        self.assertEqual((self.docs/'gate-fail-1.log').read_bytes(), first)
 
     def test_gate_failure(self):
         out = self.cli(*PUBLISH, '--gate', 'true', '--gate', 'false', code=1)

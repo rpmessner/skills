@@ -5,6 +5,7 @@ Real, wholly untracked .pi/ directories at any depth count as runtime state.
 Publish leaves them alone; retire deletes them just before removing the worktree.
 """
 import argparse
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -338,9 +339,49 @@ def documents(a):
         a.pending.write_text(f'{a.target} {a.head} {a.capture_head}\n')
 
 
+def gate_log(a, command, error):
+    folder = safe_path(Path.cwd(), a.pr.parent)
+    n = 1
+    while True:
+        path = folder / f'gate-fail-{n}.log'
+        try:
+            log = path.open('xb')
+            break
+        except FileExistsError:
+            n += 1
+    with log:
+        log.write(f'time: {datetime.now(timezone.utc).isoformat()}\ntip: {a.head}\n'
+                  f'exit: {error.returncode}\ncommand: {command}\n'.encode())
+        log.write(b'\nstdout:\n')
+        log.write(error.stdout)
+        log.write(b'\nstderr:\n')
+        log.write(error.stderr)
+    return path
+
+
+def unittest_failure(line):
+    return line.startswith(('FAIL: ', 'ERROR: '))
+
+
+def cargo_failure(line):
+    return line.startswith('test ') and line.endswith(' ... FAILED')
+
+
+def exunit_failure(line):
+    return re.match(r'\s*\d+\) test .+', line)
+
+
 def gates(a):
     for command in a.gate:
-        run('sh', '-ec', command, cwd=a.tree)
+        try:
+            run('sh', '-ec', command, cwd=a.tree)
+        except subprocess.CalledProcessError as error:
+            path = gate_log(a, command, error)
+            lines = os.fsdecode(error.stdout).splitlines() + os.fsdecode(error.stderr).splitlines()
+            failures = [line for line in lines
+                        if unittest_failure(line) or cargo_failure(line) or exunit_failure(line)]
+            summary = '\n'.join(failures or lines[-20:])
+            raise ValueError(f'{error}\nlog: {path}\n{summary}') from error
 
 
 def posted_body(a):
