@@ -3,6 +3,7 @@
 
 import argparse
 from contextlib import contextmanager
+from datetime import datetime, timezone
 import fcntl
 import json
 import os
@@ -239,6 +240,44 @@ def note(record, key, value):
     record.flush()
 
 
+def record_design(ticket, lines):
+    """Give an unretired build the owner's pick when its ticket turned out to need a design.
+
+    Publication reads the loop's Design lines, so this is their only writer after launch
+    and runs the launch check first. It can add or change a pick, never drop one.
+    """
+    loop = document(ticket, 'loop')
+    if not loop.exists():
+        raise ValueError(f'no build recorded for {ticket}')
+    with loop.open('r+') as record:
+        fcntl.flock(record, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        text = record.read()
+        fields = dict(re.findall(r'^- ([^:\n]+): (.+)$', text, re.M))
+        if os.fstat(record.fileno()).st_nlink != 1 or fields.get('Tickets', '').split()[:1] != [ticket]:
+            raise ValueError(f'inspect existing build: {loop}')
+        if not os.path.lexists(fields['Worktree']):
+            raise ValueError(f'{ticket}: build is retired; prepare a new one with its design')
+        old = re.findall(r'^- Design: *(.*)$', text, re.M)
+        if old == [DESIGN_ROUND]:
+            raise ValueError(f'{ticket}: a design round never takes a pick; retire it and launch the change')
+        if not old:
+            raise ValueError(f'{ticket}: not launched yet; put the pick under ## Design in its brief')
+        if any(line in (NO_DESIGN, NO_DESIGN.rstrip('.'), DESIGN_ROUND, 'none', 'round') for line in lines):
+            design_error(f'expected one {DESIGN_FORM} per design ticket; a build cannot drop its design')
+        check_approval(lines, fields['Tickets'].split())
+        if old == lines:
+            return
+        kept = re.sub(r'^- Design: .*\n', '', text, flags=re.M)
+        stamp = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+        added = [f'- Design: {line}\n' for line in lines]
+        added.append(f'- Design replaced: {" | ".join(old)} at {stamp}\n')
+        # One write of the whole record, then cut any tail of the old one.
+        record.seek(0)
+        record.write(kept + ''.join(added))
+        record.truncate()
+        record.flush()
+
+
 # Startup has one pending state. Settled states have no outgoing transitions:
 # a failed check never sends a second run or a second prompt.
 STARTUP = {
@@ -454,7 +493,9 @@ def main():
     prep.add_argument('--design', action='append', help=f'with --self: none, round or repeat {DESIGN_FORM}')
     fill_cmd = commands.add_parser('fill')
     fill_cmd.add_argument('--from', dest='source', required=True, type=Path)
-    for command in (prep, fill_cmd, commands.add_parser('start')):
+    design_cmd = commands.add_parser('design', help='record an approved pick for a running build')
+    design_cmd.add_argument('--design', action='append', required=True, help=f'repeat {DESIGN_FORM}')
+    for command in (prep, fill_cmd, design_cmd, commands.add_parser('start')):
         command.add_argument('ticket')
     args = parser.parse_args()
     if Path.cwd() != main_checkout(Path.cwd()):
@@ -465,6 +506,8 @@ def main():
         prepare(args)
     elif args.command == 'fill':
         fill(args.ticket, args.source)
+    elif args.command == 'design':
+        record_design(args.ticket, args.design)
     else:
         return start(args.ticket)
 
