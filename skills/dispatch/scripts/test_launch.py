@@ -11,6 +11,9 @@ SCRIPT = Path(__file__).resolve().with_name('launch.py')
 
 
 NONE = 'None: nothing a user sees changes.'
+# docket-lqi.16, with fixture IDs. Go is inherited; the listed dependency is closed.
+CLAIM = dict(id='demo-1', pickup='building', status='in_progress', stale_claim=True)
+HOLD = dict(reason='waiting for launcher', waits_on='sk-etu', by='t1fx')
 PROPOSAL = 'a' * 64
 LINE = f'demo-1 demo-q-1 {PROPOSAL} Keep colour'
 IMAGE = f'https://github.com/test/demo/blob/{"b" * 40}/demo-1/badge/view.png?raw=true'
@@ -57,12 +60,16 @@ if name == 'docket' and args == ['branch', '--json']:
 elif name == 'docket' and args[:2] == ['doc', 'path']:
     kind, ticket = args[2:4]
     assert args[4:] == ([] if kind == 'loop' else ['--next'])
-    print(Path.cwd() / 'builds' / ticket / (kind + '.md'))
+    docs = Path.cwd() / 'builds' / ticket
+    suffix = '-r2' if '--next' in args and (docs/'report.md').exists() else ''
+    print(docs / (kind + os.getenv(kind.upper() + '_SUFFIX', suffix) + '.md'))
 elif name == 'hc' and args[0] == 'ls':
     rows = []
     if '--label' in args:
         if args[args.index('--label') + 1] == os.getenv('LABEL'):
             rows.append({'state':'live', 'name':'other', 'address':'t8'})
+    elif os.getenv('TERMINALS'):
+        rows = json.loads(os.environ['TERMINALS'])
     elif os.getenv('NAME'):
         rows.append({'state':'finished', 'name':os.environ['NAME']})
     print(json.dumps({'terminals':rows}))
@@ -73,20 +80,21 @@ elif name == 'docket' and args == ['question', 'show', 'demo-q-2', '--json']:
     print(os.environ['SECOND'])
 elif name == 'docket' and args[0] == 'show' and args[2:] == ['--json']:
     labels = ['design'] if args[1] in os.getenv('MARKED', '').split() else []
-    print(json.dumps(dict(id=args[1], labels=labels, parent='demo-epic')))
+    print(json.dumps(dict(id=args[1], labels=labels, status='in_progress', parent='demo-epic',
+                          go=None, blocked_by=['demo-2'])))
 elif name == 'docket' and args == ['capacity', '--json']:
     print(os.getenv('CAPACITY', '{"running":0,"next":["demo-1"]}'))
 elif name == 'docket' and args == ['ready', '--go', '--json']:
     print(os.getenv('READY', '[{"id":"demo-1","pickup":"unclaimed"}]'))
 elif name == 'docket' and args == ['stalled', '--json']:
-    print(os.environ['STALLED'])
+    print(os.getenv('STALLED', '{"tickets":[],"skipped":[]}'))
 elif name == 'docket' and args[0] == 'hold':
     sys.exit(int(os.getenv('HOLD_ERROR','0')))
 elif name == 'hc' and args[0] == 'run':
     print(json.dumps({'address':os.getenv('ADDRESS','t9')}))
 elif name == 'gh' and args[:2] == ['repo','view']:
     print('trunk')
-elif name == 'hc' and args == ['get','t9','--json']:
+elif name == 'hc' and args == ['get',os.getenv('ADDRESS','t9'),'--json']:
     print(os.getenv('GET', '{"state":"live","status":{"state":"working"},"turn":0}'))
 else:
     sys.exit(3)
@@ -118,6 +126,164 @@ else:
         source = self.root / 'input.md'
         source.write_text('\n'.join(f'## {key}\n{value}' for key, value in sections.items()))
         return self.cli('fill', 'demo-1', '--from', source, code=code)
+
+    def park(self, *args, design=NONE):
+        self.prepare(*args)
+        self.fill(design)
+        self.cli('start', 'demo-1')
+        self.git('-c', 'user.name=Test', '-c', 'user.email=test@example.org',
+                 'commit', '-qm', 'parked', '--allow-empty', cwd=self.tree)
+        (self.docs/'report.md').write_text('first report')
+        self.env.update(ADDRESS='t10', HC_TERMINAL_ID='t76', READY=json.dumps([CLAIM]),
+                        CAPACITY='{"running":0,"next":[],"remaining":1,"status":"available"}')
+
+    def test_resume_parked_build(self):
+        self.park()
+        # Every pi build leaves its harness log folder at the worktree root.
+        (self.tree/'.pi').mkdir()
+        (self.tree/'.pi/jev-lens.log').touch()
+        self.assertIn('already attempted', self.cli('start', 'demo-1', code=2))
+        self.brief = self.docs/'brief-r2.md'
+        self.assertEqual(self.cli('round', 'demo-1'), str(self.brief))
+        text = self.brief.read_text()
+        self.assertIn('hc send t76', text)
+        self.assertIn(f'## Read first\n- {self.docs}/report.md', text)
+        self.assertIn(str(self.docs/'report-r2.md'), text)
+        self.assertIn('## This round\n<<FILL: This round>>', text)
+        self.fill_from(dict(self.sections(), Design=NONE))
+        self.assertEqual(self.cli('start', 'demo-1'), 't10')
+        run = [c for c in self.calls if c[:2] == ['hc', 'run']][-1]
+        self.assertEqual(run[run.index('--cwd') + 1], str(self.tree))
+        self.assertIn(str(self.brief), run[-1])
+        loop = self.loop.read_text()
+        for line in ('Previous terminal: t9', 'Terminal: t10', 'Coordinator: t76', 'Fix rounds: 1',
+                     'Base SHA: ' + self.git('rev-parse', 'HEAD'),
+                     'Round HEAD: ' + self.git('rev-parse', 'HEAD', cwd=self.tree)):
+            self.assertIn('- ' + line + '\n', loop)
+        self.assertEqual(loop.count('- Design: '), 1)
+        self.assertEqual(loop.count('- Startup: '), 2)
+        (self.docs/'report-r2.md').write_text('second report')
+        self.env.update(BRIEF_SUFFIX='-r3', REPORT_SUFFIX='-r3')
+        third = Path(self.cli('round', 'demo-1'))
+        self.assertIn(str(self.docs/'report-r2.md'), third.read_text())
+        loop = self.loop.read_text()
+        self.assertEqual(re.findall('^- Previous terminal: (.*)$', loop, re.M), ['t9', 't10'])
+        self.assertIn('- Fix rounds: 2\n', loop)
+        self.assertNotIn('- Terminal:', loop)
+
+    def unchanged(self, event, reason):
+        before = self.loop.read_bytes()
+        self.assertIn(reason, self.cli(event, 'demo-1', code=2))
+        self.assertEqual(self.loop.read_bytes(), before)
+
+    def test_round_requires_launched_build(self):
+        self.prepare()
+        self.unchanged('round', 'no launched terminal')
+
+    def test_round_checks_ownership_twice(self):
+        self.park('--also', 'demo-2')
+        for ticket in ('demo-1', 'demo-2'):
+            self.env['LABEL'] = 'ticket=' + ticket
+            self.unchanged('round', ticket)
+        del self.env['LABEL']
+        for state in ('live', 'stopped'):
+            self.env['TERMINALS'] = json.dumps([dict(address='t9', state=state, cwd='/other')])
+            self.unchanged('round', 't9')
+        self.env['TERMINALS'] = '[{"address":"t9","name":"demo-build","state":"finished"}]'
+        self.brief = Path(self.cli('round', 'demo-1'))
+        self.fill()
+        self.env['TERMINALS'] = '[{"address":"t9","state":"live","cwd":"/other"}]'
+        self.unchanged('start', 't9')
+
+    def test_round_requires_clean_recorded_tree(self):
+        self.park()
+        dirty = self.tree/'dirty'
+        dirty.touch()
+        self.unchanged('round', 'dirty')
+        dirty.unlink()
+        # Only the pi harness folder at the build root is runtime state, as in closeout.
+        (self.tree/'sub/.pi').mkdir(parents=True)
+        (self.tree/'sub/.pi/log').touch()
+        self.unchanged('round', 'dirty')
+        (self.tree/'sub/.pi/log').unlink()
+        (self.tree/'sub/.pi').rmdir()
+        (self.tree/'sub').rmdir()
+        self.git('branch', '-m', 'wrong', cwd=self.tree)
+        self.unchanged('round', 'expected branch')
+        self.git('worktree', 'remove', self.tree)
+        self.unchanged('round', 'worktree')
+        self.assertFalse((self.docs/'brief-r2.md').exists())
+
+    def test_round_document_collision(self):
+        self.park()
+        self.env['REPORT_SUFFIX'] = '-r3'
+        self.unchanged('round', 'mismatch')
+        del self.env['REPORT_SUFFIX']
+        existing = self.docs/'brief-r2.md'
+        existing.write_text('mine')
+        self.unchanged('round', 'existing')
+        self.assertEqual(existing.read_text(), 'mine')
+
+    def test_round_rechecks_claim_and_capacity(self):
+        self.park()
+        self.brief = Path(self.cli('round', 'demo-1'))
+        self.fill()
+        for pickup in ('held', 'needs_design', 'turn_ended', 'build_error', 'build_blocked',
+                       'building', 'waiting_on_you', 'waiting_for_slot', 'in_review'):
+            self.env['READY'] = json.dumps([dict(id='demo-1', pickup=pickup)])
+            self.unchanged('start', 'demo-1')
+        self.env['READY'] = '[]'
+        self.unchanged('start', 'in_progress')
+        for stale in (False, 1, 'true'):
+            self.env['READY'] = json.dumps([dict(CLAIM, stale_claim=stale)])
+            self.unchanged('start', 'building')
+        self.env.update(READY=json.dumps([CLAIM]), LABEL='ticket=demo-1')
+        self.unchanged('start', 'demo-1')
+        del self.env['LABEL']
+        self.env['CAPACITY'] = '{"running":1,"remaining":0,"next":[]}'
+        self.unchanged('start', 'capacity')
+        self.env.update(READY='[{"id":"demo-1","pickup":"unclaimed"}]', CAPACITY='{"running":0,"next":["demo-1"]}')
+        self.assertEqual(self.cli('start', 'demo-1'), 't10')
+
+    def test_round_rejects_holds_and_accounted_work(self):
+        self.park()
+        self.brief = Path(self.cli('round', 'demo-1'))
+        self.fill()
+        self.env['READY'] = json.dumps([dict(CLAIM, hold=HOLD)])
+        self.unchanged('start', 'docket release demo-1')
+        self.env['READY'] = json.dumps([CLAIM])
+        for kind in ('in_review', 'held', 'asked', 'turn_ended'):
+            row = dict(id='demo-1', accounted=dict(kind=kind, reason=HOLD['reason']))
+            self.env['STALLED'] = json.dumps(dict(tickets=[row], skipped=[]))
+            self.unchanged('start', 'docket release demo-1' if kind == 'held' else kind)
+
+    def test_round_checks_current_pick_and_cannot_drop_it(self):
+        self.env.update(MARKED='demo-1', QUESTION=json.dumps(QUESTION))
+        self.park(design=LINE)
+        self.brief = Path(self.cli('round', 'demo-1'))
+        self.fill(LINE)
+        self.env['QUESTION'] = json.dumps(dict(QUESTION, design_approved=False))
+        self.unchanged('start', 'current approval')
+        self.env['MARKED'] = ''
+        self.brief.write_text(self.brief.read_text().replace(LINE, NONE))
+        self.unchanged('start', 'Design')
+
+    def test_round_can_gain_an_approved_pick(self):
+        self.park()
+        self.brief = Path(self.cli('round', 'demo-1'))
+        self.env.update(MARKED='demo-1', QUESTION=json.dumps(QUESTION))
+        self.fill(LINE)
+        self.cli('start', 'demo-1')
+        self.assertEqual(re.findall('^- Design: (.*)$', self.loop.read_text(), re.M), [LINE])
+        self.assertIn('- Design replaced: ' + NONE, self.loop.read_text())
+
+    def test_round_rechecks_head(self):
+        self.park()
+        self.brief = Path(self.cli('round', 'demo-1'))
+        self.fill()
+        self.git('-c', 'user.name=Test', '-c', 'user.email=test@example.org',
+                 'commit', '-qm', 'changed', '--allow-empty', cwd=self.tree)
+        self.unchanged('start', 'HEAD changed')
 
     def test_fill_then_start(self):
         self.prepare()
@@ -189,6 +355,7 @@ else:
         self.assertFalse(self.brief.exists())
         self.assertIn('- Author: coordinator\n', self.loop.read_text())
         self.assertNotIn('Terminal:', self.loop.read_text())
+        self.unchanged('round', 'coordinator')
         self.assertIn('coordinator', self.cli('start', 'demo-1', code=2))
         self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
 
@@ -211,6 +378,7 @@ else:
         self.assertNotIn('Launch:', self.loop.read_text())
         self.assertEqual(self.cli('start', 'demo-1'), 't9')
         self.assertIn('- Design: Design round: mockups only', self.loop.read_text())
+        self.unchanged('round', 'design round')
 
     def test_round_requires_all_labels(self):
         self.env['MARKED'] = 'demo-1'
@@ -263,6 +431,12 @@ else:
         self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
         self.env['QUESTION'] = json.dumps(QUESTION)
         self.assertIn('t9', self.cli('start', 'demo-1'))
+        self.assertIn('- Design: ' + LINE, self.loop.read_text())
+
+    def test_named_design(self):
+        question = dict(QUESTION, design_options={'Keep colour': {'badge': {'after': IMAGE}}})
+        self.env.update(MARKED='demo-1', QUESTION=json.dumps(question))
+        self.prepare('--self', '--design', LINE)
         self.assertIn('- Design: ' + LINE, self.loop.read_text())
 
     def test_self_design(self):
