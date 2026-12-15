@@ -309,6 +309,45 @@ class CloseoutTest(unittest.TestCase):
         body = self.body.read_text().replace('Demo', example + summary).replace('Tests', evidence)
         return question, head, body, summary, table
 
+    def test_design_publish_merges_work_and_adds_documents_once(self):
+        base = self.work_branch()
+        (self.tree/'code').write_text('new')
+        _, head, body, _, _ = self.design_body(base)
+        self.body.write_text(body)
+        self.report.write_text('final report')
+        self.assertIn(URL, self.publish())
+        self.assertEqual(self.git(self.remote, 'rev-parse', 'feat/demo~2'), head)
+        self.assertEqual(self.git(self.remote, 'rev-parse', 'feat/demo~1^2'), base)
+        self.assertEqual(self.git(self.remote, 'show', 'feat/demo:builds/x-1/report.md'), 'final report')
+        self.assertEqual((self.root/'body').read_text(), body)
+
+    def test_design_retry_after_documents(self):
+        base = self.work_branch()
+        _, _, body, _, _ = self.design_body(base)
+        self.body.write_text(body)
+        self.report.write_text('final report')
+        self.assertIn('failed at gates', self.cli(*PUBLISH, '--gate', 'exit 9', code=1))
+        final = self.git(self.tree, 'rev-parse', 'HEAD')
+        self.assertIn(URL, self.publish())
+        self.assertEqual(self.git(self.remote, 'rev-parse', 'feat/demo'), final)
+
+    def test_design_merge_changes_product_requires_recapture(self):
+        (self.repo/'code').write_text('changed on main')
+        self.git(self.repo, 'commit', '-qam', 'change product')
+        self.git(self.repo, 'push', '-q', 'origin', 'main')
+        base = self.git(self.repo, 'rev-parse', 'HEAD')
+        _, head, body, _, _ = self.design_body(base)
+        self.body.write_text(body)
+        self.report.write_text('final report')
+        failure = self.cli(*PUBLISH, '--gate', 'exit 9', code=1)
+        final = self.git(self.tree, 'rev-parse', 'HEAD')
+        self.assertIn(f'Captured: {base} {final}', failure)
+        self.assertIn('recapture', failure)
+        self.assertEqual(self.git(self.remote, 'branch', '--list', 'feat/demo'), '')
+        self.assertIn(f'Captured: {base} {final}', self.publish(2))
+        self.body.write_text(body.replace(head, final))
+        self.assertIn(URL, self.publish())
+
     def test_design_publish(self):
         base = self.git(self.repo, 'rev-parse', 'HEAD')
         question, head, body, summary, table = self.design_body(base)
