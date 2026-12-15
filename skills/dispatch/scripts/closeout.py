@@ -56,7 +56,8 @@ def checkout(a):
     config = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home()/'.config') / 'docket/config.toml'
     repos = tomllib.loads(config.read_text()).get('repos', []) if config.exists() else []
     require(isinstance(repos, list), 'invalid docket repos')
-    a.configured = Path.cwd() in [Path(repo).expanduser().resolve() for repo in repos]
+    a.repos = [Path(repo).expanduser().resolve() for repo in repos]
+    a.configured = Path.cwd() in a.repos
 
 
 def safe_path(root, relative):
@@ -455,7 +456,16 @@ def check_retire(a):
     require((a.close or a.keep or '').strip(), 'supply a reason')
     if a.waits_on:
         require(a.waits_on not in ([a.ticket] if a.only_primary else a.tickets), 'cannot wait on itself')
-        dependency = json.loads(output('docket', 'show', a.waits_on, '--json'))
+        # Like docket hold, accept an open ticket of any configured repo.
+        dependency = None
+        for repo in [Path.cwd(), *(r for r in a.repos if r != Path.cwd() and r.is_dir())]:
+            try:
+                dependency = json.loads(output('docket', 'show', a.waits_on, '--json', cwd=repo))
+                break
+            except subprocess.CalledProcessError as error:
+                missing = error
+        if dependency is None:
+            raise missing
         require(dependency['status'] != 'closed', f'{a.waits_on} is closed')
     a.unchanged = (bool(a.base_sha) and bool(git('.', 'branch', '--list', a.branch))
                    and git('.', 'rev-parse', 'refs/heads/' + a.branch) == a.base_sha)
