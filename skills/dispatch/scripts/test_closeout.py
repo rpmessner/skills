@@ -927,6 +927,14 @@ No'''
                 self.assertRegex(out, '--step.*--question.*--waits-on')
                 self.assertEqual(self.calls.read_text(), '')
 
+    def test_keep_question_flags_require_question_before_any_calls(self):
+        for flag in ('--recommend', '--evidence'):
+            with self.subTest(flag=flag):
+                out = self.cli(*KEEP, '--step', 'Try', flag, 'x-1', code=2)
+                self.assertIn(flag, out)
+                self.assertIn('--question', out)
+                self.assertEqual(self.calls.read_text(), '')
+
     def test_keep_step(self):
         out = self.cli(*KEEP, '--step', 'Run demo; see green', '--copy', 'demo', '--then', 'Ship')
         self.assertIn('x-s-123', out)
@@ -949,17 +957,21 @@ No'''
         self.assertIn('x-s-123', self.cli(*KEEP, '--step', 'Try demo'))
         self.assertEqual(self.calls.read_text().count('step create'), 1)
 
-    def test_keep_confirm(self):
+    def test_keep_confirm_defaults_evidence_to_primary_ticket(self):
+        self.prepare('--self', '--also', 'x-2')
         self.assertIn('x-q-123', self.cli(*KEEP, '--question', 'Ready?'))
-        self.assertIn('question new --ticket x-1 --kind confirm --title Ready? --ask Ready? --json',
-                      self.calls.read_text())
+        for ticket in ('x-1', 'x-2'):
+            self.assertIn(f'question new --ticket {ticket} --kind confirm --title Ready? '
+                          '--ask Ready? --evidence x-1 --json', self.calls.read_text())
 
     def test_keep_choice(self):
-        out = self.cli(*KEEP, '--question', 'Which?', '--option', 'One', '--option', 'Two')
+        out = self.cli(*KEEP, '--question', 'Which?', '--option', 'One', '--option', 'Two',
+                       '--recommend', 'Two', '--evidence', 'docs/demo.md', '--evidence', 'x-2')
         self.assertIn('x-q-123', out)
         calls = self.calls.read_text()
         self.assertIn('docket question new --ticket x-1 --kind choice --title Which? '
-                      '--ask Which? --option One --option Two --json', calls)
+                      '--ask Which? --option One --option Two --recommend Two '
+                      '--evidence docs/demo.md --evidence x-2 --json', calls)
         self.assertNotIn('docket hold x-1', calls)
         self.assertIn('docket note x-1 needs review', calls)
         self.assertIn('open, waiting on the owner (x-q-123)', out)
