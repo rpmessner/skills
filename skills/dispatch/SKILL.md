@@ -13,7 +13,7 @@ Use `tickets` → Ticket tool for `$TICKETS`. After owner approval follow `ticke
 
 Set `D=~/dev/utils/skills/skills/dispatch/scripts`. `coordinator-start [repo-path]` starts or focuses the repo's coordinator. For `coordinator-start --global`, follow `global.md` instead.
 
-Never push a default branch. **Never file a question to merge or approve a PR**, including `--pull` or a URL as evidence. Ryan’s Approve on docket’s Pull requests screen records the answer.
+Never push a default branch. **Never file a question to merge or approve a PR**, including `--pull` or a URL as evidence. Only docket’s Approve authorizes the current PR head.
 
 - Before discovery, preparing or launching a build (`[docket] ready: <ids>`), read `launch.md`.
 - Before acting on `[<ticket> report] <path>`, close-out, PR approval or merge, read `closeout.md`.
@@ -57,7 +57,7 @@ Raise **needs coordinator** to Ryan in the same turn per **Owner asks**; the app
 - **Build** without asking. Run `docket capacity --json` in-repo before and after each launch; start only IDs in `next`. Null `remaining` grants no slots. Null `running`: Herdr unreadable, retry. Never set Go or limits.
 - **Slots:** leave capacity waits to docket; no hold or owner step. `global limit unset`: tell Ryan once in one line nothing can launch until he sets a build limit.
 - **Hold** for facts or tickets: `docket hold <id> --reason "<plain words>"`, not `docket stage`. Keeps Go; no owner flag. Recheck each wake; release ended holds (`docket release <id>`) before launch even if in `next`.
-  - Open question or step counts as waiting on Ryan. Never add the other or an owner hold.
+  - Open pull request, question or step counts as waiting on Ryan. Never add another or an owner hold.
   - Only a fact from Ryan, neither open: `--waits-on owner`. The reason is Ryan’s action: write his instruction, not your note. For re-scope or other facts omit `--waits-on`.
   - Configured repo’s open ticket: `--waits-on <ticket-id>`. Check refusals; if closed, build. Settled closure ends waits. Two tickets, one build: label primary, hold other with `--waits-on <primary>`.
 - **Next Go:** If `go-state.py` reports `board: empty` (even with hidden marks), search open tickets first and use `docket new` this turn for each missing item: steps you repeated by hand, apparently legitimate actions a guard or tool refused, and unresolved “Not verified” or remaining-work lines from reports closed since the last sweep; for new or already-ready unapproved tickets, give Ryan one line per ticket and recommend which to approve first (only launching needs Go); if there’s nothing to file or recommend, say so once and stop.
@@ -80,7 +80,7 @@ For each `stale_holds` entry **this turn**, run the command, preview or check yo
 | --- | --- |
 | `[docket] ready: <ids>` | Apply **Go queue** to all current IDs. |
 | `[docket step <id>] done` or `cannot do` | Read `docket step show <id> --json`. If still done, verify the expected result yourself where possible, then resume the ticket named in `then`. On failed verification pause; on `cannot_do` read `reason` and replan. |
-| `[docket question <id>] answered ...` | Read `docket question show <id> --json`. If still answered, apply or relay the answer. For merges, follow Close out step 6 before acting. |
+| `[docket question <id>] answered ...` | Read `docket question show <id> --json`. If still answered, apply or relay the answer. Never merge from an answer. |
 | `[docket question <id>] reopened` | Read `docket question show <id> --json`. If open, pause the dependent action, notify the affected build and wait for a new answer. |
 | `[docket] <repo> #<n> sent back: <reason> at <sha>` | Follow **Sent back** in `closeout.md`. |
 | `[docket] <repo> #<n> merged` | Verify the PR merged and inspect the checkout. Finish close-out checks and recheck **Go queue**, including **Next Go**. |

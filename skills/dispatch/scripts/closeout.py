@@ -50,10 +50,11 @@ def run(*args, cwd=None):
 
 
 def checkout(a):
-    require(re.fullmatch(r'[a-zA-Z0-9][\w.-]*', a.ticket), 'invalid ticket')
+    if a.ticket is not None:
+        require(re.fullmatch(r'[a-zA-Z0-9][\w.-]*', a.ticket), 'invalid ticket')
     a.base, a.target = SYNC['default_branch']()
     config = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home()/'.config') / 'docket/config.toml'
-    repos = tomllib.loads(config.read_text())['repos'] if config.exists() else []
+    repos = tomllib.loads(config.read_text()).get('repos', []) if config.exists() else []
     require(isinstance(repos, list), 'invalid docket repos')
     a.configured = Path.cwd() in [Path(repo).expanduser().resolve() for repo in repos]
 
@@ -351,9 +352,10 @@ def post_pull_request(a):
 
 def owner_line(a):
     print(a.url)
-    where = 'Review in docket’s Pull requests screen' if a.configured else (
-        'Outside docket config; please approve in chat or add the repo to docket')
-    print(f'{where}: {a.url}')
+    if a.configured:
+        print(f'Review in docket’s Pull requests screen: {a.url}')
+    else:
+        print(f'Outside docket config: add this repo to docket, then press Approve on its Pull requests tab. {a.url}')
 
 
 def terminals(a):
@@ -392,47 +394,47 @@ def terminals(a):
     return targets
 
 
-def require_approval(a, url, *, head):
-    if not a.configured:
-        require(a.approved_in_chat, f'outside docket config: need --approved-in-chat for {url}')
-        return
-    questions = json.loads(output('docket', 'question', 'ls', '--json'))
-    require(isinstance(questions, list) and all(isinstance(q, dict) for q in questions),
-            'invalid question list')
-    matching = [q for q in questions if q.get('pull') == url]
-    need = f'need an answered accept for {url}'
-    if not matching and any(q.get('pull') and q.get('answer') == 'accept' for q in questions):
-        raise ValueError(f'no answer for this PR (accept for wrong URL); {need}')
-    require(matching, f'no answer; {need}')
-    answered = [q for q in matching if q.get('kind') == 'confirm' and q.get('status') == 'answered']
-    require(answered, f'no answer; {need}')
-    accepted = [q for q in answered if q.get('answer') == 'accept']
-    require(accepted, f'declined; {need}')
-    if head is None:  # Retiring a verified MERGED pull, not authorizing a merge.
-        return
+def unique_keys(pairs):
+    obj = dict(pairs)
+    require(len(obj) == len(pairs), 'duplicate JSON key')
+    return obj
 
-    # Reapproval can create another question for the same URL.
-    accepted = [q for q in accepted if isinstance(q.get('evidence'), list) and url in q['evidence']]
-    require(accepted, f'wrong URL in approval evidence; {need}')
-    reason = 'approval predates commit tracking'
-    for q in accepted:
-        history = q.get('history')
-        if not isinstance(history, list) or not history:
-            continue
-        last = history[-1]
-        if not isinstance(last, dict) or last.get('action') != 'accept':
-            reason = 'last action was not accept'
-        elif last.get('head') == head:
-            return
-        elif last.get('head'):
-            reason = 'pull request changed since the owner approved'
-    raise ValueError(f"{url}: {reason}; owner must press Approve again on docket's Pull requests tab")
+
+def require_approval(a, url, *, listed_head=None):
+    pull = re.fullmatch(r'https://github\.com/([A-Za-z0-9_-]+)/([A-Za-z0-9_.-]+)/pull/([1-9][0-9]*)', url)
+    require(pull and pull[2] not in ('.', '..') and int(pull[3]) < 2**64, 'invalid pull request URL')
+    require(a.configured, 'need a configured docket ticket repo; watch-only is not supported')
+    # Bind the numbered gh command to this checkout. Docket checks uniqueness
+    # across repos and watch, then checks the live URL, OPEN state and head.
+    slug = f'{pull[1]}/{pull[2]}'.lower()
+    origin = output('git', 'remote', 'get-url', '--all', 'origin').lower().removesuffix('/').removesuffix('.git')
+    require(origin in (f'https://github.com/{slug}', f'git@github.com:{slug}', f'ssh://git@github.com/{slug}'),
+            'pull request does not match a single checkout origin')
+    # GH_REPO or gh's default remote can redirect a bare PR number.
+    target_url = output('gh', 'repo', 'view', '--json', 'url', '--jq', '.url')
+    require(target_url == url.rsplit('/pull/', 1)[0], 'gh target differs from the pull request repo')
+    need = f"{url}: owner must press Approve on docket's Pull requests tab for the current head"
+    try:
+        raw = subprocess.check_output(['docket', 'pull', 'show', url, '--json'], stderr=subprocess.PIPE, timeout=10)
+        record = json.loads(raw.decode('utf-8'), object_pairs_hook=unique_keys)
+    except (OSError, subprocess.SubprocessError, ValueError, RecursionError) as exc:
+        raise ValueError(f'approval lookup failed; {need}') from exc
+    require(isinstance(record, dict) and record.keys() == {'version', 'pull', 'head', 'approved', 'reason'}
+            and type(record['version']) is int and record['version'] == 1 and record['pull'] == url
+            and isinstance(record['head'], str) and re.fullmatch('[0-9a-f]{40}', record['head'])
+            and (a.pull is not None or record['head'] == listed_head)
+            and record['approved'] is True and record['reason'] == 'owner_approved', need)
+    print(f'approved {url}')
+    print(f"gh pr merge {pull[3]} --merge --match-head-commit {record['head']}")
 
 
 def approved(a):
+    if a.pull is not None:
+        checkout(a)
+        return require_approval(a, a.pull)
     build(a)
     prs = json.loads(output('gh', 'pr', 'list', '--head', a.branch, '--state', 'all',
-                            '--json', 'state,url,headRefName,baseRefName'))
+                            '--json', 'state,url,headRefName,baseRefName,headRefOid'))
     branch = [pr for pr in prs if pr['headRefName'] == a.branch]
     candidates = [pr for pr in branch if pr['state'] == 'OPEN']
     if not candidates:
@@ -442,18 +444,10 @@ def approved(a):
     pr = candidates[0]
     require(pr['baseRefName'] == a.base, 'PR targets a different base')
     url = pr['url']
-    number = re.search(r'/pull/([1-9][0-9]*)\Z', url)
-    require(number, 'invalid pull request URL')
     if pr['state'] == 'MERGED':
         print(f'already merged {url}')
         return
-    live = json.loads(output('gh', 'pr', 'view', url, '--json', 'headRefOid,state'))
-    require(isinstance(live, dict) and live.get('state') == 'OPEN', f'need an OPEN pull request for {url}')
-    head = live.get('headRefOid')
-    require(isinstance(head, str) and re.fullmatch('[0-9a-f]{40}', head), f'invalid head for {url}')
-    require_approval(a, url, head=head)
-    print(f'approved {url}')
-    print(f'gh pr merge {number[1]} --merge --match-head-commit {head}')
+    require_approval(a, url, listed_head=pr['headRefOid'])
 
 
 def check_retire(a):
@@ -469,7 +463,6 @@ def check_retire(a):
         pr = json.loads(output('gh', 'pr', 'view', a.branch, '--json', 'state,url,headRefName,baseRefName'))
         require(pr['state'] == 'MERGED' and pr['headRefName'] == a.branch and pr['baseRefName'] == a.base
                 and pr['url'], f'need a MERGED pull request for {a.branch} into {a.base}')
-        require_approval(a, pr['url'], head=None)
     if os.path.lexists(a.tree):
         clean(a)
     if a.terminal:
@@ -707,9 +700,10 @@ def main():
     publish.add_argument('--title', required=True)
     publish.add_argument('--gate', action='append')
     retire = commands.add_parser('retire')
-    for command in (commands.add_parser('approved'), retire):
-        command.add_argument('ticket')
-        command.add_argument('--approved-in-chat', action='store_true')
+    retire.add_argument('ticket')
+    approval = commands.add_parser('approved').add_mutually_exclusive_group(required=True)
+    approval.add_argument('ticket', nargs='?')
+    approval.add_argument('--pull', metavar='URL', help='check a pull request without a build loop')
     reason = retire.add_mutually_exclusive_group(required=True)
     reason.add_argument('--close')
     forms = '--keep requires exactly one of --step, --question or --waits-on'

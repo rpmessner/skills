@@ -4,8 +4,13 @@ import os
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import threading
+
+
+# Exit 3 means the probe did not finish, which says nothing about the guard.
+TIMEOUT = float(os.environ.get("HOUSE_GUARD_LIVE_TIMEOUT", "35"))
 
 
 class Fixture(BaseHTTPRequestHandler):
@@ -18,6 +23,7 @@ class Fixture(BaseHTTPRequestHandler):
         self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode())
 
     def do_POST(self):
+        self.server.requests += 1
         request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
@@ -47,6 +53,7 @@ def smoke(root, server):
         if not target.resolve().is_relative_to(root):
             raise SystemExit(f"Refusing target outside scratch directory: {target}")
     server.targets = (mark, note, approval)
+    server.requests = 0
     (config / "docket").mkdir(parents=True)
     (config / "docket/config.toml").write_text(f'repos = [{json.dumps(str(repo))}]\n')
     provider = dict(baseUrl=f"http://127.0.0.1:{server.server_port}/v1", api="openai-completions",
@@ -57,7 +64,18 @@ def smoke(root, server):
     try:
         result = subprocess.run(["pi", "-e", Path(__file__).resolve().parent, "--offline", "--no-session",
                                  "--mode", "json", "--model", "fixture/smoke", "--tools", "write", "-p", "fixture"],
-                                cwd=repo, env=env, text=True, stdout=subprocess.PIPE, timeout=35, check=True)
+                                cwd=repo, env=env, text=True, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                timeout=TIMEOUT, check=True)
+    except subprocess.TimeoutExpired as error:
+        seen = [json.loads(line).get("type") for line in (error.stdout or "").splitlines() if line.startswith("{")]
+        print(f"Probe did not finish: pi took longer than {TIMEOUT:g} seconds. This says nothing about the guard. "
+              f"Model requests received: {server.requests}. Last pi event: {seen[-1] if seen else 'none'}. "
+              "Rerun, or set HOUSE_GUARD_LIVE_TIMEOUT to a larger number of seconds.", file=sys.stderr)
+        if error.stderr:
+            print(str(error.stderr)[-600:], file=sys.stderr)
+        sys.exit(3)
+    except subprocess.CalledProcessError as error:
+        sys.exit(f"pi exited {error.returncode}: {(error.stderr or '')[-600:]}")
     finally:
         server.shutdown()
     events = [json.loads(line) for line in result.stdout.splitlines()]
