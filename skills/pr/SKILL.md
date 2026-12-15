@@ -13,6 +13,8 @@ metadata:
 
 Select `$TICKETS` per the `tickets` skill. Save the PR body to `$($TICKETS doc path pr <id>)`.
 
+If the diff changes what a user sees, name each visual change in **both the title and Summary**, including a colour sweep or restyle beyond the original scope. Embed before/after captures under **Evidence**. Never leave the change only under **Not verified**.
+
 Use this template for writing the PR body:
 
 ```markdown
@@ -180,7 +182,7 @@ Screenshots are S-tier, and required when the change alters anything the user se
 - Crop to the part that changed, or add one full-window capture for context plus crops. Caption each with what to look at.
 - Captures of made-up data say so. Never capture the user's real private data into a public repo.
 - No "before" exists for a new screen: say "new" in that cell.
-- If no capture could be taken, say why under **Not verified**; do not substitute a text sketch silently.
+- If a required capture is missing, stop before publishing and report the blocker.
 
 Execution-based evidence is A-tier. Test results, console output. Show the exact test that now fails and passes, using pseudocode.
 

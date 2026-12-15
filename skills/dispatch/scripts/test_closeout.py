@@ -100,6 +100,9 @@ elif tool == 'hc':
 '''
 
 
+NONVISUAL = '## Design\nNone: nothing a user sees changes.\n'
+
+
 class CloseoutTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -171,6 +174,30 @@ class CloseoutTest(unittest.TestCase):
     def publish(self, code=0):
         return self.cli(*PUBLISH, '--gate', 'test -f builds/x-1/report.md', code=code)
 
+    def test_design_publish(self):
+        brief = self.docs/'brief-r2.md'
+        brief.write_text('## Design\nApproved: x-q-1\nview.png\n')
+        with (self.docs/'loop.md').open('a') as record:
+            print('- Brief:', brief, file=record)
+        body = self.body.read_text()
+        image = '![after](view.png)'
+        for content in ('Tests', '## Not verified\nScreenshot missing',
+                        '### Not verified\n' + image, '**Not verified:** ' + image,
+                        '- **Not verified:** ' + image):
+            with self.subTest(content=content):
+                self.body.write_text(body.replace('Demo', image).replace('Tests', content))
+                self.assertIn('pr-assets', self.publish(2))
+        self.body.write_text(body.replace('Tests', '| Before | ' + image + ' |'))
+        self.assertIn(URL, self.publish())
+
+    def test_design_loop(self):
+        with (self.docs/'loop.md').open('a') as record:
+            print('- Design: Approved: x-q-1', file=record)
+        self.assertIn('pr-assets', self.publish(2))
+
+    def test_design_legacy(self):
+        self.assertIn('warning: no Design', self.publish())
+
     def test_publish(self):
         (self.tree/'.pi').mkdir()
         (self.tree/'.pi/log').touch()
@@ -237,6 +264,8 @@ class CloseoutTest(unittest.TestCase):
         return p.stdout.strip()
 
     def prepare(self, *args):
+        if '--self' in args:
+            args = (*args, '--design', 'none')
         (self.docs/'loop.md').unlink()
         self.report.unlink()
         self.terms.write_text('[]')
@@ -265,9 +294,11 @@ class CloseoutTest(unittest.TestCase):
         self.report.write_text('tested')
         self.assertIn('missing Terminal in loop.md', self.publish(2))
         self.assertIn('refused at check_retire x-1: missing Terminal in loop.md', self.cli(*RETIRE, code=2))
-        brief.write_text(re.sub('<<FILL: .*?>>', 'done', brief.read_text()))
+        brief.write_text(NONVISUAL)
         self.launch('start', 'x-1')
-        self.assertIn(URL, self.publish())
+        result = self.publish()
+        self.assertIn(URL, result)
+        self.assertNotIn('warning: no Design', result)
         self.git(self.tree, 'push', '-q', 'origin', 'HEAD:main')
         self.cli(*RETIRE)
         self.assertEqual(self.status.read_text(), 'closed')
@@ -284,7 +315,7 @@ class CloseoutTest(unittest.TestCase):
     def test_fix_round(self):
         self.use_real_documents()
         brief = Path(self.prepare())
-        brief.write_text('ready')
+        brief.write_text(NONVISUAL)
         self.launch('start', 'x-1')
         self.report.write_text('obsolete')
         corrected = self.docs/'report-r2.md'
@@ -304,7 +335,7 @@ class CloseoutTest(unittest.TestCase):
         source.write_text(''.join(f'## {name}\nupdated\n' for name in names))
         self.launch('fill', 'x-1', '--from', source)
         self.assertNotIn('<<FILL:', Path(next_brief).read_text())
-        self.assertEqual(brief.read_text(), 'ready')
+        self.assertEqual(brief.read_text(), NONVISUAL)
         self.assertIn(f'- Report: {self.docs}/report-r3.md', loop.read_text())
 
     def test_report_must_belong_to_ticket(self):
@@ -317,14 +348,14 @@ class CloseoutTest(unittest.TestCase):
     def test_second_change(self):
         self.use_real_documents()
         brief = Path(self.prepare())
-        brief.write_text('ready')
+        brief.write_text(NONVISUAL)
         self.launch('start', 'x-1')
         self.report.write_text('first')
         self.publish()
         self.git(self.tree, 'push', '-q', 'origin', 'HEAD:main')
         self.cli(*RETIRE)
         second = Path(self.launch('prepare', 'x-1', '--name', 'build', '--branch', 'feat/demo'))
-        second.write_text('ready again')
+        second.write_text(NONVISUAL)
         self.launch('start', 'x-1')
         corrected = self.docs/'report-r2.md'
         corrected.write_text('second')
@@ -341,7 +372,7 @@ class CloseoutTest(unittest.TestCase):
         self.assertEqual((self.root/'body').read_bytes(), self.body.read_bytes())
         self.git(self.tree, 'push', '-q', 'origin', 'HEAD:main')
         self.cli(*RETIRE)
-        self.launch('prepare', 'x-1', '--self', '--name', 'third', '--branch', 'docs/third')
+        self.launch('prepare', 'x-1', '--self', '--design', 'none', '--name', 'third', '--branch', 'docs/third')
         self.assertIn('Author: coordinator', (self.docs/'loop.md').read_text())
         self.assertEqual(self.report.read_text(), 'first')
         self.assertEqual(sorted(p.name for p in self.docs.iterdir()),
@@ -530,7 +561,7 @@ class CloseoutTest(unittest.TestCase):
     def approval_build(self):
         self.use_real_documents()
         brief = Path(self.prepare())
-        brief.write_text('ready')
+        brief.write_text(NONVISUAL)
         self.launch('start', 'x-1')
         self.pr = dict(url=URL, state='OPEN', headRefName='feat/demo', baseRefName='main')
         self.answer['history'] = [dict(action='accept', head=HEAD)]

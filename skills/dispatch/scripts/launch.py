@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from urllib.parse import urlsplit
 
 
 TEMPLATE = Path(__file__).resolve().parents[1] / 'brief-template.md'
@@ -101,6 +102,65 @@ def available(name, tickets, tree):
     return terminals
 
 
+NO_DESIGN = 'None: nothing a user sees changes.'
+IMAGES = ('.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.avif', '.bmp')
+
+
+def design_evidence(item):
+    if not isinstance(item, str):
+        return False
+    try:
+        url = urlsplit(item)
+    except ValueError:
+        return False
+    if url.scheme or url.netloc:
+        return (url.scheme in ('http', 'https') and url.hostname
+                and url.path.lower().endswith(IMAGES))
+    path = Path(item)
+    return (not path.is_absolute() and item.lower().endswith((*IMAGES, '.design.md'))
+            and path.resolve().is_relative_to(Path.cwd()) and path.is_file())
+
+
+def design_error(reason):
+    raise ValueError(f'Design: {reason}; the owner must answer on the design images first')
+
+
+def check_approval(question, tickets):
+    try:
+        record = json.loads(output('docket', 'question', 'show', question, '--json', stderr=subprocess.PIPE))
+        owner = record['ticket']
+        if not owner or (owner not in tickets and not any(
+                owner == json.loads(output('docket', 'show', ticket, '--json', stderr=subprocess.PIPE))['parent']
+                for ticket in tickets)):
+            design_error('question must belong to a build ticket or its parent epic')
+        if record['status'] != 'answered':
+            design_error('unanswered question')
+        answer = record['answer']
+        picks = answer.get('pick') if isinstance(answer, dict) else None
+        picked = isinstance(picks, list) and picks and all(isinstance(p, str) and p.strip() for p in picks)
+        if answer != 'accept' and not picked:
+            design_error('expected acceptance or a picked option')
+        evidence = record.get('evidence')
+        if not isinstance(evidence, list) or not any(map(design_evidence, evidence)):
+            design_error('question needs an existing image, design pack or HTTP(S) image URL as evidence')
+    except (OSError, subprocess.SubprocessError, json.JSONDecodeError, KeyError, TypeError):
+        design_error('cannot read docket question or ticket')
+
+
+def brief_design(text):
+    sections = re.findall(r'^## Design\n(.*?)(?=^## |\Z)', text, re.M | re.S)
+    if len(sections) != 1 or not sections[0].strip():
+        design_error('expected one filled ## Design section')
+    lines = sections[0].strip().splitlines()
+    if lines == [NO_DESIGN]:
+        return NO_DESIGN
+    if not re.fullmatch(r'Approved: [\w][\w.-]*', lines[0]):
+        design_error(f'expected "{NO_DESIGN}" or "Approved: <question id>"')
+    if not any(re.split(r'[?#]', line)[0].lower().endswith(IMAGES) for line in lines[1:]):
+        design_error('list the image paths or URLs after the question id')
+    return lines[0]
+
+
 def prepare(args):
     repo = Path.cwd()
     if not re.fullmatch(r'[a-z0-9]+(-[a-z0-9]+)*', args.name):
@@ -114,6 +174,13 @@ def prepare(args):
         raise ValueError('invalid ticket')
     if len(set(tickets)) != len(tickets):
         raise ValueError('duplicate ticket')
+    if args.self:
+        if not args.design or not re.fullmatch(r'[\w][\w.-]*', args.design):
+            design_error('--self requires --design none or --design <question id>')
+        if args.design != 'none':
+            check_approval(args.design, tickets)
+    elif args.design is not None:
+        raise ValueError('--design is for --self; fill ## Design in the brief')
     terminals = available(args.name, tickets, tree)
     loop = document(args.ticket, 'loop')
     previous = check_retired(loop, terminals) if loop.exists() else None
@@ -137,6 +204,7 @@ def prepare(args):
               'Branch': args.branch, 'Base SHA': base, 'Coordinator': coordinator}
     if args.self:
         fields['Author'] = 'coordinator'
+        fields['Design'] = NO_DESIGN if args.design == 'none' else f'Approved: {args.design}'
     else:
         text = template.format(tickets=', '.join(tickets), ticket=args.ticket, coordinator=coordinator,
                                worktree=tree, branch=args.branch, repo=repo, report=report,
@@ -299,6 +367,9 @@ def start(ticket):
         name = fields['Build name']
         tickets = fields['Tickets'].split()
         text = brief.read_text()
+        design = brief_design(text)
+        if design != NO_DESIGN:
+            check_approval(design.removeprefix('Approved: '), tickets)
         if not text.strip() or '<<FILL:' in text:
             raise ValueError(f'fill all slots in {brief}')
         tree = Path(fields['Worktree'])
@@ -334,6 +405,7 @@ def start(ticket):
                    '--cwd', tree, '--label', f'ticket={ticket}', '--label', f'herdr.space={name}',
                    '--', 'env', f'DEVSERVE_OWNER={name}', 'pi', '--model', fields['Model'],
                    f'Read {brief} and do what it says.']
+        note(record, 'Design', design)
         note(record, 'Launch', 'attempted')
         deadline = time.monotonic() + 60
         try:
@@ -363,6 +435,7 @@ def main():
     prep.add_argument('--worktree', type=Path)
     prep.add_argument('--model')
     prep.add_argument('--self', action='store_true')
+    prep.add_argument('--design', help='required with --self: none or a docket question id')
     fill_cmd = commands.add_parser('fill')
     fill_cmd.add_argument('--from', dest='source', required=True, type=Path)
     for command in (prep, fill_cmd, commands.add_parser('start')):
