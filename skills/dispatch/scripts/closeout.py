@@ -19,6 +19,7 @@ import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import house_toml
 import loop_record
+from docket_query import query
 
 SCRIPTS = Path(__file__).resolve().parent
 SYNC = runpy.run_path(str(SCRIPTS / 'sync-main.py'))
@@ -575,6 +576,15 @@ def verify_merged(a):
 
 def report_finished_epics(parents):
     try:
+        report = query('stalled')
+        if report is not None and 'finished_epics' in report:
+            if not isinstance(report['finished_epics'], list):
+                raise ValueError('invalid finished_epics')
+            for row in report['finished_epics']:
+                if row['id'] in parents:
+                    print(f"finished_epic {row['id']}: all {row['children']} children closed")
+            return
+        # Legacy docket only checked direct children here.
         tickets = json.loads(output('docket', 'ls', '--json'))
         children = {parent: [] for parent in parents}
         for row in tickets:

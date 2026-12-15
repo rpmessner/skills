@@ -26,10 +26,12 @@ import sys
 
 # python -I (as the Stop hook runs these) leaves the script's folder off the import path.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from docket_query import query
 import house_toml
 import loop_record
 
 
+# Legacy docket: stalled returned only tickets and skipped notes.
 STOPPED = {'turn_ended', 'build_blocked', 'build_error'}
 # in_review: an open pull request with no build terminal; the pull request is the ask.
 PICKUPS = {'unclaimed', 'building', 'held', 'waiting_on_you', 'waiting_for_slot', 'needs_design', 'in_review',
@@ -165,9 +167,8 @@ def finished_epics(tickets):
             and t['id'] in children and t['id'] not in unfinished]
 
 
-def stopped_builds():
+def stopped_builds(report):
     # Unlike ready --go, stalled checks open pulls before reporting a stopped build.
-    report = read(['docket', 'stalled', '--json'])
     notes = report['skipped']
     if not isinstance(notes, list) or not isinstance(report['tickets'], list):
         raise ValueError('invalid docket stalled report')
@@ -189,8 +190,33 @@ def stopped_builds():
     return attention, skipped, accounted
 
 
+def emit(work, outside, needs_design, attention, skipped, reports, stale, finished):
+    print(json.dumps({"go_outside_queue": outside, "board": "work" if work else "empty",
+                      **({'needs_design': needs_design} if needs_design else {}),
+                      "needs_attention": attention, **({'skipped': skipped} if skipped else {}),
+                      "unreported": reports, "stale_holds": stale, "finished_epics": finished}, indent=2))
+    if outside:
+        return 3
+    return 0 if work else 4
+
+
 def main():
     try:
+        report = query('stalled')
+        if report is None:
+            raise ValueError('docket stalled unavailable')
+        keys = ('go_outside_queue', 'needs_design', 'needs_attention', 'skipped_builds',
+                'unreported', 'stale_holds', 'finished_epics')
+        if 'board' in report and all(key in report for key in keys):
+            if report['unreported'] is None:
+                raise ValueError(report.get('unreported_reason') or 'unknown unreported builds')
+            if report['board'] not in ('empty', 'work') or any(
+                    not isinstance(report[k], list) or any(not isinstance(row, dict) or not row.get('id')
+                                                          for row in report[k]) for k in keys):
+                raise ValueError('invalid docket stalled board')
+            return emit(report['board'] == 'work', *(report[key] for key in keys))
+
+        # Legacy docket: reconstruct the board from the original stalled rows.
         tickets = ticket_rows("ls")
         queued = {}
         needs_design = []
@@ -209,7 +235,7 @@ def main():
         ready = {t["id"] for t in ticket_rows("ready")
                  if t["status"] == "open" and t["type"] != "epic"}
         # Queue membership includes approvals inherited from a parent epic.
-        attention, skipped, accounted = stopped_builds()
+        attention, skipped, accounted = stopped_builds(report)
         work = (bool(needs_design or attention or skipped) or "unclaimed" in queued.values()
                 or not ready.issubset(queued))
         outside = []
@@ -252,13 +278,7 @@ def main():
     except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
         print(f"go-state: {error}", file=sys.stderr)
         return 1
-    print(json.dumps({"go_outside_queue": outside, "board": "work" if work else "empty",
-                      **({'needs_design': needs_design} if needs_design else {}),
-                      "needs_attention": attention, **({'skipped': skipped} if skipped else {}),
-                      "unreported": reports, "stale_holds": stale, "finished_epics": finished}, indent=2))
-    if outside:
-        return 3
-    return 0 if work else 4
+    return emit(work, outside, needs_design, attention, skipped, reports, stale, finished)
 
 
 if __name__ == "__main__":

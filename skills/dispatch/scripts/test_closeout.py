@@ -61,7 +61,7 @@ elif tool == 'docket':
         sys.exit(int(os.getenv('EXIT', '0')))
     elif args == ['question','ls','--json']: print(os.environ['ANSWERS'])
     elif args == ['ready','--go','--json']: print('[{"id":"x-1","pickup":"unclaimed"}]')
-    elif args == ['stalled','--json']: print('{"tickets":[],"skipped":[]}')
+    elif args == ['stalled','--json']: print(os.getenv('STALLED', '{"tickets":[],"skipped":[]}'))
     elif 'DOCKET_PATH' in os.environ and args[0] in ('doc', 'check'):
         os.environ['PATH'] = os.environ['DOCKET_PATH']
         os.execvp('docket', ['docket', *args])
@@ -1317,6 +1317,10 @@ fi
         self.build_without_pr()
         (self.tree/'code').write_text('unsaved')
         self.assertIn('dirty worktree', self.cli(*RETIRE, code=2))
+
+    def test_retire_defers_to_docket_for_open_grandchild(self):
+        self.env.update(EPIC='x-0', SIBLING='closed', STALLED='{"finished_epics":[]}')
+        self.assertNotIn('finished_epic', self.cli(*RETIRE))
 
     def test_retire_announces_last_child_once(self):
         self.env.update(EPIC='x-0', SIBLING='closed')

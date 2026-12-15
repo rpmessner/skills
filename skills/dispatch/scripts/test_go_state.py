@@ -19,7 +19,7 @@ def ticket(ticket_id, status, go=None, kind='task', blocked_by=()):
 class GoStateTest(unittest.TestCase):
     def run_script(self, tickets, queued=(), running=(), ready=(), pickup=None, builds=(),
                    published=(), holds=None, other=(), stalled=(), skipped=(), questions=(), steps=(),
-                   why=None):
+                   why=None, board=None):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         subprocess.run(['git', 'init', '-q', temp.name], check=True)
@@ -60,7 +60,7 @@ class GoStateTest(unittest.TestCase):
             f'if Path.cwd().name == "other": tickets={other!r}\n'
             'if sys.argv[1:]==["ls","--json"]: print(json.dumps(tickets))\n'
             'elif sys.argv[1:]==["stalled","--json"]:\n'
-            f'    print(json.dumps({{"tickets": {stalled!r}, "skipped": {skipped!r}}}))\n'
+            f'    print(json.dumps({{"tickets": {stalled!r}, "skipped": {skipped!r}, **{board or {}!r}}}))\n'
             'elif sys.argv[1:] in (["question","ls","--json"], ["step","list","--json"]):\n'
             '    Path(sys.argv[1]).touch(exist_ok=False)\n'
             f'    rows = {questions!r} if sys.argv[1] == "question" else {steps!r}\n'
@@ -91,6 +91,23 @@ class GoStateTest(unittest.TestCase):
                                 cwd=temp.name, env={**os.environ, 'PATH': temp.name,
                                                     'XDG_CONFIG_HOME': str(root / 'config')})
         return result, (json.loads(result.stdout) if result.stdout else None)
+
+    def test_docket_board_replaces_local_rules(self):
+        board = dict(board='work', stale_holds=[dict(id='a-1', reason='duplicate', age_minutes=1)],
+                     finished_epics=[], go_outside_queue=[], needs_design=[], needs_attention=[],
+                     skipped_builds=[dict(id='a-2', kind='turn_ended', terminal='t2', reason='offline')],
+                     unreported=[], unreported_reason=None)
+        result, out = self.run_script([], queued=None, board=board, skipped=['not a build'])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(out['skipped'], board['skipped_builds'])
+        self.assertEqual(out['stale_holds'], board['stale_holds'])
+        self.assertNotIn('needs_design', out)
+        board.update(board='empty', skipped_builds=[], go_outside_queue=[{'id': 'a-3'}])
+        self.assertEqual(self.run_script([], board=board)[0].returncode, 3)
+        board.update(unreported=None, unreported_reason='no history')
+        result, out = self.run_script([], board=board)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('no history', result.stderr)
 
     def test_only_rescope_gets_an_hour_after_a_wait_ends(self):
         at = (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat()
