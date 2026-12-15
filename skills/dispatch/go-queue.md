@@ -6,7 +6,8 @@ Check holds and ownership first. Apply **Owner asks** in `SKILL.md` even if the 
 
 - `stale_claim: true` in ready or `claimed, nothing running` in check: before launching, confirm nothing else owns the ticket (`hc ls --all --label ticket=<id>`, its `builds/<id>/` documents), then reset it yourself with `docket update <id> --status open` and a `docket note` saying why. Do not ask Ryan to approve or run that edit.
 - For each `stale_holds` entry **this turn**, run the command, preview or check yourself if possible, verify directly (installed version, `hc get`, PR) and act, or file a step or question and release the hold. Never just report waiting. If an open pull request, question or step already covers the ask, release the redundant owner hold without creating another ask.
-- `go_outside_queue` (direct marks on blocked or deferred tickets): tell Ryan in one line what holds the ticket (its blockers or deferred status) and what you will do about it.
+- `go_outside_queue`: tell Ryan in one line what blocks each ticket or why it’s deferred and what you’ll do. For a stalled `root`, include `why` and place the hold on the root.
+  Open tickets docket accounts as `blocked_by` approved work need no line to Ryan and no hold.
 - If the acceptance criteria need a decision (e.g. a dependency no longer exists), in addition to any Go queue hold, propose the way to make it happen, or a rewrite of the acceptance line, as one `docket question new --ticket <id> --kind choice` with a recommendation.
 
 ## Build

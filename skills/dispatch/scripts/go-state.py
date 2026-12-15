@@ -3,7 +3,8 @@
 
 Run in a docket repo's main checkout. stdout is JSON:
   go_outside_queue  tickets carrying their own go mark that are open or deferred
-                    but neither in `docket ready --go` nor running
+                    but neither in `docket ready --go` nor running; excludes open
+                    tickets accounted blocked_by, includes stalled root and why when available
   unreported        stopped builds with a current report but no open PR
   stale_holds       duplicate asks and owner holds beside a pull request in review immediately; other holds over an hour old without a live wait
   finished_epics    unclosed epics with at least one child and all children closed
@@ -161,11 +162,10 @@ def stopped_builds():
         raise ValueError('invalid docket stalled report')
     global_skip = next((note for note in notes if note == 'Pull request read skipped.'), None)
     named = {note['id']: note['reason'] for note in notes if isinstance(note, dict)}
-    attention, skipped, in_review = [], [], set()
+    attention, skipped, accounted = [], [], {}
     for row in report['tickets']:
         state = row['accounted']
-        if state['kind'] == 'in_review':
-            in_review.add(row['id'])
+        accounted[row['id']] = state
         if state['kind'] not in STOPPED:
             continue
         key = row['id']
@@ -175,7 +175,7 @@ def stopped_builds():
             skipped.append({**entry, 'reason': reason})
         else:
             attention.append(entry)
-    return attention, skipped, in_review
+    return attention, skipped, accounted
 
 
 def main():
@@ -198,7 +198,7 @@ def main():
         ready = {t["id"] for t in ticket_rows("ready")
                  if t["status"] == "open" and t["type"] != "epic"}
         # Queue membership includes approvals inherited from a parent epic.
-        attention, skipped, in_review = stopped_builds()
+        attention, skipped, accounted = stopped_builds()
         work = (bool(needs_design or attention or skipped) or "unclaimed" in queued.values()
                 or not ready.issubset(queued))
         outside = []
@@ -207,8 +207,14 @@ def main():
                 continue
             # docket ls exposes both legacy ticket marks and Git common-dir marks.
             if ticket.get("go") and ticket["id"] not in queued:
-                outside.append({"id": ticket["id"], "title": ticket["title"], "go": True,
-                                "status": ticket["status"], "blocked_by": ticket["blocked_by"]})
+                state = accounted.get(ticket["id"], {})
+                if ticket["status"] == "open" and state.get("kind") == "blocked_by":
+                    continue
+                entry = {"id": ticket["id"], "title": ticket["title"], "go": True,
+                         "status": ticket["status"], "blocked_by": ticket["blocked_by"]}
+                if state.get("kind") == "stalled":
+                    entry.update({k: state[k] for k in ("root", "why") if k in state})
+                outside.append(entry)
         if outside:
             # Ready omits live builds even before they claim their tickets.
             capacity = read(["docket", "capacity", "--json"])
@@ -227,6 +233,7 @@ def main():
                     asks[row['id']] = is_open
                 if is_open and 'ticket' in row:
                     excluded.add(row['ticket'])
+        in_review = {key for key, state in accounted.items() if state['kind'] == 'in_review'}
         waiting, stale = hold_state(tickets, asks, in_review)
         reports = unreported(tickets, excluded | waiting)
         finished = finished_epics(tickets)
