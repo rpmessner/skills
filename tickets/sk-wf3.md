@@ -2,7 +2,7 @@
 id: sk-wf3
 title: "to-tickets and design-pack say every pictured option needs its own image files"
 type: chore
-status: deferred
+status: closed
 priority: 3
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-15
-closed: null
-close_reason: null
+closed: 2026-12-15
+close_reason: "No change needed. Scratch-repo evidence (builds/sk-wf3/report.md): the installed docket accepts one Before image shared across options when it is given once per change, which is what to-tickets already says; it refuses only a Before given twice for the same change ('file before once per change'). The 2026-12-14 refusal belonged to the old list form."
 ---
 
 ## For you
