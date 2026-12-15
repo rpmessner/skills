@@ -184,7 +184,7 @@ else:
                              listing=json.dumps({'terminals': [self.finished]}))
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertEqual(result.stdout, '')
-        self.assertIn('launch failed', result.stderr)
+        self.assertEqual(result.stderr, 'coordinator-start: hc run failed: launch failed\n')
         run, = [c for c in self.calls if c[1] == 'run']
         self.assert_resume(run)
 

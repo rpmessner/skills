@@ -185,7 +185,7 @@ def start(repo, name, role, space, session):
         'hc', 'run', '--bg', '--outlive-parent', '--json', '--name', name,
         '--cwd', str(repo), '--label', f'role={role}',
         *(['--label', f'herdr.space={space}'] if space is not None else []),
-        *labels, '--', *command])
+        *labels, '--', *command], stderr=subprocess.PIPE if space is None else None)
     return json.loads(result)['address']
 
 
@@ -227,7 +227,12 @@ def main():
             session, previous = recovery(repo, name, finished, args.fresh, headless=True)
             if args.resume_from is not None and (previous != args.resume_from or not session):
                 raise ValueError(f'{args.resume_from} is not the resumable coordinator for {name}')
-            address = start(repo, name, role, None, session)
+            try:
+                address = start(repo, name, role, None, session)
+            except subprocess.CalledProcessError as exc:
+                # The default exception includes the entire coordinator prompt.
+                detail = ' '.join(exc.stderr.decode(errors='replace').splitlines())
+                raise ValueError(f'hc run failed: {detail or exc.returncode}') from exc
         print(json.dumps({'address': verified_address(address, repo, role)}, separators=(',', ':')))
         return
 
