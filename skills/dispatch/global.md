@@ -9,8 +9,12 @@ For each notice, run `docket coordinator --json`. Route by `source` at the repo�
 - **`unreachable`, `conflict`, `ambiguous`, not configured or failed read:** tell Ryan once in chat what docket reported (quote the `reason`, `fix` or error) and how to start a coordinator: `coordinator-start <main-checkout>`. Stop for this repo. Never merge or assume coverage.
 - **`covered`:** do only these two things:
   1. Tell Ryan once in chat: “<repo> has no coordinator. Run `coordinator-start <main-checkout>` to start one.” Include ready ticket IDs and outstanding build questions in that notice. Leave them to the repo coordinator, even with Go.
-  2. Merge only a PR Ryan approved in docket. Verify the exact PR URL against the current record, not the notice. For ticket repos, run `docket question show <id> --json` in the main checkout; require `kind=confirm`, `status=answered`, `answer=accept` and matching `pull`. For watch-only repos use `docket pull show <url> --json`; require matching `pull`, `approved=true`, `by=owner`, `source=window` and timestamp `at`. If verification fails, stop. Run the following command alone; stop and report any refusal. No repo close-out.
+  2. Merge only the commit Ryan approved in docket. Run `gh pr view <url> --json headRefOid,state`; require `OPEN` and a full `headRefOid`. Verify the exact URL against the record, not the notice:
+     - Ticket repo: in the main checkout run `docket question show <id> --json`. Require matching `pull`, `kind=confirm`, `status=answered`, `answer=accept` and a final history entry with `action=accept` and `head` equal to `headRefOid`.
+     - Watch-only repo: `docket pull show <url> --json` returns a local receipt, not live authorization. Require matching `pull`, `approved=true`, `by=owner`, `source=window`, timestamp `at` and top-level `head` equal to `headRefOid`.
+
+     Stop on any failed check. For stale or headless approval, tell Ryan once with the link to press Approve again on docket’s Pull requests tab and wait. On success run this command alone with the literal full SHA; stop and report any refusal. No repo close-out.
 
      ```sh
-     gh pr merge <n> --merge --repo owner/name
+     gh pr merge <n> --merge --repo owner/name --match-head-commit <full-sha>
      ```

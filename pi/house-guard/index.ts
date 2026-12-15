@@ -15,7 +15,7 @@ export function check(command: string, cwd: string): string | undefined {
 	for (const hook of hooks) {
 		const r = spawnSync(hook, { input, encoding: "utf8", timeout: 15_000 });
 		if (r.status === 0) continue;
-		if (r.status === 2) return r.stderr.trim();
+		if (r.status === 2) return r.stderr.trim() || `BLOCKED: ${hook} refused the command.`;
 		// Fail closed: a guard that cannot run must not wave commands through.
 		const why = r.error?.message ?? (r.stderr.trim() || `exit ${r.status ?? r.signal}`);
 		return `BLOCKED: house-guard could not run ${hook} (${why}).\nCommand: ${command}`;
