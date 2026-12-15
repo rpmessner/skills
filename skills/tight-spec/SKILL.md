@@ -134,6 +134,8 @@ proposed machines checked with `statechart`, mockups critiqued with `ux-critique
 is required for a project spec; a part is skipped only by the skip tests in `design-pack`. Fold any gap the pack
 exposes back into the spec.
 
+If anything changes what a user sees, even outside a project spec, show the owner the `design-pack` UI views as images. No build until he accepts or picks a design in a docket question with those images as evidence. Pass the question ID to `to-tickets` for each affected ticket.
+
 ## 5. Gate and hand off
 
 Before asking for approval, you must be able to answer:
