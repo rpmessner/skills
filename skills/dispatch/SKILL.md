@@ -58,7 +58,7 @@ Raise **needs coordinator** to Ryan in the same turn per **Owner asks**; the app
 
 1. Run `docket ready --go --json`, `docket check` and `python3 "$D/go-state.py"` in that repo. Exit 1 means unknown, not clear. Read `docket show <id> --json` for the ticket Ryan named.
 2. Check holds and ownership first: `stale_claim` (verify), `stale_holds` (resolve), `go_outside_queue` (hidden marks). Apply **Owner asks** even if empty.
-3. Check every pickup: `unclaimed` (Build), `building` (labels), `held` (Hold), `waiting_on_you` (existing ask), `waiting_for_slot` (Slots), `needs_design` by `why` (`missing`, `incomplete`, `not_approved`, `pending`).
+3. Check every pickup: `unclaimed` (Build), `building` (labels), `held` (Hold), `waiting_on_you` (existing ask), `in_review` (its PR is the ask), `waiting_for_slot` (Slots), `needs_design` by `why` (`missing`, `incomplete`, `not_approved`, `pending`).
 4. **Wake-ups:** `turn_ended`, `build_blocked`, `build_error` (stopped). Handle `unreported` (reports), `needs_attention` (terminal), `skipped` (PR check) and `finished_epics` (close-out) this turn. Never launch a second build.
 5. Check `board`: handle `work`; for `empty` follow **Next Go** even with hidden marks. End each wake by rechecking labels and `docket ready --go --json` for every direct or epic Go ID.
 
