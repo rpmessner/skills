@@ -134,7 +134,7 @@ proposed machines checked with `statechart`, mockups critiqued with `ux-critique
 is required for a project spec; a part is skipped only by the skip tests in `design-pack`. Fold any gap the pack
 exposes back into the spec.
 
-If anything changes what a user sees, even outside a project spec, show the owner the `design-pack` UI views as images. No build until he accepts or picks a design in a docket question with those images as evidence. Pass the question ID to `to-tickets` for each affected ticket.
+For any visible change, even outside a project spec, prepare named options with `design-pack` images for every change. Spec approval is not design approval. Follow `to-tickets`: label each affected ticket `design`, ask on that ticket with `--kind design`, named options, `--design-options` JSON (option → change → image URLs) and one `--evidence` per image in order. Use same-repo `pr-assets`: `https://github.com/OWNER/REPO/blob/FULL_COMMIT/TICKET/NAME/FILE.png?raw=true`. Only the owner picking a pictured option approves it. No separate Accept.
 
 ## 5. Gate and hand off
 

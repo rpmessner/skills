@@ -14,7 +14,13 @@ This skill plans; it never starts implementing.
 
 ## 0. Start gate
 
-If a ticket changes what a user sees (window, page, terminal layout, theme, colour or interface copy), it is **not buildable** until the owner sees the `design-pack` UI views as images and accepts or picks a design in a docket question listing those images as evidence. Record the question ID on the ticket. This applies even to small changes.
+Even a small change to layout, colour or interface copy needs **ticket-level design approval**. When publishing the tickets:
+
+1. Label each affected build ticket `design` in the main checkout. Preserve other labels. An epic label or answer does not count.
+2. For that ticket, create a `docket question new` with `--kind design`, named `--option` choices and `--design-options '{"Keep colour":{"badge":["URL"]},"Neither":{}}'`. List every change in the ask. Map each option to its changes and each change to its ordered `design-pack` images. Attach each image with `--evidence URL` in display order. Use `pr-assets` in the same repo: `https://github.com/OWNER/REPO/blob/FULL_COMMIT/TICKET/NAME/FILE.png?raw=true` (see `pr`).
+3. Wait for the owner to **pick a pictured option**. No separate Accept. Require `design_approved: true` from `docket question show QUESTION --json` before building. Go is separate.
+
+Uncovered visible change? Stop. The coordinator marks the ticket and asks again with a new proposal. Neither builders nor coordinators may change labels to bypass review.
 
 Run this skill only when one of these is true:
 

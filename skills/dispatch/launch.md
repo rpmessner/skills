@@ -13,7 +13,7 @@ python3 "$D/launch.py" prepare <ticket> --name <build> --branch <type/ticket-slu
 
 Pick a unique short kebab-case name. The new sibling worktree takes that name; Herdr uses the folder as the visible space title. For an existing worktree (even in another repo), confirm sole ownership and supply its actual branch. Choose an available, authenticated model (`pi --list-models`) per [Billing and fallback](models.md#billing-and-fallback). Use `--also` for tickets carried by this build.
 
-For your own change, add `--self --design <question-id>` or `--self --design none` using the Design rule below. Work in the printed worktree; skip the brief, `start` and report. Use the same review, gates and close-out. After retirement, another `prepare` replaces `loop.md`. Rewrite `pr.md` for the new change; git keeps the history. Docket assigns the next brief and report paths separately.
+For your own change, add `--self` with repeated `--design 'TICKET QUESTION PROPOSAL OPTION'` or `--design none` using the Design rule below. Work in the printed worktree; skip the brief, `start` and report. Use the same review, gates and close-out. After retirement, another `prepare` replaces `loop.md`. Rewrite `pr.md` for the new change; git keeps the history. Docket assigns the next brief and report paths separately.
 
 For a build, write one file with a `## <blank name>` heading for every `<<FILL: …>>` line in the printed brief. Copy names exactly (e.g. `## TDD seams and other skills`). Each section body replaces its marker line verbatim. Run `python3 "$D/launch.py" fill <ticket> --from <file>`; fix missing or unknown sections and retry on refusal. Review the brief before `start`, which refuses leftover blanks. [brief-template.md](brief-template.md) supplies Standing rules, including for fix rounds. Narrow commit permission if needed.
 
@@ -21,7 +21,7 @@ For a build, write one file with a `## <blank name>` heading for every `<<FILL: 
 - Skills: agreed `tdd` seams or why none, plus task-specific skills. Decisions: settled choices the build must not re-ask.
 - Scope: allowed paths, off-limits work, sibling builds and deploy constraints.
 - Browser checks: inspect `devserve` registration as well as running units. Keep only applicable instructions, or write “None”.
-- Design: if work changes what a user sees (window, page, terminal layout, theme, colour or interface copy), never use `None`. Start `## Design` with `Approved: <question-id>` from the ticket, then list the images the owner saw, one path or URL per line. Missing approval? Follow `to-tickets`: show the `design-pack` images and get the owner's answer on the ticket or parent epic first. Otherwise, for nonvisual work, write exactly `None: nothing a user sees changes.`
+- Design: under `## Design` write one `TICKET QUESTION PROPOSAL OPTION` line per build ticket labelled `design`, including `--also`. Read `docket question show QUESTION --json`: require `design_approved: true` and copy `proposal` (64 lowercase hex digits) and `approved_option` (rest of line). Only wholly unmarked work uses `None: nothing a user sees changes`. If any visible change lacks coverage, stop. The coordinator marks the ticket and re-asks per `to-tickets`. Never change labels to bypass review.
 - Done when: checkable criteria, exact gate, expected result, tests and evidence.
 
 ## Launch
