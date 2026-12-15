@@ -7,9 +7,10 @@ Run in a docket repo's main checkout. stdout is JSON:
   unreported        stopped builds with a current report but no open PR
   stale_holds       duplicate asks and owner holds beside a pull request in review immediately; other holds over an hour old without a live wait
   finished_epics    unclosed epics with at least one child and all children closed
+  needs_design      Go tickets needing a proposal or revision (id, why), if any
   needs_attention   stopped builds not covered by a wait or review
   skipped           stopped builds needing manual PR checks, if any
-  board             work for finished_epics, needs_attention, skipped or unclaimed/unapproved ready tickets, else empty
+  board             work for finished_epics, needs_design, needs_attention, skipped or unclaimed/unapproved ready tickets, else empty
 Exit 1: read failed (unknown). Hidden marks (3) take precedence over empty (4).
 Exit 0: work with no hidden marks.
 """
@@ -24,7 +25,7 @@ import tomllib
 
 
 STOPPED = {'turn_ended', 'build_blocked', 'build_error'}
-PICKUPS = {'unclaimed', 'building', 'held', 'waiting_on_you', 'waiting_for_slot', *STOPPED}
+PICKUPS = {'unclaimed', 'building', 'held', 'waiting_on_you', 'waiting_for_slot', 'needs_design', *STOPPED}
 
 
 def read(command, cwd=None):
@@ -167,15 +168,26 @@ def stopped_builds():
 def main():
     try:
         tickets = ticket_rows("ls")
-        queued = {t["id"]: t["pickup"] for t in ticket_rows("ready", "--go")}
-        for key, pickup in queued.items():
+        queued = {}
+        needs_design = []
+        for row in ticket_rows("ready", "--go"):
+            key, pickup = row["id"], row["pickup"]
             if pickup not in PICKUPS:
                 raise ValueError(f"unknown pickup for {key}: {pickup}")
+            queued[key] = pickup
+            if pickup == "needs_design":
+                why = row.get("why")
+                if why == "pending":
+                    continue
+                if why not in ("missing", "incomplete", "not_approved"):
+                    raise ValueError(f"unknown needs_design why for {key}: {why}")
+                needs_design.append({"id": key, "why": why})
         ready = {t["id"] for t in ticket_rows("ready")
                  if t["status"] == "open" and t["type"] != "epic"}
         # Queue membership includes approvals inherited from a parent epic.
         attention, skipped, in_review = stopped_builds()
-        work = bool(attention or skipped) or "unclaimed" in queued.values() or not ready.issubset(queued)
+        work = (bool(needs_design or attention or skipped) or "unclaimed" in queued.values()
+                or not ready.issubset(queued))
         outside = []
         for ticket in tickets:
             if ticket["status"] not in ("open", "deferred") or ticket["type"] == "epic":
@@ -210,6 +222,7 @@ def main():
         print(f"go-state: {error}", file=sys.stderr)
         return 1
     print(json.dumps({"go_outside_queue": outside, "board": "work" if work else "empty",
+                      **({'needs_design': needs_design} if needs_design else {}),
                       "needs_attention": attention, **({'skipped': skipped} if skipped else {}),
                       "unreported": reports, "stale_holds": stale, "finished_epics": finished}, indent=2))
     if outside:

@@ -18,7 +18,8 @@ def ticket(ticket_id, status, go=None, kind='task', blocked_by=()):
 
 class GoStateTest(unittest.TestCase):
     def run_script(self, tickets, queued=(), running=(), ready=(), pickup=None, builds=(),
-                   published=(), holds=None, other=(), stalled=(), skipped=(), questions=(), steps=()):
+                   published=(), holds=None, other=(), stalled=(), skipped=(), questions=(), steps=(),
+                   why=None):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         subprocess.run(['git', 'init', '-q', temp.name], check=True)
@@ -73,12 +74,15 @@ class GoStateTest(unittest.TestCase):
             f'    print(json.dumps({{"path": "{root}/builds/" + sys.argv[4] + "/loop.md"}}))\n'
             'elif sys.argv[1:]==["ready","--go","--json"]:\n'
             '    if queued is None: sys.exit(2)\n'
-            '    print(json.dumps([dict(t, pickup=pickup.get(t["id"], "unclaimed"))\n'
+            f'    why = {why or {}!r}\n'
+            '    print(json.dumps([dict(t, pickup=pickup.get(t["id"], "unclaimed"),\n'
+            '                           **({"why": why[t["id"]]} if t["id"] in why else {}))\n'
             '                      for t in tickets if t["id"] in queued]))\n'
             'elif sys.argv[1:]==["ready","--json"]:\n'
             '    if ready is None: sys.exit(2)\n'
             '    if ready == {}: print("{}"); sys.exit()\n'
-            '    print(json.dumps([t for t in tickets if t["id"] in ready or t["id"] in queued]))\n'
+            '    print(json.dumps([t for t in tickets if t["id"] in ready or\n'
+            '                      (t["id"] in queued and pickup.get(t["id"]) != "needs_design")]))\n'
             'elif sys.argv[1:]==["capacity","--json"]:\n'
             f'    print(json.dumps({{"ids": {running!r}, "running": {len(running) if running is not None else None}}}))\n'
             'else: sys.exit(2)\n')
@@ -225,6 +229,45 @@ class GoStateTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 4, result.stderr)
                 self.assertEqual(out['board'], 'empty')
                 self.assertEqual(out['needs_attention'], [])
+
+    def test_pending_design_is_accounted_not_work(self):
+        result, out = self.run_script(
+            [ticket('a-1', 'open', go=GO)], queued=['a-1'],
+            pickup={'a-1': 'needs_design'}, why={'a-1': 'pending'},
+            stalled=[{'id': 'a-1', 'accounted': {'kind': 'asked'}}])
+        self.assertEqual(result.returncode, 4, result.stderr)
+        self.assertEqual(out['board'], 'empty')
+        self.assertNotIn('a-1', result.stdout)
+
+    def test_design_work_lists_only_actionable_reasons(self):
+        why = {'a-1': 'missing', 'a-2': 'incomplete', 'a-3': 'not_approved', 'a-4': 'pending'}
+        result, out = self.run_script(
+            [ticket(key, 'open', go=GO) for key in why], queued=list(why),
+            pickup=dict.fromkeys(why, 'needs_design'), why=why,
+            stalled=[{'id': 'a-1', 'accounted': {'kind': 'stalled'}}])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(out['board'], 'work')
+        self.assertEqual(out['needs_design'], [{'id': key, 'why': reason}
+                                              for key, reason in why.items() if reason != 'pending'])
+        self.assertEqual(out['needs_attention'], [])
+
+    def test_design_does_not_hide_a_stopped_terminal(self):
+        evidence = {'kind': 'build_error', 'terminal': 't7'}
+        result, out = self.run_script(
+            [ticket('a-1', 'open', go=GO)], queued=['a-1'],
+            pickup={'a-1': 'needs_design'}, why={'a-1': 'missing'},
+            stalled=[{'id': 'a-1', 'accounted': evidence}])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(out['needs_design'], [{'id': 'a-1', 'why': 'missing'}])
+        self.assertEqual(out['needs_attention'], [{'id': 'a-1', **evidence}])
+
+    def test_unknown_or_absent_design_reason_fails(self):
+        for why in ({'a-1': 'future'}, {}):
+            with self.subTest(why=why):
+                result, _ = self.run_script([ticket('a-1', 'open', go=GO)], queued=['a-1'],
+                                            pickup={'a-1': 'needs_design'}, why=why)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn('unknown needs_design why for a-1', result.stderr)
 
     def test_no_available_pickup_is_empty(self):
         pickup = {'a-1': 'held', 'a-2': 'waiting_on_you', 'a-3': 'building'}
