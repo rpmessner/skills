@@ -419,6 +419,13 @@ def ticket(a):
     if parents:
         report_finished_epics(parents)
     run('docket', 'check')
+    if a.close:
+        # Closed work keeps its Go mark until cleared; docket check warns until then.
+        for target in targets:
+            try:
+                run('docket', 'check', '--clean-closed', target)
+            except (OSError, subprocess.SubprocessError) as error:
+                print(f'could not clear the Go mark of {target}: {error}', file=sys.stderr)
 
 
 def build_previews(a):
