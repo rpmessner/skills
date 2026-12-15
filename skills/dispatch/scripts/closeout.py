@@ -713,13 +713,41 @@ def remove_branch(a):
 FOLDERS = SYNC['FOLDERS']
 
 
+def records_branch(a):
+    stem = f'chore/{a.ticket}-records'
+    pattern = f'refs/heads/{stem}*'
+    local = git('.', 'for-each-ref', '--format=%(objectname) %(refname)', pattern)
+    remote = git('.', 'ls-remote', '--heads', 'origin', pattern)
+    tips = {}
+    for line in local.splitlines() + remote.splitlines():
+        tip, ref = line.split()
+        tips.setdefault(ref, set()).add(tip)
+
+    number = 1
+    while True:
+        branch = stem if number == 1 else f'{stem}-{number}'
+        require(branch not in (a.default, a.base), 'records branch is the default or work branch')
+        existing = tips.get('refs/heads/' + branch)
+        if not existing:
+            return branch
+        refusal = f'inspect existing branch {branch}'
+        try:
+            pr = json.loads(output('gh', 'pr', 'view', branch, '--json',
+                                   'state,headRefName,baseRefName,isCrossRepository'))
+            require(isinstance(pr, dict) and pr.get('isCrossRepository') is False and pr.get('state') == 'MERGED' and
+                    pr.get('headRefName') == branch and pr.get('baseRefName') == a.base, refusal)
+            for tip in existing:
+                run('git', 'merge-base', '--is-ancestor', tip, a.target)
+        except (subprocess.CalledProcessError, json.JSONDecodeError) as exc:
+            raise ValueError(refusal) from exc
+        number += 1
+
+
 def check_records(a):
     checkout(a)
-    a.branch = f'chore/{a.ticket}-records'
-    require(a.branch not in (a.default, a.base), 'records branch is the default or work branch')
     a.files, _ = SYNC['local_records'](a.target if a.separate else None)
     require(a.files, 'nothing to publish')
-    require(not git('.', 'branch', '--list', a.branch), f'inspect existing branch {a.branch}')
+    a.branch = records_branch(a)
     require(not git('.', 'ls-files', '--unmerged', '-z', '--', *FOLDERS), 'unmerged records')
     a.deletions = set()
     for file in a.files:

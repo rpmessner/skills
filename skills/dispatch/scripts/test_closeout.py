@@ -47,7 +47,8 @@ if tool == 'gh':
     elif args[:2] == ['pr','view']:
         if os.getenv('NO_PR'): sys.exit('no pull requests found for branch')
         print(json.dumps(dict(url=os.environ['URL'],state=os.getenv('STATE','MERGED'),
-                              headRefName='feat/demo',baseRefName=os.getenv('PR_BASE','main'))))
+                              headRefName=args[2] if args[2].startswith('chore/x-1-records') else 'feat/demo',
+                              isCrossRepository=bool(os.getenv('FORK')),baseRefName=os.getenv('PR_BASE','main'))))
     else: sys.exit(95)
 elif tool == 'docket':
     if args == ['pull','show',os.environ['URL'],'--json']:
@@ -242,6 +243,57 @@ class CloseoutTest(unittest.TestCase):
                          self.git(self.remote, 'rev-parse', 'work'))
         self.git(self.remote, 'update-ref', 'refs/heads/work', 'chore/x-1-records')
         self.assertIn('nothing to publish', self.cli(*RECORDS, code=2))
+
+    def test_records_again_after_merge(self):
+        self.work_branch()
+        self.env['PR_BASE'] = 'work'
+        branch = 'chore/x-1-records'
+        self.cli(*RECORDS)
+        for suffix in ('-2', '-3'):
+            tip = self.git(self.remote, 'rev-parse', branch)
+            self.git(self.remote, 'update-ref', 'refs/heads/work', tip)
+            self.report.write_text(suffix)
+            self.cli(*RECORDS)
+            for repo in (self.repo, self.remote):
+                self.assertEqual(self.git(repo, 'rev-parse', branch), tip)
+            branch = 'chore/x-1-records' + suffix
+            self.assertEqual(self.git(self.remote, 'rev-parse', branch + '^'), tip)
+            self.assertIn(f'gh pr create --base work --head {branch}', self.calls.read_text())
+
+    def check_unfinished_records(self, state, base):
+        self.work_branch()
+        branch = 'chore/x-1-records'
+        self.cli(*RECORDS)
+        self.git(self.repo, 'branch', '-m', branch, 'saved')  # origin only
+        self.git(self.remote, 'update-ref', 'refs/heads/work', branch)
+        self.report.write_text('new')
+        self.env.update(STATE=state, PR_BASE=base)
+        self.assertIn(f'inspect existing branch {branch}', self.cli(*RECORDS, code=2))
+
+    def test_records_again_open(self):
+        self.check_unfinished_records('OPEN', 'work')
+
+    def test_records_again_closed(self):
+        self.check_unfinished_records('CLOSED', 'work')
+
+    def test_records_again_fork(self):
+        self.env['FORK'] = '1'
+        self.check_unfinished_records('MERGED', 'work')
+
+    def test_records_again_wrong_base(self):
+        self.check_unfinished_records('MERGED', 'main')
+
+    def test_records_again_refuses_unmerged_tip(self):
+        self.work_branch()
+        self.env['PR_BASE'] = 'work'
+        branch = 'chore/x-1-records'
+        self.cli(*RECORDS)
+        self.git(self.remote, 'update-ref', 'refs/heads/work', branch)
+        self.report.write_text('second')
+        self.cli(*RECORDS)
+        branch += '-2'
+        self.git(self.repo, 'branch', '-f', branch, 'origin/work')
+        self.assertIn(f'inspect existing branch {branch}', self.cli(*RECORDS, code=2))
 
     def test_work_mixed_records(self):
         self.work_branch()
