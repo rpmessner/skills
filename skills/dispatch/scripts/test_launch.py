@@ -134,6 +134,11 @@ else:
         # Every pi build leaves its harness log folder at the worktree root.
         (self.tree/'.pi').mkdir()
         (self.tree/'.pi/jev-lens.log').touch()
+        log = self.tree/'skills/dispatch/.pi/jev-lens.log'
+        log.parent.mkdir(parents=True)
+        log.touch()
+        (self.tree/'sub/.pi').mkdir(parents=True)
+        (self.tree/'sub/.pi/x.log').touch()
         self.assertIn('already attempted', self.cli('start', 'demo-1', code=2))
         self.brief = self.docs/'brief-r2.md'
         self.assertEqual(self.cli('round', 'demo-1'), str(self.brief))
@@ -189,17 +194,29 @@ else:
 
     def test_round_requires_clean_recorded_tree(self):
         self.park()
-        dirty = self.tree/'dirty'
-        dirty.touch()
-        self.unchanged('round', 'dirty')
-        dirty.unlink()
-        # Only the pi harness folder at the build root is runtime state, as in closeout.
-        (self.tree/'sub/.pi').mkdir(parents=True)
-        (self.tree/'sub/.pi/log').touch()
-        self.unchanged('round', 'dirty')
-        (self.tree/'sub/.pi/log').unlink()
-        (self.tree/'sub/.pi').rmdir()
-        (self.tree/'sub').rmdir()
+        log = self.tree/'skills/dispatch/.pi/jev-lens.log'
+        log.parent.mkdir(parents=True)
+        log.touch()
+        runtime = self.tree/'sub/.pi'
+        runtime.parent.mkdir()
+        runtime.symlink_to(log.parent)
+        with self.subTest('symlink'):
+            self.unchanged('round', '?? sub/.pi')
+        runtime.unlink()
+        other = self.tree/'sub/x.log'
+        other.touch()
+        with self.subTest('ordinary file'):
+            self.unchanged('round', '?? sub/x.log')
+        other.unlink()
+        runtime.mkdir()
+        (runtime/'config').touch()
+        self.git('add', 'sub/.pi/config', cwd=self.tree)
+        self.git('-c', 'user.name=Test', '-c', 'user.email=test@example.org',
+                 'commit', '-qm', 'track config', cwd=self.tree)
+        (runtime/'x.log').touch()
+        self.unchanged('round', '?? sub/.pi/x.log')
+        (runtime/'x.log').unlink()
+        log.unlink()
         self.git('branch', '-m', 'wrong', cwd=self.tree)
         self.unchanged('round', 'expected branch')
         self.git('worktree', 'remove', self.tree)

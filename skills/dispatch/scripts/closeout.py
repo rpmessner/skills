@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Publish a build, retire it after merge, or publish coordinator records.
 
-Only a real, untracked .pi/ at the build root counts as runtime state.
-Publish leaves it alone; retire deletes it just before removing the worktree.
+Real, wholly untracked .pi/ directories at any depth count as runtime state.
+Publish leaves them alone; retire deletes them just before removing the worktree.
 """
 import argparse
 import json
@@ -21,7 +21,7 @@ SCRIPTS = Path(__file__).resolve().parent
 SYNC = runpy.run_path(str(SCRIPTS / 'sync-main.py'))
 LAUNCH = runpy.run_path(str(SCRIPTS / 'launch.py'))
 document = LAUNCH['document']
-RUNTIME = '.pi'
+clean_runtime_dirs = LAUNCH['clean_runtime_dirs']
 FOOTER = '🤖 Generated with [Claude Code](https://claude.com/claude-code)'
 TRAILER = 'Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>'
 
@@ -127,13 +127,7 @@ def clean(a):
     entries = git(tree, 'ls-files', '-vz').split('\0')
     require(all(not item or item.startswith('H ') for item in entries),
             'cannot verify worktree with hidden or unmerged index entries')
-    runtime = tree / RUNTIME
-    allow = (runtime.is_dir() and not runtime.is_symlink()
-             and not git(tree, 'ls-files', '-z', '--', RUNTIME))
-    changes = git(tree, 'status', '--porcelain=v1', '-z', '-uall', '--ignore-submodules=none')
-    for item in changes.split('\0'):
-        require(not item or (allow and item.startswith(f'?? {RUNTIME}/')), f'dirty worktree: {item}')
-    return allow
+    return clean_runtime_dirs(tree)
 
 
 def publication_design(a):
@@ -680,8 +674,8 @@ def remove_terminals(a):
 
 def remove_tree(a):
     if os.path.lexists(a.tree):
-        if clean(a):
-            shutil.rmtree(a.tree/RUNTIME)
+        for runtime in clean(a):
+            shutil.rmtree(runtime)
         if getattr(a, 'mockups', False) and not a.retiring_tip:
             # A retry after removing the tree must never adopt a different branch tip.
             with document(a.ticket, 'loop').open('a') as loop:

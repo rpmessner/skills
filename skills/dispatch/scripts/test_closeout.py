@@ -317,6 +317,9 @@ class CloseoutTest(unittest.TestCase):
     def test_publish(self):
         (self.tree/'.pi').mkdir()
         (self.tree/'.pi/log').touch()
+        nested = self.tree/'skills/dispatch/.pi/jev-lens.log'
+        nested.parent.mkdir(parents=True)
+        nested.touch()
         (self.repo/'code').write_text('new')
         self.git(self.repo, 'commit', '-qam', 'update')
         self.git(self.repo, 'push', '-q', 'origin', 'main')
@@ -328,6 +331,7 @@ class CloseoutTest(unittest.TestCase):
         self.assertEqual(self.calls.read_text().count('gh pr create'), 1)
         self.assertEqual((self.root/'body').read_bytes(), self.body.read_bytes())
         self.assertTrue((self.tree/'.pi/log').exists())
+        self.assertTrue(nested.exists())
         self.assertFalse(any(line.startswith('docket ') and not line.startswith('docket doc path ')
                              for line in self.calls.read_text().splitlines()))
 
@@ -831,6 +835,28 @@ No'''
             self.body.write_text(bad)
             self.assertIn('pr.md', self.publish(2))
 
+    def test_publish_refuses_non_runtime_files(self):
+        log = self.tree/'skills/dispatch/.pi/jev-lens.log'
+        log.parent.mkdir(parents=True)
+        log.touch()
+        runtime = self.tree/'sub/.pi'
+        runtime.parent.mkdir()
+        runtime.symlink_to(log.parent)
+        with self.subTest('symlink'):
+            self.assertIn('?? sub/.pi', self.publish(2))
+        runtime.unlink()
+        other = self.tree/'sub/x.log'
+        other.touch()
+        with self.subTest('ordinary file'):
+            self.assertIn('?? sub/x.log', self.publish(2))
+        other.unlink()
+        runtime.mkdir()
+        (runtime/'config').touch()
+        self.git(self.tree, 'add', 'sub/.pi/config')
+        self.git(self.tree, 'commit', '-qm', 'track config')
+        (runtime/'x.log').touch()
+        self.assertIn('?? sub/.pi/x.log', self.publish(2))
+
     def test_dirty(self):
         (self.tree/'code').write_text('edit')
         self.publish(2)
@@ -1068,6 +1094,9 @@ fi
         self.build_without_pr()
         (self.tree/'.pi').mkdir()
         (self.tree/'.pi/log').touch()
+        nested = self.tree/'skills/dispatch/.pi/jev-lens.log'
+        nested.parent.mkdir(parents=True)
+        nested.touch()
         self.assert_retired_without_changes(self.cli(*RETIRE))
         self.assertEqual(self.status.read_text(), 'closed')
 

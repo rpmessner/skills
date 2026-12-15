@@ -354,17 +354,40 @@ def confirm(address, record, deadline):
     raise ValueError(f'startup unconfirmed for {address}: {last}')
 
 
+def clean_runtime_dirs(tree, error='dirty worktree'):
+    """Refuse dirty trees; return only wholly untracked .pi directories for retirement."""
+    runtimes = set()
+    # Keep NUL-delimited paths literal, including carriage returns, for cleanup.
+    status = subprocess.check_output(['git', '-C', tree, 'status', '--porcelain=v1', '-z',
+                                      '-uall', '--ignore-submodules=none'])
+    for item in os.fsdecode(status).split('\0'):
+        if not item:
+            continue
+        parents = Path(item[3:]).parts[:-1]
+        if not item.startswith('?? ') or '.pi' not in parents:
+            raise ValueError(f'{error}: {item}')
+        relative = Path(*parents[:parents.index('.pi') + 1])
+        runtime = tree / relative
+        if runtime in runtimes:
+            continue
+        current = tree
+        for part in relative.parts:
+            current /= part
+            if current.is_symlink() or not current.is_dir():
+                raise ValueError(f'{error}: {item}')
+        if git(tree, '--literal-pathspecs', 'ls-files', '-z', '--', relative):
+            raise ValueError(f'{error}: {item}')
+        runtimes.add(runtime)
+    return runtimes
+
+
 def round_tree(fields):
     tree = Path(fields['Worktree'])
     if not tree.is_dir() or tree.resolve() != tree:
         raise ValueError(f'inspect missing or invalid worktree: {tree}')
     head = check_tree(tree, fields['Branch'])
-    # As in closeout: only a real, untracked .pi/ at the build root is runtime state.
-    runtime = tree / '.pi'
-    allow = runtime.is_dir() and not runtime.is_symlink() and not git(tree, 'ls-files', '-z', '--', '.pi')
-    for item in git(tree, 'status', '--porcelain=v1', '-z', '-uall', '--ignore-submodules=none').split('\0'):
-        if item and not (allow and item.startswith('?? .pi/')):
-            raise ValueError(f'dirty worktree: {tree}: {item}')
+    # As in closeout, test sessions can leave runtime state in subfolders.
+    clean_runtime_dirs(tree, f'dirty worktree: {tree}')
     return head
 
 
