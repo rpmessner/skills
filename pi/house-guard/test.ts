@@ -172,12 +172,25 @@ expect("block", 'touch "$(git rev-parse --git-common-dir)/docket/approvals/pr"',
 expect("block", "cd .git && touch docket/other/../approvals/pr", repo, approval);
 expect("allow", "touch docket/approvals/pr", repo);
 expect("block", 'bash -c "touch .git/docket/approvals/pr"', repo, approval);
+expect("block", 'env bash -c "touch .git/docket/approvals/pr"', repo, approval);
+expect("block", "touch .git/docket/approvals/pr", linked, approval);
+expect("allow", "cd .git/docket/approvals && cat pr", repo);
+expect("block", "cd .git/docket/approvals && touch pr", repo, approval);
+expect("block", "cd .git/docket/approvals && echo x >pr", repo, approval);
+expect("block", "node -e 'fs.writeFileSync(`.git/docket/approvals/pr`, data)'", repo, approval);
 expect("block", `python <<'PY'\nopen(".git/docket/approvals/pr", "w")\nPY`, repo, approval);
 expect("block", "cp -t.git/docket/approvals x", repo, approval);
 expect("allow", `python -c 'print("${"a".repeat(500)}")'`, repo);
 expect("allow", `bash -c "cat .git/docket/approvals/pr"`, repo);
 expect("block", "echo >", repo, "Could not verify shell destinations");
 await verdict("block", "write", { path: ".git/docket/other/../approvals/pr", content: "{}" }, approval);
+
+// Neither the metadata directory nor its symlink has a .git component.
+const metadata = join(repo, "metadata");
+git("init", "-q", `--separate-git-dir=${metadata}`, "separate");
+symlinkSync(join(metadata, "docket/approvals/sub"), join(repo, "deep"));
+await verdict("block", "write", { path: "deep/../record", content: "{}" }, approval);
+expect("block", "touch metadata/docket/approvals/pr", repo, approval);
 
 const previous = process.env.HOUSE_GUARD_HOOKS_DIR;
 process.env.HOUSE_GUARD_HOOKS_DIR = join(repo, "missing");

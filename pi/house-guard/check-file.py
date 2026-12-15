@@ -37,9 +37,15 @@ def resolve(path):
     return Path(os.path.realpath(path, strict=os.path.ALLOW_MISSING))
 
 
+def targets(path):
+    yield Path(os.path.normpath(path))
+    yield resolve(path)
+    # mv/rm can replace the last link rather than follow it.
+    yield resolve(path.parent) / path.name
+
+
 def protect(path):
-    # Check the directory entry too: mv/rm can replace a link rather than follow it.
-    for target in {Path(os.path.normpath(path)), resolve(path), resolve(path.parent) / path.name}:
+    for target in targets(path):
         if target.is_relative_to(data / STORE) or target.is_relative_to(resolve(data / STORE)):
             sys.exit(REFUSAL)
         for folder in (target, *target.parents):
@@ -119,8 +125,17 @@ def shell(command, cwd):
             operand(word(assignment.get('Value', {}).get('Parts', [])))
         if not args or os.path.basename(args[0]) in ('cat', 'ls', 'jq'):
             return node
+        if args[0] in ('cd', 'pushd'):
+            dest = args[-1] if len(args) > 1 else '~'
+            # Keep the prior cwd too: cd may be conditional or in a subshell.
+            directories.update({d / Path(dest).expanduser() for d in directories})
+            if len(directories) > 64:
+                raise ValueError
+            return node
+        shells = {'sh', 'bash', 'zsh', 'dash', 'ksh'}
         for index, arg in enumerate(args[1:], 1):
-            if os.path.basename(args[0]) in ('sh', 'bash', 'zsh', 'dash', 'ksh') and re.fullmatch('-[a-zA-Z]*c', args[index-1]):
+            if (re.fullmatch('-[a-zA-Z]*c', args[index - 1])
+                    and any(os.path.basename(a) in shells for a in args[:index - 1])):
                 for directory in directories:
                     shell(arg, directory)
                 continue
@@ -131,12 +146,6 @@ def shell(command, cwd):
             if '=' in arg:
                 operand(arg.split('=', 1)[1])
             operand(arg)
-        if args[0] in ('cd', 'pushd'):
-            dest = args[-1] if len(args) > 1 else '~'
-            # Keep the prior cwd too: cd may be conditional or in a subshell.
-            directories.update({d / Path(dest).expanduser() for d in directories})
-            if len(directories) > 64:
-                raise ValueError
         return node
 
     if json.loads(tree, object_hook=visit).get('Type') != 'File':
@@ -149,8 +158,11 @@ try:
     if 'command' in request:
         shell(request['command'], cwd)
     else:
-        path = cwd / request['path']
+        raw = cwd / request['path']
+        path = Path(os.path.normpath(raw))
         protect(path)
+        if raw != path:
+            protect(raw)
         runpy.run_path(str(HOOK))['file_write'](path, cwd)
 except (KeyError, ValueError, TypeError, RuntimeError, OSError, subprocess.SubprocessError):
     sys.exit('Could not verify shell destinations.' if 'command' in request else 'Docket: ask the owner through a docket question.')

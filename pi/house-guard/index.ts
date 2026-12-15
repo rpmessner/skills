@@ -1,7 +1,7 @@
 import type { EditToolInput, ExtensionAPI, WriteToolInput } from "@earendil-works/pi-coding-agent";
 import { spawnSync } from "node:child_process";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // Feed the shared hooks PreToolUse JSON. Check approval paths first, independently of hook version.
@@ -24,11 +24,11 @@ export function check(command: string, cwd: string): string | undefined {
 	return undefined;
 }
 
-// Match Pi's resolveToCwd for both built-in mutation tools. Python then follows symlinks.
-function target(raw: string, cwd: string) {
+// Preserve .. until Python checks both Pi's normalized path and the filesystem path.
+function target(raw: string) {
 	const path = raw.replace(/[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g, " ").replace(/^@/, "");
-	if (path === "~" || path.startsWith("~/")) return join(homedir(), path.slice(2));
-	return resolve(cwd, path.startsWith("file://") ? fileURLToPath(path) : path);
+	if (path === "~" || path.startsWith("~/")) return homedir() + path.slice(1);
+	return path.startsWith("file://") ? fileURLToPath(path) : path;
 }
 
 function checkDestination(request: { cwd: string } & ({ path: string } | { command: string })) {
@@ -47,7 +47,7 @@ export default function (pi: ExtensionAPI) {
 			reason = check(String(event.input.command ?? ""), ctx.cwd);
 		} else if (event.toolName === "edit" || event.toolName === "write") {
 			const input = event.input as EditToolInput | WriteToolInput;
-			reason = checkDestination({ path: target(input.path, ctx.cwd), cwd: ctx.cwd });
+			reason = checkDestination({ path: target(input.path), cwd: ctx.cwd });
 		}
 		return reason ? { block: true, reason } : undefined;
 	});
