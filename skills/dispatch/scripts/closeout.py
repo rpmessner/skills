@@ -142,48 +142,65 @@ def publication_design(a):
     return LAUNCH['check_approval'](a.design, a.tickets)
 
 
-def capture_sections(body):
-    # Only top-level prose and rendered tables count, not examples or quotations.
-    try:
-        from markdown_it import MarkdownIt
-        from markdown_it.tree import SyntaxTreeNode
-    except ImportError as exc:
-        raise ValueError('marked publication requires markdown-it-py') from exc
-    lines = body.splitlines()
-    root = SyntaxTreeNode(MarkdownIt().enable('table').parse(body))
+def template_lines(body):
+    # A closing fence must use the same character and at least the opening length.
+    fence = None
+    for line in body.splitlines():
+        if fence:
+            if re.fullmatch(r' {0,3}' + fence + fence[0] + r'*[ \t]*', line):
+                fence = None
+            continue
+        opening = re.match(r' {0,3}(`{3,}|~{3,})(.*)', line)
+        if opening:
+            fence = opening[1]
+            require(fence[0] != '`' or '`' not in opening[2], 'invalid opening code fence in pr.md')
+            yield ''  # An example cannot join two pieces of a table.
+            continue
+        require('<!--' not in line and not re.match(r'\s*</?[A-Za-z]', line),
+                'use plain Markdown, not HTML or comments, in the marked PR template')
+        yield line.rstrip()
+    require(not fence, 'close the code fence in pr.md')
+
+
+def capture_sections(lines):
+    # Read only the pr skill's column-zero declarations and contiguous pipe rows.
     sections = {'Summary': [], 'Evidence': []}
-    rows = []
     section = None
-    seen = set()
-    for block in root.children:
-        if block.type == 'heading' and block.tag in ('h1', 'h2'):
-            section = block.children[0].content if block.tag == 'h2' else None
-            if section in sections:
-                require(section not in seen, f'duplicate {section} section')
-                seen.add(section)
-            continue
-        if section not in sections:
-            continue
-        if re.match(r'^[#*+ -]*Not verified\b', lines[block.map[0]], re.I):
+    rows = []
+    table = []
+    nested = False
+    for line in lines:
+        if line.startswith('## '):
+            section = line[3:]
+        elif re.match(r'^ {0,3}#{1,6}\s|^[#*+ -]*Not verified\b', line, re.I):
             section = None
-        elif block.type == 'paragraph':
-            inline = block.children[0]
-            if all(child.type in ('text', 'softbreak', 'hardbreak') for child in inline.children):
-                for line in inline.content.splitlines():
-                    if re.match(r'Not verified\b', line, re.I):
-                        section = None
-                        break
-                    sections[section].append(line.strip())
-        elif section == 'Evidence' and block.type == 'table':
-            header = [cell.children[0].content for cell in block.children[0].children[0].children]
-            if header == ['Change', 'Before', 'After'] and len(block.children) == 2:
-                for row in block.children[1].children:
-                    rows.append([cell.children[0] for cell in row.children])
+        # Quotes and lists can continue at column zero until a blank line.
+        if not line or line.startswith('## '):
+            nested = False
+        elif re.match(r'^\s*(?:>|(?:[-*+]|\d+[.)])\s)', line):
+            nested = True
+        if section == 'Evidence' and not nested and line.startswith('|'):
+            require(line.endswith('|') and line.count('|') == 4,
+                    'Evidence table needs exactly three cells: | Change | Before | After |')
+            cells = [cell.strip() for cell in line[1:-1].split('|')]
+            if not table:
+                require(cells == ['Change', 'Before', 'After'], 'expected | Change | Before | After | in Evidence')
+            elif len(table) == 1:
+                require(all(re.fullmatch(r':?-{3,}:?', cell) for cell in cells),
+                        'expected | --- | --- | --- | below the Evidence table header')
+            table.append(cells)
+        else:
+            if table:
+                require(len(table) >= 3, 'Evidence needs a header, separator and Before/After row')
+                rows.extend(table[2:])
+                table = []
+            if section in sections and not nested:
+                sections[section].append(line)
     return sections['Summary'], sections['Evidence'], rows
 
 
 def check_captures(a, approvals):
-    summary, evidence, rows = capture_sections(a.reviewed_body)
+    summary, evidence, rows = capture_sections(a.template)
     tickets = [line[8:].split() for line in summary if line.startswith('Tickets:')]
     require(len(tickets) == 1 and sorted(tickets[0]) == sorted(a.tickets), 'list all build IDs on Tickets: in Summary')
     designs = [line.removeprefix('Design: ') for line in summary if line.startswith('Design:')]
@@ -208,14 +225,14 @@ def check_captures(a, approvals):
             'need one Visual change: TICKET/NAME: description per selected change in Summary')
     repo = output('gh', 'repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner')
     covered = set()
-    for change, before, after in rows:
-        key = change.content
+    for key, before, after in rows:
         require(key in changes, f'unapproved change: {key}')
         pattern = rf'https://github.com/{re.escape(repo)}/blob/[0-9a-f]{{40}}/{re.escape(key)}/[\w-][\w.-]*\.png\?raw=true'
         pair = []
         for cell in (before, after):
-            require(len(cell.children) == 1 and cell.children[0].type == 'image', f'{key}: embed Before and After')
-            src = cell.children[0].attrs['src']
+            image = re.fullmatch(r'!\[[^\[\]]*\]\(([^()\s]+)\)', cell)
+            require(image, f'{key}: embed exactly one image in each Before and After cell')
+            src = image[1]
             require(re.fullmatch(pattern, src) and src not in proposals, f'{key}: use new pr-assets captures')
             pair.append(src)
         require(pair[0] != pair[1], f'{key}: identical Before and After URLs')
@@ -238,15 +255,17 @@ def check_publish(a):
         require(safe_path(Path.cwd(), file).is_file(), f'missing {file}')
         safe_path(a.tree, file)
     a.reviewed_body = a.pr.read_text()
-    body = a.reviewed_body.rstrip().splitlines()
+    approvals = publication_design(a)
+    a.marked = bool(approvals)
+    text = a.reviewed_body.rstrip()
+    body = list(template_lines(text)) if a.marked else text.splitlines()
     require([line for line in body if line in ('## Summary', '## Evidence', '## Merge Danger')]
             == ['## Summary', '## Evidence', '## Merge Danger'] and body[-1] == FOOTER,
             'pr.md needs Summary, Evidence, Merge Danger and final attribution')
-    approvals = publication_design(a)
-    a.marked = bool(approvals)
     if a.marked:
         # A body containing the reviewed head cannot be committed into that head.
         a.files.remove(a.pr)
+        a.template = body
         a.head = git(a.tree, 'rev-parse', 'HEAD')
         check_captures(a, approvals)
 

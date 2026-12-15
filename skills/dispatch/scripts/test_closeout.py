@@ -168,7 +168,8 @@ class CloseoutTest(unittest.TestCase):
         return subprocess.check_output(['git', *args], cwd=cwd, env=self.env, text=True).strip()
 
     def cli(self, *args, code=0):
-        p = subprocess.run([sys.executable, SCRIPT, *args], cwd=self.repo, env=self.env,
+        # Dispatch must work on hosts with no third-party Python packages.
+        p = subprocess.run([sys.executable, '-S', SCRIPT, *args], cwd=self.repo, env=self.env,
                            text=True, capture_output=True)
         output = p.stdout + p.stderr
         self.assertEqual(p.returncode, code, output)
@@ -206,7 +207,8 @@ class CloseoutTest(unittest.TestCase):
             summary += f'\nVisual change: x-1/{name}: New colour'
             table += f'\n| x-1/{name} | ![]({assets}/{name}/old.png?raw=true) | ![]({assets}/{name}/new.png?raw=true) |'
         evidence = f'Captured: {base} {head}\n\n{table}'
-        body = self.body.read_text().replace('Demo', summary).replace('Tests', evidence)
+        example = '```markdown\n## Summary\nTickets: example\n```\n\n'
+        body = self.body.read_text().replace('Demo', example + summary).replace('Tests', evidence)
         for bad in [body.replace(field, '') for field in summary.splitlines()] + [
                 body.replace(table, '```\n' + table + '\n```'), body.replace(table, '<!--\n' + table + '\n-->'),
                 body.replace(table, '### Not verified\n' + table), body.replace(head, base),
@@ -217,6 +219,23 @@ class CloseoutTest(unittest.TestCase):
             with self.subTest(body=bad):
                 self.body.write_text(bad)
                 self.publish(2)
+        last = table.splitlines()[-1]
+        for bad, rule in [
+                (body.replace(last, '~~~~markdown\n~~~\n' + last + '\n~~~~'), 'Before/After'),
+                (body.replace(last, last + ' extra |'), 'three cells'),
+                (body.replace(last, last.rsplit(' | ![]', 1)[0] + ' |'), 'three cells'),
+                (body.replace('Tickets:', ' Tickets:'), 'Tickets:'),
+                (body.replace('Design:', '- Design:'), 'Design:'),
+                (body.replace('Design:', '> Example\nDesign:'), 'Design:'),
+                (body.replace('Design:', '### Example\nDesign:'), 'Design:'),
+                (body.replace('|---|---|---|', '|---|---|'), 'three cells'),
+                (body.replace(table, '```md\n' + table), 'close the code fence'),
+                (body.replace('Visual change:', '  Visual change:'), 'Visual change:'),
+                (body.replace('Captured:', '    Captured:'), 'Captured:'),
+                (body.replace('![]', '![one](x) ![]', 1), 'one image')]:
+            with self.subTest(rule=rule, bad=bad):
+                self.body.write_text(bad)
+                self.assertIn(rule, self.publish(2))
         self.body.write_text(body)
         self.env['DESIGN'] = json.dumps(dict(question, design_approved=False))
         self.assertIn('pictured option', self.publish(2))
