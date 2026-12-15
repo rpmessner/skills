@@ -52,14 +52,15 @@ Raise **needs coordinator** to Ryan in the same turn per **Owner asks**; the app
 
 ## Go queue and wake-ups
 
-**Go queue (docket).** Each wake check holds and ownership first. Apply **Owner asks** even if empty. Recheck `pickup` and labels last: every `docket ready --go --json` ID (direct or epic) must end this turn building (`ticket=<id>`), held or `waiting_for_slot`, none `unclaimed`.
+**Go queue (docket).** Each wake check holds and ownership first; apply **Owner asks** even if empty. End by rechecking labels and `docket ready --go --json`: every ID (direct or epic) building (`ticket=<id>`), held, `waiting_for_slot` or `needs_design/pending`.
 
-- **Build** without asking. Run `docket capacity --json` in-repo before and after each launch; start only IDs in `next`. Null `remaining` grants no slots. Null `running`: Herdr unreadable, retry. Never set Go or limits.
-- **Slots:** leave capacity waits to docket; no hold or owner step. `global limit unset`: tell Ryan once in one line nothing can launch until he sets a build limit.
-- **Hold** for facts or tickets: `docket hold <id> --reason "<plain words>"`, not `docket stage`. Keeps Go; no owner flag. Recheck each wake; release ended holds (`docket release <id>`) before launch even if in `next`.
-  - Open pull request, question or step counts as waiting on Ryan. Never add another or an owner hold.
-  - Only a fact from Ryan, neither open: `--waits-on owner`. The reason is Ryan’s action: write his instruction, not your note. For re-scope or other facts omit `--waits-on`.
-  - Configured repo’s open ticket: `--waits-on <ticket-id>`. Check refusals; if closed, build. Settled closure ends waits. Two tickets, one build: label primary, hold other with `--waits-on <primary>`.
+- `needs_design` by `why`: `missing` or `incomplete`: run the design pass and file `--kind design` per `to-tickets`. `not_approved`: read Ryan's answer, re-propose with `--supersedes`. `pending`: do nothing. The question is the ask; no hold or step.
+- **Build** without asking. Run `docket capacity --json` in-repo before and after each launch; only start `next`. Null `remaining`: no slots. Null `running`: retry. Never set Go or limits.
+- **Slots:** no hold or step. `global limit unset`: tell Ryan once nothing launches until he sets a build limit.
+- **Hold** facts or tickets: `docket hold <id> --reason "<plain words>"`, not `docket stage`. No owner flag. Release ended holds (`docket release <id>`) before launch even in `next`.
+  - Open PR, question or step: no duplicate or owner hold.
+  - Otherwise, for Ryan's input only: `--waits-on owner`; give his instruction as reason. Omit `--waits-on` for rescope or other facts.
+  - Configured repo's open ticket: `--waits-on <ticket-id>`. Check refusals; build if closed. Settled closure ends waits. Shared build: label primary, hold other with `--waits-on <primary>`.
 - **Next Go:** If `go-state.py` reports `board: empty` (even with hidden marks), search open tickets first and use `docket new` this turn for each missing item: steps you repeated by hand, apparently legitimate actions a guard or tool refused, and unresolved “Not verified” or remaining-work lines from reports closed since the last sweep; for new or already-ready unapproved tickets, give Ryan one line per ticket and recommend which to approve first (only launching needs Go); if there’s nothing to file or recommend, say so once and stop.
 
 **Marks the queue hides.** Each wake and before answering Ryan about ticket state, run `docket ready --go --json`, `docket check` and `python3 "$D/go-state.py"` in that repo. Read `docket show <id> --json` for the ticket he named. Go means work it: say how, never why it doesn't fit.
