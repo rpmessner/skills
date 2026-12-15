@@ -382,7 +382,21 @@ class CloseoutTest(unittest.TestCase):
     def use_real_documents(self):
         self.env['DOCKET_PATH'] = os.environ['PATH']
         subprocess.check_output(['docket', 'init', '--prefix', 'x'], cwd=self.repo)
-        subprocess.check_output(['docket', 'new', 'Fixture'], cwd=self.repo)
+        proposal = '''## For you
+Verify close-out with real docket documents.
+## Why now
+A fix round could publish the wrong report.
+## Touches
+Scratch checkout and local Git remote.
+## Leaves alone
+Live builds and published branches.
+## How to check
+Run test_fix_round and verify only the corrected report is published.
+## Risk or cost
+Temporary disk space for test repositories.
+## Visual change
+No'''
+        subprocess.check_output(['docket', 'new', 'Fixture', '--body', proposal], cwd=self.repo)
         self.git(self.repo, 'add', 'docket.toml', 'tickets')
         self.git(self.repo, 'commit', '-qm', 'init docket')
         self.git(self.repo, 'push', '-q', 'origin', 'main')
