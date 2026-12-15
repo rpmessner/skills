@@ -144,6 +144,19 @@ class GoStateTest(unittest.TestCase):
         self.assertEqual(out['stale_holds'], [{'id': 'a-1', 'reason': 'Connect display',
                                               'age_minutes': 0, 'other_open_ask': ask}])
 
+    def test_owner_hold_beside_pull_request_in_review_is_stale_at_once(self):
+        now = datetime.now(timezone.utc).isoformat()
+        holds = {'a-1': dict(at=now, waits_on='owner', reason='Approve pull request 7'),
+                 'a-2': dict(at=now, waits_on='owner', reason='Connect display'),
+                 'a-3': dict(at=now, waits_on='rescope', reason='Pull request 9 awaits Approve')}
+        result, out = self.run_script(
+            [ticket('a-1', 'in_progress'), ticket('a-2', 'in_progress'), ticket('a-3', 'in_progress')],
+            holds=holds, stalled=[{'id': 'a-1', 'accounted': {'kind': 'in_review', 'pull': 7}},
+                                  {'id': 'a-3', 'accounted': {'kind': 'in_review', 'pull': 9}}])
+        self.assertEqual(result.returncode, 4, result.stderr)
+        self.assertEqual(out['stale_holds'], [{'id': 'a-1', 'reason': 'Approve pull request 7',
+                                              'age_minutes': 0, 'pull_request_is_the_ask': True}])
+
     def test_only_open_questions_and_steps_suppress_reports_without_holds(self):
         keys = ['a-1', 'a-2', 'a-3', 'a-4']
         result, out = self.run_script(
