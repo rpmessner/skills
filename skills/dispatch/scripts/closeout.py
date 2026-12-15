@@ -98,6 +98,7 @@ def build(a):
     a.base_sha = fields.get('Base SHA')
     a.design = re.findall(r'^- Design: *(.*)$', loop, re.M)
     a.mockups = a.design == [LAUNCH['DESIGN_ROUND']]
+    a.retiring_tip = fields.get('Retiring design tip')
     if a.command == 'publish':
         require(LAUNCH['DESIGN_ROUND'] not in a.design,
                 'a design round never publishes; file the design question with its images')
@@ -465,6 +466,7 @@ def verify_images(a):
     covered = set()
     for line in report.splitlines():
         if not line.strip().startswith('Image:'):
+            require(not re.search(r'https?://\S+\.png\b', line, re.I), 'put every design image on an Image: URL line')
             continue
         match = re.fullmatch(pattern, line)
         require(match and match[2] in a.tickets, f'invalid design image: {line}')
@@ -501,6 +503,10 @@ def check_retire(a):
     if a.mockups:
         require(not a.only_primary and a.branch != 'pr-assets', 'retire the entire prototype branch only')
         a.tip = git('.', 'rev-parse', 'refs/heads/' + a.branch)
+        if a.retiring_tip:
+            require(a.tip == a.retiring_tip, 'design branch changed since retirement began')
+        else:
+            require(a.tree.exists(), 'cannot identify prototype branch without its worktree')
         require(a.base_sha and git('.', 'merge-base', a.base_sha, a.tip) == a.base_sha
                 and git('.', 'merge-base', a.base_sha, 'HEAD') == a.base_sha, 'unsafe design round base')
         if not a.discard_design_branch:
@@ -649,6 +655,10 @@ def remove_tree(a):
     if os.path.lexists(a.tree):
         if clean(a):
             shutil.rmtree(a.tree/RUNTIME)
+        if getattr(a, 'mockups', False) and not a.retiring_tip:
+            # A retry after removing the tree must never adopt a different branch tip.
+            with document(a.ticket, 'loop').open('a') as loop:
+                LAUNCH['note'](loop, 'Retiring design tip', a.tip)
         run('git', 'worktree', 'remove', a.tree)
 
 
@@ -659,7 +669,7 @@ def remove_branch(a):
             require('branch ' + ref not in git('.', 'worktree', 'list', '--porcelain').splitlines(),
                     'design branch still checked out')
             # Unlike branch -D, compare-and-delete only the inspected tip.
-            run('git', 'update-ref', '-d', ref, a.tip)
+            run('git', 'update-ref', '--no-deref', '-d', ref, a.tip)
             return
         if a.unchanged:
             require(git('.', 'rev-parse', 'refs/heads/' + a.branch) == a.base_sha, 'branch moved during retire')

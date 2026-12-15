@@ -379,6 +379,16 @@ class CloseoutTest(unittest.TestCase):
         self.assertFalse(self.tree.exists())
         self.assertEqual(self.status.read_text(), 'open')
 
+    def test_round_retire_cannot_delete_reused_branch(self):
+        self.mockups()
+        retire = ('retire', 'x-1', '--design-round', '--discard-design-branch')
+        self.cli(*retire)
+        self.git(self.repo, 'branch', 'feat/demo', 'HEAD')
+        self.calls.write_text('')
+        self.status.write_text('in_progress')
+        self.cli(*retire, code=2)
+        self.assertTrue(self.git(self.repo, 'branch', '--list', 'feat/demo'))
+
     def test_round_to_publish(self):
         self.mockups()
         retire = ('retire', 'x-1', '--design-round')
@@ -396,6 +406,7 @@ class CloseoutTest(unittest.TestCase):
         self.cli(*retire, code=2)  # local only
         self.git(asset, 'push', '-q', 'origin', 'pr-assets')
         for bad in ('', url.replace('demo', 'other'), url.replace(pin, HEAD),
+                    url + '\nOther: ' + url.replace('plan', 'missing'),
                     url + '\nImage: ' + url.replace('plan', 'missing')):
             self.report.write_text(f'Image: {bad}\n')
             self.cli(*retire, code=2)
