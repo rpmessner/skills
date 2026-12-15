@@ -93,6 +93,8 @@ def build(a):
             'invalid build worktree, not the default checkout')
     a.branch = fields['Branch']
     a.base_sha = fields.get('Base SHA')
+    a.design = fields.get('Design')
+    a.brief = fields.get('Brief')
     require(a.branch not in ('main', 'master', a.base), 'never operate on a default branch')
     require(not a.branch.startswith('-'), 'invalid branch')
     git('.', 'check-ref-format', 'refs/heads/' + a.branch)
@@ -125,6 +127,29 @@ def clean(a):
     return allow
 
 
+def check_captures(a, body):
+    design = a.design
+    if not design and a.brief:
+        brief = Path(a.brief)
+        require(brief.parent == Path.cwd()/a.pr.parent and brief.resolve() == brief
+                and re.fullmatch(r'brief(?:-r[0-9]+)?\.md', brief.name), 'unexpected brief path')
+        match = re.search(r'^## Design\n\s*(.*)$', brief.read_text(), re.M)
+        if match:
+            design = match[1]
+    if design is None:
+        print('warning: no Design line in legacy build; check screenshots manually', file=sys.stderr)
+        return
+    if design == 'None: nothing a user sees changes.':
+        return
+    require(re.fullmatch(r'Approved: [\w][\w.-]*', design), 'invalid Design line')
+    for line in body[body.index('## Evidence') + 1:]:
+        if re.match(r'^#{1,2} |^\s*(?:[#+*-]+\s+)?(?:\*\*)?Not verified\b', line, re.I):
+            break
+        if re.search(r'!\[[^\]]*\]\([^)]+\)', line):
+            return
+    raise ValueError('embed screenshots under ## Evidence in pr.md; follow the pr skill capture steps (pr-assets)')
+
+
 def check_publish(a):
     require(a.gate and all(g.strip() for g in a.gate), 'provide at least one --gate')
     build(a)
@@ -140,6 +165,7 @@ def check_publish(a):
     require([line for line in body if line in ('## Summary', '## Evidence', '## Merge Danger')]
             == ['## Summary', '## Evidence', '## Merge Danger'] and body[-1] == FOOTER,
             'pr.md needs Summary, Evidence, Merge Danger and final attribution')
+    check_captures(a, body)
 
 
 def merge(a):

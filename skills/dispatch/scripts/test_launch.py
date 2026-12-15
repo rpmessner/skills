@@ -10,6 +10,10 @@ import unittest
 SCRIPT = Path(__file__).resolve().with_name('launch.py')
 
 
+NONE = 'None: nothing a user sees changes.'
+QUESTION = dict(ticket='demo-1', status='answered', answer='accept', evidence=['view.png'])
+
+
 class LaunchTest(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -48,6 +52,10 @@ elif name == 'hc' and args[0] == 'ls':
     elif os.getenv('NAME'):
         rows.append({'state':'finished', 'name':os.environ['NAME']})
     print(json.dumps({'terminals':rows}))
+elif name == 'docket' and args == ['question', 'show', 'demo-q-1', '--json']:
+    print(os.environ['QUESTION'])
+elif name == 'docket' and args == ['show', 'demo-1', '--json']:
+    print('{"parent":"demo-epic"}')
 elif name == 'docket' and args == ['capacity', '--json']:
     print(os.getenv('CAPACITY', '{"running":0,"next":["demo-1"]}'))
 elif name == 'docket' and args == ['ready', '--go', '--json']:
@@ -80,8 +88,9 @@ else:
     def prepare(self, *args, branch='feat/demo-1-launch', **kwargs):
         return self.cli('prepare', 'demo-1', '--name', 'demo-build', '--branch', branch, *args, **kwargs)
 
-    def fill(self):
-        self.brief.write_text(re.sub('<<FILL: .*?>>', 'done', self.brief.read_text()))
+    def fill(self, design=NONE):
+        text = self.brief.read_text().replace('<<FILL: Design>>', design)
+        self.brief.write_text(re.sub('<<FILL: .*?>>', 'done', text))
 
     def sections(self):
         return {name: f'  {name} \\1  \n### Detail\n- test  '
@@ -94,7 +103,7 @@ else:
 
     def test_fill_then_start(self):
         self.prepare()
-        sections = self.sections()
+        sections = dict(self.sections(), Design=NONE)
         expected = self.brief.read_text()
         for key, value in sections.items():
             expected = expected.replace(f'<<FILL: {key}>>', value)
@@ -128,7 +137,7 @@ else:
         self.assertIn(b'first\r\nsecond\n', self.brief.read_bytes())
 
     def test_fill_self(self):
-        self.prepare('--self')
+        self.prepare('--self', '--design', 'none')
         self.assertIn('coordinator', self.fill_from({}, code=2))
         self.assertFalse(self.brief.exists())
 
@@ -157,12 +166,53 @@ else:
         self.assertNotIn('Errno', error)
 
     def test_self_cannot_start(self):
-        self.assertEqual(self.prepare('--self'), str(self.tree))
+        self.assertEqual(self.prepare('--self', '--design', 'none'), str(self.tree))
+        self.assertIn('- Design: ' + NONE, self.loop.read_text())
         self.assertFalse(self.brief.exists())
         self.assertIn('- Author: coordinator\n', self.loop.read_text())
         self.assertNotIn('Terminal:', self.loop.read_text())
         self.assertIn('coordinator', self.cli('start', 'demo-1', code=2))
         self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
+
+    def test_design_required(self):
+        self.prepare()
+        for section in ('', '## Design\nNone', '## Design\nApproved: demo-q-1'):
+            with self.subTest(section=section):
+                self.brief.write_text('## Goal\nwork\n' + section + '\n## Done when\ntested')
+                self.assertIn('design images', self.cli('start', 'demo-1', code=2))
+        self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
+
+    def test_design_approval(self):
+        self.prepare()
+        self.fill('Approved: demo-q-1\nview.png')
+        (self.repo/'view.png').touch()
+        for change in (dict(status='open'), dict(answer='decline'), dict(ticket='demo-2'),
+                       dict(answer={'pick': []}), dict(answer={'pick': [True]}),
+                       dict(evidence=['missing.png', 'README.md']), dict(evidence=['https://[bad.png']),
+                       dict(evidence=['https://example.org/view', 'file:///view.png'])):
+            with self.subTest(change=change):
+                self.env['QUESTION'] = json.dumps(dict(QUESTION, **change))
+                self.assertIn('design images', self.cli('start', 'demo-1', code=2))
+        self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
+        self.env['QUESTION'] = json.dumps(dict(QUESTION, ticket='demo-epic', answer={'pick': ['A']}))
+        self.assertIn('t9', self.cli('start', 'demo-1'))
+        self.assertIn('- Design: Approved: demo-q-1', self.loop.read_text())
+
+    def test_design_pack(self):
+        self.prepare('--also', 'demo-2')
+        self.fill('Approved: demo-q-1\nhttps://example.org/view.png?raw=true')
+        (self.repo/'layout.design.md').touch()
+        self.env['QUESTION'] = json.dumps(dict(QUESTION, ticket='demo-2', evidence=['layout.design.md']))
+        self.assertIn('t9', self.cli('start', 'demo-1'))
+
+    def test_self_design(self):
+        self.assertIn('--design', self.prepare('--self', code=2))
+        self.env['QUESTION'] = json.dumps(QUESTION)
+        self.assertIn('design images', self.prepare('--self', '--design', 'demo-q-1', code=2))
+        self.assertFalse(self.tree.exists())
+        self.env['QUESTION'] = json.dumps(dict(QUESTION, evidence=['https://example.org/view.png']))
+        self.prepare('--self', '--design', 'demo-q-1')
+        self.assertIn('- Design: Approved: demo-q-1', self.loop.read_text())
 
     def test_blank(self):
         self.prepare()
@@ -208,17 +258,17 @@ else:
         self.refuse_start()
 
     def test_unretired_self_change(self):
-        self.prepare('--self')
+        self.prepare('--self', '--design', 'none')
         original = self.loop.read_bytes()
         self.cli('prepare', 'demo-1', '--name', 'second', '--branch', 'feat/second', code=2)
         self.assertEqual(self.loop.read_bytes(), original)
         self.assertFalse((self.root/'second').exists())
 
     def test_retirement_stopped_before_branch_removal(self):
-        self.prepare('--self')
+        self.prepare('--self', '--design', 'none')
         original = self.loop.read_bytes()
         self.git('worktree', 'remove', self.tree)
-        self.assertIn('inspect existing build', self.prepare('--self', branch='feat/second', code=2))
+        self.assertIn('inspect existing build', self.prepare('--self', '--design', 'none', branch='feat/second', code=2))
         self.assertEqual(self.loop.read_bytes(), original)
         self.assertFalse(self.tree.exists())
 
@@ -391,6 +441,8 @@ else:
         self.assertEqual(self.prepare(), str(self.brief))
         self.assertEqual(self.git('branch', '--show-current', cwd=self.tree), 'feat/demo-1-launch')
         text = self.brief.read_text()
+        self.assertIn('## Design\n<<FILL: Design>>\n\n## Done when', text)
+        self.assertIn('beyond the Design section, stop', text)
         for item in ('hc send t75', 'hc kill', 'guard refuses', 'docket hold', '<<FILL: Goal>>',
                      str(self.repo), str(self.tree), str(self.docs / 'report.md'), self.git('rev-parse', 'HEAD')):
             self.assertIn(item, text)
