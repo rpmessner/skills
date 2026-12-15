@@ -92,7 +92,23 @@ class GoStateTest(unittest.TestCase):
                                                     'XDG_CONFIG_HOME': str(root / 'config')})
         return result, (json.loads(result.stdout) if result.stdout else None)
 
-    def test_only_old_holds_without_owner_or_unfinished_ticket_are_stale(self):
+    def test_only_rescope_gets_an_hour_after_a_wait_ends(self):
+        at = (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat()
+        result, out = self.run_script([ticket('a-done', 'closed')], holds={
+            'a-1': dict(at=at, waits_on='a-done', reason='dependency'),
+            'a-2': dict(at=at, waits_on='rescope', reason='planning'),
+        })
+        self.assertEqual(result.returncode, 4, result.stderr)
+        self.assertEqual(out['stale_holds'], [{'id': 'a-1', 'reason': 'dependency', 'age_minutes': 5}])
+
+    def test_unresolved_ticket_is_not_evidence_of_closure(self):
+        at = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()
+        result, out = self.run_script([], holds={
+            'a-1': dict(at=at, waits_on='b-1', reason='remote dependency')})
+        self.assertEqual(result.returncode, 4, result.stderr)
+        self.assertEqual(out['stale_holds'], [])
+
+    def test_old_holds_without_owner_or_unfinished_ticket_are_stale(self):
         now = datetime.now(timezone.utc)
         old = (now - timedelta(minutes=90, seconds=10)).isoformat().replace('+00:00', 'Z')
         holds = {f'a-{i}': {'at': old, 'waits_on': target, 'reason': target}
@@ -198,6 +214,17 @@ class GoStateTest(unittest.TestCase):
         self.assertEqual(result.returncode, 4, result.stderr)
         self.assertEqual([r['id'] for r in out['unreported']], ['a-1'])
         self.assertTrue(out['unreported'][0]['report'].endswith('/a-1/report-r2.md'))
+
+    def test_closed_children_do_not_hide_open_descendants(self):
+        result, out = self.run_script([
+            dict(ticket('leaf', 'open'), parent='middle'),
+            dict(ticket('middle', 'closed', kind='epic'), parent='root'),
+            ticket('root', 'open', kind='epic'),
+            ticket('done', 'open', kind='epic'),
+            dict(ticket('child', 'closed', kind='epic'), parent='done'),
+            dict(ticket('grandchild', 'closed'), parent='child')])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(out['finished_epics'], [{'id': 'done', 'title': 'done', 'children': 1}])
 
     def test_only_unclosed_epics_with_children_all_closed_are_work(self):
         result, out = self.run_script([

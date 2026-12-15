@@ -18,6 +18,7 @@ import tempfile
 # python -I (as the Stop hook runs these) leaves the script's folder off the import path.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import house_toml
+import loop_record
 
 SCRIPTS = Path(__file__).resolve().parent
 SYNC = runpy.run_path(str(SCRIPTS / 'sync-main.py'))
@@ -80,7 +81,7 @@ def build(a):
         loop = path.read_text()
     except FileNotFoundError as exc:
         raise ValueError(f'no build recorded for {a.ticket}: nothing to publish or retire') from exc
-    fields = dict(re.findall(r'^- ([\w ]+): (.+)$', loop, re.M))
+    fields = loop_record.fields(loop)
     if 'Tickets' not in fields and 'Ticket' in fields:
         fields['Tickets'] = fields['Ticket']
     coordinator = fields.get('Author') == 'coordinator'

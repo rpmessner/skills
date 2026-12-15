@@ -15,6 +15,10 @@ import sys
 import tempfile
 import time
 
+# Isolated Python omits the script directory from the import path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import loop_record
+
 
 SYNC = runpy.run_path(str(Path(__file__).resolve().with_name('sync-main.py')))
 TEMPLATE = Path(__file__).resolve().parents[1] / 'brief-template.md'
@@ -38,7 +42,7 @@ def document(ticket, kind):
 
 def check_retired(loop, terminals):
     previous = loop.read_text()
-    fields = dict(re.findall(r'^- ([^:\n]+): (.+)$', previous, re.M))
+    fields = loop_record.fields(previous)
     tree = Path(fields['Worktree'])
     terminal = fields.get('Terminal', '').split()
     if (not tree.is_absolute() or os.path.lexists(tree) or loop.stat().st_nlink != 1
@@ -269,7 +273,7 @@ def record_design(ticket, lines):
     with loop.open('r+') as record:
         fcntl.flock(record, fcntl.LOCK_EX | fcntl.LOCK_NB)
         text = record.read()
-        fields = dict(re.findall(r'^- ([^:\n]+): (.+)$', text, re.M))
+        fields = loop_record.fields(text)
         if os.fstat(record.fileno()).st_nlink != 1 or fields.get('Tickets', '').split()[:1] != [ticket]:
             raise ValueError(f'inspect existing build: {loop}')
         if not os.path.lexists(fields['Worktree']):
@@ -417,7 +421,7 @@ def prepared(ticket, event):
         if os.fstat(record.fileno()).st_nlink != 1:
             raise ValueError('loop must be a private file')
         text = record.read()
-        fields = dict(re.findall(r'^- ([^:\n]+): (.+)$', text, re.MULTILINE))
+        fields = loop_record.fields(text)
         if fields.get('Author') == 'coordinator':
             raise ValueError('coordinator change: no build brief')
         tickets = fields['Tickets'].split()

@@ -6,8 +6,8 @@ Run in a docket repo's main checkout. stdout is JSON:
                     but neither in `docket ready --go` nor running; excludes open
                     tickets accounted blocked_by, includes stalled root and why when available
   unreported        stopped builds with a current report but no open PR
-  stale_holds       duplicate asks and owner holds beside a pull request in review immediately; other holds over an hour old without a live wait
-  finished_epics    unclosed epics with at least one child and all children closed
+  stale_holds       duplicate asks, owner holds beside a pull in review, closed targets, or rescope holds over an hour old
+  finished_epics    unclosed epics with at least one child and all descendants closed
   needs_design      Go tickets needing a proposal or revision (id, why), if any
   needs_attention   stopped builds not covered by a wait or review
   skipped           stopped builds needing manual PR checks, if any
@@ -15,6 +15,7 @@ Run in a docket repo's main checkout. stdout is JSON:
 Exit 1: read failed (unknown). Hidden marks (3) take precedence over empty (4).
 Exit 0: work with no hidden marks.
 """
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 import json
 import os
@@ -26,6 +27,7 @@ import sys
 # python -I (as the Stop hook runs these) leaves the script's folder off the import path.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import house_toml
+import loop_record
 
 
 STOPPED = {'turn_ended', 'build_blocked', 'build_error'}
@@ -94,14 +96,15 @@ def hold_state(tickets, asks, in_review=frozenset()):
             if not missing:
                 break
     waiting.update(key for key, target in dependencies.items()
-                   if statuses.get(target, 'closed') != 'closed')
+                   if statuses.get(target) != 'closed')
     stale = []
     for key, hold in holds.items():
         age = now - hold_time(hold['at'])
         duplicate = hold.get('other_open_ask')
         # The pull request on the owner's Pull requests tab is already the ask.
         beside_pull = hold['waits_on'] == 'owner' and key in in_review
-        if duplicate or beside_pull or (key not in waiting and age > timedelta(hours=1)):
+        grace = hold['waits_on'] == 'rescope' and age <= timedelta(hours=1)
+        if duplicate or beside_pull or (key not in waiting and not grace):
             stale.append({'id': key, 'reason': hold['reason'],
                           'age_minutes': age // timedelta(minutes=1),
                           **({'other_open_ask': duplicate} if duplicate else {}),
@@ -123,7 +126,7 @@ def unreported(tickets, excluded):
         loop = Path(read(['docket', 'doc', 'path', 'loop', key, '--json'])['path'])
         if not loop.is_file() or loop.resolve() != Path.cwd() / 'builds' / key / 'loop.md':
             continue
-        fields = dict(re.findall(r'^- ([\w ]+): (.+)$', loop.read_text(), re.M))
+        fields = loop_record.fields(loop.read_text())
         if not all(fields.get(k) for k in ('Report', 'Terminal', 'Branch')):
             continue
         report = Path(fields['Report'])
@@ -147,13 +150,19 @@ def unreported(tickets, excluded):
 
 
 def finished_epics(tickets):
-    children = {}
+    parents = {t['id']: t['parent'] for t in tickets if t.get('parent')}
+    children = Counter(parents.values())
+    unfinished = set()
     for ticket in tickets:
-        if parent := ticket.get('parent'):
-            children.setdefault(parent, []).append(ticket['status'])
-    return [{'id': t['id'], 'title': t['title'], 'children': len(children[t['id']])}
+        if ticket['status'] == 'closed':
+            continue
+        parent = parents.get(ticket['id'])
+        while parent and parent not in unfinished:
+            unfinished.add(parent)
+            parent = parents.get(parent)
+    return [{'id': t['id'], 'title': t['title'], 'children': children[t['id']]}
             for t in tickets if t['type'] == 'epic' and t['status'] != 'closed'
-            and t['id'] in children and all(s == 'closed' for s in children[t['id']])]
+            and t['id'] in children and t['id'] not in unfinished]
 
 
 def stopped_builds():
