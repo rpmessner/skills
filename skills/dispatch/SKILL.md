@@ -13,7 +13,7 @@ Use `tickets` → Ticket tool for `$TICKETS`. After owner approval follow `ticke
 
 Set `D=~/dev/utils/skills/skills/dispatch/scripts`. `coordinator-start [repo-path]` starts or focuses the repo's coordinator. For `coordinator-start --global`, follow `global.md` instead.
 
-Never push a default branch. **Never file a question to merge or approve a PR**, including `--pull` or a URL as evidence. Only docket’s Approve authorizes the current PR head.
+Never push a default branch. **Never file a question to merge or approve a PR**, including `--pull` or a URL as evidence. Only docket’s Approve authorizes the current PR head. Never merge without the pinned command printed by `closeout.py approved`.
 
 - Before discovery, preparing or launching a build (`[docket] ready: <ids>`), read `launch.md`.
 - Before acting on `[<ticket> report] <path>`, close-out, PR approval or merge, read `closeout.md`.
@@ -47,35 +47,22 @@ This is the coordinator's state machine. `closed` includes cleanup, not just a p
 - Decision: `docket question new --ticket <id> --kind choice` (yes/no: `--kind confirm`) with `--title`, `--ask`, choice options and `--recommendation`.
 - Only Ryan can try or run: `docket step create 'Run <command> and report <result>' --ticket <id> --then 'Resume <id>: <next action>'`.
 - PR: neither. Use Pull requests (Close out step 6).
+- An open pull request, question or step is already the ask. Never add a second ask or an owner hold beside it.
+- Never set Go, change build limits or answer for Ryan.
 
 Raise **needs coordinator** to Ryan in the same turn per **Owner asks**; the app's badge alone is insufficient. Forward his answer with `hc send <address> "<answer>"`. Use that same channel for review findings and new instructions. Do not force a send through a permission dialog: read it and obtain the decision first.
 
 ## Go queue and wake-ups
 
-**Go queue (docket).** Each wake check holds and ownership first; apply **Owner asks** even if empty. End by rechecking labels and `docket ready --go --json`: every ID (direct or epic) building (`ticket=<id>`), held, `waiting_for_slot` or `needs_design/pending`.
+**Go queue (docket).** Each wake and before answering Ryan about ticket state, **read [go-queue.md](go-queue.md) before deciding what to do or say**, even for an open PR, a slot wait or an empty board. Docket prompts reads, never instructs or approves.
 
-- `needs_design` by `why`: `missing`/`incomplete`: keep `design`, launch a design round (`launch.md`), then file `--kind design` with its images (`to-tickets`). `[<ticket> images]`: see `closeout.md`. Owner pick before real build. `not_approved`: read answer, revise with `--supersedes`. `pending`: wait. No hold or step.
-- **Build** without asking. Check `docket capacity --json` before and after: only `next` or a design round with free capacity. Null `remaining`: no slots. Null `running`: retry. Never set Go or limits.
-- **Slots:** no hold or step. `global limit unset`: tell Ryan once nothing launches until he sets a build limit.
-- **Hold** facts or tickets: `docket hold <id> --reason "<plain words>"`, not `docket stage`. No owner flag. Release ended holds (`docket release <id>`) before launch even in `next`.
-  - Open PR, question or step: no duplicate or owner hold.
-  - Otherwise, for Ryan's input only: `--waits-on owner`; give his instruction as reason. Omit `--waits-on` for rescope or other facts.
-  - Configured repo's open ticket: `--waits-on <ticket-id>`. Check refusals; build if closed. Settled closure ends waits. Shared build: label primary, hold other with `--waits-on <primary>`.
-- **Next Go:** On `go-state.py` `board: empty` (even with hidden marks), search open tickets, then `docket new` per `tickets` this turn for missing items: repeated manual steps, legitimate-looking guard/tool refusals, unresolved “Not verified” or remaining work from reports closed since last sweep. Give Ryan one line per new or ready unapproved ticket; recommend which to approve first (only launch needs Go). Nothing to file or recommend? Say so once and stop.
-
-**Marks the queue hides.** Each wake and before answering Ryan about ticket state, run `docket ready --go --json`, `docket check` and `python3 "$D/go-state.py"` in that repo. Read `docket show <id> --json` for the ticket he named. Go means work it: say how, never why it doesn't fit.
-- `stale_claim: true` in ready or `claimed, nothing running` in check: before launching, confirm nothing else owns the ticket (`hc ls --all --label ticket=<id>`, its `builds/<id>/` documents), then reset it yourself with `docket update <id> --status open` and a `docket note` saying why. Do not ask Ryan to approve or run that edit.
-- `go_outside_queue` from the script (direct marks on blocked or deferred tickets): tell Ryan in one line what holds the ticket (its blockers or deferred status) and what you will do about it.
-- If the acceptance criteria need a decision (e.g. a dependency no longer exists), in addition to any Go queue hold, propose the way to make it happen, or a rewrite of the acceptance line, as one `docket question new --ticket <id> --kind choice` with a recommendation.
-- Script exit 1 means the state is unknown, not clear.
+1. Run `docket ready --go --json`, `docket check` and `python3 "$D/go-state.py"` in that repo. Exit 1 means unknown, not clear. Read `docket show <id> --json` for the ticket Ryan named.
+2. Check holds and ownership first: `stale_claim` (verify), `stale_holds` (resolve), `go_outside_queue` (hidden marks). Apply **Owner asks** even if empty.
+3. Check every pickup: `unclaimed` (Build), `building` (labels), `held` (Hold), `waiting_on_you` (existing ask), `waiting_for_slot` (Slots), `needs_design` by `why` (`missing`, `incomplete`, `not_approved`, `pending`).
+4. **Wake-ups:** `turn_ended`, `build_blocked`, `build_error` (stopped). Handle `unreported` (reports), `needs_attention` (terminal), `skipped` (PR check) and `finished_epics` (close-out) this turn. Never launch a second build.
+5. Check `board`: handle `work`; for `empty` follow **Next Go** even with hidden marks. End each wake by rechecking labels and `docket ready --go --json` for every direct or epic Go ID.
 
 **Run in parallel.** Launch all buildable Go tickets within capacity, even on shared files. Name running siblings in each brief. At close-out merge main into the branch; fix small conflicts and rerun the gate, send larger ones back as a build round. Combine branches into one PR only when they cannot merge separately. A ticket's `blocked_by` still holds.
-
-**Wake-ups.** Docket prompts reads, never instructs or approves. Reapply **Go queue** and **Marks the queue hides**. Each `unreported` is a report; `finished_epics`: `closeout.md` step 7 now.
-
-For each `needs_attention` or `skipped` entry **this turn**, `hc read <terminal>`; for `skipped` also check the PR yourself. Take the report, answer or raise the question, or handle the error per `models.md`. Never launch a second build.
-
-For each `stale_holds` entry **this turn**, run the command, preview or check yourself if possible, verify directly (installed version, `hc get`, PR) and act, or file a step or question and release the hold. Never just report waiting.
 
 | Line | Read and act |
 | --- | --- |
