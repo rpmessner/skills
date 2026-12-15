@@ -5,7 +5,7 @@ Run in a docket repo's main checkout. stdout is JSON:
   go_outside_queue  tickets carrying their own go mark that are open or deferred
                     but neither in `docket ready --go` nor running
   unreported        stopped builds with a current report but no open PR
-  stale_holds       duplicate asks immediately; other holds over an hour old without a live wait
+  stale_holds       duplicate asks and owner holds beside a pull request in review immediately; other holds over an hour old without a live wait
   finished_epics    unclosed epics with at least one child and all children closed
   needs_attention   stopped builds not covered by a wait or review
   skipped           stopped builds needing manual PR checks, if any
@@ -41,7 +41,7 @@ def ticket_rows(*args, cwd=None):
     return rows
 
 
-def hold_state(tickets, asks):
+def hold_state(tickets, asks, in_review=frozenset()):
     holds = read(['docket', 'hold', '--list', '--json'])
     if not isinstance(holds, dict):
         raise ValueError('invalid docket hold list')
@@ -82,10 +82,13 @@ def hold_state(tickets, asks):
     for key, hold in holds.items():
         age = now - datetime.fromisoformat(hold['at'])
         duplicate = hold.get('other_open_ask')
-        if duplicate or (key not in waiting and age > timedelta(hours=1)):
+        # The pull request on the owner's Pull requests tab is already the ask.
+        beside_pull = hold['waits_on'] == 'owner' and key in in_review
+        if duplicate or beside_pull or (key not in waiting and age > timedelta(hours=1)):
             stale.append({'id': key, 'reason': hold['reason'],
                           'age_minutes': age // timedelta(minutes=1),
-                          **({'other_open_ask': duplicate} if duplicate else {})})
+                          **({'other_open_ask': duplicate} if duplicate else {}),
+                          **({'pull_request_is_the_ask': True} if beside_pull else {})})
     return waiting, stale
 
 
@@ -144,9 +147,11 @@ def stopped_builds():
         raise ValueError('invalid docket stalled report')
     global_skip = next((note for note in notes if note == 'Pull request read skipped.'), None)
     named = {note['id']: note['reason'] for note in notes if isinstance(note, dict)}
-    attention, skipped = [], []
+    attention, skipped, in_review = [], [], set()
     for row in report['tickets']:
         state = row['accounted']
+        if state['kind'] == 'in_review':
+            in_review.add(row['id'])
         if state['kind'] not in STOPPED:
             continue
         key = row['id']
@@ -156,7 +161,7 @@ def stopped_builds():
             skipped.append({**entry, 'reason': reason})
         else:
             attention.append(entry)
-    return attention, skipped
+    return attention, skipped, in_review
 
 
 def main():
@@ -169,7 +174,7 @@ def main():
         ready = {t["id"] for t in ticket_rows("ready")
                  if t["status"] == "open" and t["type"] != "epic"}
         # Queue membership includes approvals inherited from a parent epic.
-        attention, skipped = stopped_builds()
+        attention, skipped, in_review = stopped_builds()
         work = bool(attention or skipped) or "unclaimed" in queued.values() or not ready.issubset(queued)
         outside = []
         for ticket in tickets:
@@ -197,7 +202,7 @@ def main():
                     asks[row['id']] = is_open
                 if is_open and 'ticket' in row:
                     excluded.add(row['ticket'])
-        waiting, stale = hold_state(tickets, asks)
+        waiting, stale = hold_state(tickets, asks, in_review)
         reports = unreported(tickets, excluded | waiting)
         finished = finished_epics(tickets)
         work = work or bool(finished)
