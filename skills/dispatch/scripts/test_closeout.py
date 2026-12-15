@@ -72,6 +72,11 @@ elif tool == 'docket':
         print(json.dumps(design))
     elif args[0] == 'show':
         if args[1] == 'x-404': sys.exit('ticket not found')
+        if args[1].startswith('y-'):
+            # Tickets of another configured repo are visible only from its checkout.
+            if os.getcwd() != os.getenv('OTHER_REPO'): sys.exit('ticket not found')
+            print(json.dumps(dict(id=args[1], labels=[], status='closed' if args[1] == 'y-3' else 'open')))
+            sys.exit(0)
         status = (root/'status').read_text() if args[1]=='x-1' else 'in_progress'
         if args[1] == 'x-3': status = 'closed'
         labels = ['design'] if os.getenv('DESIGN') else []
@@ -541,6 +546,19 @@ class CloseoutTest(unittest.TestCase):
             with self.subTest(dep=dep):
                 self.assertIn(error, self.cli(*KEEP, '--waits-on', dep, code=2))
                 self.assertNotIn('docket hold', self.calls.read_text())
+
+    def test_keep_waits_on_ticket_in_another_configured_repo(self):
+        other = self.root / 'other'
+        other.mkdir()
+        self.env['OTHER_REPO'] = str(other.resolve())
+        # Not configured: the other repo is never searched.
+        self.assertIn('ticket not found', self.cli(*KEEP, '--waits-on', 'y-1', code=2))
+        self.config.write_text(f"repos = ['~/demo', '{other.resolve()}']\n")
+        self.assertIn('y-3 is closed', self.cli(*KEEP, '--waits-on', 'y-3', code=2))
+        self.assertIn('ticket not found', self.cli(*KEEP, '--waits-on', 'x-404', code=2))
+        self.assertNotIn('docket hold', self.calls.read_text())
+        self.cli(*KEEP, '--waits-on', 'y-1')
+        self.assertIn('docket hold x-1 --reason needs review --waits-on y-1', self.calls.read_text())
 
     def test_self_keep_all_after_preview_failure(self):
         self.prepare('--self', '--also', 'x-2')
