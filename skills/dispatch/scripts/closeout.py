@@ -55,6 +55,7 @@ def checkout(a):
         require(re.fullmatch(r'[a-zA-Z0-9][\w.-]*', a.ticket), 'invalid ticket')
     a.default, a.base, a.target = SYNC['checkout_base']()
     a.separate = a.base != a.default
+    a.protected = a.target if a.separate else 'HEAD'
     if a.command in ('publish', 'records') and not a.separate:
         require(git('.', 'rev-parse', 'HEAD') == a.target, 'sync main with origin first')
     config = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home()/'.config') / 'docket/config.toml'
@@ -108,7 +109,7 @@ def build(a):
                 'a design round never publishes; file the design question with its images')
     a.brief = fields.get('Brief')
     require(a.branch not in ('main', 'master', a.default, a.base), 'never operate on a default branch or work branch')
-    require(not a.branch.startswith('-'), 'invalid branch')
+    require(not a.branch.startswith(('-', 'refs/')), 'invalid branch')
     git('.', 'check-ref-format', 'refs/heads/' + a.branch)
     a.pr = document(a.ticket, 'pr').relative_to(Path.cwd())
     if not coordinator or a.mockups:
@@ -487,8 +488,7 @@ def check_round_history(a):
     require(a.base_sha and git('.', 'merge-base', a.base_sha, a.tip) == a.base_sha,
             'unsafe design round base')
     # Subtract protected history, not the prototype's own tracking ref or its alias.
-    protected = a.target if a.separate else 'HEAD'
-    history = git('.', 'rev-list', '--parents', a.tip, '--not', protected, '--exclude=origin/HEAD',
+    history = git('.', 'rev-list', '--parents', a.tip, '--not', a.protected, '--exclude=origin/HEAD',
                   '--exclude=origin/' + a.branch, '--remotes=origin')
     local = {sha: parents for sha, *parents in (line.split() for line in history.splitlines())}
     advice = '--discard-design-branch skips image proof only; push the base branch to origin or ask'
@@ -550,8 +550,7 @@ def verify_merged(a):
     # branch -d by itself may only check the feature's upstream, not the base.
     if git('.', 'branch', '--list', a.branch):
         tip = git('.', 'rev-parse', 'refs/heads/' + a.branch)
-        protected = a.target if a.separate else 'HEAD'
-        require(git('.', 'merge-base', tip, protected) == tip, f'{a.branch} tip not merged into {a.base}')
+        require(git('.', 'merge-base', tip, a.protected) == tip, f'{a.branch} tip not merged into {a.base}')
         return tip
 
 
@@ -689,7 +688,10 @@ def remove_branch(a):
     if git('.', 'branch', '--list', a.branch):
         if a.mockups or a.separate:
             # branch -d would check the default checkout or the feature upstream.
-            tip = a.tip if a.mockups else a.base_sha if a.unchanged else verify_merged(a)
+            if a.mockups:
+                tip = a.tip
+            else:
+                tip = a.base_sha if a.unchanged else verify_merged(a)
             ref = 'refs/heads/' + a.branch
             require('branch ' + ref not in git('.', 'worktree', 'list', '--porcelain').splitlines(),
                     'branch still checked out')

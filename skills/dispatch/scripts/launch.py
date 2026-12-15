@@ -54,14 +54,15 @@ def main_checkout(tree):
 
 
 def check_branch(tree, branch):
-    names = SYNC['branches']()
+    checkout = main_checkout(tree)
+    names = SYNC['branches'](checkout)
     if names:
         default, work = names
         if branch in ('main', 'master', default):
             raise ValueError(f'default branch: {branch}')
         if branch == work:
             raise ValueError(f'work branch: {branch}')
-        return SYNC['remote_tip'](work) if work != default else 'HEAD'
+        return SYNC['remote_tip'](work, checkout) if work != default else 'HEAD'
     default = subprocess.run(['git', '-C', tree, 'symbolic-ref', '-q', 'refs/remotes/origin/HEAD'],
                              capture_output=True, text=True, check=False)
     if default.returncode not in (0, 1):

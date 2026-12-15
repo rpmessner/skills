@@ -50,7 +50,10 @@ if name == 'docket' and args == ['branch', '--json']:
     if 'BRANCHES' not in os.environ:
         print("error: unknown command 'branch'. Did you mean 'docket graph'?", file=sys.stderr)
         sys.exit(2)
-    print(os.environ['BRANCHES'])
+    if os.getcwd() == os.getenv('OTHER'):
+        print('{"work_branch":"integration","default_branch":"main"}')
+    else:
+        print(os.environ['BRANCHES'])
 elif name == 'docket' and args[:2] == ['doc', 'path']:
     kind, ticket = args[2:4]
     assert args[4:] == ([] if kind == 'loop' else ['--next'])
@@ -524,6 +527,14 @@ else:
 
     def test_default_branch(self):
         self.assertIn('default', self.prepare(branch='main', code=2))
+
+    def test_other_repo_work_branch(self):
+        other = self.root/'other'
+        self.git('clone', '-q', self.repo, other)
+        self.git('worktree', 'add', '-qb', 'integration', self.tree, cwd=other)
+        self.env['BRANCHES'] = '{"work_branch":"main","default_branch":"main"}'
+        self.env['OTHER'] = str(other)
+        self.assertIn('work branch', self.prepare('--worktree', self.tree, branch='integration', code=2))
 
     def test_other_repo_default(self):
         self.git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/trunk')

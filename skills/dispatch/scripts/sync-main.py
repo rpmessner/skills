@@ -23,15 +23,22 @@ def line(*args):
     return os.fsdecode(git(*args).rstrip(b'\n'))
 
 
-def branches():
+def unique_keys(pairs):
+    data = dict(pairs)
+    if len(data) != len(pairs):
+        raise ValueError('duplicate key')
+    return data
+
+
+def branches(checkout='.'):
     """Return (default, work) in the coordinator checkout, or None for legacy docket."""
-    result = subprocess.run(['docket', 'branch', '--json'], capture_output=True, text=True)
+    result = subprocess.run(['docket', 'branch', '--json'], cwd=checkout, capture_output=True, text=True)
     if result.returncode:
         if result.returncode == 2 and result.stderr.startswith("error: unknown command 'branch'."):
             return None
         raise Refused(result.stderr.strip() or result.stdout.strip() or 'docket branch --json failed')
     try:
-        data = json.loads(result.stdout)
+        data = json.loads(result.stdout, object_pairs_hook=unique_keys)
         names = data['default_branch'], data['work_branch']
         for name in names:
             if not isinstance(name, str) or not name.strip() or name.startswith('-') or name == 'HEAD':
@@ -42,10 +49,10 @@ def branches():
     return names
 
 
-def remote_tip(branch):
+def remote_tip(branch, checkout='.'):
     ref = 'refs/remotes/origin/' + branch
     try:
-        return line('rev-parse', '--verify', '--quiet', ref + '^{commit}')
+        return line('-C', checkout, 'rev-parse', '--verify', '--quiet', ref + '^{commit}')
     except subprocess.CalledProcessError:
         raise Refused(f'missing origin/{branch}; fetch origin and check the work branch')
 
@@ -68,14 +75,16 @@ def checkout_base(*, dry_run=False):
     default, work = branches() or (branch, branch)
     if default != branch:
         raise Refused('docket default branch differs from origin HEAD')
-    if dry_run:
-        if work == default:
-            return default, work, advertised.partition('\t')[0]
-        target = line('ls-remote', 'origin', 'refs/heads/' + work).partition('\t')[0]
+    target = advertised.partition('\t')[0]
+    if work != default:
+        ref = 'refs/heads/' + work
+        refs = line('ls-remote', '--heads', 'origin', ref).splitlines()
+        target = next((row.split('\t')[0] for row in refs if row.endswith('\t' + ref)), None)
         if not target:
             raise Refused(f'missing origin/{work}')
-    else:
-        target = remote_tip(work)
+    # A narrow fetch refspec can leave a stale tracking ref even with --prune.
+    if not dry_run and remote_tip(work) != target:
+        raise Refused(f'stale origin/{work}; check the fetch refspec and retry')
     return default, work, target
 
 

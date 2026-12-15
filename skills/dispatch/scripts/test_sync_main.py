@@ -73,9 +73,12 @@ exit 2
         self.git(self.origin, 'switch', '-q', 'main')
         (self.repo/'questions/q').write_text('answered')
         before = self.snapshot()
-        self.assertIn(target, self.sync())
+        output = self.sync()
+        self.assertIn(target, output)
+        self.assertIn('skipped by records: questions/q', output)
         self.assertEqual(self.git(self.repo, 'rev-parse', 'origin/work'), target)
         self.assertEqual(self.snapshot(), before)
+        self.git(self.repo, 'config', 'remote.origin.fetch', '+refs/heads/main:refs/remotes/origin/main')
         self.git(self.origin, 'branch', '-D', 'work')
         self.refused('origin/work')
 
@@ -85,6 +88,7 @@ exit 2
         self.refused('Cannot read branch setting.')
         del self.env['FAIL_BRANCH']
         for raw in ('bad', '[]', '{}', '{"work_branch":"main"}',
+                    '{"work_branch":"work","work_branch":"main","default_branch":"main"}',
                     '{"work_branch":1,"default_branch":"main"}',
                     '{"work_branch":"main","default_branch":" "}'):
             self.env['BRANCHES'] = raw

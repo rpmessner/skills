@@ -221,6 +221,7 @@ class CloseoutTest(unittest.TestCase):
         self.assertIn('into work', self.cli(*RETIRE, code=2))
         self.env['PR_BASE'] = 'work'
         self.git(self.remote, 'update-ref', 'refs/heads/work', 'feat/demo')
+        self.git(self.tree, 'branch', '--unset-upstream')
         self.cli(*RETIRE)
         self.assertEqual(self.git(self.repo, 'rev-parse', 'HEAD'), main)
         self.assertFalse(self.tree.exists())
@@ -240,6 +241,21 @@ class CloseoutTest(unittest.TestCase):
                          self.git(self.remote, 'rev-parse', 'work'))
         self.git(self.remote, 'update-ref', 'refs/heads/work', 'chore/x-1-records')
         self.assertIn('nothing to publish', self.cli(*RECORDS, code=2))
+
+    def test_work_mixed_records(self):
+        self.work_branch()
+        self.git(self.repo, 'switch', '-q', 'work')
+        (self.docs/'remote.md').write_text('remote only')
+        self.git(self.repo, 'add', 'builds')
+        self.git(self.repo, 'commit', '-qm', 'integration records')
+        self.git(self.repo, 'push', '-q', 'origin', 'work')
+        self.git(self.repo, 'switch', '-q', 'main')
+        self.docs.mkdir(parents=True, exist_ok=True)
+        self.report.write_text('tested')
+        self.body.write_text('changed')
+        self.cli(*RECORDS)
+        self.assertEqual(self.git(self.remote, 'diff', '--name-only', 'work', 'chore/x-1-records'),
+                         'builds/x-1/pr.md')
 
     def test_work_round(self):
         self.git(self.tree, 'merge', '--ff-only', self.work_branch())
