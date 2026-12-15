@@ -148,12 +148,14 @@ git("worktree", "add", "-q", "--detach", linked);
 const common = execFileSync("git", ["-C", linked, "rev-parse", "--git-common-dir"], { encoding: "utf8" }).trim();
 expect("block", "touch ~/.local/share/docket/approvals/pr", repo, approval);
 process.env.XDG_DATA_HOME = join(repo, "data home");
+const compatibilityCases: [Input, string][] = [];
 for (const base of [common, process.env.XDG_DATA_HOME]) {
 	const folder = join(base, "docket/approvals");
 	const path = `${folder}/org/project/42/head.json`;
 	const alias = join(linked, base === common ? "local" : "watch");
 	symlinkSync(folder, alias);
 	for (const target of [folder, path, `${alias}/new/pr`]) {
+		compatibilityCases.push([{ path: target }, approval]);
 		await verdict("block", "write", { path: target, content: "{}" }, approval, { cwd: linked });
 		await verdict("block", "edit", { path: target, edits: [] }, approval, { cwd: linked });
 	}
@@ -161,9 +163,11 @@ for (const base of [common, process.env.XDG_DATA_HOME]) {
 	for (const command of [`mkdir -p "${folder}"`, `echo x >${file}`, `cat x >> ${file}`, `echo x | tee ${file}`,
 		`mv x ${file}`, `cp x ${file}`, `/usr/bin/rm ${file}`, `touch ${alias}/new`, `ln -s x ${file}`,
 		`install x ${file}`, `sed -i s/a/b/ ${file}`, `python3 -c 'open(${file}, "w")'`, `unknown ${file}`]) {
+		compatibilityCases.push([{ command }, approval]);
 		expect("block", command, linked, approval);
 	}
 	for (const command of [`cat ${file}`, `ls "${folder}"`, `jq . ${file} > notes`, `echo x > "${folder}-old"`]) {
+		compatibilityCases.push([{ command }, "allow"]);
 		expect("allow", command, linked);
 	}
 }
@@ -191,6 +195,34 @@ git("init", "-q", `--separate-git-dir=${metadata}`, "separate");
 symlinkSync(join(metadata, "docket/approvals/sub"), join(repo, "deep"));
 await verdict("block", "write", { path: "deep/../record", content: "{}" }, approval);
 expect("block", "touch metadata/docket/approvals/pr", repo, approval);
+
+// Hide the API on a copy: deleting it from posixpath breaks 3.14's own realpath.
+const olderPython = `import os, runpy, sys, types
+os.path = types.SimpleNamespace(**vars(os.path))
+vars(os.path).pop('ALLOW_MISSING', None)
+sys.argv.pop(0)
+runpy.run_path(sys.argv[0], run_name='__main__')`;
+const checker = join(import.meta.dirname, "check-file.py");
+const cli = (request: Input, expected: string, hook = join(hooksDir, "docket-owner.py")) => {
+	const result = spawnSync("python3", ["-I", "-c", olderPython, checker, hook], {
+		input: JSON.stringify({ cwd: linked, ...request }), encoding: "utf8",
+	});
+	const ok = expected === "allow" ? result.status === 0 && result.stdout.trim() === "allow"
+		: result.status === 1 && result.stderr.includes(expected) && !result.stderr.includes("Traceback");
+	if (!ok) failed++;
+	console.log(`${ok ? "ok  " : "FAIL"} older Python ${JSON.stringify(request)}`);
+	if (!ok) console.log(result.stderr);
+};
+for (const [request, expected] of compatibilityCases) cli(request, expected);
+cli({ path: "../deep/../record" }, approval);
+cli({ command: "echo ok > notes.md" }, "allow");
+// Isolate Pi's path check from the installed dotfiles hook's own Python requirements.
+const compatibleHook = join(repo, "compatible.py");
+writeFileSync(compatibleHook, `def file_write(path, cwd):\n    assert path == cwd / 'notes.md'\n`);
+cli({ path: "notes.md" }, "allow", compatibleHook);
+const brokenHook = join(repo, "broken.py");
+writeFileSync(brokenHook, `raise AttributeError("missing fixture API")\n`);
+cli({ path: "notes.md" }, "AttributeError: missing fixture API", brokenHook);
 
 const previous = process.env.HOUSE_GUARD_HOOKS_DIR;
 process.env.HOUSE_GUARD_HOOKS_DIR = join(repo, "missing");

@@ -1,4 +1,4 @@
-"""Pi destination checks. Never evaluate shell input or interpret file contents."""
+"""Pi destination checks (Python 3.9+). Never evaluate shell input or interpret file contents."""
 import errno
 from functools import cache
 import json
@@ -6,16 +6,13 @@ import os
 from pathlib import Path
 import re
 import runpy
+import stat
 import subprocess
 import sys
 
 
-HOOK = Path(sys.argv[1]).resolve()
 REFUSAL = "Only the docket window writes approvals. The owner approves on docket's Pull requests tab."
 STORE = Path('docket/approvals')
-data = Path(os.getenv('XDG_DATA_HOME', ''))
-if not data.is_absolute():
-    data = Path.home() / '.local/share'
 
 
 @cache
@@ -34,7 +31,24 @@ def common(directory):
 
 @cache
 def resolve(path):
-    return Path(os.path.realpath(path, strict=os.path.ALLOW_MISSING))
+    # Resolve the nearest existing ancestor strictly. A dangling link is not a
+    # missing name: follow its destination before reattaching the rest of the tail.
+    try:
+        return path.resolve(strict=True)
+    except FileNotFoundError:
+        if path == path.parent:
+            raise
+    parent = resolve(path.parent)
+    if path.name == '..':
+        return parent.parent
+    entry = parent / path.name
+    try:
+        mode = entry.lstat().st_mode
+    except FileNotFoundError:
+        return entry
+    if stat.S_ISLNK(mode):
+        return resolve(parent / os.readlink(entry))
+    return entry
 
 
 def targets(path):
@@ -152,8 +166,12 @@ def shell(command, cwd):
         raise ValueError
 
 
-request = json.load(sys.stdin)
 try:
+    HOOK = Path(sys.argv[1]).resolve()
+    data = Path(os.getenv('XDG_DATA_HOME', ''))
+    if not data.is_absolute():
+        data = Path.home() / '.local/share'
+    request = json.load(sys.stdin)
     cwd = Path(request['cwd'])
     if 'command' in request:
         shell(request['command'], cwd)
@@ -163,7 +181,11 @@ try:
         protect(path)
         if raw != path:
             protect(raw)
-        runpy.run_path(str(HOOK))['file_write'](path, cwd)
-except (KeyError, ValueError, TypeError, RuntimeError, OSError, subprocess.SubprocessError):
-    sys.exit('Could not verify shell destinations.' if 'command' in request else 'Docket: ask the owner through a docket question.')
+        try:
+            runpy.run_path(str(HOOK))['file_write'](path, cwd)
+        except ValueError:
+            sys.exit('Docket: ask the owner through a docket question.')
+except Exception as error:
+    # The tool displays stderr verbatim. Block on checker failures without a traceback.
+    sys.exit(f'Could not verify shell destinations or file path: {type(error).__name__}: {error}')
 print('allow')
