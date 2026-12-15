@@ -480,6 +480,24 @@ def verify_images(a):
     require(covered == set(a.tickets), 'report needs Image: URL lines for every ticket on pr-assets')
 
 
+def check_round_history(a):
+    require(a.base_sha and git('.', 'merge-base', a.base_sha, a.tip) == a.base_sha,
+            'unsafe design round base')
+    run('git', 'fetch', '--prune', 'origin')
+    # Subtract protected history, not the prototype's own tracking ref or its alias.
+    history = git('.', 'rev-list', '--parents', a.tip, '--not', 'HEAD', '--exclude=origin/HEAD',
+                  '--exclude=origin/' + a.branch, '--remotes=origin')
+    local = {sha: parents for sha, *parents in (line.split() for line in history.splitlines())}
+    advice = '--discard-design-branch skips image proof only; push the base branch to origin or ask'
+    require(a.base_sha not in local, f'unsafe design round base {a.base_sha}; {advice}')
+
+    # The merge itself can be disposable, but its incoming parents must be protected.
+    descendants = set(git('.', 'rev-list', '--ancestry-path', f'{a.base_sha}..{a.tip}').splitlines())
+    incoming = {parent for parents in local.values() for parent in parents[1:]}
+    unsafe = [sha for sha in local if sha not in descendants or sha in incoming]
+    require(not unsafe, f'unprotected design round commits: {", ".join(unsafe[:3])}; {advice}')
+
+
 def check_retire(a):
     build(a)
     require(a.design_round == a.mockups and (not a.discard_design_branch or a.mockups),
@@ -507,8 +525,7 @@ def check_retire(a):
             require(a.tip == a.retiring_tip, 'design branch changed since retirement began')
         else:
             require(a.tree.exists(), 'cannot identify prototype branch without its worktree')
-        require(a.base_sha and git('.', 'merge-base', a.base_sha, a.tip) == a.base_sha
-                and git('.', 'merge-base', a.base_sha, 'HEAD') == a.base_sha, 'unsafe design round base')
+        check_round_history(a)
         if not a.discard_design_branch:
             verify_images(a)
     elif not a.unchanged:

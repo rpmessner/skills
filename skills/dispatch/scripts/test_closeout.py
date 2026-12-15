@@ -361,6 +361,73 @@ class CloseoutTest(unittest.TestCase):
         (self.tree/'code').write_text('prototype')
         self.git(self.tree, 'commit', '-qam', 'throwaway')
 
+    def test_round_from_unmerged_origin_with_origin_merge(self):
+        self.git(self.repo, 'worktree', 'remove', self.tree)
+        self.git(self.repo, 'branch', '-d', 'feat/demo')
+        for branch in ('look', 'viewer'):
+            self.git(self.repo, 'switch', '-qc', branch, 'main')
+            self.git(self.repo, 'commit', '-qm', branch, '--allow-empty')
+            self.git(self.repo, 'push', '-q', 'origin', branch)
+        self.git(self.repo, 'switch', '-q', 'main')
+        self.git(self.repo, 'worktree', 'add', '-qb', 'feat/demo', self.tree, 'origin/look')
+        self.env.update(DESIGN='{}', NO_PR='yes')
+        Path(self.prepare()).write_text('## Design\nDesign round: mockups only\n')
+        self.launch('start', 'x-1')
+        self.git(self.tree, 'merge', '-q', '--no-edit', 'origin/viewer')
+        self.git(self.tree, 'commit', '-qm', 'prototype', '--allow-empty')
+
+        assets = self.root/'assets'
+        self.git(self.repo, 'worktree', 'add', '--quiet', '--detach', assets)
+        self.git(assets, 'switch', '-q', '--orphan', 'pr-assets')
+        folder = assets/'x-1/look'
+        folder.mkdir(parents=True)
+        (folder/'plan.png').write_bytes(b'\x89PNG\r\n\x1a\nplan')
+        self.git(assets, 'add', '.')
+        self.git(assets, 'commit', '-qm', 'mockups')
+        self.git(assets, 'push', '-q', 'origin', 'pr-assets')
+        pin = self.git(assets, 'rev-parse', 'HEAD')
+        self.report.write_text(f'Image: https://github.com/test/demo/blob/{pin}/x-1/look/plan.png?raw=true\n')
+        self.cli('retire', 'x-1', '--design-round')
+        self.assertFalse(self.tree.exists())
+        self.assertFalse(self.git(self.repo, 'branch', '--list', 'feat/demo'))
+
+    def test_round_local_base_even_with_prototype_remote(self):
+        self.git(self.tree, 'commit', '-qm', 'local base', '--allow-empty')
+        base = self.git(self.tree, 'rev-parse', 'HEAD')
+        self.mockups()
+        for extra in ((), ('--discard-design-branch',)):
+            refusal = self.cli('retire', 'x-1', '--design-round', *extra, code=2)
+            self.assertIn(base, refusal)
+            self.assertIn('--discard-design-branch', refusal)
+            self.assertTrue(self.tree.exists())
+
+        self.git(self.tree, 'push', '-q', 'origin', 'feat/demo')
+        refusal = self.cli('retire', 'x-1', '--design-round', '--discard-design-branch', code=2)
+        self.assertIn(base, refusal)
+
+    def test_round_local_merge_parent(self):
+        self.git(self.repo, 'switch', '-qc', 'private')
+        self.git(self.repo, 'commit', '-qm', 'private work', '--allow-empty')
+        private = self.git(self.repo, 'rev-parse', 'HEAD')
+        self.git(self.repo, 'switch', '-q', 'main')
+        self.git(self.repo, 'commit', '-qm', 'new base', '--allow-empty')
+        self.git(self.repo, 'push', '-q', 'origin', 'main')
+        self.git(self.tree, 'merge', '-q', '--ff-only', 'main')
+        self.mockups()
+        self.git(self.tree, 'merge', '-q', '--no-edit', 'private')
+        refusal = self.cli('retire', 'x-1', '--design-round', '--discard-design-branch', code=2)
+        self.assertIn(private, refusal)
+        self.assertIn('--discard-design-branch', refusal)
+        self.assertTrue(self.tree.exists())
+
+    def test_round_fetch_failure(self):
+        self.mockups()
+        # Origin still advertises HEAD, but fetching this branch must fail.
+        self.git(self.repo, 'config', 'remote.origin.fetch', 'refs/heads/missing:refs/remotes/origin/missing')
+        refusal = self.cli('retire', 'x-1', '--design-round', '--discard-design-branch', code=2)
+        self.assertIn('fetch', refusal)
+        self.assertTrue(self.tree.exists())
+
     def test_round_never_publishes(self):
         self.mockups()
         self.report.write_text('ready')
