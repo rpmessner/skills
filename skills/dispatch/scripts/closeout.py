@@ -648,6 +648,10 @@ def owner_ask(a, target, hold):
         create = ['question', 'new', '--ticket', target, '--kind', kind, '--title', a.question, '--ask', a.question]
         for label in a.option:
             create.extend(['--option', label])
+        if a.recommend is not None:
+            create.extend(['--recommend', a.recommend])
+        for item in a.evidence or [a.ticket]:
+            create.extend(['--evidence', item])
     steps = json.loads(output('docket', 'step', 'list', '--json'))
     questions = json.loads(output('docket', 'question', 'ls', '--json'))
     # An owner hold is itself listed as a step; retire replaces it.
@@ -905,6 +909,9 @@ def main():
     retire.add_argument('--then', help='how to resume after --step')
     retire.add_argument('--question', help='ask the owner for confirmation or a choice')
     retire.add_argument('--option', action='append', default=[], help='choice for --question (repeatable)')
+    retire.add_argument('--recommend', metavar='TEXT', help='suggested answer for --question')
+    retire.add_argument('--evidence', metavar='ITEM', action='append',
+                        help='source for --question (repeatable; defaults to the primary ticket)')
     retire.add_argument('--waits-on', metavar='TICKET', help='wait for a non-closed ticket')
     retire.add_argument('--only-primary', action='store_true')
     records = commands.add_parser('records')
@@ -914,9 +921,11 @@ def main():
     if a.command == 'retire':
         selected = [v for v in (a.step, a.question, a.waits_on) if v is not None]
         if (len(selected) != int(a.keep is not None) or any(not v.strip() for v in selected)
-                or a.waits_on == 'owner' or (a.option and not a.question)
+                or a.waits_on == 'owner'
+                or ((a.option or a.recommend is not None or a.evidence) and not a.question)
                 or ((a.copy is not None or a.then is not None) and not a.step)):
-            parser.exit(2, f'refused: {forms}; --copy/--then need --step, --option needs --question\n')
+            parser.exit(2, f'refused: {forms}; --copy/--then need --step, '
+                           '--option/--recommend/--evidence need --question\n')
     plan = PLANS[a.command]
     index, effect = step(plan, -1, True)
     while effect:
