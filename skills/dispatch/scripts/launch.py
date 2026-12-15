@@ -376,6 +376,9 @@ def clean_runtime_dirs(tree, error='dirty worktree'):
     for item in os.fsdecode(status).split('\0'):
         if not item:
             continue
+        if re.fullmatch(r'\?\? tickets/[^/]+\.md', item):
+            raise ValueError(f'{error}: {item}. Possible stray copy: the ticket lives in '
+                             'the main checkout; the coordinator may delete this copy only if the files match.')
         parents = Path(item[3:]).parts[:-1]
         if not item.startswith('?? ') or '.pi' not in parents:
             raise ValueError(f'{error}: {item}')

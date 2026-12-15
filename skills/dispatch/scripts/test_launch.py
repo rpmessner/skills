@@ -200,6 +200,17 @@ else:
         self.env['TERMINALS'] = '[{"address":"t9","state":"live","cwd":"/other"}]'
         self.unchanged('start', 't9')
 
+    def test_round_flags_only_untracked_ticket_copies(self):
+        self.park()
+        ticket = self.tree/'tickets/demo-1.md'
+        ticket.parent.mkdir(exist_ok=True)
+        ticket.write_text('local work')
+        self.unchanged('round', '?? tickets/demo-1.md. Possible stray copy: the ticket lives in '
+                       'the main checkout; the coordinator may delete this copy only if the files match.')
+        self.assertEqual(ticket.read_text(), 'local work')
+        self.git('add', 'tickets/demo-1.md', cwd=self.tree)
+        self.assertNotIn('stray copy', self.cli('round', 'demo-1', code=2))
+
     def test_round_requires_clean_recorded_tree(self):
         self.park()
         log = self.tree/'skills/dispatch/.pi/jev-lens.log'
