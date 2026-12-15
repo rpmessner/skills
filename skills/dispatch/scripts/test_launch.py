@@ -270,6 +270,50 @@ else:
         for line in (LINE, second):
             self.assertIn('- Design: ' + line, self.loop.read_text())
 
+    def test_design_recorded_for_a_running_build(self):
+        """A build launched as None whose ticket turns out visible takes the owner's pick."""
+        self.prepare()
+        self.fill()
+        self.cli('start', 'demo-1')
+        launched = self.loop.read_text()
+        self.assertIn('- Design: ' + NONE, launched)
+        self.env['QUESTION'] = json.dumps(QUESTION)
+        # Unlabelled ticket, then every way the pick can fail to be the owner's current one.
+        self.assertIn('must agree', self.cli('design', 'demo-1', '--design', LINE, code=2))
+        self.env['MARKED'] = 'demo-1'
+        for change in (dict(design_approved=False), dict(status='open'), dict(proposal='b' * 64),
+                       dict(answer={'pick': ['B']}), dict(kind='choice')):
+            with self.subTest(change=change):
+                self.env['QUESTION'] = json.dumps(dict(QUESTION, **change))
+                self.assertIn('pictured option', self.cli('design', 'demo-1', '--design', LINE, code=2))
+        self.env['QUESTION'] = json.dumps(QUESTION)
+        for value in ('none', 'round', NONE, 'Design round: mockups only', 'demo-q-1'):
+            with self.subTest(value=value):
+                self.cli('design', 'demo-1', '--design', value, code=2)
+        self.assertEqual(self.loop.read_text(), launched)
+
+        self.cli('design', 'demo-1', '--design', LINE)
+        text = self.loop.read_text()
+        self.assertEqual(re.findall(r'^- Design: *(.*)$', text, re.M), [LINE])
+        self.assertIn('- Design replaced: ' + NONE, text)
+        self.assertEqual(text.replace('- Design: ' + LINE + '\n', '').split('- Design replaced:')[0],
+                         launched.replace('- Design: ' + NONE + '\n', ''))
+        self.assertEqual(self.loop.stat().st_nlink, 1)
+        # Same pick again changes nothing.
+        self.cli('design', 'demo-1', '--design', LINE)
+        self.assertEqual(self.loop.read_text(), text)
+
+    def test_design_record_refuses_rounds_and_retired_builds(self):
+        self.env.update(MARKED='demo-1', QUESTION=json.dumps(QUESTION))
+        self.assertIn('no build', self.cli('design', 'demo-1', '--design', LINE, code=2))
+        self.prepare('--self', '--design', 'round')
+        before = self.loop.read_text()
+        self.assertIn('design round', self.cli('design', 'demo-1', '--design', LINE, code=2))
+        self.assertEqual(self.loop.read_text(), before)
+        self.git('worktree', 'remove', self.tree)
+        self.assertIn('retired', self.cli('design', 'demo-1', '--design', LINE, code=2))
+        self.assertEqual(self.loop.read_text(), before)
+
     def test_blank(self):
         self.prepare()
         self.refuse_start()

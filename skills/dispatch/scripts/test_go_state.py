@@ -98,6 +98,10 @@ class GoStateTest(unittest.TestCase):
         holds = {f'a-{i}': {'at': old, 'waits_on': target, 'reason': target}
                  for i, target in enumerate(['rescope', 'owner', 'a-open', 'a-done', 'rescope',
                                              'a-busy', 'b-open', 'b-done'])}
+        # Docket emits RFC 3339 timestamps with up to nine fractional digits.
+        seconds = old.split('.')[0].removesuffix('Z')
+        holds['a-0']['at'] = seconds + '.905031462Z'
+        holds['a-3']['at'] = seconds + '.9Z'
         holds['a-4']['at'] = (now - timedelta(minutes=59)).isoformat()
         result, out = self.run_script(
             [ticket('a-open', 'open'), ticket('a-done', 'closed'), ticket('a-busy', 'in_progress')],

@@ -21,7 +21,8 @@ from pathlib import Path
 import re
 import subprocess
 import sys
-import tomllib
+
+import house_toml
 
 
 STOPPED = {'turn_ended', 'build_blocked', 'build_error'}
@@ -42,6 +43,16 @@ def ticket_rows(*args, cwd=None):
     if not isinstance(rows, list):
         raise ValueError(f"docket {' '.join(args)} did not return a ticket list")
     return rows
+
+
+def hold_time(stamp):
+    # Before 3.11 fromisoformat needs an explicit offset and 3 or 6 fractional
+    # digits. Match newer Python's truncation of docket's nanoseconds.
+    if sys.version_info < (3, 11) and isinstance(stamp, str):
+        if stamp.endswith('Z'):
+            stamp = stamp[:-1] + '+00:00'
+        stamp = re.sub(r'\.([0-9]+)(?=[+-])', lambda m: '.' + m[1][:6].ljust(6, '0'), stamp)
+    return datetime.fromisoformat(stamp)
 
 
 def hold_state(tickets, asks, in_review=frozenset()):
@@ -67,7 +78,7 @@ def hold_state(tickets, asks, in_review=frozenset()):
     missing = set(dependencies.values()) - statuses.keys()
     if missing:
         config = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / 'docket/config.toml'
-        repos = tomllib.loads(config.read_text())['repos'] if config.exists() else []
+        repos = house_toml.loads(config.read_text())['repos'] if config.exists() else []
         if not isinstance(repos, list):
             raise ValueError('invalid docket repos')
         for repo in repos:
@@ -83,7 +94,7 @@ def hold_state(tickets, asks, in_review=frozenset()):
                    if statuses.get(target, 'closed') != 'closed')
     stale = []
     for key, hold in holds.items():
-        age = now - datetime.fromisoformat(hold['at'])
+        age = now - hold_time(hold['at'])
         duplicate = hold.get('other_open_ask')
         # The pull request on the owner's Pull requests tab is already the ask.
         beside_pull = hold['waits_on'] == 'owner' and key in in_review
