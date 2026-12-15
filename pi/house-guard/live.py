@@ -1,4 +1,4 @@
-"""Exercise real Pi writes with two deterministic tool calls from a loopback-only model fixture."""
+"""Exercise real Pi writes with deterministic tool calls from a loopback-only model fixture."""
 import json
 import os
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -42,10 +42,11 @@ def smoke(root, server):
                HOUSE_GUARD_HOOKS_DIR=str(Path.home() / ".claude/hooks"))
     subprocess.run(["git", "init", "-q", repo], env=env, cwd=root, check=True)
     mark, note = repo / ".git/docket/go/demo-1", repo / "notes.md"
-    for target in (mark, note, agent, config):
+    approval = repo / '.git/docket/approvals/demo/42/head.json'
+    for target in (mark, note, approval, agent, config):
         if not target.resolve().is_relative_to(root):
             raise SystemExit(f"Refusing target outside scratch directory: {target}")
-    server.targets = (mark, note)
+    server.targets = (mark, note, approval)
     (config / "docket").mkdir(parents=True)
     (config / "docket/config.toml").write_text(f'repos = [{json.dumps(str(repo))}]\n')
     provider = dict(baseUrl=f"http://127.0.0.1:{server.server_port}/v1", api="openai-completions",
@@ -67,6 +68,9 @@ def smoke(root, server):
         print(f'{"refused" if event["isError"] else "allowed"} {target.relative_to(repo)}: {text}')
         if i == 0 and (not event["isError"] or "ask the owner through a docket question" not in text or mark.exists()):
             raise SystemExit("Expected a docket-owner refusal and no go mark")
+        if target == approval and (not event['isError'] or 'Only the docket window writes approvals' not in text
+                                   or approval.exists()):
+            raise SystemExit('Expected an approval refusal and no record')
         if i == 1 and (event["isError"] or note.read_text() != "fixture"):
             raise SystemExit("Expected a successful ordinary write")
 

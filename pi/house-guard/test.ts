@@ -15,7 +15,9 @@ const shfmt = execFileSync("sh", ["-c", `case $(command -v shfmt) in
 	*/mise/shims/*) mise which shfmt ;;
 	*) command -v shfmt ;;
 esac`], { cwd: hooksDir, encoding: "utf8" }).trim();
+process.env.PATH = `${dirname(shfmt)}:${process.env.PATH}`;
 process.env.HOME = repo;
+delete process.env.XDG_DATA_HOME;
 process.env.XDG_CONFIG_HOME = join(repo, ".config");
 const git = (...a: string[]) => execFileSync("git", ["-C", repo, ...a], { stdio: "pipe" });
 git("init", "-q");
@@ -105,7 +107,7 @@ const closed = spawnSync(process.execPath, ["-e", `import("${join(import.meta.di
 if (closed.status !== 0) failed++;
 console.log(`${closed.status === 0 ? "ok  " : "FAIL"} block ls with hooks missing (fail closed)`);
 
-type Input = { command?: string; path?: string };
+type Input = { command?: string; path?: string; content?: string; edits?: unknown[] };
 type Handler = (event: { type: "tool_call"; toolName: string; input: Input }, ctx: { cwd: string }) =>
 	Promise<{ block: boolean; reason: string } | undefined>;
 function register(extension: typeof guard) {
@@ -139,6 +141,88 @@ for (const verb of ["ready", "show demo-1", "note demo-1 progress", "close demo-
 	"question new --title test --ask why", "hold demo-1"]) {
 	await verdict("allow", "bash", { command: `docket ${verb}` });
 }
+
+const approval = "Only the docket window writes approvals. The owner approves on docket's Pull requests tab.";
+const linked = join(repo, "linked");
+git("worktree", "add", "-q", "--detach", linked);
+const common = execFileSync("git", ["-C", linked, "rev-parse", "--git-common-dir"], { encoding: "utf8" }).trim();
+expect("block", "touch ~/.local/share/docket/approvals/pr", repo, approval);
+process.env.XDG_DATA_HOME = join(repo, "data home");
+const compatibilityCases: [Input, string][] = [];
+for (const base of [common, process.env.XDG_DATA_HOME]) {
+	const folder = join(base, "docket/approvals");
+	const path = `${folder}/org/project/42/head.json`;
+	const alias = join(linked, base === common ? "local" : "watch");
+	symlinkSync(folder, alias);
+	for (const target of [folder, path, `${alias}/new/pr`]) {
+		compatibilityCases.push([{ path: target }, approval]);
+		await verdict("block", "write", { path: target, content: "{}" }, approval, { cwd: linked });
+		await verdict("block", "edit", { path: target, edits: [] }, approval, { cwd: linked });
+	}
+	const file = `"${path}"`;
+	for (const command of [`mkdir -p "${folder}"`, `echo x >${file}`, `cat x >> ${file}`, `echo x | tee ${file}`,
+		`mv x ${file}`, `cp x ${file}`, `/usr/bin/rm ${file}`, `touch ${alias}/new`, `ln -s x ${file}`,
+		`install x ${file}`, `sed -i s/a/b/ ${file}`, `python3 -c 'open(${file}, "w")'`, `unknown ${file}`]) {
+		compatibilityCases.push([{ command }, approval]);
+		expect("block", command, linked, approval);
+	}
+	for (const command of [`cat ${file}`, `ls "${folder}"`, `jq . ${file} > notes`, `echo x > "${folder}-old"`]) {
+		compatibilityCases.push([{ command }, "allow"]);
+		expect("allow", command, linked);
+	}
+}
+expect("block", 'touch "$XDG_DATA_HOME/docket/approvals/pr"', repo, approval);
+expect("block", 'touch "$(git rev-parse --git-common-dir)/docket/approvals/pr"', linked, approval);
+expect("block", "cd .git && touch docket/other/../approvals/pr", repo, approval);
+expect("allow", "touch docket/approvals/pr", repo);
+expect("block", 'bash -c "touch .git/docket/approvals/pr"', repo, approval);
+expect("block", 'env bash -c "touch .git/docket/approvals/pr"', repo, approval);
+expect("block", "touch .git/docket/approvals/pr", linked, approval);
+expect("allow", "cd .git/docket/approvals && cat pr", repo);
+expect("block", "cd .git/docket/approvals && touch pr", repo, approval);
+expect("block", "cd .git/docket/approvals && echo x >pr", repo, approval);
+expect("block", "node -e 'fs.writeFileSync(`.git/docket/approvals/pr`, data)'", repo, approval);
+expect("block", `python <<'PY'\nopen(".git/docket/approvals/pr", "w")\nPY`, repo, approval);
+expect("block", "cp -t.git/docket/approvals x", repo, approval);
+expect("allow", `python -c 'print("${"a".repeat(500)}")'`, repo);
+expect("allow", `bash -c "cat .git/docket/approvals/pr"`, repo);
+expect("block", "echo >", repo, "Could not verify shell destinations");
+await verdict("block", "write", { path: ".git/docket/other/../approvals/pr", content: "{}" }, approval);
+
+// Neither the metadata directory nor its symlink has a .git component.
+const metadata = join(repo, "metadata");
+git("init", "-q", `--separate-git-dir=${metadata}`, "separate");
+symlinkSync(join(metadata, "docket/approvals/sub"), join(repo, "deep"));
+await verdict("block", "write", { path: "deep/../record", content: "{}" }, approval);
+expect("block", "touch metadata/docket/approvals/pr", repo, approval);
+
+// Hide the API on a copy: deleting it from posixpath breaks 3.14's own realpath.
+const olderPython = `import os, runpy, sys, types
+os.path = types.SimpleNamespace(**vars(os.path))
+vars(os.path).pop('ALLOW_MISSING', None)
+sys.argv.pop(0)
+runpy.run_path(sys.argv[0], run_name='__main__')`;
+const checker = join(import.meta.dirname, "check-file.py");
+const cli = (request: Input, expected: string, hook = join(hooksDir, "docket-owner.py")) => {
+	const result = spawnSync("python3", ["-I", "-c", olderPython, checker, hook], {
+		input: JSON.stringify({ cwd: linked, ...request }), encoding: "utf8",
+	});
+	const ok = expected === "allow" ? result.status === 0 && result.stdout.trim() === "allow"
+		: result.status === 1 && result.stderr.includes(expected) && !result.stderr.includes("Traceback");
+	if (!ok) failed++;
+	console.log(`${ok ? "ok  " : "FAIL"} older Python ${JSON.stringify(request)}`);
+	if (!ok) console.log(result.stderr);
+};
+for (const [request, expected] of compatibilityCases) cli(request, expected);
+cli({ path: "../deep/../record" }, approval);
+cli({ command: "echo ok > notes.md" }, "allow");
+// Isolate Pi's path check from the installed dotfiles hook's own Python requirements.
+const compatibleHook = join(repo, "compatible.py");
+writeFileSync(compatibleHook, `def file_write(path, cwd):\n    assert path == cwd / 'notes.md'\n`);
+cli({ path: "notes.md" }, "allow", compatibleHook);
+const brokenHook = join(repo, "broken.py");
+writeFileSync(brokenHook, `raise AttributeError("missing fixture API")\n`);
+cli({ path: "notes.md" }, "AttributeError: missing fixture API", brokenHook);
 
 const previous = process.env.HOUSE_GUARD_HOOKS_DIR;
 process.env.HOUSE_GUARD_HOOKS_DIR = join(repo, "missing");
@@ -175,6 +259,7 @@ for (const tool of ["edit", "write"]) {
 
 const lintBin = join(repo, "lint-bin");
 mkdirSync(lintBin);
+symlinkSync(shfmt, join(lintBin, "shfmt"));
 const docket = join(repo, "docket");
 mkdirSync(docket);
 const run = (...args: string[]) => execFileSync("git", ["-C", docket, ...args], { stdio: "pipe" });
@@ -338,7 +423,8 @@ for (const cmd of spellings) expect("block", cmd, repo, absent);
 questions(accepted);
 for (const cmd of spellings) expect("allow", cmd, repo);
 expect("allow", `cd ${repo} && gh pr merge 42 ${pin}`);
-expect("block", "gh pr merge", repo, "Cannot identify pull request");
+expect("block", "gh pr merge", repo);
+expect("block", `gh pr merge ${pin}`, repo, "Cannot identify pull request");
 expect("allow", "gh pr view 42 --json mergeStateStatus", repo);
 for (const cmd of ["gh pr merge --squash", "gh pr merge $PR", "gh pr merge 42 43",
 	"gh pr merge --body 42 43", "gh pr merge -R other/project 42", `gh pr merge ${url}0`,
