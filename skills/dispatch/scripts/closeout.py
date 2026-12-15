@@ -256,9 +256,9 @@ def check_captures(a, approvals):
         require(pair[0] != pair[1], f'{key}: identical Before and After URLs')
         covered.add(key)
     require(covered == changes, f'missing Before/After in Evidence: {sorted(changes - covered)}')
-    captured = f'Captured: {a.target} {a.head}'
+    captured = f'Captured: {a.target} {a.capture_head}'
     require([line for line in evidence if line.startswith('Captured:')] == [captured],
-            f'recapture the final comparison and put "{captured}" in Evidence')
+            f'recapture the final comparison and put "Captured: {a.target} {a.head}" in Evidence')
 
 
 def check_publish(a):
@@ -279,11 +279,19 @@ def check_publish(a):
     require([line for line in body if line in ('## Summary', '## Evidence', '## Merge Danger')]
             == ['## Summary', '## Evidence', '## Merge Danger'] and body[-1] == FOOTER,
             'pr.md needs Summary, Evidence, Merge Danger and final attribution')
+    a.pending = Path(git(a.tree, 'rev-parse', '--absolute-git-dir')) / 'closeout-body-pending'
     if a.marked:
         # A body containing the reviewed head cannot be committed into that head.
         a.files.remove(a.pr)
         a.template = body
-        a.head = git(a.tree, 'rev-parse', 'HEAD')
+        a.head = a.capture_head = git(a.tree, 'rev-parse', 'HEAD')
+        # Retry a failed gate, push or gh call only at the exact tip publish left.
+        if a.pending.exists():
+            prior = a.pending.read_text().split()
+            if (len(prior) == 3 and prior[:2] == [a.target, a.head]
+                    and len(prior[2]) == len(a.head) and re.fullmatch('[0-9a-f]+', prior[2])
+                    and f'Captured: {a.target} {prior[2]}' in body):
+                a.capture_head = prior[2]
         check_captures(a, approvals)
 
 
@@ -313,10 +321,15 @@ def documents(a):
     a.body = a.pr if a.marked else safe_path(a.tree, a.pr)
     # Keep the edit pending across a failed gate, push or gh call, not across
     # successful publishes (a later GitHub-only edit belongs to its author).
-    a.pending = Path(git(a.tree, 'rev-parse', '--absolute-git-dir')) / 'closeout-body-pending'
     if a.marked or not a.body.exists() or a.body.read_bytes() != a.pr.read_bytes():
         a.pending.touch()
     commit_files(a, f'docs({a.ticket}): publish change documents')
+    if a.marked and a.capture_head != a.head:
+        diff = subprocess.run(['git', 'diff', '--quiet', '--ignore-submodules=none', a.capture_head,
+                               a.head, '--', '.', ':(exclude)builds'], cwd=a.tree)
+        require(diff.returncode == 0,
+                f'recapture the final comparison and put "Captured: {a.target} {a.head}" in Evidence')
+        a.pending.write_text(f'{a.target} {a.head} {a.capture_head}\n')
 
 
 def gates(a):
@@ -714,13 +727,41 @@ def remove_branch(a):
 FOLDERS = SYNC['FOLDERS']
 
 
+def records_branch(a):
+    stem = f'chore/{a.ticket}-records'
+    pattern = f'refs/heads/{stem}*'
+    local = git('.', 'for-each-ref', '--format=%(objectname) %(refname)', pattern)
+    remote = git('.', 'ls-remote', '--heads', 'origin', pattern)
+    tips = {}
+    for line in local.splitlines() + remote.splitlines():
+        tip, ref = line.split()
+        tips.setdefault(ref, set()).add(tip)
+
+    number = 1
+    while True:
+        branch = stem if number == 1 else f'{stem}-{number}'
+        require(branch not in (a.default, a.base), 'records branch is the default or work branch')
+        existing = tips.get('refs/heads/' + branch)
+        if not existing:
+            return branch
+        refusal = f'inspect existing branch {branch}'
+        try:
+            pr = json.loads(output('gh', 'pr', 'view', branch, '--json',
+                                   'state,headRefName,baseRefName,isCrossRepository'))
+            require(isinstance(pr, dict) and pr.get('isCrossRepository') is False and pr.get('state') == 'MERGED' and
+                    pr.get('headRefName') == branch and pr.get('baseRefName') == a.base, refusal)
+            for tip in existing:
+                run('git', 'merge-base', '--is-ancestor', tip, a.target)
+        except (subprocess.CalledProcessError, json.JSONDecodeError) as exc:
+            raise ValueError(refusal) from exc
+        number += 1
+
+
 def check_records(a):
     checkout(a)
-    a.branch = f'chore/{a.ticket}-records'
-    require(a.branch not in (a.default, a.base), 'records branch is the default or work branch')
     a.files, _ = SYNC['local_records'](a.target if a.separate else None)
     require(a.files, 'nothing to publish')
-    require(not git('.', 'branch', '--list', a.branch), f'inspect existing branch {a.branch}')
+    a.branch = records_branch(a)
     require(not git('.', 'ls-files', '--unmerged', '-z', '--', *FOLDERS), 'unmerged records')
     a.deletions = set()
     for file in a.files:
