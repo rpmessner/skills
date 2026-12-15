@@ -25,7 +25,9 @@ import tomllib
 
 
 STOPPED = {'turn_ended', 'build_blocked', 'build_error'}
-PICKUPS = {'unclaimed', 'building', 'held', 'waiting_on_you', 'waiting_for_slot', 'needs_design', *STOPPED}
+# in_review: an open pull request with no build terminal; the pull request is the ask.
+PICKUPS = {'unclaimed', 'building', 'held', 'waiting_on_you', 'waiting_for_slot', 'needs_design', 'in_review',
+           *STOPPED}
 
 
 def read(command, cwd=None):
