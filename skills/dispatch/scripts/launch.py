@@ -617,10 +617,15 @@ def start(ticket):
         approved = check_approval(design, tickets, launching=not resuming)
         if resuming:
             old = re.findall(r'^- Design: *(.*)$', loop_text, re.M)
-            if design != old:
-                if not approved or old not in ([NO_DESIGN], [NO_DESIGN.rstrip('.')]):
+            none = ([NO_DESIGN], [NO_DESIGN.rstrip('.')])
+            if not old and design in none:
+                # Records from before launches wrote Design lines mean no design.
+                for line in design:
+                    note(record, 'Design', line)
+            elif design != old:
+                if not approved or old not in (*none, []):
                     design_error('round must match loop.md')
-                replace_design(record, loop_text, old, design)
+                replace_design(record, loop_text, old or ['no line recorded'], design)
         else:
             for line in design:
                 note(record, 'Design', line)
