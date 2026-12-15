@@ -184,6 +184,41 @@ else:
         self.assertIn('coordinator', self.cli('start', 'demo-1', code=2))
         self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
 
+    def test_design_round(self):
+        self.prepare()
+        self.env.update(MARKED='demo-1', READY=json.dumps([
+            dict(id='demo-1', pickup='needs_design', why='missing')]))
+        template = self.brief.read_text()
+        self.fill()
+        self.cli('start', 'demo-1', code=2)
+        self.brief.write_text(template)
+        self.fill('Design round: mockups only')
+        for remaining in (0, None, True):
+            self.env['CAPACITY'] = json.dumps(dict(running=1, next=[], status='available', remaining=remaining))
+            self.cli('start', 'demo-1', code=2)
+        self.env['CAPACITY'] = json.dumps(dict(running=0, next=[], status='available', remaining=1))
+        self.env['READY'] = self.env['READY'].replace('missing', 'pending')
+        self.cli('start', 'demo-1', code=2)
+        self.env['READY'] = self.env['READY'].replace('pending', 'missing')
+        self.assertNotIn('Launch:', self.loop.read_text())
+        self.assertEqual(self.cli('start', 'demo-1'), 't9')
+        self.assertIn('- Design: Design round: mockups only', self.loop.read_text())
+
+    def test_round_requires_all_labels(self):
+        self.env['MARKED'] = 'demo-1'
+        self.prepare('--also', 'demo-2')
+        self.fill('Design round: mockups only')
+        self.assertIn('demo-2', self.cli('start', 'demo-1', code=2))
+        self.assertNotIn('Launch:', self.loop.read_text())
+
+    def test_self_round(self):
+        args = ('--self', '--design', 'round')
+        self.prepare(*args, code=2)
+        self.env['MARKED'] = 'demo-1'
+        self.prepare(*args)
+        self.assertIn('- Design: Design round: mockups only', self.loop.read_text())
+        self.assertIn('- Report:', self.loop.read_text())
+
     def test_design_required(self):
         self.prepare()
         self.env['MARKED'] = 'demo-1'
