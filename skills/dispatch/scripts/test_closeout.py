@@ -71,6 +71,7 @@ elif tool == 'docket':
     elif args[0] == 'update': (root/'status').write_text(args[-1])
     elif args[:2] == ['hold','--list']: print(os.getenv('HOLDS', '{}'))
     elif args[0] == 'note' and os.getenv('FAIL_NOTE'): sys.exit('note failed')
+    elif args[:2] == ['check', '--clean-closed'] and os.getenv('FAIL_CLEAN'): sys.exit('clean failed')
     elif args[0] not in ('hold','check','note','release'): sys.exit(96)
 elif tool == 'devserve':
     if os.getenv('FAIL_PREVIEW'): sys.exit(97)
@@ -721,6 +722,24 @@ class CloseoutTest(unittest.TestCase):
         (self.tree/'.pi/log').touch()
         self.assert_retired_without_changes(self.cli(*RETIRE))
         self.assertEqual(self.status.read_text(), 'closed')
+
+    def test_close_clears_leftover_go_mark(self):
+        self.build_without_pr()
+        self.cli(*RETIRE)
+        self.assertIn('docket check --clean-closed x-1\n', self.calls.read_text())
+
+    def test_failed_mark_cleanup_does_not_undo_retire(self):
+        self.build_without_pr()
+        self.env['FAIL_CLEAN'] = '1'
+        out = self.cli(*RETIRE)
+        self.assertIn('could not clear the Go mark of x-1', out)
+        self.assertEqual(self.status.read_text(), 'closed')
+        self.assertFalse(self.tree.exists())
+
+    def test_keep_leaves_go_mark(self):
+        self.build_without_pr()
+        self.cli(*KEEP, '--question', 'Proceed?')
+        self.assertNotIn('--clean-closed', self.calls.read_text())
 
     def test_no_pr_keep_at_base(self):
         self.build_without_pr()
