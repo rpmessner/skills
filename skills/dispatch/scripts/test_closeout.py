@@ -28,7 +28,9 @@ args = sys.argv[1:]
 with (root/'calls').open('a') as f:
     print(tool, *args, file=f)
 if tool == 'gh':
-    if args[:2] == ['pr','list']:
+    if args == ['repo','view','--json','url','--jq','.url']:
+        print(os.getenv('GH_TARGET', 'https://github.com/demo/alpha'))
+    elif args[:2] == ['pr','list']:
         print(os.getenv('PRS','[]'))
     elif args[:2] in (['pr','create'], ['pr','edit']):
         (root/'body').write_bytes(Path(args[args.index('--body-file')+1]).read_bytes())
@@ -654,6 +656,14 @@ fi
         self.assertNotIn('pull show', self.calls.read_text())
         self.env['ORIGIN'] = 'ssh://git@github.com/Demo/Alpha.git'
         self.assertIn(f'--match-head-commit {HEAD}', self.cli('approved', 'x-1'))
+
+    def test_approved_refuses_redirected_gh_default(self):
+        self.approval_build()
+        self.env['GH_TARGET'] = 'https://github.com/other/alpha'
+        for target in (('x-1',), ('--pull', PULL)):
+            with self.subTest(target=target):
+                self.assertIn('gh target', self.cli('approved', *target, code=2))
+        self.assertNotIn('pull show', self.calls.read_text())
 
     def test_approved_records(self):
         self.approval_build()

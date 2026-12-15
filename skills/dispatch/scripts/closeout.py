@@ -288,6 +288,9 @@ def require_approval(a, url, *, listed_head=None):
     origin = output('git', 'remote', 'get-url', '--all', 'origin').lower().removesuffix('/').removesuffix('.git')
     require(origin in (f'https://github.com/{slug}', f'git@github.com:{slug}', f'ssh://git@github.com/{slug}'),
             'pull request does not match a single checkout origin')
+    # GH_REPO or gh's default remote can redirect a bare PR number.
+    target_url = output('gh', 'repo', 'view', '--json', 'url', '--jq', '.url')
+    require(target_url == url.rsplit('/pull/', 1)[0], 'gh target differs from the pull request repo')
     need = f"{url}: owner must press Approve on docket's Pull requests tab for the current head"
     try:
         raw = subprocess.check_output(['docket', 'pull', 'show', url, '--json'], stderr=subprocess.PIPE, timeout=10)
