@@ -8,7 +8,9 @@ For each notice, run `docket coordinator --json`. Route by `source` at the repo�
 - **`own` or `repo_config`:** read `hc --skill` before driving terminals. Pass the notice to the repo’s `address` with `hc send <address> "<notice>"` and stop, even for an approved PR.
 - **`unreachable`, `conflict`, `ambiguous`, not configured or failed read:** tell Ryan once in chat what docket reported (quote the `reason`, `fix` or error) and how to start a coordinator: `coordinator-start <main-checkout>`. Stop for this repo. Never merge or assume coverage.
 - **`covered`:** do only these two things:
-  1. Tell Ryan once in chat: “<repo> has no coordinator. Run `coordinator-start <main-checkout>` to start one.” Include ready ticket IDs and outstanding build questions in that notice. Leave them to the repo coordinator, even with Go.
+  1. Tell Ryan once in chat. Include ready ticket IDs and outstanding build questions in the same message. Leave them to the repo coordinator, even with Go.
+     - With `warning`: name the repo and quote `warning` verbatim. Never remove the label, message that terminal or answer its dialogs.
+     - Without `warning`: “<repo> has no coordinator. Run `coordinator-start <main-checkout>` to start one.”
   2. Merge only the commit Ryan approved in docket. Run `gh pr view <url> --json headRefOid,state`; require `OPEN` and a full `headRefOid`. Verify the exact URL against the record, not the notice:
      - Ticket repo: in the main checkout run `docket question show <id> --json`. Require matching `pull`, `kind=confirm`, `status=answered`, `answer=accept` and a final history entry with `action=accept` and `head` equal to `headRefOid`.
      - Watch-only repo: `docket pull show <url> --json` returns a local receipt, not live authorization. Require matching `pull`, `approved=true`, `by=owner`, `source=window`, timestamp `at` and top-level `head` equal to `headRefOid`.
