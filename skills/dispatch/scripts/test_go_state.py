@@ -348,6 +348,31 @@ class GoStateTest(unittest.TestCase):
                 self.assertIsNone(out)
                 self.assertIn('go-state:', result.stderr)
 
+    def test_approved_blocker_accounts_only_for_its_own_row(self):
+        blocked = ticket('a-1', 'open', go=GO, blocked_by=['a-9'])
+        row = {'id': 'a-1', 'accounted': {'kind': 'blocked_by', 'ticket': 'a-9',
+                                         'reason': 'blocked by a-9'}}
+        with self.subTest('accounted'):
+            result, out = self.run_script([blocked], stalled=[row])
+            self.assertEqual(result.returncode, 4, result.stderr)
+            self.assertEqual(out['go_outside_queue'], [])
+        with self.subTest('same blocker, no row for a-2'):
+            other = ticket('a-2', 'open', go=GO, blocked_by=['a-9'])
+            result, out = self.run_script([blocked, other], stalled=[row])
+            self.assertEqual(result.returncode, 3, result.stderr)
+            self.assertEqual(out['go_outside_queue'], [
+                {'id': 'a-2', 'title': 'a-2', 'go': True, 'status': 'open', 'blocked_by': ['a-9']}])
+
+    def test_stalled_go_mark_reports_dockets_root_and_why(self):
+        result, out = self.run_script(
+            [ticket('a-1', 'open', go=GO, blocked_by=['a-9'])],
+            stalled=[{'id': 'a-1', 'accounted': {'kind': 'stalled', 'root': 'a-7',
+                                                 'why': 'blocked by a-9'}}])
+        self.assertEqual(result.returncode, 3, result.stderr)
+        self.assertEqual(out['go_outside_queue'], [
+            {'id': 'a-1', 'title': 'a-1', 'go': True, 'status': 'open', 'blocked_by': ['a-9'],
+             'root': 'a-7', 'why': 'blocked by a-9'}])
+
     def test_go_mark_on_blocked_or_deferred_ticket_is_reported(self):
         result, out = self.run_script(
             [ticket('a-1', 'open', go=GO, blocked_by=['a-9']), ticket('a-2', 'deferred', go=GO)])
