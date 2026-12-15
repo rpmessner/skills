@@ -14,6 +14,8 @@ This skill plans; it never starts implementing.
 
 ## 0. Start gate
 
+If a ticket changes what a user sees (window, page, terminal layout, theme, colour or interface copy), it is **not buildable** until the owner sees the `design-pack` UI views as images and accepts or picks a design in a docket question listing those images as evidence. Record the question ID on the ticket. This applies even to small changes.
+
 Run this skill only when one of these is true:
 
 - The user typed `/to-tickets` in this session.
