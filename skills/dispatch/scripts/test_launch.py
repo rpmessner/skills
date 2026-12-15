@@ -294,6 +294,31 @@ else:
         self.assertEqual(re.findall('^- Design: (.*)$', self.loop.read_text(), re.M), [LINE])
         self.assertIn('- Design replaced: ' + NONE, self.loop.read_text())
 
+    def park_without_design_line(self):
+        # Builds launched before 2026-12-14 have no Design line in loop.md.
+        self.park()
+        self.loop.write_text(re.sub('^- Design: .*\n', '', self.loop.read_text(), flags=re.M))
+        self.assertNotIn('- Design', self.loop.read_text())
+        self.brief = Path(self.cli('round', 'demo-1'))
+
+    def test_round_for_record_without_design_line(self):
+        self.park_without_design_line()
+        self.fill()
+        self.assertEqual(self.cli('start', 'demo-1'), 't10')
+        self.assertEqual(re.findall('^- Design: (.*)$', self.loop.read_text(), re.M), [NONE])
+        self.assertNotIn('- Design replaced', self.loop.read_text())
+
+    def test_round_for_record_without_design_line_checks_pick(self):
+        self.park_without_design_line()
+        self.env['MARKED'] = 'demo-1'
+        self.env['QUESTION'] = json.dumps(dict(QUESTION, design_approved=False))
+        self.fill(LINE)
+        self.unchanged('start', 'Design')
+        self.env['QUESTION'] = json.dumps(QUESTION)
+        self.cli('start', 'demo-1')
+        self.assertEqual(re.findall('^- Design: (.*)$', self.loop.read_text(), re.M), [LINE])
+        self.assertIn('- Design replaced: no line recorded', self.loop.read_text())
+
     def test_round_rechecks_head(self):
         self.park()
         self.brief = Path(self.cli('round', 'demo-1'))
