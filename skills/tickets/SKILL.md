@@ -35,7 +35,7 @@ One ask, one record. An open question or step already counts as waiting on Ryan.
 
 - Decision: `docket question new` with a recommendation and, for a choice, options.
 - Something only Ryan can try or run: from the asking Herdr terminal run `docket step create 'Run <command> and report <expected result>' --ticket <id> --copy '<command>' --then 'Resume <id>: <next action>'`. Use one line per field. Omit `--copy` if there's no command or path to copy.
-- PR approval: use the Pull requests screen (see Boundaries). If the repo isn’t listed, name the PR to Ryan in chat or request the repo. Never file a merge question; docket refuses it.
+- PR approval: use the Pull requests screen (see Boundaries). If the repo isn’t listed, request the repo. Never file a merge question; docket refuses it.
 
 On `[docket step <id>] done` or `cannot do`, read `docket step show <id> --json`. If done, independently check the result where possible before resuming the ticket in `then`. If the check fails, stop. For `cannot_do`, read `reason` and replan.
 
@@ -99,4 +99,4 @@ the file and the `$TICKETS doc path` command for its replacement.
 
 ## Boundaries
 
-- A coordinator may push a named feature branch (`git push -u origin <branch>:<branch>`, destination spelled out; create branches with `--no-track`) and open a PR; main and master are never pushed. Send Ryan the PR link and wait. Approve on docket’s Pull requests screen records Ryan’s answer. Verify it for this PR before merging (`dispatch`, [Close out](../dispatch/closeout.md) step 6); chat approval of this PR counts only with the merge-approval rule off. Build sessions never push.
+- A coordinator may push a named feature branch (`git push -u origin <branch>:<branch>`, destination spelled out; create branches with `--no-track`) and open a PR; main and master are never pushed. Send Ryan the PR link and wait. Verify docket’s approval for the current head before merging (`dispatch`, [Close out](../dispatch/closeout.md) step 6). Chat and question answers never authorize a merge. Build sessions never push.

@@ -13,7 +13,7 @@ Use `tickets` → Ticket tool for `$TICKETS`. After owner approval follow `ticke
 
 Set `D=~/dev/utils/skills/skills/dispatch/scripts`. `coordinator-start [repo-path]` starts or focuses the repo's coordinator. For `coordinator-start --global`, follow `global.md` instead.
 
-Never push a default branch. **Never file a question to merge or approve a PR**, including `--pull` or a URL as evidence. Ryan’s Approve on docket’s Pull requests screen records the answer.
+Never push a default branch. **Never file a question to merge or approve a PR**, including `--pull` or a URL as evidence. Only docket’s Approve authorizes the current PR head.
 
 - Before discovery, preparing or launching a build (`[docket] ready: <ids>`), read `launch.md`.
 - Before acting on `[<ticket> report] <path>`, close-out, PR approval or merge, read `closeout.md`.
@@ -80,7 +80,7 @@ For each `stale_holds` entry **this turn**, run the command, preview or check yo
 | --- | --- |
 | `[docket] ready: <ids>` | Apply **Go queue** to all current IDs. |
 | `[docket step <id>] done` or `cannot do` | Read `docket step show <id> --json`. If still done, verify the expected result yourself where possible, then resume the ticket named in `then`. On failed verification pause; on `cannot_do` read `reason` and replan. |
-| `[docket question <id>] answered ...` | Read `docket question show <id> --json`. If still answered, apply or relay the answer. For merges, follow Close out step 6 before acting. |
+| `[docket question <id>] answered ...` | Read `docket question show <id> --json`. If still answered, apply or relay the answer. Never merge from an answer. |
 | `[docket question <id>] reopened` | Read `docket question show <id> --json`. If open, pause the dependent action, notify the affected build and wait for a new answer. |
 | `[docket] <repo> #<n> sent back: <reason> at <sha>` | Follow **Sent back** in `closeout.md`. |
 | `[docket] <repo> #<n> merged` | Verify the PR merged and inspect the checkout. Finish close-out checks and recheck **Go queue**, including **Next Go**. |

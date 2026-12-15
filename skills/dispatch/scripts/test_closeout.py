@@ -10,6 +10,9 @@ import unittest
 SCRIPT = Path(__file__).with_name('closeout.py').resolve()
 URL = 'https://github.com/test/demo/pull/1'
 HEAD = 'a' * 40
+PULL = 'https://github.com/demo/alpha/pull/7'
+RECORD = ('{"version":1,"pull":"https://github.com/demo/alpha/pull/7",'
+          '"head":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","approved":true,"reason":"owner_approved"}')
 FOOTER = '🤖 Generated with [Claude Code](https://claude.com/claude-code)'
 PUBLISH = ('publish', 'x-1', '--title', 'Demo')
 RETIRE = ('retire', 'x-1', '--close', 'verified')
@@ -30,16 +33,21 @@ if tool == 'gh':
     elif args[:2] in (['pr','create'], ['pr','edit']):
         (root/'body').write_bytes(Path(args[args.index('--body-file')+1]).read_bytes())
         print(os.environ['URL'])
-    elif args == ['pr','view',os.environ['URL'],'--json','headRefOid,state']:
-        if os.getenv('FAIL_VIEW'): sys.exit('view failed')
-        print(os.environ['VIEW'])
     elif args[:2] == ['pr','view']:
         if os.getenv('NO_PR'): sys.exit('no pull requests found for branch')
         print(json.dumps(dict(url=os.environ['URL'],state=os.getenv('STATE','MERGED'),
                               headRefName='feat/demo',baseRefName='main')))
     else: sys.exit(95)
 elif tool == 'docket':
-    if args == ['question','ls','--json']: print(os.environ['ANSWERS'])
+    if args == ['pull','show',os.environ['URL'],'--json']:
+        assert Path.cwd() == root/'demo'
+        print(os.environ['RECORD'], flush=True)
+        if os.getenv('HANG'):
+            import time
+            time.sleep(30)
+        if os.getenv('ERROR'): sys.exit(os.environ['ERROR'])
+        sys.exit(int(os.getenv('EXIT', '0')))
+    elif args == ['question','ls','--json']: print(os.environ['ANSWERS'])
     elif args == ['ready','--go','--json']: print('[{"id":"x-1","pickup":"unclaimed"}]')
     elif 'DOCKET_PATH' in os.environ and args[0] in ('doc', 'check'):
         os.environ['PATH'] = os.environ['DOCKET_PATH']
@@ -563,10 +571,18 @@ class CloseoutTest(unittest.TestCase):
         brief = Path(self.prepare())
         brief.write_text(NONVISUAL)
         self.launch('start', 'x-1')
-        self.pr = dict(url=URL, state='OPEN', headRefName='feat/demo', baseRefName='main')
-        self.answer['history'] = [dict(action='accept', head=HEAD)]
-        self.env.update(PRS=json.dumps([self.pr]), ANSWERS=json.dumps([self.answer]),
-                        VIEW=json.dumps(dict(state='OPEN', headRefOid=HEAD)))
+        self.pr = dict(url=PULL, state='OPEN', headRefOid=HEAD, headRefName='feat/demo', baseRefName='main')
+        self.env.update(PRS=json.dumps([self.pr]), URL=PULL, ANSWERS='[]', RECORD=RECORD)
+        # Keep ls-remote on the local bare repo, but advertise a GitHub origin.
+        git = self.root / 'git'
+        git.write_text('''#!/bin/sh
+if [ "$*" = 'remote get-url --all origin' ]; then
+    echo "${ORIGIN-git@github.com:demo/alpha.git}"
+else
+    exec /usr/bin/git "$@"
+fi
+''')
+        git.chmod(0o755)
         self.calls.write_text('')
 
     def test_approved(self):
@@ -574,83 +590,101 @@ class CloseoutTest(unittest.TestCase):
         old = dict(self.pr, state='MERGED', url=URL+'0')
         self.env['PRS'] = json.dumps([old, self.pr])
         self.assertEqual(self.cli('approved', 'x-1'),
-                         f'approved {URL}\ngh pr merge 1 --merge --match-head-commit {HEAD}\n')
-        self.assertNotIn('gh pr merge', self.calls.read_text())
-
-    def test_approved_after_reapproval(self):
-        self.approval_build()
-        stale = dict(self.answer, history=[dict(action='accept', head='b' * 40)])
-        for answers in ([stale, self.answer], [self.answer, stale]):
-            self.env['ANSWERS'] = json.dumps(answers)
-            self.assertIn(f'--match-head-commit {HEAD}', self.cli('approved', 'x-1'))
-
-    def test_approved_needs_latest_accept_for_live_head(self):
-        self.approval_build()
-        for history, reason in [([dict(action='accept', head='b' * 40)], 'changed'),
-                                ([dict(action='accept')], 'predates'), ([], 'predates'),
-                                (self.answer['history'] + [dict(action='reopen', head=HEAD)], 'accept')]:
-            with self.subTest(history=history):
-                self.env['ANSWERS'] = json.dumps([dict(self.answer, history=history)])
-                error = self.cli('approved', 'x-1', code=2)
-                self.assertEqual(len(error.splitlines()), 1)
-                self.assertIn(reason, error)
-                self.assertIn(URL, error)
-                self.assertIn("press Approve again on docket's Pull requests tab", error)
-                self.assertNotIn('gh pr merge', error)
-        self.assertNotIn('question new', self.calls.read_text())
-
-    def test_approved_requires_live_open_pr(self):
-        self.approval_build()
-        for view in [dict(state='CLOSED', headRefOid=HEAD), dict(state='OPEN', headRefOid='abc'), None]:
-            with self.subTest(view=view):
-                self.env['VIEW'] = json.dumps(view)
-                self.assertNotIn('gh pr merge', self.cli('approved', 'x-1', code=2))
-        self.env['FAIL_VIEW'] = '1'
-        self.assertIn('view failed', self.cli('approved', 'x-1', code=2))
+                         f'approved {PULL}\ngh pr merge 7 --merge --match-head-commit {HEAD}\n')
+        calls = self.calls.read_text()
+        self.assertIn(f'docket pull show {PULL} --json', calls)
+        self.assertNotIn('question ls', calls)
+        self.assertNotIn('gh pr merge', calls)
 
     def test_approved_refusals(self):
         self.approval_build()
-        for answers, reason in [([], 'no answer'), ([dict(self.answer, status='open')], 'no answer'),
-                                ([dict(self.answer, answer='decline')], 'declined'),
-                                ([dict(self.answer, evidence=[URL+'0'])], 'wrong URL'),
-                                ([None], 'invalid question list'),
-                                ([dict(self.answer, pull=URL+'0')], 'wrong URL')]:
-            with self.subTest(reason=reason, answers=answers):
-                self.env['ANSWERS'] = json.dumps(answers)
-                error = self.cli('approved', 'x-1', '--approved-in-chat', code=2)
-                self.assertIn(reason, error)
+        answer = dict(self.answer, pull=PULL, evidence=[PULL], history=[dict(action='accept', head=HEAD)])
+        self.env['ANSWERS'] = json.dumps([answer])
+        record = json.loads(RECORD)
+        cases = {
+            'no record': '', 'false': dict(record, approved=False), 'numeric': dict(record, approved=1),
+            'null': dict(record, head=None), 'short': dict(record, head='abc'),
+            'uppercase': dict(record, head='A' * 40),
+            'mismatch': dict(record, head='b' * 40),
+            'stale': dict(record, head='b' * 40, approved=False, reason='stale'),
+            'missing': dict(record, approved=False, reason='missing'),
+            'wrong url': dict(record, pull=PULL+'0'), 'v2': dict(record, version=2),
+            'string': dict(record, version='1'), 'boolean': dict(record, version=True),
+            'float': dict(record, version=1.0), 'reason': dict(record, reason='missing'),
+            'extra': dict(record, other=True), 'missing key': {k: v for k, v in record.items() if k != 'reason'},
+            'duplicate': '{"approved":false,' + RECORD[1:], 'two': RECORD + RECORD,
+            'trailing': RECORD + ' ok', 'legacy': dict(approved=True, verdict=record),
+            'array': [record],
+        }
+        for case, value in cases.items():
+            with self.subTest(case=case):
+                self.env['RECORD'] = value if isinstance(value, str) else json.dumps(value)
+                error = self.cli('approved', 'x-1', code=2)
+                self.assertIn("press Approve on docket's Pull requests tab for the current head", error)
+                self.assertIn(PULL, error)
                 self.assertNotIn('gh pr merge', error)
+        self.assertNotIn('docket question', self.calls.read_text())
+
+    def test_approved_failed_lookup(self):
+        self.approval_build()
+        for key in ('ERROR', 'EXIT', 'HANG'):
+            with self.subTest(key=key):
+                self.env[key] = '2'
+                error = self.cli('approved', 'x-1', code=2)
+                del self.env[key]
+                self.assertNotIn('gh pr merge', error)
+                self.assertIn('lookup failed', error)
 
     def test_approved_pr_state(self):
         self.approval_build()
         self.env['PRS'] = '[]'
         self.assertIn('no pull request', self.cli('approved', 'x-1', code=2))
         self.env.update(PRS=json.dumps([dict(self.pr, state='MERGED')]), ANSWERS='[]')
-        self.assertEqual(self.cli('approved', 'x-1'), f'already merged {URL}\n')
+        self.assertEqual(self.cli('approved', 'x-1'), f'already merged {PULL}\n')
 
-    def test_approved_chat(self):
+    def test_approved_checkout(self):
         self.approval_build()
+        for config in ('repos = []', "watch = ['~/demo']"):
+            self.config.write_text(config)
+            self.assertIn('configured', self.cli('approved', 'x-1', code=2))
+        self.config.write_text("repos = ['~/demo']\nwatch = ['~/demo']")
+        for origin in ('https://github.com/demo/other', 'git@github.com:demo/alpha.git\nother'):
+            self.env['ORIGIN'] = origin
+            self.assertIn('origin', self.cli('approved', 'x-1', code=2))
+        self.assertNotIn('pull show', self.calls.read_text())
+        self.env['ORIGIN'] = 'ssh://git@github.com/Demo/Alpha.git'
+        self.assertIn(f'--match-head-commit {HEAD}', self.cli('approved', 'x-1'))
+
+    def test_approved_records(self):
+        self.approval_build()
+        (self.docs/'loop.md').unlink()
+        self.assertEqual(self.cli('approved', '--pull', PULL),
+                         f'approved {PULL}\ngh pr merge 7 --merge --match-head-commit {HEAD}\n')
+        self.env['RECORD'] = RECORD + ' garbage'
+        self.assertIn('press Approve', self.cli('approved', '--pull', PULL, code=2))
+        for url in (PULL+'/', PULL+'?x', PULL[:-1]+'07', PULL.replace('https:', 'http:')):
+            self.assertIn('invalid pull', self.cli('approved', '--pull', url, code=2))
+        self.assertNotIn('gh pr', self.calls.read_text())
+
+    def test_unconfigured_owner_line(self):
         self.config.write_text('repos = []')
-        self.assertIn('--approved-in-chat', self.cli('approved', 'x-1', code=2))
-        self.assertEqual(self.cli('approved', 'x-1', '--approved-in-chat'),
-                         f'approved {URL}\ngh pr merge 1 --merge --match-head-commit {HEAD}\n')
-        self.assertNotIn('question ls', self.calls.read_text())
+        self.assertIn('Outside docket config: add this repo to docket, then press Approve on its Pull requests tab.',
+                      self.publish())
 
     def test_unmerged(self):
-        self.env['STATE'] = 'OPEN'
-        self.assertIn('MERGED', self.cli(*RETIRE, code=2))
+        for state in ('OPEN', 'CLOSED'):
+            self.env['STATE'] = state
+            self.assertIn('MERGED', self.cli(*RETIRE, code=2))
 
-    def test_approval(self):
-        for answers in ([], [dict(self.answer, pull=URL+'0')], [dict(self.answer, answer='decline')],
-                        [dict(self.answer, status='open')], [dict(self.answer, kind='choice')]):
-            with self.subTest(answers=answers):
-                self.env['ANSWERS'] = json.dumps(answers)
-                self.assertIn('accept', self.cli(*RETIRE, '--approved-in-chat', code=2))
+    def test_retire_merged_needs_no_open_approval(self):
+        self.env['ANSWERS'] = '[]'
+        self.cli(*RETIRE)
+        self.assertNotIn('question ls', self.calls.read_text())
+        self.assertNotIn('pull show', self.calls.read_text())
 
-    def test_chat_approval_still_checks_open_questions(self):
+    def test_keep_still_checks_open_questions(self):
         self.config.write_text('repos = []')
-        self.assertIn('--approved-in-chat', self.cli(*RETIRE, code=2))
-        self.cli(*KEEP, '--step', 'Try demo', '--approved-in-chat')
+        self.cli(*KEEP, '--step', 'Try demo')
         self.assertEqual(self.status.read_text(), 'open')
         self.assertIn('docket note x-1 needs review', self.calls.read_text())
         self.assertIn('question ls', self.calls.read_text())
