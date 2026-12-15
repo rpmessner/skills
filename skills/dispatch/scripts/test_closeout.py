@@ -339,7 +339,7 @@ class CloseoutTest(unittest.TestCase):
         return p.stdout.strip()
 
     def prepare(self, *args):
-        if '--self' in args:
+        if '--self' in args and '--design' not in args:
             args = (*args, '--design', 'none')
         (self.docs/'loop.md').unlink()
         self.report.unlink()
@@ -352,6 +352,85 @@ class CloseoutTest(unittest.TestCase):
                              '--branch', 'feat/demo', *args)
         self.body.write_bytes(body)
         return result
+
+    def mockups(self):
+        self.env.update(DESIGN='{}', NO_PR='yes')
+        brief = Path(self.prepare())
+        brief.write_text('## Design\nDesign round: mockups only\n')
+        self.launch('start', 'x-1')
+        (self.tree/'code').write_text('prototype')
+        self.git(self.tree, 'commit', '-qam', 'throwaway')
+
+    def test_round_never_publishes(self):
+        self.mockups()
+        self.report.write_text('ready')
+        for text in (self.body.read_text(), ''):
+            self.body.write_text(text)
+            self.assertIn('a design round never publishes', self.publish(2))
+        self.assertIn('design round', self.cli(*RETIRE, code=2))
+        self.assertNotIn('gh pr', self.calls.read_text())
+
+    def test_self_round_discard(self):
+        self.env['DESIGN'] = '{}'
+        self.prepare('--self', '--design', 'round')
+        self.assertIn('a design round never publishes', self.publish(2))
+        self.cli('retire', 'x-1', '--design-round', code=2)
+        self.cli('retire', 'x-1', '--design-round', '--discard-design-branch')
+        self.assertFalse(self.tree.exists())
+        self.assertEqual(self.status.read_text(), 'open')
+
+    def test_round_to_publish(self):
+        self.mockups()
+        retire = ('retire', 'x-1', '--design-round')
+        asset = self.root/'assets'
+        self.git(self.repo, 'worktree', 'add', '--quiet', '--detach', asset)
+        self.git(asset, 'switch', '-q', '--orphan', 'pr-assets')
+        folder = asset/'x-1/badge'
+        folder.mkdir(parents=True)
+        (folder/'plan.png').write_bytes(b'\x89PNG\r\n\x1a\nplan')
+        self.git(asset, 'add', '.')
+        self.git(asset, 'commit', '-qm', 'mockups')
+        pin = self.git(asset, 'rev-parse', 'HEAD')
+        url = f'https://github.com/test/demo/blob/{pin}/x-1/badge/plan.png?raw=true'
+        self.report.write_text(f'Image: {url}\n')
+        self.cli(*retire, code=2)  # local only
+        self.git(asset, 'push', '-q', 'origin', 'pr-assets')
+        for bad in ('', url.replace('demo', 'other'), url.replace(pin, HEAD),
+                    url + '\nImage: ' + url.replace('plan', 'missing')):
+            self.report.write_text(f'Image: {bad}\n')
+            self.cli(*retire, code=2)
+        self.report.write_text(f'Keep colour: badge\nImage: {url}\n')
+        self.cli(*retire)
+        self.assertFalse(self.tree.exists())
+        self.assertEqual(json.loads(self.terms.read_text()), [])
+        self.assertEqual(self.status.read_text(), 'open')
+        self.assertNotIn('gh pr', self.calls.read_text())
+        self.assertFalse(self.git(self.repo, 'branch', '--list', 'feat/demo'))
+
+        proposal = 'e' * 64
+        line = f'x-1 x-q-1 {proposal} Keep colour'
+        self.env['DESIGN'] = json.dumps(dict(id='x-q-1', ticket='x-1', kind='design', status='answered',
+            proposal=proposal, design_approved=True, approved_option='Keep colour', answer={'pick': ['Keep colour']},
+            design_options={'Keep colour': {'badge': [url]}}))
+        brief = Path(self.launch('prepare', 'x-1', '--name', 'build', '--branch', 'feat/demo'))
+        brief.write_text(f'## Design\n{line}\n')
+        self.launch('start', 'x-1')
+        self.assertEqual((self.tree/'code').read_text(), 'old')
+        report = self.docs/'report-r2.md'
+        report.write_text('implemented')
+        dest = self.tree/report.relative_to(self.repo)
+        dest.parent.mkdir(parents=True)
+        dest.write_bytes(report.read_bytes())
+        (self.tree/'code').write_text('approved')
+        self.git(self.tree, 'add', '.')
+        self.git(self.tree, 'commit', '-qm', 'implement pick')
+        base = self.git(self.repo, 'rev-parse', 'HEAD')
+        head = self.git(self.tree, 'rev-parse', 'HEAD')
+        before, after = (url.replace('plan', name) for name in ('old', 'new'))
+        self.body.write_text(f'## Summary\nTickets: x-1\nDesign: {line}\nVisual change: x-1/badge: Colour\n'
+                             f'## Evidence\nCaptured: {base} {head}\n\n| Change | Before | After |\n|---|---|---|\n'
+                             f'| x-1/badge | ![]({before}) | ![]({after}) |\n## Merge Danger\nLow\n{FOOTER}\n')
+        self.assertIn(URL, self.cli(*PUBLISH, '--gate', 'test -f builds/x-1/report-r2.md'))
 
     def test_self_closeout(self):
         self.assertEqual(self.prepare('--self'), str(self.tree))

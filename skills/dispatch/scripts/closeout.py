@@ -97,12 +97,16 @@ def build(a):
     a.branch = fields['Branch']
     a.base_sha = fields.get('Base SHA')
     a.design = re.findall(r'^- Design: *(.*)$', loop, re.M)
+    a.mockups = a.design == [LAUNCH['DESIGN_ROUND']]
+    if a.command == 'publish':
+        require(LAUNCH['DESIGN_ROUND'] not in a.design,
+                'a design round never publishes; file the design question with its images')
     a.brief = fields.get('Brief')
     require(a.branch not in ('main', 'master', a.base), 'never operate on a default branch')
     require(not a.branch.startswith('-'), 'invalid branch')
     git('.', 'check-ref-format', 'refs/heads/' + a.branch)
     a.pr = document(a.ticket, 'pr').relative_to(Path.cwd())
-    if not coordinator:
+    if not coordinator or a.mockups:
         report = Path(fields['Report'])
         require(report.parent == path.parent and report.resolve() == report
                 and re.fullmatch(r'report(?:-r(?:[2-9]|[1-9][0-9]+))?\.md', report.name),
@@ -246,8 +250,8 @@ def check_captures(a, approvals):
 
 
 def check_publish(a):
-    require(a.gate and all(g.strip() for g in a.gate), 'provide at least one --gate')
     build(a)
+    require(a.gate and all(g.strip() for g in a.gate), 'provide at least one --gate')
     clean(a)
     require(git('.', 'rev-parse', 'HEAD') == a.target, 'sync main with origin first')
     a.deletions = set()
@@ -451,9 +455,34 @@ def approved(a):
     require_approval(a, url, listed_head=pr['headRefOid'])
 
 
+def verify_images(a):
+    report = safe_path(Path.cwd(), a.report).read_text()
+    repo = output('gh', 'repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner')
+    pattern = (rf'Image: https://github.com/{re.escape(repo)}/blob/([0-9a-f]{{40}})/'
+               r'([\w.-]+)/([\w-][\w.-]*/[\w-][\w.-]*\.png)\?raw=true')
+    tip = git('.', 'ls-remote', '--exit-code', 'origin', 'refs/heads/pr-assets').split('\t')[0]
+    run('git', 'fetch', '--no-tags', '--no-write-fetch-head', 'origin', tip)
+    covered = set()
+    for line in report.splitlines():
+        if not line.strip().startswith('Image:'):
+            continue
+        match = re.fullmatch(pattern, line)
+        require(match and match[2] in a.tickets, f'invalid design image: {line}')
+        pin, ticket_id, path = match.groups()
+        run('git', 'merge-base', '--is-ancestor', pin, tip)
+        image = f'{ticket_id}/{path}'
+        entry = git('.', 'ls-tree', pin, '--', image)
+        require(entry.startswith('100644 blob ') and int(git('.', 'cat-file', '-s', f'{pin}:{image}')) > 0,
+                f'missing pr-assets image: {image}')
+        covered.add(ticket_id)
+    require(covered == set(a.tickets), 'report needs Image: URL lines for every ticket on pr-assets')
+
+
 def check_retire(a):
     build(a)
-    require((a.close or a.keep or '').strip(), 'supply a reason')
+    require(a.design_round == a.mockups and (not a.discard_design_branch or a.mockups),
+            'use --design-round only and always for a design round')
+    require(a.mockups or (a.close or a.keep or '').strip(), 'supply a reason')
     if a.waits_on:
         require(a.waits_on not in ([a.ticket] if a.only_primary else a.tickets), 'cannot wait on itself')
         # Like docket hold, accept an open ticket of any configured repo.
@@ -469,7 +498,14 @@ def check_retire(a):
         require(dependency['status'] != 'closed', f'{a.waits_on} is closed')
     a.unchanged = (bool(a.base_sha) and bool(git('.', 'branch', '--list', a.branch))
                    and git('.', 'rev-parse', 'refs/heads/' + a.branch) == a.base_sha)
-    if not a.unchanged:
+    if a.mockups:
+        require(not a.only_primary and a.branch != 'pr-assets', 'retire the entire prototype branch only')
+        a.tip = git('.', 'rev-parse', 'refs/heads/' + a.branch)
+        require(a.base_sha and git('.', 'merge-base', a.base_sha, a.tip) == a.base_sha
+                and git('.', 'merge-base', a.base_sha, 'HEAD') == a.base_sha, 'unsafe design round base')
+        if not a.discard_design_branch:
+            verify_images(a)
+    elif not a.unchanged:
         pr = json.loads(output('gh', 'pr', 'view', a.branch, '--json', 'state,url,headRefName,baseRefName'))
         require(pr['state'] == 'MERGED' and pr['headRefName'] == a.branch and pr['baseRefName'] == a.base
                 and pr['url'], f'need a MERGED pull request for {a.branch} into {a.base}')
@@ -546,7 +582,15 @@ def ticket(a):
     for target in targets:
         current = json.loads(output('docket', 'show', target, '--json'))
         status = current['status']
-        if a.close:
+        if a.mockups:
+            require(status in ('in_progress', 'open'), f'unexpected status for {target}: {status}')
+            if status == 'in_progress':
+                run('docket', 'update', target, '--status', 'open')
+            if target != a.ticket:
+                hold = json.loads(output('docket', 'hold', '--list', '--json')).get(target, {})
+                if hold.get('waits_on') == a.ticket and hold.get('reason') == f'Built in the same build as {a.ticket}':
+                    run('docket', 'release', target)
+        elif a.close:
             if status != 'closed':
                 run('docket', 'close', target, '--reason', a.close)
                 if current.get('parent'):
@@ -610,6 +654,13 @@ def remove_tree(a):
 
 def remove_branch(a):
     if git('.', 'branch', '--list', a.branch):
+        if getattr(a, 'mockups', False):
+            ref = 'refs/heads/' + a.branch
+            require('branch ' + ref not in git('.', 'worktree', 'list', '--porcelain').splitlines(),
+                    'design branch still checked out')
+            # Unlike branch -D, compare-and-delete only the inspected tip.
+            run('git', 'update-ref', '-d', ref, a.tip)
+            return
         if a.unchanged:
             require(git('.', 'rev-parse', 'refs/heads/' + a.branch) == a.base_sha, 'branch moved during retire')
         else:
@@ -716,6 +767,8 @@ def main():
     approval.add_argument('--pull', metavar='URL', help='check a pull request without a build loop')
     reason = retire.add_mutually_exclusive_group(required=True)
     reason.add_argument('--close')
+    reason.add_argument('--design-round', action='store_true', help='keep tickets open after mockups')
+    retire.add_argument('--discard-design-branch', action='store_true', help='discard mockups without image proof')
     forms = '--keep requires exactly one of --step, --question or --waits-on'
     reason.add_argument('--keep', metavar='REASON', help=forms)
     retire.add_argument('--step', help='what the owner should try and see')
@@ -741,14 +794,16 @@ def main():
         try:
             detail = effect(a)
             if effect is check_retire:
-                if a.unchanged:
+                if a.unchanged or a.mockups:
                     plan = tuple(f for f in plan if f is not verify_merged)
                 if not a.terminal:
                     plan = tuple(f for f in plan if f is not remove_terminals)
             result = 'ok'
             if effect is remove_terminals and detail:
                 result += ' removed ' + ' '.join(detail)
-            if effect is ticket:
+            if effect is ticket and a.mockups:
+                result = 'open for design approval'
+            elif effect is ticket:
                 result = 'closed' if a.close else 'open on hold' if a.waits_on else f"open, waiting on the owner ({', '.join(a.ask_ids)})"
             if effect is remove_branch and a.unchanged:
                 result = 'retired a build with no changes'

@@ -102,6 +102,7 @@ def available(name, tickets, tree):
 
 
 NO_DESIGN = 'None: nothing a user sees changes.'
+DESIGN_ROUND = 'Design round: mockups only'
 DESIGN_FORM = 'TICKET QUESTION PROPOSAL OPTION'
 
 
@@ -109,7 +110,7 @@ def design_error(reason):
     raise ValueError(f'Design: {reason}; the owner must pick a pictured option on the design question')
 
 
-def check_approval(lines, tickets):
+def check_approval(lines, tickets, *, launching=False):
     """Read live ticket marks and docket's derived verdict, never question history."""
     def read(*args):
         try:
@@ -121,7 +122,8 @@ def check_approval(lines, tickets):
         return result
 
     requests = {}
-    if lines not in ([NO_DESIGN], [NO_DESIGN.rstrip('.')]):
+    mockups = launching and lines == [DESIGN_ROUND]
+    if not mockups and lines not in ([NO_DESIGN], [NO_DESIGN.rstrip('.')]):
         for line in lines:
             match = re.fullmatch(r'([\w.-]+) ([\w][\w.-]*) ([0-9a-f]{64}) (\S(?:.*\S)?)', line)
             if not match or match[1] in requests or match[1] not in tickets or len(line.splitlines()) != 1:
@@ -132,6 +134,10 @@ def check_approval(lines, tickets):
         labels = read('show', ticket).get('labels')
         if not isinstance(labels, list) or not all(isinstance(label, str) for label in labels):
             design_error(f'unreadable labels for {ticket}')
+        if mockups:
+            if 'design' not in labels:
+                raise ValueError(f'{ticket}: a design round requires the design label')
+            continue
         if ('design' in labels) != (ticket in requests):
             design_error(f'{ticket}: design label and {DESIGN_FORM} must agree')
         if ticket not in requests:
@@ -168,18 +174,21 @@ def prepare(args):
         raise ValueError('duplicate ticket')
     if args.self:
         if not args.design:
-            design_error(f'--self requires --design none or --design "{DESIGN_FORM}"')
-        design = [NO_DESIGN] if args.design == ['none'] else args.design
-        check_approval(design, tickets)
+            design_error(f'--self requires --design none, --design round or --design "{DESIGN_FORM}"')
+        design = [{'none': NO_DESIGN, 'round': DESIGN_ROUND}.get(line, line) for line in args.design]
+        check_approval(design, tickets, launching=True)
     elif args.design is not None:
         raise ValueError('--design is for --self; fill ## Design in the brief')
     terminals = available(args.name, tickets, tree)
     loop = document(args.ticket, 'loop')
     previous = check_retired(loop, terminals) if loop.exists() else None
+    if not args.self or design == [DESIGN_ROUND]:
+        report = document(args.ticket, 'report')
+        if report.exists():
+            raise ValueError(f'existing report: {report}')
     if not args.self:
         brief = document(args.ticket, 'brief')
-        report = document(args.ticket, 'report')
-        if brief.exists() or report.exists():
+        if brief.exists():
             raise ValueError(f'existing build documents in {loop.parent}; inspect before preparing')
     header, template = TEMPLATE.read_text().split('\n\n', 1)
     model = args.model or header.split(': ', 1)[1]
@@ -196,6 +205,8 @@ def prepare(args):
               'Branch': args.branch, 'Base SHA': base, 'Coordinator': coordinator}
     if args.self:
         fields['Author'] = 'coordinator'
+        if design == [DESIGN_ROUND]:
+            fields['Report'] = report
     else:
         text = template.format(tickets=', '.join(tickets), ticket=args.ticket, coordinator=coordinator,
                                worktree=tree, branch=args.branch, repo=repo, report=report,
@@ -378,7 +389,16 @@ def start(ticket):
             if pickup in ('turn_ended', 'build_blocked', 'build_error'):
                 raise ValueError(f'{ticket} {pickup}; {stopped_advice(ticket)} for the report, '
                                  'question or error; no second build launched')
-        if 'needs_design' in pickups:
+        # Docket excludes needs_design from next even with free slots.
+        proposal = pickups == ['needs_design'] and design == [DESIGN_ROUND]
+        if proposal:
+            why = next(row.get('why') for row in ready if row['id'] == ticket)
+            if why not in ('missing', 'incomplete', 'not_approved'):
+                raise ValueError(f'{ticket}: cannot launch a design round ({why})')
+            remaining = capacity.get('remaining')
+            if capacity.get('status') != 'available' or type(remaining) is not int or remaining <= 0:
+                raise ValueError(f'{ticket}: no confirmed free slot for a design round')
+        elif 'needs_design' in pickups:
             design_error(f'{ticket} needs design approval')
         if 'held' in pickups:
             raise ValueError(f'{ticket} is held; review before running docket release {ticket}')
@@ -388,10 +408,10 @@ def start(ticket):
                 raise ValueError(f'{ticket}: global limit unset; the owner must set the build limit')
             if capacity.get('status') == 'limit reached':
                 raise ValueError(f'{ticket}: limit reached; wait for a running build to finish')
-        if pickups != ['unclaimed']:
+        if not proposal and pickups != ['unclaimed']:
             raise ValueError(f'{ticket} not unclaimed in docket ready --go')
         available(name, tickets, tree)
-        if not in_next:
+        if not proposal and not in_next:
             raise ValueError(f'{ticket} not in docket capacity next')
 
         # Even a failed hc run can leave a live terminal. Never retry automatically.
@@ -399,7 +419,7 @@ def start(ticket):
                    '--cwd', tree, '--label', f'ticket={ticket}', '--label', f'herdr.space={name}',
                    '--', 'env', f'DEVSERVE_OWNER={name}', 'pi', '--model', fields['Model'],
                    f'Read {brief} and do what it says.']
-        check_approval(design, tickets)
+        check_approval(design, tickets, launching=True)
         for line in design:
             note(record, 'Design', line)
         note(record, 'Launch', 'attempted')
@@ -431,7 +451,7 @@ def main():
     prep.add_argument('--worktree', type=Path)
     prep.add_argument('--model')
     prep.add_argument('--self', action='store_true')
-    prep.add_argument('--design', action='append', help=f'with --self: none or repeat {DESIGN_FORM}')
+    prep.add_argument('--design', action='append', help=f'with --self: none, round or repeat {DESIGN_FORM}')
     fill_cmd = commands.add_parser('fill')
     fill_cmd.add_argument('--from', dest='source', required=True, type=Path)
     for command in (prep, fill_cmd, commands.add_parser('start')):
