@@ -9,12 +9,14 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import subprocess
 import sys
 import tempfile
 import time
 
 
+SYNC = runpy.run_path(str(Path(__file__).resolve().with_name('sync-main.py')))
 TEMPLATE = Path(__file__).resolve().parents[1] / 'brief-template.md'
 
 
@@ -52,6 +54,15 @@ def main_checkout(tree):
 
 
 def check_branch(tree, branch):
+    checkout = main_checkout(tree)
+    names = SYNC['branches'](checkout)
+    if names:
+        default, work = names
+        if branch in ('main', 'master', default):
+            raise ValueError(f'default branch: {branch}')
+        if branch == work:
+            raise ValueError(f'work branch: {branch}')
+        return SYNC['remote_tip'](work, checkout) if work != default else 'HEAD'
     default = subprocess.run(['git', '-C', tree, 'symbolic-ref', '-q', 'refs/remotes/origin/HEAD'],
                              capture_output=True, text=True, check=False)
     if default.returncode not in (0, 1):
@@ -70,10 +81,10 @@ def check_branch(tree, branch):
             raise ValueError('cannot determine remote default branch')
     if branch in ('main', 'master', remote):
         raise ValueError(f'default branch: {branch}')
+    return 'HEAD'
 
 
 def check_tree(tree, branch):
-    check_branch(tree, branch)
     actual = git(tree, 'branch', '--show-current')
     if not actual:
         raise ValueError('detached HEAD')
@@ -201,10 +212,12 @@ def prepare(args):
     if any('\n' in str(v) or '\r' in str(v) for v in (tree, repo, model, coordinator, *tickets)):
         raise ValueError('multiline loop field')
     if not args.worktree or not tree.exists():
-        check_branch(repo, args.branch)
+        start_point = check_branch(repo, args.branch)
         if tree.exists() or tree.is_symlink():
             raise ValueError(f'worktree path in use: {tree}')
-        git(repo, 'worktree', 'add', '--no-track', '-b', args.branch, tree)
+        git(repo, 'worktree', 'add', '--no-track', '-b', args.branch, tree, start_point)
+    else:
+        check_branch(tree, args.branch)
     base = check_tree(tree, args.branch)
     fields = {'Build name': args.name, 'Tickets': ' '.join(tickets), 'Worktree': tree,
               'Branch': args.branch, 'Base SHA': base, 'Coordinator': coordinator}
@@ -523,6 +536,7 @@ def start(ticket):
         if not text.strip() or '<<FILL:' in text:
             raise ValueError(f'fill all slots in {brief}')
         tree = Path(fields['Worktree'])
+        check_branch(tree, fields['Branch'])
         head = round_tree(fields) if resuming else check_tree(tree, fields['Branch'])
         if head != fields.get('Round HEAD', fields['Base SHA']):
             raise ValueError('worktree HEAD changed since prepare')

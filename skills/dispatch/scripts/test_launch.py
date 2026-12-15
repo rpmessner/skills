@@ -49,7 +49,15 @@ name = Path(sys.argv[0]).name
 args = sys.argv[1:]
 with open(os.environ['LOG'], 'a') as log:
     print(json.dumps([name, *args]), file=log)
-if name == 'docket' and args[:2] == ['doc', 'path']:
+if name == 'docket' and args == ['branch', '--json']:
+    if 'BRANCHES' not in os.environ:
+        print("error: unknown command 'branch'. Did you mean 'docket graph'?", file=sys.stderr)
+        sys.exit(2)
+    if os.getcwd() == os.getenv('OTHER'):
+        print('{"work_branch":"integration","default_branch":"main"}')
+    else:
+        print(os.environ['BRANCHES'])
+elif name == 'docket' and args[:2] == ['doc', 'path']:
     kind, ticket = args[2:4]
     assert args[4:] == ([] if kind == 'loop' else ['--next'])
     docs = Path.cwd() / 'builds' / ticket
@@ -673,8 +681,34 @@ else:
         self.refuse_start()
         self.assertEqual((self.repo / 'unrelated').read_bytes(), original)
 
+    def test_work_branch(self):
+        remote = self.root/'origin.git'
+        self.git('init', '-q', '--bare', '-b', 'main', remote)
+        self.git('remote', 'add', 'origin', remote)
+        self.git('push', '-q', 'origin', 'main')
+        self.git('switch', '-qc', 'work')
+        self.git('-c', 'user.name=Test', '-c', 'user.email=test@example.org',
+                 'commit', '-qm', 'integration', '--allow-empty')
+        self.git('push', '-q', 'origin', 'work')
+        self.git('switch', '-q', 'main')
+        self.env['BRANCHES'] = '{"work_branch":"work","default_branch":"main"}'
+        self.assertIn('work branch', self.prepare(branch='work', code=2))
+        self.assertIn('default', self.prepare(branch='main', code=2))
+        self.prepare()
+        target = self.git('rev-parse', 'origin/work')
+        self.assertEqual(self.git('rev-parse', 'HEAD', cwd=self.tree), target)
+        self.assertIn(f'- Base SHA: {target}', self.loop.read_text())
+
     def test_default_branch(self):
         self.assertIn('default', self.prepare(branch='main', code=2))
+
+    def test_other_repo_work_branch(self):
+        other = self.root/'other'
+        self.git('clone', '-q', self.repo, other)
+        self.git('worktree', 'add', '-qb', 'integration', self.tree, cwd=other)
+        self.env['BRANCHES'] = '{"work_branch":"main","default_branch":"main"}'
+        self.env['OTHER'] = str(other)
+        self.assertIn('work branch', self.prepare('--worktree', self.tree, branch='integration', code=2))
 
     def test_other_repo_default(self):
         self.git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/trunk')
