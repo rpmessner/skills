@@ -11,9 +11,10 @@ Fetches each source, diffs pin..origin default branch, and writes reports/YYYY-M
 --file-tickets files one ticket per candidate (label `sync`, parent = the open epic labelled `sync`, if any).
 --bump SOURCE COMMIT rewrites that source's pin in the catalog and exits.
 """
-import argparse, datetime, json, os, re, subprocess, sys, tomllib
+import argparse, datetime, json, os, re, subprocess, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import house_toml
 from check import ROOT, ref_covers, unmapped, upstream_skill_dirs  # noqa: E402
 
 
@@ -33,7 +34,8 @@ def default_head(root):
 
 
 def bump(catalog_path, source, commit):
-    cat = tomllib.load(open(catalog_path, "rb"))
+    with open(catalog_path, "rb") as handle:
+        cat = house_toml.load(handle)
     if source not in cat.get("sources", {}):
         raise SystemExit(f"unknown source '{source}'")
     root = os.path.expanduser(cat["sources"][source]["path"])
@@ -162,7 +164,8 @@ def main():
     if args.bump:
         bump(args.catalog, *args.bump)
         return 0
-    catalog = tomllib.load(open(args.catalog, "rb"))
+    with open(args.catalog, "rb") as handle:
+        catalog = house_toml.load(handle)
     sections, candidates = scan(catalog, args)
     today = datetime.date.today().isoformat()
     os.makedirs(args.out, exist_ok=True)

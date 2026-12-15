@@ -14,7 +14,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import tomllib
+
+import house_toml
 
 SCRIPTS = Path(__file__).resolve().parent
 SYNC = runpy.run_path(str(SCRIPTS / 'sync-main.py'))
@@ -54,7 +55,7 @@ def checkout(a):
         require(re.fullmatch(r'[a-zA-Z0-9][\w.-]*', a.ticket), 'invalid ticket')
     a.base, a.target = SYNC['default_branch']()
     config = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home()/'.config') / 'docket/config.toml'
-    repos = tomllib.loads(config.read_text()).get('repos', []) if config.exists() else []
+    repos = house_toml.loads(config.read_text()).get('repos', []) if config.exists() else []
     require(isinstance(repos, list), 'invalid docket repos')
     a.repos = [Path(repo).expanduser().resolve() for repo in repos]
     a.configured = Path.cwd() in a.repos
