@@ -219,14 +219,23 @@ def check_captures(a, approvals):
         options = record.get('design_options')
         if not isinstance(options, dict) or not options.get(record['approved_option']):
             LAUNCH['design_error'](f'missing selected changes for {ticket}')
+        image_form = None  # One form per question, including unselected options.
         for option in options.values():
             if not isinstance(option, dict):
                 LAUNCH['design_error'](f'invalid design_options for {ticket}')
             for name, images in option.items():
-                if (not re.fullmatch(r'[\w-][\w.-]*', name) or not isinstance(images, list)
-                        or not images or not all(isinstance(url, str) and url for url in images)):
+                if image_form is None:
+                    image_form = type(images)
+                if isinstance(images, dict) and 'after' in images and images.keys() <= {'before', 'after'}:
+                    urls = images.values()
+                elif isinstance(images, list):
+                    urls = images
+                else:
+                    urls = ()
+                if (not re.fullmatch(r'[\w-][\w.-]*', name) or type(images) is not image_form
+                        or not urls or not all(isinstance(url, str) and url for url in urls)):
                     LAUNCH['design_error'](f'invalid change or images for {ticket}')
-                proposals.update(images)
+                proposals.update(urls)
         changes.update(f'{ticket}/{name}' for name in options[record['approved_option']])
     visual = [re.fullmatch(r'Visual change: (\S+): \S.*', line) for line in summary if line.startswith('Visual change:')]
     require(all(visual) and sorted(m[1] for m in visual) == sorted(changes),

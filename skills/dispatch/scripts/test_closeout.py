@@ -265,6 +265,46 @@ class CloseoutTest(unittest.TestCase):
         self.assertEqual(self.git(self.remote, 'rev-parse', 'feat/demo'), head)
         self.assertEqual((self.root/'body').read_text(), body)
 
+    def test_named_design_publish(self):
+        proposal = 'e' * 64
+        line = f'x-1 x-q-1 {proposal} Red'
+        with (self.docs/'loop.md').open('a') as record:
+            print('- Design:', line, file=record)
+        report = self.tree/'builds/x-1/report.md'
+        report.parent.mkdir(parents=True)
+        report.write_bytes(self.report.read_bytes())
+        self.git(self.tree, 'add', '.')
+        self.git(self.tree, 'commit', '-qm', 'report')
+        base = self.git(self.repo, 'rev-parse', 'HEAD')
+        head = self.git(self.tree, 'rev-parse', 'HEAD')
+        assets = f'https://github.com/test/demo/blob/{HEAD}/x-1/badge'
+        old, blue, red, before, after = (f'{assets}/{name}.png?raw=true' for name in
+                                         ('old', 'blue', 'red', 'base', 'head'))
+        body = (f'## Summary\nTickets: x-1\nDesign: {line}\nVisual change: x-1/badge: Colour\n'
+                f'## Evidence\nCaptured: {base} {head}\n\n| Change | Before | After |\n|---|---|---|\n'
+                f'| x-1/badge | ![]({before}) | ![]({after}) |\n## Merge Danger\nLow\n{FOOTER}\n')
+        self.body.write_text(body)
+        options = {'Blue': {'badge': {'before': old, 'after': blue}}, 'Red': {'badge': {'after': red}},
+                   'Neither': {}}
+        question = dict(id='x-q-1', ticket='x-1', kind='design', status='answered', proposal=proposal,
+                        answer={'pick': ['Red']}, approved_option='Red', design_approved=True,
+                        options=list(options), design_options=options, evidence=[old, blue, red])
+        for bad in [{'before': old}, {'after': blue, 'extra': old}, {'after': 1}, {'after': ''},
+                    {'before': None, 'after': blue}, {'before': '', 'after': blue}, [blue]]:
+            with self.subTest(bad=bad):
+                invalid = dict(options, Blue={'badge': bad})
+                self.env['DESIGN'] = json.dumps(dict(question, design_options=invalid))
+                self.assertIn('invalid change or images', self.publish(2))
+        self.env['DESIGN'] = json.dumps(dict(question, design_options=dict(options, Red={})))
+        self.assertIn('missing selected changes', self.publish(2))
+        self.env['DESIGN'] = json.dumps(question)
+        for mockup in (old, blue, red):
+            with self.subTest(mockup=mockup):
+                self.body.write_text(body.replace(after, mockup))
+                self.assertIn('use new pr-assets captures', self.publish(2))
+        self.body.write_text(body)
+        self.assertIn(URL, self.publish())
+
     def test_design_loop(self):
         with (self.docs/'loop.md').open('a') as record:
             print('- Design: Approved: x-q-1', file=record)
