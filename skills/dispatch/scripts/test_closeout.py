@@ -25,7 +25,9 @@ args = sys.argv[1:]
 with (root/'calls').open('a') as f:
     print(tool, *args, file=f)
 if tool == 'gh':
-    if args[:2] == ['pr','list']:
+    if args == ['repo','view','--json','nameWithOwner','--jq','.nameWithOwner']:
+        print('test/demo')
+    elif args[:2] == ['pr','list']:
         print(os.getenv('PRS','[]'))
     elif args[:2] in (['pr','create'], ['pr','edit']):
         (root/'body').write_bytes(Path(args[args.index('--body-file')+1]).read_bytes())
@@ -54,11 +56,16 @@ elif tool == 'docket':
     elif args[:2] == ['question', 'new']:
         if os.getenv('REFUSE_PR'): sys.exit('Use the Pull requests screen')
         print('{"id":"x-q-123"}')
+    elif args == ['question','show','x-q-1','--json']:
+        design = json.loads(os.environ['DESIGN'])
+        if (root/'reopened').exists(): design['design_approved'] = False
+        print(json.dumps(design))
     elif args[0] == 'show':
         if args[1] == 'x-404': sys.exit('ticket not found')
         status = (root/'status').read_text() if args[1]=='x-1' else 'in_progress'
         if args[1] == 'x-3': status = 'closed'
-        print(json.dumps(dict(status=status, parent=os.getenv('EPIC'))))
+        labels = ['design'] if os.getenv('DESIGN') else []
+        print(json.dumps(dict(id=args[1], labels=labels, status=status, parent=os.getenv('EPIC'))))
     elif args == ['ls', '--json']:
         if os.getenv('FAIL_LS'): sys.exit(96)
         parent = os.environ['EPIC']
@@ -175,25 +182,59 @@ class CloseoutTest(unittest.TestCase):
         return self.cli(*PUBLISH, '--gate', 'test -f builds/x-1/report.md', code=code)
 
     def test_design_publish(self):
-        brief = self.docs/'brief-r2.md'
-        brief.write_text('## Design\nApproved: x-q-1\nview.png\n')
+        proposal = 'e' * 64
+        line = f'x-1 x-q-1 {proposal} Keep colour'
         with (self.docs/'loop.md').open('a') as record:
-            print('- Brief:', brief, file=record)
-        body = self.body.read_text()
-        image = '![after](view.png)'
-        for content in ('Tests', '## Not verified\nScreenshot missing',
-                        '### Not verified\n' + image, '**Not verified:** ' + image,
-                        '- **Not verified:** ' + image):
-            with self.subTest(content=content):
-                self.body.write_text(body.replace('Demo', image).replace('Tests', content))
-                self.assertIn('pr-assets', self.publish(2))
-        self.body.write_text(body.replace('Tests', '| Before | ' + image + ' |'))
+            print('- Design:', line, file=record)
+        assets = f'https://github.com/test/demo/blob/{HEAD}/x-1'
+        changes = {name: [f'{assets}/{name}/plan.png?raw=true'] for name in ('badge', 'text')}
+        question = dict(id='x-q-1', ticket='x-1', kind='design', status='answered', proposal=proposal,
+                        answer={'pick': ['Keep colour']}, approved_option='Keep colour', design_approved=True,
+                        options=['Keep colour'], design_options={'Keep colour': changes},
+                        evidence=[urls[0] for urls in changes.values()])
+        self.env['DESIGN'] = json.dumps(question)
+        report = self.tree/'builds/x-1/report.md'
+        report.parent.mkdir(parents=True)
+        report.write_bytes(self.report.read_bytes())
+        self.git(self.tree, 'add', '.')
+        self.git(self.tree, 'commit', '-qm', 'report')
+        base = self.git(self.repo, 'rev-parse', 'HEAD')
+        head = self.git(self.tree, 'rev-parse', 'HEAD')
+        summary = f'Tickets: x-1\nDesign: {line}'
+        table = '| Change | Before | After |\n|---|---|---|'
+        for name in changes:
+            summary += f'\nVisual change: x-1/{name}: New colour'
+            table += f'\n| x-1/{name} | ![]({assets}/{name}/old.png?raw=true) | ![]({assets}/{name}/new.png?raw=true) |'
+        evidence = f'Captured: {base} {head}\n\n{table}'
+        body = self.body.read_text().replace('Demo', summary).replace('Tests', evidence)
+        for bad in [body.replace(field, '') for field in summary.splitlines()] + [
+                body.replace(table, '```\n' + table + '\n```'), body.replace(table, '<!--\n' + table + '\n-->'),
+                body.replace(table, '### Not verified\n' + table), body.replace(head, base),
+                body.replace('Visual change:', '> Visual change:'), body.replace('Design:', 'Design:\nDesign:'),
+                body.replace('text/new.png', 'text/plan.png'), body.replace('![]', '[]', 1),
+                body.replace('test/demo', 'other/demo'), body.replace('Tickets:', 'Tickets: x-1\nTickets:'),
+                body.replace(table, table.rsplit('\n', 1)[0])]:
+            with self.subTest(body=bad):
+                self.body.write_text(bad)
+                self.publish(2)
+        self.body.write_text(body)
+        self.env['DESIGN'] = json.dumps(dict(question, design_approved=False))
+        self.assertIn('pictured option', self.publish(2))
+        self.assertNotIn('gh pr create', self.calls.read_text())
+        self.env['DESIGN'] = json.dumps(question)
+        self.assertIn('pictured option', self.cli(*PUBLISH, '--gate', 'touch "$HOME/reopened"', code=1))
+        (self.root/'reopened').unlink()
+        self.assertIn('pr.md changed', self.cli(*PUBLISH, '--gate', 'echo changed >> "$HOME/demo/builds/x-1/pr.md"', code=1))
+        self.assertEqual(self.git(self.remote, 'branch', '--list', 'feat/demo'), '')
+        self.body.write_text(body)
         self.assertIn(URL, self.publish())
+        self.assertEqual(self.git(self.remote, 'rev-parse', 'feat/demo'), head)
+        self.assertEqual((self.root/'body').read_text(), body)
 
     def test_design_loop(self):
         with (self.docs/'loop.md').open('a') as record:
             print('- Design: Approved: x-q-1', file=record)
-        self.assertIn('pr-assets', self.publish(2))
+        self.assertIn('TICKET QUESTION PROPOSAL OPTION', self.publish(2))
 
     def test_design_legacy(self):
         self.assertIn('warning: no Design', self.publish())

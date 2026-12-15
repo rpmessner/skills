@@ -12,7 +12,6 @@ import subprocess
 import sys
 import tempfile
 import time
-from urllib.parse import urlsplit
 
 
 TEMPLATE = Path(__file__).resolve().parents[1] / 'brief-template.md'
@@ -103,62 +102,55 @@ def available(name, tickets, tree):
 
 
 NO_DESIGN = 'None: nothing a user sees changes.'
-IMAGES = ('.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.avif', '.bmp')
-
-
-def design_evidence(item):
-    if not isinstance(item, str):
-        return False
-    try:
-        url = urlsplit(item)
-    except ValueError:
-        return False
-    if url.scheme or url.netloc:
-        return (url.scheme in ('http', 'https') and url.hostname
-                and url.path.lower().endswith(IMAGES))
-    path = Path(item)
-    return (not path.is_absolute() and item.lower().endswith((*IMAGES, '.design.md'))
-            and path.resolve().is_relative_to(Path.cwd()) and path.is_file())
+DESIGN_FORM = 'TICKET QUESTION PROPOSAL OPTION'
 
 
 def design_error(reason):
-    raise ValueError(f'Design: {reason}; the owner must answer on the design images first')
+    raise ValueError(f'Design: {reason}; the owner must pick a pictured option on the design question')
 
 
-def check_approval(question, tickets):
-    try:
-        record = json.loads(output('docket', 'question', 'show', question, '--json', stderr=subprocess.PIPE))
-        owner = record['ticket']
-        if not owner or (owner not in tickets and not any(
-                owner == json.loads(output('docket', 'show', ticket, '--json', stderr=subprocess.PIPE))['parent']
-                for ticket in tickets)):
-            design_error('question must belong to a build ticket or its parent epic')
-        if record['status'] != 'answered':
-            design_error('unanswered question')
-        answer = record['answer']
-        picks = answer.get('pick') if isinstance(answer, dict) else None
-        picked = isinstance(picks, list) and picks and all(isinstance(p, str) and p.strip() for p in picks)
-        if answer != 'accept' and not picked:
-            design_error('expected acceptance or a picked option')
-        evidence = record.get('evidence')
-        if not isinstance(evidence, list) or not any(map(design_evidence, evidence)):
-            design_error('question needs an existing image, design pack or HTTP(S) image URL as evidence')
-    except (OSError, subprocess.SubprocessError, json.JSONDecodeError, KeyError, TypeError):
-        design_error('cannot read docket question or ticket')
+def check_approval(lines, tickets):
+    """Read live ticket marks and docket's derived verdict, never question history."""
+    def read(*args):
+        try:
+            result = json.loads(output('docket', *args, '--json', stderr=subprocess.PIPE))
+        except (OSError, subprocess.SubprocessError, ValueError):
+            design_error(f'cannot read {args[-1]}')
+        if not isinstance(result, dict) or result.get('id') != args[-1]:
+            design_error(f'expected record for {args[-1]}')
+        return result
+
+    requests = {}
+    if lines not in ([NO_DESIGN], [NO_DESIGN.rstrip('.')]):
+        for line in lines:
+            match = re.fullmatch(r'([\w.-]+) ([\w][\w.-]*) ([0-9a-f]{64}) (\S(?:.*\S)?)', line)
+            if not match or match[1] in requests or match[1] not in tickets or len(line.splitlines()) != 1:
+                design_error(f'expected "{NO_DESIGN}" or one {DESIGN_FORM} per design ticket')
+            requests[match[1]] = match.groups()[1:]
+    approved = {}
+    for ticket in tickets:
+        labels = read('show', ticket).get('labels')
+        if not isinstance(labels, list) or not all(isinstance(label, str) for label in labels):
+            design_error(f'unreadable labels for {ticket}')
+        if ('design' in labels) != (ticket in requests):
+            design_error(f'{ticket}: design label and {DESIGN_FORM} must agree')
+        if ticket not in requests:
+            continue
+        question, proposal, option = requests[ticket]
+        record = read('question', 'show', question)
+        expected = dict(ticket=ticket, kind='design', status='answered', answer={'pick': [option]},
+                        proposal=proposal, approved_option=option)
+        if record.get('design_approved') is not True or any(record.get(k) != v for k, v in expected.items()):
+            design_error(f'{ticket}: no matching current approval on {question}')
+        approved[ticket] = record
+    return approved
 
 
 def brief_design(text):
     sections = re.findall(r'^## Design\n(.*?)(?=^## |\Z)', text, re.M | re.S)
     if len(sections) != 1 or not sections[0].strip():
         design_error('expected one filled ## Design section')
-    lines = sections[0].strip().splitlines()
-    if lines == [NO_DESIGN]:
-        return NO_DESIGN
-    if not re.fullmatch(r'Approved: [\w][\w.-]*', lines[0]):
-        design_error(f'expected "{NO_DESIGN}" or "Approved: <question id>"')
-    if not any(re.split(r'[?#]', line)[0].lower().endswith(IMAGES) for line in lines[1:]):
-        design_error('list the image paths or URLs after the question id')
-    return lines[0]
+    return sections[0].strip().splitlines()
 
 
 def prepare(args):
@@ -175,10 +167,10 @@ def prepare(args):
     if len(set(tickets)) != len(tickets):
         raise ValueError('duplicate ticket')
     if args.self:
-        if not args.design or not re.fullmatch(r'[\w][\w.-]*', args.design):
-            design_error('--self requires --design none or --design <question id>')
-        if args.design != 'none':
-            check_approval(args.design, tickets)
+        if not args.design:
+            design_error(f'--self requires --design none or --design "{DESIGN_FORM}"')
+        design = [NO_DESIGN] if args.design == ['none'] else args.design
+        check_approval(design, tickets)
     elif args.design is not None:
         raise ValueError('--design is for --self; fill ## Design in the brief')
     terminals = available(args.name, tickets, tree)
@@ -204,7 +196,6 @@ def prepare(args):
               'Branch': args.branch, 'Base SHA': base, 'Coordinator': coordinator}
     if args.self:
         fields['Author'] = 'coordinator'
-        fields['Design'] = NO_DESIGN if args.design == 'none' else f'Approved: {args.design}'
     else:
         text = template.format(tickets=', '.join(tickets), ticket=args.ticket, coordinator=coordinator,
                                worktree=tree, branch=args.branch, repo=repo, report=report,
@@ -221,6 +212,9 @@ def prepare(args):
         record.write(f'# Loop: {args.ticket}\n\n')
         for key, value in fields.items():
             record.write(f'- {key}: {value}\n')
+        if args.self:
+            for line in design:
+                note(record, 'Design', line)
     if args.self:
         print(tree)
         return
@@ -368,8 +362,6 @@ def start(ticket):
         tickets = fields['Tickets'].split()
         text = brief.read_text()
         design = brief_design(text)
-        if design != NO_DESIGN:
-            check_approval(design.removeprefix('Approved: '), tickets)
         if not text.strip() or '<<FILL:' in text:
             raise ValueError(f'fill all slots in {brief}')
         tree = Path(fields['Worktree'])
@@ -386,6 +378,8 @@ def start(ticket):
             if pickup in ('turn_ended', 'build_blocked', 'build_error'):
                 raise ValueError(f'{ticket} {pickup}; {stopped_advice(ticket)} for the report, '
                                  'question or error; no second build launched')
+        if 'needs_design' in pickups:
+            design_error(f'{ticket} needs design approval')
         if 'held' in pickups:
             raise ValueError(f'{ticket} is held; review before running docket release {ticket}')
         in_next = isinstance(capacity['next'], list) and ticket in capacity['next']
@@ -405,7 +399,9 @@ def start(ticket):
                    '--cwd', tree, '--label', f'ticket={ticket}', '--label', f'herdr.space={name}',
                    '--', 'env', f'DEVSERVE_OWNER={name}', 'pi', '--model', fields['Model'],
                    f'Read {brief} and do what it says.']
-        note(record, 'Design', design)
+        check_approval(design, tickets)
+        for line in design:
+            note(record, 'Design', line)
         note(record, 'Launch', 'attempted')
         deadline = time.monotonic() + 60
         try:
@@ -435,7 +431,7 @@ def main():
     prep.add_argument('--worktree', type=Path)
     prep.add_argument('--model')
     prep.add_argument('--self', action='store_true')
-    prep.add_argument('--design', help='required with --self: none or a docket question id')
+    prep.add_argument('--design', action='append', help=f'with --self: none or repeat {DESIGN_FORM}')
     fill_cmd = commands.add_parser('fill')
     fill_cmd.add_argument('--from', dest='source', required=True, type=Path)
     for command in (prep, fill_cmd, commands.add_parser('start')):

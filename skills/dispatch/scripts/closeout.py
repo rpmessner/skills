@@ -18,7 +18,8 @@ import tomllib
 
 SCRIPTS = Path(__file__).resolve().parent
 SYNC = runpy.run_path(str(SCRIPTS / 'sync-main.py'))
-document = runpy.run_path(str(SCRIPTS / 'launch.py'))['document']
+LAUNCH = runpy.run_path(str(SCRIPTS / 'launch.py'))
+document = LAUNCH['document']
 RUNTIME = '.pi'
 FOOTER = '🤖 Generated with [Claude Code](https://claude.com/claude-code)'
 TRAILER = 'Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>'
@@ -93,7 +94,7 @@ def build(a):
             'invalid build worktree, not the default checkout')
     a.branch = fields['Branch']
     a.base_sha = fields.get('Base SHA')
-    a.design = fields.get('Design')
+    a.design = re.findall(r'^- Design: *(.*)$', loop, re.M)
     a.brief = fields.get('Brief')
     require(a.branch not in ('main', 'master', a.base), 'never operate on a default branch')
     require(not a.branch.startswith('-'), 'invalid branch')
@@ -127,27 +128,102 @@ def clean(a):
     return allow
 
 
-def check_captures(a, body):
-    design = a.design
-    if not design and a.brief:
+def publication_design(a):
+    if not a.design and a.brief:
         brief = Path(a.brief)
         require(brief.parent == Path.cwd()/a.pr.parent and brief.resolve() == brief
                 and re.fullmatch(r'brief(?:-r[0-9]+)?\.md', brief.name), 'unexpected brief path')
-        match = re.search(r'^## Design\n\s*(.*)$', brief.read_text(), re.M)
-        if match:
-            design = match[1]
-    if design is None:
+        text = brief.read_text()
+        if re.search(r'^## Design$', text, re.M):
+            a.design = LAUNCH['brief_design'](text)
+    if not a.design:
         print('warning: no Design line in legacy build; check screenshots manually', file=sys.stderr)
-        return
-    if design == 'None: nothing a user sees changes.':
-        return
-    require(re.fullmatch(r'Approved: [\w][\w.-]*', design), 'invalid Design line')
-    for line in body[body.index('## Evidence') + 1:]:
-        if re.match(r'^#{1,2} |^\s*(?:[#+*-]+\s+)?(?:\*\*)?Not verified\b', line, re.I):
-            break
-        if re.search(r'!\[[^\]]*\]\([^)]+\)', line):
-            return
-    raise ValueError('embed screenshots under ## Evidence in pr.md; follow the pr skill capture steps (pr-assets)')
+        return {}
+    return LAUNCH['check_approval'](a.design, a.tickets)
+
+
+def capture_sections(body):
+    # Only top-level prose and rendered tables count, not examples or quotations.
+    try:
+        from markdown_it import MarkdownIt
+        from markdown_it.tree import SyntaxTreeNode
+    except ImportError as exc:
+        raise ValueError('marked publication requires markdown-it-py') from exc
+    lines = body.splitlines()
+    root = SyntaxTreeNode(MarkdownIt().enable('table').parse(body))
+    sections = {'Summary': [], 'Evidence': []}
+    rows = []
+    section = None
+    seen = set()
+    for block in root.children:
+        if block.type == 'heading' and block.tag in ('h1', 'h2'):
+            section = block.children[0].content if block.tag == 'h2' else None
+            if section in sections:
+                require(section not in seen, f'duplicate {section} section')
+                seen.add(section)
+            continue
+        if section not in sections:
+            continue
+        if re.match(r'^[#*+ -]*Not verified\b', lines[block.map[0]], re.I):
+            section = None
+        elif block.type == 'paragraph':
+            inline = block.children[0]
+            if all(child.type in ('text', 'softbreak', 'hardbreak') for child in inline.children):
+                for line in inline.content.splitlines():
+                    if re.match(r'Not verified\b', line, re.I):
+                        section = None
+                        break
+                    sections[section].append(line.strip())
+        elif section == 'Evidence' and block.type == 'table':
+            header = [cell.children[0].content for cell in block.children[0].children[0].children]
+            if header == ['Change', 'Before', 'After'] and len(block.children) == 2:
+                for row in block.children[1].children:
+                    rows.append([cell.children[0] for cell in row.children])
+    return sections['Summary'], sections['Evidence'], rows
+
+
+def check_captures(a, approvals):
+    summary, evidence, rows = capture_sections(a.reviewed_body)
+    tickets = [line[8:].split() for line in summary if line.startswith('Tickets:')]
+    require(len(tickets) == 1 and sorted(tickets[0]) == sorted(a.tickets), 'list all build IDs on Tickets: in Summary')
+    designs = [line.removeprefix('Design: ') for line in summary if line.startswith('Design:')]
+    require(sorted(designs) == sorted(a.design), 'match Design: lines to the brief in Summary')
+    changes = set()
+    proposals = set()
+    for ticket, record in approvals.items():
+        options = record.get('design_options')
+        if not isinstance(options, dict) or not options.get(record['approved_option']):
+            LAUNCH['design_error'](f'missing selected changes for {ticket}')
+        for option in options.values():
+            if not isinstance(option, dict):
+                LAUNCH['design_error'](f'invalid design_options for {ticket}')
+            for name, images in option.items():
+                if (not re.fullmatch(r'[\w-][\w.-]*', name) or not isinstance(images, list)
+                        or not images or not all(isinstance(url, str) and url for url in images)):
+                    LAUNCH['design_error'](f'invalid change or images for {ticket}')
+                proposals.update(images)
+        changes.update(f'{ticket}/{name}' for name in options[record['approved_option']])
+    visual = [re.fullmatch(r'Visual change: (\S+): \S.*', line) for line in summary if line.startswith('Visual change:')]
+    require(all(visual) and sorted(m[1] for m in visual) == sorted(changes),
+            'need one Visual change: TICKET/NAME: description per selected change in Summary')
+    repo = output('gh', 'repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner')
+    covered = set()
+    for change, before, after in rows:
+        key = change.content
+        require(key in changes, f'unapproved change: {key}')
+        pattern = rf'https://github.com/{re.escape(repo)}/blob/[0-9a-f]{{40}}/{re.escape(key)}/[\w-][\w.-]*\.png\?raw=true'
+        pair = []
+        for cell in (before, after):
+            require(len(cell.children) == 1 and cell.children[0].type == 'image', f'{key}: embed Before and After')
+            src = cell.children[0].attrs['src']
+            require(re.fullmatch(pattern, src) and src not in proposals, f'{key}: use new pr-assets captures')
+            pair.append(src)
+        require(pair[0] != pair[1], f'{key}: identical Before and After URLs')
+        covered.add(key)
+    require(covered == changes, f'missing Before/After in Evidence: {sorted(changes - covered)}')
+    captured = f'Captured: {a.target} {a.head}'
+    require([line for line in evidence if line.startswith('Captured:')] == [captured],
+            f'recapture the final comparison and put "{captured}" in Evidence')
 
 
 def check_publish(a):
@@ -161,11 +237,18 @@ def check_publish(a):
     for file in a.files:
         require(safe_path(Path.cwd(), file).is_file(), f'missing {file}')
         safe_path(a.tree, file)
-    body = a.pr.read_text().rstrip().splitlines()
+    a.reviewed_body = a.pr.read_text()
+    body = a.reviewed_body.rstrip().splitlines()
     require([line for line in body if line in ('## Summary', '## Evidence', '## Merge Danger')]
             == ['## Summary', '## Evidence', '## Merge Danger'] and body[-1] == FOOTER,
             'pr.md needs Summary, Evidence, Merge Danger and final attribution')
-    check_captures(a, body)
+    approvals = publication_design(a)
+    a.marked = bool(approvals)
+    if a.marked:
+        # A body containing the reviewed head cannot be committed into that head.
+        a.files.remove(a.pr)
+        a.head = git(a.tree, 'rev-parse', 'HEAD')
+        check_captures(a, approvals)
 
 
 def merge(a):
@@ -183,18 +266,19 @@ def commit_files(a, subject):
         else:
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src, dest)
-    run('git', '--literal-pathspecs', 'add', '--', *a.files, cwd=a.tree)
+    if a.files:
+        run('git', '--literal-pathspecs', 'add', '--', *a.files, cwd=a.tree)
     if git(a.tree, 'diff', '--cached', '--name-only', '-z'):
         run('git', 'commit', '-m', subject, '-m', TRAILER, cwd=a.tree)
     a.head = git(a.tree, 'rev-parse', 'HEAD')
 
 
 def documents(a):
-    a.body = safe_path(a.tree, a.pr)
+    a.body = a.pr if a.marked else safe_path(a.tree, a.pr)
     # Keep the edit pending across a failed gate, push or gh call, not across
     # successful publishes (a later GitHub-only edit belongs to its author).
     a.pending = Path(git(a.tree, 'rev-parse', '--absolute-git-dir')) / 'closeout-body-pending'
-    if not a.body.exists() or a.body.read_bytes() != a.pr.read_bytes():
+    if a.marked or not a.body.exists() or a.body.read_bytes() != a.pr.read_bytes():
         a.pending.touch()
     commit_files(a, f'docs({a.ticket}): publish change documents')
 
@@ -207,13 +291,32 @@ def gates(a):
 def push(a):
     clean(a)
     require(git(a.tree, 'rev-parse', 'HEAD') == a.head, 'commit changed before push')
+    if a.command == 'publish' and a.design:
+        approvals = LAUNCH['check_approval'](a.design, a.tickets)
+        if approvals:
+            require(SYNC['default_branch']() == (a.base, a.target), 'base moved; sync and recapture')
+            require(a.pr.read_text() == a.reviewed_body, 'pr.md changed; review again')
+            check_captures(a, approvals)
     run('git', 'push', '-u', 'origin', f'{a.branch}:{a.branch}', cwd=a.tree)
 
 
 def pull_request(a):
+    if a.command == 'publish' and a.marked:
+        # gh must post the bytes we checked even if the working copy changes during push.
+        with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8') as snapshot:
+            snapshot.write(a.reviewed_body)
+            snapshot.flush()
+            a.body = snapshot.name
+            return post_pull_request(a)
+    return post_pull_request(a)
+
+
+def post_pull_request(a):
     prs = json.loads(output('gh', 'pr', 'list', '--head', a.branch, '--state', 'open',
                             '--json', 'url,baseRefName'))
     require(isinstance(prs, list) and len(prs) <= 1, 'ambiguous pull requests')
+    if a.command == 'publish' and a.design:
+        LAUNCH['check_approval'](a.design, a.tickets)
     if prs:
         require(prs[0]['baseRefName'] == a.base, 'existing PR targets a different base')
         url = prs[0]['url']
