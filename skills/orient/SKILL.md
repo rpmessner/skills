@@ -23,7 +23,7 @@ Read-only except the capture-only ticket filing in step 6: no launches, terminal
    herdr-app status
    ```
 
-   Match coordinator entries by main checkout path. `source: parked` needs no address. List these repos only on the **Parked** line, never under **Needs you**, unknowns or failed reads. Only the owner parks or brings back a repo; never ask for its return.
+   Match coordinator entries by main checkout path. For `source: covered` with `warning`, quote it beside the repo in **Live state**, not as a failed read. `source: parked` needs no address. List these repos only on the **Parked** line, never under **Needs you**, unknowns or failed reads. Only the owner parks or brings back a repo; never ask for its return.
 
    For every listed terminal, read `hc get <address> --json`: record address, name, `labels.ticket`, parent, cwd, state and native status. `hc ls` JSON omits labels; `--label ticket=<ticket-id>` filters an already-known ticket, not all builds. Builds use the ticket label and coordinator parent from `dispatch`; do not filter by agent name (`env` or a null agent can be a valid build). Preserve machine-qualified addresses.
 
