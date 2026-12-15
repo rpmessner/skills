@@ -47,4 +47,4 @@ If `go-state.py` reports `board: empty` (even with hidden marks):
 
 ## Final check
 
-End each wake by rechecking pickup and labels: every `docket ready --go --json` ID (direct or epic) building (`ticket=<id>`), held, `waiting_for_slot` or `needs_design/pending`, none `unclaimed`.
+End each wake by rechecking pickup and labels: every `docket ready --go --json` ID (direct or epic) building (`ticket=<id>`), held, `waiting_on_you` (its open question or step is the ask), `waiting_for_slot` or `needs_design/pending`, none `unclaimed`. A ticket whose pull request is open is in review (`docket stalled --json`), whatever the queue calls it: launch nothing for it.
