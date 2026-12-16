@@ -10,6 +10,8 @@ const repo = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "house-guard-"));
 // An inherited index or worktree overrides even git -C. No fixture may use the caller's repository.
 for (const key of Object.keys(process.env)) if (key.startsWith("GIT_")) delete process.env[key];
 process.env.GIT_CONFIG_NOSYSTEM = "1";
+// A caller's live role belongs to its own checkout, never to these scratch repos.
+delete process.env.HC_TERMINAL_ID;
 // Resolve the parser before replacing HOME: a mise shim needs the hook directory's toolchain.
 const hooksDir = process.env.HOUSE_GUARD_HOOKS_DIR ?? join(process.env.HOME!, ".claude/hooks");
 const shfmt = execFileSync("sh", ["-c", `case $(command -v shfmt) in
@@ -461,8 +463,6 @@ for (const tool of ["bash", "cat", "dirname", "jq", "grep", "sed", "python3", "g
 	symlinkSync(path, join(bin, tool));
 }
 git("remote", "add", "origin", "https://github.com/example/project.git");
-// No hc in the fixture PATH: an inherited terminal would be unknown and mask approval checks.
-delete process.env.HC_TERMINAL_ID;
 process.env.PATH = bin;
 process.env.GH_HOST = "github.com";
 const head = "a".repeat(40);
@@ -549,6 +549,23 @@ writeFileSync(shellHook, `#!/bin/sh\necho '${roleReason}' >&2\nexit 2\n`);
 assert.deepEqual(await register(scratch.default)({ type: "tool_call", toolName: "bash",
 	input: { command: "docket close demo-1" } }, { cwd: repo }), { block: true, reason: roleReason });
 console.log("ok   coordinator-only refusal passed through unchanged");
+
+// Exercise the installed guard too: a coordinator outside its launch checkout is a conflict.
+const roleBin = join(repo, "role-bin");
+mkdirSync(roleBin);
+writeFileSync(join(roleBin, "hc"), `#!/bin/sh
+case "$*" in
+  'get t991 --json') echo '{"address":"t991","state":"live","cwd":"/","labels":{"role":"coordinator"}}' ;;
+  'get t992 --json') echo '{"address":"t992","state":"live","cwd":"/","labels":{"ticket":"demo-1"}}' ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o755 });
+process.env.PATH = `${roleBin}:${priorPath}`;
+const closeTicket = { command: "docket close demo-1 --reason done" };
+process.env.HC_TERMINAL_ID = "t992";
+await verdict("allow", "bash", closeTicket, "", { label: "ticket terminal" });
+process.env.HC_TERMINAL_ID = "t991";
+await verdict("block", "bash", closeTicket, roleReason, { label: "coordinator outside checkout" });
 
 execFileSync("/usr/bin/rm", ["-rf", repo]);
 console.log(failed ? `${failed} FAILED` : "all ok");
