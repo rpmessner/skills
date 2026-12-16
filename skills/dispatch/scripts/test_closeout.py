@@ -162,6 +162,7 @@ elif tool == 'hc':
     terms = json.loads(path.read_text())
     if args[0] == 'ls':
         assert '--all' in args or ('--label' in args and not terms)
+        if 'scratch=1' in args and os.getenv('FAIL_SCRATCH_LS'): sys.exit('listing unavailable')
         for i, arg in enumerate(args):
             if arg == '--label':
                 key, value = args[i+1].split('=', 1)
@@ -1826,17 +1827,32 @@ fi
         labels = dict(ticket='x-1', scratch='1')
         self.terminals[1]['labels'] = labels  # also a child: remove only once
         self.terminals.extend(dict(address=t, state='finished', labels=labels) for t in ('t3', 't4'))
-        self.terms.write_text(json.dumps(self.terminals))
+        kept = [dict(address='t5', state='live', labels=labels),
+                dict(address='t6', state='finished', labels=dict(ticket='x-2')),
+                dict(address='t7', state='finished', labels=dict(ticket='x-2', scratch='1'))]
+        self.terms.write_text(json.dumps(self.terminals + kept))
         out = self.cli(*RETIRE)
-        self.assertEqual(json.loads(self.terms.read_text()), [])
-        self.assertIn('remove_terminals t1: ok removed t2 t1 t3 t4', out.splitlines())
+        self.assertEqual(json.loads(self.terms.read_text()), kept)
+        self.assertIn('live scratch terminal t5', out)
+        self.assertLess(out.index('remove_terminals t1: ok removed t2 t1'),
+                        out.index('remove_scratch x-1: ok removed t3 t4'))
 
-    def test_live_scratch_refuses_before_removal(self):
-        self.terminals.append(dict(address='t3', state='live', labels=dict(ticket='x-1', scratch='1')))
-        self.terms.write_text(json.dumps(self.terminals))
-        self.assertIn('live scratch terminal t3', self.cli(*RETIRE, code=2))
-        self.assertEqual(json.loads(self.terms.read_text()), self.terminals)
-        self.assertNotIn('hc rm', self.calls.read_text())
+    def test_unreadable_scratch_listing(self):
+        self.env['FAIL_SCRATCH_LS'] = '1'
+        out = self.cli(*RETIRE)
+        self.assertIn('cannot list scratch terminals for x-1', out)
+        self.assertFalse(self.tree.exists())
+        self.assertEqual(self.status.read_text(), 'closed')
+
+    def test_secondary_scratch(self):
+        loop = self.docs/'loop.md'
+        loop.write_text(loop.read_text().replace('Ticket: x-1', 'Tickets: x-1 x-2'))
+        other = dict(address='t3', state='finished', labels=dict(ticket='x-2', scratch='1'))
+        self.terms.write_text(json.dumps(self.terminals + [other]))
+        self.cli(*RETIRE, '--only-primary')
+        self.assertEqual(json.loads(self.terms.read_text()), [other])
+        self.cli(*RETIRE)
+        self.assertEqual(json.loads(self.terms.read_text()), [])
 
     def test_scratch_requires_both_labels_at_get(self):
         # Labels changed since the filtered listing. Neither terminal is ours.
