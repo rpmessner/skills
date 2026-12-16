@@ -35,6 +35,8 @@ Under `## Visual change` write **one word only**, without punctuation or explana
 - `Yes` for visible changes including interface copy. Include `design` in `--labels`.
 - `No` otherwise. Omit `design`.
 
+The coordinator may batch small chores in one area into one ticket and PR if the batch stays small (`dispatch` → Small changes). List each chore under `## Touches`.
+
 Describe visible changes under `## Touches`. Put supporting material under `## Details` after the answers, before Notes.
 
 `update` and `reopen` require the same parts. Before `docket update "$id" --body "$proposal"`, read `docket show "$id"`. Preserve Notes and existing labels: `--body` and `--labels` replace rather than append. On refusal fix every named gap together before retrying.

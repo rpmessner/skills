@@ -20,6 +20,12 @@ Never push a default branch. **Never file a question to merge or approve a PR**,
 - Before model selection, switching, failure handling or a fix round, read `models.md`.
 - On coordinator restart or a build stopped without a report, read `recovery.md` before acting.
 
+## Small changes
+
+**Small**: one area, under about 100 changed lines outside tests, no change to how a shared script behaves for other repos. Batching: `tickets`.
+
+Name gates by path in every brief’s **Done when**; only the coordinator marks a brief `Small` there. After review, copy a small build’s report to `pr.md`, strip `## Review notes` and edit.
+
 ## Observe and steer
 
 Use `hc wait --children any` for the next child's news, `--children all` when all results are needed, or `hc wait <address>` for one build. One wait per tool call; end the call to receive messages. A timeout is a check-in, not failure. Continue useful work or return control; do not sleep, poll, or loop waits. Pi reports status natively; `done` signals a turn end, not an accepted report. `--output` matching is for programs, not build completion.
