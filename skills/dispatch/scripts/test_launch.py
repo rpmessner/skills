@@ -178,16 +178,13 @@ else:
         self.env['NOTES'] = '- 2026-01-01 user: [instruction abc stop round 1 terminal t9] stop\n'
         self.assertIn('stop abc', self.cli('start', 'demo-1', code=2))
         self.assertFalse(any(c[:2] in (['hc', 'run'], ['hc', 'send']) for c in self.calls))
-        self.env['NOTES'] += '- 2026-01-02 user: [instruction def] resume\n'
-        with self.loop.open('a') as loop:
-            loop.write('- Instruction: abc done idle\n- Instruction: def done resumed\n')
+        self.env['NOTES'] += ('- 2026-01-02 user: [instruction early] other work\n'
+                              '- 2026-01-02 user: [instruction early done] verified\n'
+                              '- 2026-01-02 user: [instruction abc done] idle\n'
+                              '- 2026-01-02 user: [instruction def] resume\n')
+        self.assertIn('stop abc', self.cli('start', 'demo-1', code=2))
+        self.env['NOTES'] += '- 2026-01-02 user: [instruction def done] resumed\n'
         self.cli('start', 'demo-1')
-
-    def test_receipts_before_build_survive_prepare(self):
-        self.docs.mkdir(parents=True)
-        self.loop.write_text('# Loop: demo-1\n\n- Instruction: earlier done verified\n')
-        self.prepare()
-        self.assertIn('- Instruction: earlier done verified', self.loop.read_text())
 
     def test_stop_before_launch(self):
         self.prepare()

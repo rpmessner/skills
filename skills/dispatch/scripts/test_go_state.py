@@ -75,8 +75,7 @@ class GoStateTest(unittest.TestCase):
             'elif sys.argv[1:4]==["doc","show","loop"]:\n'
             '    print("error: unknown command show", file=sys.stderr); sys.exit(2)\n'
             'elif sys.argv[1:4]==["doc","path","loop"]:\n'
-            f'    path = "{root}/builds/" + sys.argv[4] + "/loop.md"\n'
-            '    print(json.dumps({"path": path}) if "--json" in sys.argv else path)\n'
+            f'    print(json.dumps({{"path": "{root}/builds/" + sys.argv[4] + "/loop.md"}}))\n'
             'elif sys.argv[1:]==["ready","--go","--json"]:\n'
             '    if queued is None: sys.exit(2)\n'
             f'    why = {why or {}!r}\n'
@@ -103,7 +102,11 @@ class GoStateTest(unittest.TestCase):
                      finished_epics=[], go_outside_queue=[], needs_design=[], needs_attention=[],
                      skipped_builds=[dict(id='a-2', kind='turn_ended', terminal='t2', reason='offline')],
                      unreported=[], unreported_reason=None)
-        row = dict(id='a-1', status='in_progress', body='- 2026-01-01 user: [instruction abc] change')
+        row = dict(id='a-1', status='in_progress', body=(
+            '- 2026-01-01 user: [instruction old] earlier\n'
+            '- 2026-01-01 user: [instruction old acting] started\n'
+            '- 2026-01-01 user: [instruction old done] verified\n'
+            '- 2026-01-01 user: [instruction abc] change'))
         result, out = self.run_script([row], queued=None, board=board, skipped=['not a build'])
         self.assertEqual(out['pending_instructions'], [dict(id='abc', ticket='a-1', kind='ordinary')])
         self.assertEqual(result.returncode, 0, result.stderr)

@@ -1,11 +1,9 @@
 #!/usr/bin/env python3
-"""Ticket notes are the inbox. Loop entries are the coordinator's receipts."""
+"""Read owner instructions and coordinator outcomes in ticket note order."""
 import argparse
-from contextlib import contextmanager, ExitStack
 from dataclasses import dataclass, replace
 import fcntl
 import json
-import os
 from pathlib import Path
 import re
 import secrets
@@ -18,8 +16,8 @@ from handoff_model import State, step
 import loop_record
 
 NOTE = re.compile(r'^- \d{4}-\d\d-\d\d [^:\n]+: \[instruction ([\w-]+)'
-                  r'(?: stop round (\d+) terminal (t[a-zA-Z0-9]+))?\] (.+)$', re.M)
-RECEIPT = re.compile(r'^- Instruction: ([\w-]+) (seen|acting|paused|done) (.+)$', re.M)
+                  r'(?: stop round (\d+) terminal (t[a-zA-Z0-9]+)| (seen|acting|paused|done))?'
+                  r'\] (.+)$', re.M)
 ERRORS = (OSError, ValueError, KeyError, IndexError, TypeError, subprocess.SubprocessError)
 
 
@@ -59,36 +57,16 @@ def loop_path(ticket):
 
 def notes(ticket):
     result = {}
-    for match in NOTE.finditer(ticket['body']):
-        item = Instruction(ticket['id'], *match.groups())
-        if item.id in result:
+    for order, match in enumerate(NOTE.finditer(ticket['body'])):
+        key, number, address, status, text = match.groups()
+        if status:
+            item = result[key]
+            item.status, item.evidence, item.order = status, text, order
+        elif key in result:
             raise ValueError('duplicate instruction id')
-        result[item.id] = item
+        else:
+            result[key] = Instruction(ticket['id'], key, number, address, text, order=order)
     return result
-
-
-def receipts_only(ticket, text):
-    # Before prepare, docket doc show loop would reject the missing build fields.
-    header = f'# Loop: {ticket}\n\n'
-    return (text.startswith(header) and RECEIPT.search(text) is not None
-            and not RECEIPT.sub('', text[len(header):]).strip())
-
-
-def receipts(items, text):
-    for match in RECEIPT.finditer(text):
-        key, status, evidence = match.groups()
-        if key in items:
-            item = items[key]
-            item.status, item.evidence, item.order = status, evidence, match.start() + 1
-
-
-def records(ticket):
-    items = notes(ticket)
-    if items:
-        path = loop_path(ticket['id'])
-        if path.exists():
-            receipts(items, path.read_text())
-    return list(items.values())
 
 
 def inbox(key=None):
@@ -97,7 +75,7 @@ def inbox(key=None):
             continue
         if key and key not in ticket['body']:
             continue
-        for item in records(ticket):
+        for item in notes(ticket).values():
             if item.id == key or (key is None and item.status != 'done'):
                 yield item
 
@@ -117,7 +95,7 @@ def check_stops(tickets):
     """Called inside checkout_lock just before submission, never around a gate."""
     for ticket in tickets:
         state = State('dispatch', 'Acting')
-        items = records(show(ticket))
+        items = list(notes(show(ticket)).values())
         for index, item in enumerate(items):
             if item.kind != 'stop':
                 continue
@@ -192,43 +170,18 @@ def one_line(text):
     return value
 
 
-@contextmanager
-def locked_item(ticket, key):
-    with checkout_lock(), ExitStack() as stack:
-        items = notes(show(ticket))
-        item = items[key]
-        path = loop_path(ticket)
-
-        def locked_file(mode):
-            file = stack.enter_context(path.open(mode))
-            # launch already holds the loop lock when it checks stops.
-            fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            return file
-
-        file = locked_file('r+') if path.exists() else None
-        text = file.read() if file else ''
-        receipts(items, text)
-        prefix = '' if text.endswith('\n') else '\n'
-        if not text:
-            prefix = f'# Loop: {ticket}\n\n'
-
-        def record(status, evidence):
-            nonlocal file, prefix
-            # An illegal first outcome must not leave a stub blocking prepare.
-            if file is None:
-                path.parent.mkdir(parents=True, exist_ok=True)
-                file = locked_file('x')
-            file.write(f'{prefix}- Instruction: {item.id} {status} {one_line(evidence)}\n')
-            prefix = ''
-            file.flush()
-            os.fsync(file.fileno())
-            item.status = status
-
-        yield record, item, text
+def record(item, status, evidence):
+    evidence = one_line(evidence)
+    command('docket', 'note', item.ticket, f'[instruction {item.id} {status}] {evidence}')
+    saved = notes(show(item.ticket))[item.id]
+    if saved.order <= item.order or (saved.status, saved.evidence) != (status, evidence):
+        raise ValueError(f'{item.id}: {status} note readback mismatch')
+    return saved
 
 
 def outcome(args):
-    with locked_item(args.ticket, args.id) as (record, item, _):
+    with checkout_lock():
+        item = notes(show(args.ticket))[args.id]
         status, evidence = args.status, one_line(args.evidence)
         state = item.state()
         if item.address and status != 'seen' and state.phase != 'Paused':
@@ -254,12 +207,13 @@ def outcome(args):
             valid = 'evidence' in effects
         if not valid:
             raise ValueError(f'illegal transition {item.status} -> {status}')
-        record(status, evidence)
+        record(item, status, evidence)
         print(status, item.id)
 
 
 def stop(args):
-    with locked_item(args.ticket, args.id) as (record, item, text):
+    with checkout_lock():
+        item = notes(show(args.ticket))[args.id]
         if not item.address:
             raise ValueError('not a stop')
         state = item.state()
@@ -268,18 +222,21 @@ def stop(args):
             if state.phase == 'Acting':
                 # The prior exclusive handler exited before recording a result.
                 state, _ = step(state, 'crash')
-                record(state.phase.lower(), f'{item.address}: uncertain interrupt; lookup required')
+                item = record(item, state.phase.lower(), f'{item.address}: uncertain interrupt; lookup required')
             print(item.status, item.id)
             return
-        record(state.phase.lower(), f'checking {item.address}')
+        item = record(item, state.phase.lower(), f'checking {item.address}')
         observed = item.address
         try:
-            if target(item.ticket, text) != (item.round, item.address):
-                raise ValueError('round or address changed')
-            state, effects = step(state, 'submit')
-            if 'stop' not in effects:
-                raise ValueError('submission blocked')
-            command('hc', 'interrupt', item.address)
+            with loop_path(item.ticket).open() as loop:
+                # Never wait on a launch that is itself waiting for checkout_lock.
+                fcntl.flock(loop, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                if target(item.ticket, loop.read()) != (item.round, item.address):
+                    raise ValueError('round or address changed')
+                state, effects = step(state, 'submit')
+                if 'stop' not in effects:
+                    raise ValueError('submission blocked')
+                command('hc', 'interrupt', item.address)
             row = json.loads(command('hc', 'get', item.address, '--json'))
             status = row.get('status')
             if isinstance(status, dict):
@@ -294,11 +251,11 @@ def stop(args):
                 raise ValueError('stop not confirmed')
         except ERRORS as exc:
             state, _ = step(state, 'crash')
-            record(state.phase.lower(), f'{observed}: {exc}')
+            record(item, state.phase.lower(), f'{observed}: {exc}')
             raise
         state, effects = step(state, 'verify')
         if 'evidence' in effects:
-            record(state.phase.lower(), observed)
+            record(item, state.phase.lower(), observed)
             print('done', item.id, observed)
 
 

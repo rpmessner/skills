@@ -18,6 +18,7 @@ if Path(sys.argv[0]).name == 'docket':
     ticket = dict(id='x-1', status='in_progress', body=notes.read_text())
     if a[0] == 'note':
         if os.getenv('FAIL_SAVE'): sys.exit(1)
+        if os.getenv('DROP_NOTE'): sys.exit(0)
         with notes.open('a') as f: print('- 2026-01-01 user: '+a[2], file=f)
     elif a[0] == 'show': print(json.dumps(ticket))
     elif a[0] == 'ls': print(json.dumps([ticket]))
@@ -85,7 +86,10 @@ class Instructions(unittest.TestCase):
         self.assertFalse(self.loop.exists())
         for value in ('seen','acting','paused','seen','acting','done'):
             outcome(value)
-            self.assertIn(value,self.cli('status',key))
+            self.assertIn(value, self.cli('status', key))
+            self.assertIn(f'[instruction {key} {value}] lookup confirmed', self.notes.read_text())
+        self.assertFalse((self.root/'builds').exists())
+        self.assertNotIn('docket doc', self.calls.read_text())
         outcome('acting',fail=True)
         self.assertEqual(json.loads(self.cli('pending','--json')),[])
 
@@ -108,8 +112,19 @@ class Instructions(unittest.TestCase):
         calls = self.calls.read_text()
         self.assertEqual(calls.count('hc interrupt t2'),1)
         self.assertEqual(calls.count('docket hold x-1'),1)
-        self.assertIn('idle',self.loop.read_text())
+        self.assertIn(f'[instruction {key} done] t2 state=live status=idle held', self.notes.read_text())
+        self.assertNotIn('Instruction:', self.loop.read_text())
+        attempt = calls.index(f'docket note x-1 [instruction {key} acting]')
+        self.assertLess(calls.index('docket show x-1', attempt), calls.index('hc interrupt'))
         self.assertIn('done',self.cli('status',key))
+
+    def test_no_interrupt_without_attempt_readback(self):
+        self.build()
+        key = self.new('--stop').split()[1]
+        self.env['DROP_NOTE'] = '1'
+        self.cli('stop', 'x-1', key, fail=True)
+        self.assertNotIn('hc interrupt', self.calls.read_text())
+        self.assertIn('recorded', self.cli('status', key))
 
     def test_stop_refuses_a_different_round_even_at_same_address(self):
         self.build()
@@ -124,8 +139,8 @@ class Instructions(unittest.TestCase):
     def test_uncertain_stop_needs_lookup_not_replay(self):
         self.build()
         key = self.new('--stop').split()[1]
-        with self.loop.open('a') as loop:
-            loop.write(f'- Instruction: {key} acting interrupted before receipt\n')
+        with self.notes.open('a') as notes:
+            notes.write(f'- 2026-01-01 user: [instruction {key} acting] interrupted before receipt\n')
         self.assertIn('paused', self.cli('stop', 'x-1', key))
         self.cli('stop', 'x-1', key)
         self.cli('outcome', 'x-1', key, 'seen', '--evidence', 'guess', fail=True)

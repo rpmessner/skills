@@ -44,8 +44,6 @@ def document(ticket, kind):
 
 def check_retired(ticket, loop, terminals):
     previous = loop.read_text()
-    if instruct.receipts_only(ticket, previous):
-        return previous  # Receipts can predate the first build.
     fields = loop_record.read(ticket, previous)
     tree = Path(fields['Worktree'])
     terminal = fields.get('Terminal', '').split()
@@ -287,8 +285,6 @@ def prepare(args):
             record.seek(0)
             record.truncate()
         record.write(f'# Loop: {args.ticket}\n\n')
-        for receipt in instruct.RECEIPT.finditer(previous or ''):
-            record.write(receipt.group() + '\n')
         for key, value in fields.items():
             record.write(f'- {key}: {value}\n')
         if args.self:

@@ -1235,8 +1235,8 @@ No'''
     def resume(self):
         with (self.root/'notes').open('a') as notes:
             notes.write('\n- 2026-01-02 user: [instruction def] resume\n')
-        with (self.docs/'loop.md').open('a') as loop:
-            loop.write('- Instruction: abc done idle\n- Instruction: def done resumed\n')
+            notes.write('- 2026-01-02 user: [instruction abc done] idle\n'
+                        '- 2026-01-02 user: [instruction def done] resumed\n')
 
     def test_stop_during_gate(self):
         gate = f'echo "{self.STOP}" > "$HOME/notes"'
