@@ -706,10 +706,26 @@ def start(ticket):
             confirm(address, record, deadline, baseline)
             if live:
                 return  # The first launch already held sibling tickets.
+            claim_failed = False
+            if not resuming:
+                # The new terminal changes pickup to building. Use the pre-launch snapshot.
+                unclaimed = {row['id'] for row in ready if row.get('pickup') == 'unclaimed'}
+                for target in tickets:
+                    if target not in unclaimed:
+                        continue
+                    try:
+                        output('docket', 'update', target, '--status', 'in_progress')
+                    except (OSError, subprocess.SubprocessError) as exc:
+                        claim_failed = True
+                        message = f'claim {target} by hand: {exc}'
+                        note(record, 'Check launch', message)
+                        print(f'launch: {message}; do not relaunch', file=sys.stderr)
             for other in tickets[1:]:
                 output('docket', 'hold', other, '--reason', f'Built in the same build as {ticket}',
                        '--waits-on', ticket)
                 note(record, 'Held', other)
+            if claim_failed:
+                return 1
         except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
             note(record, 'Check launch', exc)
             print(f'launch: {exc}; inspect {record.name}, do not relaunch', file=sys.stderr)

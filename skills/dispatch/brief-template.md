@@ -27,7 +27,7 @@ Default model: openai-codex/gpt-6.3-astra
 <<FILL: Read first>>
 
 ## Tickets
-{tickets}. Start with `docket update <id> --status in_progress` for each unclaimed ticket in {repo}.
+{tickets}. The coordinator has claimed the tickets. Do not change ticket status.
 The coordinator creates new tickets in the main checkout and closes them after verification. Report discovered work rather than creating tickets here.
 
 ## Skills
