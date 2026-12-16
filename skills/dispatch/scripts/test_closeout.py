@@ -1936,6 +1936,25 @@ fi
         self.assertEqual(self.status.read_text(), 'in_progress')
         self.assertNotIn('hc kill', self.calls.read_text())
 
+    def test_records_scrub_and_sync(self):
+        files = ['questions/q', 'steps/s.json', 'tickets/x-1.md', 'builds/x-1/report.md']
+        for name in files:
+            path = self.repo/name
+            path.parent.mkdir(exist_ok=True)
+            path.write_text(f'"{self.tree}"')
+        self.cli(*RECORDS)
+        for name in files:
+            self.assertEqual(self.git(self.remote, 'show', f'chore/x-1-records:{name}'), '"~/build"')
+            self.assertEqual((self.repo/name).read_text(), f'"{self.tree}"')
+        self.git(self.remote, 'update-ref', 'refs/heads/main', 'chore/x-1-records')
+        subprocess.check_output([sys.executable, SCRIPT.with_name('sync-main.py'), '.'],
+                                cwd=self.repo, env=self.env)
+        self.assertEqual(self.git(self.repo, 'status', '--porcelain'), '')
+        for name in files:
+            self.assertEqual((self.repo/name).read_text(), '"~/build"')
+        (self.repo/files[0]).write_text(f'"{self.tree}"')
+        self.assertNotIn(files[0], self.cli('records', '--list'))
+
     def test_records_list_is_read_only(self):
         self.work_branch()
         (self.repo/'tickets').mkdir()

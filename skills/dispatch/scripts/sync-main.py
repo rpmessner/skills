@@ -109,7 +109,7 @@ def scrub(contents):
 
 
 def published_copy(path, contents, incoming):
-    return contents == incoming or (path.parts[0] in ('tickets', 'builds') and scrub(contents) == incoming)
+    return contents == incoming or (managed(path) and scrub(contents) == incoming)
 
 
 def local_records(work_tip=None, *, folders=FOLDERS):
@@ -137,7 +137,8 @@ def local_records(work_tip=None, *, folders=FOLDERS):
             mode, blob = blobs[path]
             if not mode.startswith(b'100'):
                 raise Refused(f'not a regular record on work branch: {path}')
-            if path.is_file() and published_copy(path, path.read_bytes(), git('cat-file', 'blob', blob)):
+            if (path.is_file() and bool(path.stat().st_mode & 0o100) == (mode == b'100755')
+                    and published_copy(path, path.read_bytes(), git('cat-file', 'blob', blob))):
                 identical.add(path)
     return sorted(files - identical), sorted(identical)
 

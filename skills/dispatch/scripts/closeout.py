@@ -412,10 +412,9 @@ def commit_files(a, subject):
             dest.unlink()
         else:
             dest.parent.mkdir(parents=True, exist_ok=True)
-            if a.command == 'publish':
-                dest.write_bytes(SYNC['scrub'](src.read_bytes()))
-            else:
-                shutil.copy2(src, dest)
+            dest.write_bytes(SYNC['scrub'](src.read_bytes()))
+            if a.command == 'records':
+                shutil.copymode(src, dest)
     if a.files:
         run('git', '--literal-pathspecs', 'add', '--', *a.files, cwd=a.tree)
     if git(a.tree, 'diff', '--cached', '--name-only', '-z'):
@@ -1131,7 +1130,7 @@ def check_records(a):
     checkout(a)
     folders = [folder for folder in FOLDERS if not a.folder or folder in a.folder]
     require(not git('.', 'ls-files', '--unmerged', '-z', '--', *folders), 'unmerged records')
-    a.files, _ = SYNC['local_records'](a.target if a.separate else None, folders=folders)
+    a.files, _ = SYNC['local_records'](a.target, folders=folders)
     a.counts = '\n'.join(f'- {folder}: {sum(f.parts[0] == folder for f in a.files)}' for folder in folders)
     if not a.list:
         require(a.files, 'nothing to publish')
