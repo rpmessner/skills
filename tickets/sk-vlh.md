@@ -2,7 +2,7 @@
 id: sk-vlh
 title: "Close-out rough edges: failed document commit, long owner steps, stale launch text"
 type: chore
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-16
-closed: null
-close_reason: null
+closed: 2026-12-16
+close_reason: "PR 136 merged: publish pre-checks only its copied records and rolls back its copies when the documents commit is refused; retire files full run sheets and validates before sync; launch.md leads with go and round --from. 385 tests pass."
 ---
 
 ## For you
