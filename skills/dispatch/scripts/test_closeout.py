@@ -922,7 +922,10 @@ No'''
         self.assertIn('Author: coordinator', (self.docs/'loop.md').read_text())
         self.assertEqual(self.report.read_text(), 'first')
         self.assertEqual(sorted(p.name for p in self.docs.iterdir()),
-                         ['brief-r2.md', 'brief.md', 'loop.md', 'pr.md', 'report-r2.md', 'report.md'])
+                         ['brief-r2.md', 'brief.md', 'gates.json', 'loop.md', 'pr.md', 'report-r2.md', 'report.md'])
+        receipt = json.loads((self.docs/'gates.json').read_text())
+        self.assertEqual(receipt['tip'], self.git(self.repo, 'rev-parse', 'HEAD'))
+        self.assertEqual(receipt['gates'][0]['command'], 'docket check')
 
     def test_keep_requires_one_form_before_any_calls(self):
         for args in [(), ('--step', 'Try', '--question', 'OK?'), ('--step', ' '),
