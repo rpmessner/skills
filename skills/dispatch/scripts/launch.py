@@ -104,10 +104,17 @@ def available(name, tickets, tree, *, previous=None):
     rows = json.loads(output('hc', 'ls', '--all', '--json'))['terminals']
     if not isinstance(rows, list):
         raise ValueError('invalid hc terminal list')
+    if previous and not re.fullmatch(r't[0-9a-z]+', previous):
+        raise ValueError('invalid previous terminal')
+    live = None
     for row in rows:
         if previous and row['address'] == previous:
-            if row['state'] != 'finished':
+            if row['state'] == 'finished':
+                continue
+            if (row['state'] != 'live' or row.get('name') != name
+                    or Path(row['cwd']).resolve() != tree):
                 raise ValueError(f'inspect recorded terminal: hc get {previous}')
+            live = previous
             continue
         if row.get('name') == name:
             raise ValueError(f'name in use: {name}')
@@ -117,9 +124,23 @@ def available(name, tickets, tree, *, previous=None):
     # hc ls omits labels even in JSON. Ask the core to filter.
     for ticket in tickets:
         rows = json.loads(output('hc', 'ls', '--label', f'ticket={ticket}', '--json'))['terminals']
-        if rows != []:
+        expected = [live] if live and ticket == tickets[0] else []
+        if not isinstance(rows, list) or [row['address'] for row in rows] != expected:
             raise ValueError(f'live or unreadable terminal listing for {ticket}')
-    return terminals
+    return terminals, live
+
+
+def idle_turn(address):
+    row = json.loads(output('hc', 'get', address, '--json'))
+    status = (row.get('status') or {}).get('state')
+    if status == 'working':
+        raise ValueError(f'build {address} is mid-turn')
+    if row['state'] != 'live' or status not in ('idle', 'done'):
+        raise ValueError(f'inspect recorded terminal: hc get {address}')
+    turn = row.get('turn', 0)
+    if type(turn) is not int or turn < 0:
+        raise ValueError(f'invalid turn: hc get {address}')
+    return turn
 
 
 NO_DESIGN = 'None: nothing a user sees changes.'
@@ -219,7 +240,7 @@ def prepare(args):
         check_approval(design, tickets, launching=True, records=False)
     elif args.design is not None:
         raise ValueError('--design is for --self; fill ## Design in the brief')
-    terminals = available(args.name, tickets, tree)
+    terminals, _ = available(args.name, tickets, tree)
     loop = document(args.ticket, 'loop')
     previous = check_retired(args.ticket, loop, terminals) if loop.exists() else None
     if not args.self or design == [DESIGN_ROUND]:
@@ -327,15 +348,18 @@ def replace_design(record, text, old, lines):
     rewrite(record, kept + ''.join(added))
 
 
-# The loop fields encode the phase. Only a fresh terminal check can prove parking.
+# Recheck ownership at both round and start; a build can exit between them.
 LIFECYCLE = {
     ('prepared', 'fill'): ('prepared', 'fill'),
     ('prepared', 'start'): ('launched', 'launch'),
-    ('launched', 'round'): ('parked', 'verify terminal gone'),
-    ('round launched', 'round'): ('parked', 'verify terminal gone'),
-    ('parked', 'round'): ('round prepared', 'write round'),
+    ('launched', 'round'): ('checking round', 'check terminal'),
+    ('round launched', 'round'): ('checking round', 'check terminal'),
+    ('checking round', 'live'): ('round prepared', 'write round'),
+    ('checking round', 'gone'): ('round prepared', 'write round'),
     ('round prepared', 'fill'): ('round prepared', 'fill'),
-    ('round prepared', 'start'): ('round launched', 'resume'),
+    ('round prepared', 'start'): ('checking start', 'resume'),
+    ('checking start', 'live'): ('round launched', 'send'),
+    ('checking start', 'gone'): ('round launched', 'launch'),
 }
 
 
@@ -365,7 +389,7 @@ def step(phase, state, status, turn, expired):
     return STARTUP[phase, event]
 
 
-def confirm(address, record, deadline):
+def confirm(address, record, deadline, baseline=0):
     phase = 'pending'
     last = None
     while time.monotonic() < deadline:
@@ -376,7 +400,7 @@ def confirm(address, record, deadline):
         if evidence != last:
             note(record, 'Startup', evidence)
             last = evidence
-        phase, effect = step(phase, state, status, turn, time.monotonic() >= deadline)
+        phase, effect = step(phase, state, status, turn - baseline, time.monotonic() >= deadline)
         if effect == 'diagnose':
             break
         if effect == 'hold':
@@ -448,14 +472,16 @@ def prepared(ticket, event):
         if not tickets or tickets[0] != ticket:
             raise ValueError(f'ticket mismatch; inspect {loop}')
         phase, effect = lifecycle_step(fields['State'], event)
-        if effect == 'verify terminal gone':
+        if effect == 'check terminal':
             terminal = fields.get('Terminal', '').split()
             if not terminal or not re.fullmatch(r't[0-9a-z]+', terminal[0]):
                 raise ValueError(f'no valid Terminal; inspect {loop}')
             if DESIGN_ROUND in fields['Design']:
                 raise ValueError(f'design round; inspect {loop}')
-            available(fields['Build name'], tickets, Path(fields['Worktree']), previous=terminal[0])
-            phase, effect = lifecycle_step(phase, event)
+            _, live = available(fields['Build name'], tickets, Path(fields['Worktree']), previous=terminal[0])
+            if live:
+                idle_turn(live)
+            phase, effect = lifecycle_step(phase, 'live' if live else 'gone')
         if effect == 'refuse':
             reason = 'no launched terminal' if event == 'round' else 'already attempted'
             raise ValueError(f'{reason}; inspect {loop}')
@@ -556,7 +582,7 @@ def stopped_advice(ticket):
     return f'find the build with {lookup}, then hc read <address>'
 
 
-def check_round_pickup(ticket, ready, shown, stalled):
+def check_round_pickup(ticket, ready, shown, stalled, live):
     if ready is None:
         raise ValueError(f"{ticket} absent from docket ready --go; docket show: {shown['status']}")
     pickup = ready['pickup']
@@ -565,9 +591,14 @@ def check_round_pickup(ticket, ready, shown, stalled):
         raise ValueError(f'{ticket} is held; review before running docket release {ticket}')
     # ready --go accounts for inherited Go and closed dependencies. Only hc can
     # confirm a stale claim has no writer, so start still checks every ticket.
-    allowed = {'unclaimed': True, 'building': ready.get('stale_claim') is True}
+    allowed = {'unclaimed': True, 'building': bool(live) or ready.get('stale_claim') is True,
+               'turn_ended': bool(live)}
     if not allowed.get(pickup):
         raise ValueError(f'{ticket}: cannot resume pickup {pickup}; inspect docket ready --go')
+    if live and stalled and stalled['accounted'].get('terminal') not in (None, live):
+        raise ValueError(f'{ticket}: terminal mismatch; inspect docket stalled')
+    if live and kind == 'turn_ended':
+        return
     if kind in ('turn_ended', 'build_blocked', 'build_error', 'waiting_on_you', 'asked',
                 'in_review', 'needs_design', 'waiting_for_slot'):
         raise ValueError(f'{ticket}: inspect docket stalled ({kind})')
@@ -595,7 +626,13 @@ def start(ticket):
         ready = json.loads(output('docket', 'ready', '--go', '--json'))
         rows = [row for row in ready if row['id'] == ticket]
         pickups = [row['pickup'] for row in rows]
+        live = None
+        if resuming:
+            _, live = available(name, tickets, tree, previous=fields.get('Previous terminal'))
+            _, effect = lifecycle_step('checking start', 'live' if live else 'gone')
         for pickup in pickups:
+            if pickup == 'turn_ended' and live:
+                continue
             if pickup in ('turn_ended', 'build_blocked', 'build_error'):
                 raise ValueError(f'{ticket} {pickup}; {stopped_advice(ticket)} for the report, '
                                  'question or error; no second build launched')
@@ -613,7 +650,7 @@ def start(ticket):
         if 'held' in pickups:
             raise ValueError(f'{ticket} is held; review before running docket release {ticket}')
         in_next = isinstance(capacity['next'], list) and ticket in capacity['next']
-        if not in_next and pickups in (['waiting_for_slot'], ['unclaimed']):
+        if not live and not in_next and pickups in (['waiting_for_slot'], ['unclaimed']):
             if capacity.get('status') == 'global limit unset':
                 raise ValueError(f'{ticket}: global limit unset; the owner must set the build limit')
             if capacity.get('status') == 'limit reached':
@@ -624,20 +661,20 @@ def start(ticket):
             shown = json.loads(output('docket', 'show', ticket, '--json')) if not rows else None
             stalled = json.loads(output('docket', 'stalled', '--json'))['tickets'] if rows else []
             accounted = next((row for row in stalled if row['id'] == ticket), None)
-            check_round_pickup(ticket, rows[0] if rows else None, shown, accounted)
+            check_round_pickup(ticket, rows[0] if rows else None, shown, accounted, live)
         elif not proposal and pickups != ['unclaimed']:
             raise ValueError(f'{ticket} not unclaimed in docket ready --go')
-        available(name, tickets, tree, previous=fields.get('Previous terminal') if resuming else None)
-        if not proposal and not in_next:
+        if not resuming:
+            available(name, tickets, tree)
+        if not live and not proposal and not in_next:
             remaining = capacity.get('remaining')
             if not (resuming and capacity.get('status') == 'available' and type(remaining) is int and remaining > 0):
                 raise ValueError(f'{ticket} not in docket capacity next')
 
-        # Even a failed hc run can leave a live terminal. Never retry automatically.
+        prompt = f'Read {brief} and do what it says.'
         command = ['hc', 'run', '--bg', '--outlive-parent', '--json', '--name', name,
                    '--cwd', tree, '--label', f'ticket={ticket}', '--label', f'herdr.space={name}',
-                   '--', 'env', f'DEVSERVE_OWNER={name}', 'pi', '--model', fields['Model'],
-                   f'Read {brief} and do what it says.']
+                   '--', 'env', f'DEVSERVE_OWNER={name}', 'pi', '--model', fields['Model'], prompt]
         approved = check_approval(design, tickets, launching=not resuming, records=False)
         if resuming:
             old = fields['Design']
@@ -653,15 +690,22 @@ def start(ticket):
         else:
             for line in design:
                 note(record, 'Design', line)
+        baseline = 0
+        if effect == 'send':
+            baseline = idle_turn(live)
+            output('hc', 'send', live, prompt)
+        # A refused send is retryable; even a failed run can leave a live terminal.
         note(record, 'Launch', 'attempted')
         deadline = time.monotonic() + 60
         try:
-            address = json.loads(output(*command, timeout=60))['address']
+            address = live or json.loads(output(*command, timeout=60))['address']
             if not isinstance(address, str) or not address.strip():
                 raise ValueError('missing hc run address')
             note(record, 'Terminal', address)
             print(address, flush=True)
-            confirm(address, record, deadline)
+            confirm(address, record, deadline, baseline)
+            if live:
+                return  # The first launch already held sibling tickets.
             for other in tickets[1:]:
                 output('docket', 'hold', other, '--reason', f'Built in the same build as {ticket}',
                        '--waits-on', ticket)
