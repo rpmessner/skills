@@ -95,6 +95,8 @@ elif tool == 'docket':
     elif 'DOCKET_PATH' in os.environ and args[0] in ('doc', 'check'):
         os.environ['PATH'] = os.environ['DOCKET_PATH']
         os.execvp('docket', ['docket', *args])
+    elif args == ['check', '--all', '--json']:
+        print(os.getenv('CHECK_ALL', '{"valid":true,"errors":[]}'))
     elif args[:2] == ['doc', 'path']:
         docs = Path.cwd()/'builds'/args[3]
         suffix = '-r2' if '--next' in args and args[2] in ('brief','report') and (docs/'report.md').exists() else ''
@@ -642,6 +644,30 @@ class CloseoutTest(unittest.TestCase):
     def test_design_legacy(self):
         self.assertIn('warning: no Design', self.publish())
 
+    def test_refused_documents_commit_is_retryable(self):
+        report = self.tree / 'builds/x-1/report.md'
+        report.parent.mkdir(parents=True)
+        report.write_text('previous')
+        self.git(self.tree, 'add', '.')
+        self.git(self.tree, 'commit', '-qm', 'previous report')
+        runtime = self.tree / '.pi/session'
+        runtime.parent.mkdir()
+        runtime.write_text('keep')
+        before = self.git(self.tree, 'status', '--short')
+        hook = self.repo / '.git/hooks/pre-commit'
+        hook.write_text('#!/bin/sh\nif git diff --cached --name-only | grep -qx builds/x-1/pr.md; then\n'
+                        '  echo "refused pr.md" >&2; exit 1\nfi\n')
+        hook.chmod(0o755)
+        self.assertIn('refused pr.md', self.publish(1))
+        hook.unlink()
+        after = self.git(self.tree, 'status', '--short')
+        with self.subTest('clean'):
+            self.assertEqual(after, before)
+            self.assertEqual(report.read_text(), 'previous')
+            self.assertEqual(runtime.read_text(), 'keep')
+        self.publish()
+        self.assertEqual(report.read_text(), 'tested')
+
     def test_publish_ignores_unrelated_records(self):
         self.work_branch()
         other = self.repo/'builds/x-2'
@@ -722,7 +748,8 @@ class CloseoutTest(unittest.TestCase):
         self.assertTrue((self.tree/'.pi/log').exists())
         self.assertTrue(nested.exists())
         self.assertFalse(any(line.startswith('docket ') and not line.startswith(('docket doc path ', 'docket doc show loop ',
-                                                                 'docket guard paths --json', 'docket show x-1 --json',
+                                                                 'docket check --all', 'docket guard paths --json',
+                                                                 'docket show x-1 --json',
                                                                  'docket hold --list --json', 'docket hold x-1 --reason '))
                              for line in self.calls.read_text().splitlines()))
 
@@ -994,6 +1021,31 @@ No'''
         self.git(self.repo, 'commit', '-qm', 'init docket')
         self.git(self.repo, 'push', '-q', 'origin', 'main')
 
+    def use_real_documents_with_stray_notes(self):
+        self.use_real_documents()
+        self.env['LEGACY_LOOP'] = '1'
+        (self.tree / 'NOTES.md').write_text('unrelated')
+        self.git(self.tree, 'add', 'NOTES.md')
+        self.git(self.tree, 'commit', '-qm', 'unrelated notes')
+
+    def test_publish_ignores_unrelated_document_errors(self):
+        self.use_real_documents_with_stray_notes()
+        self.assertIn(URL, self.publish())
+        self.assertEqual((self.tree / 'NOTES.md').read_text(), 'unrelated')
+
+    def test_publish_defers_to_hook_on_unexpected_check_output(self):
+        self.env['CHECK_ALL'] = '{"valid":false,"errors":[{"file":"builds/x-1/pr.md"}]}'
+        self.assertIn('skipping document pre-check', self.publish())
+
+    def test_publish_checks_copied_paths_before_staging(self):
+        self.use_real_documents_with_stray_notes()
+        (self.docs / 'report-r1.md').write_text('bad path')
+        out = self.publish(1)
+        self.assertIn('builds/x-1/report-r1.md: not a document layout path', out)
+        self.assertIn('docket doc path report x-1 --next', out)
+        self.assertNotIn('NOTES.md', out)
+        self.assertEqual(self.git(self.tree, 'status', '--short'), '')
+
     def test_publish_after_parked_round(self):
         self.use_real_documents()
         Path(self.prepare()).write_text(NONVISUAL)
@@ -1109,6 +1161,32 @@ No'''
         self.assertNotIn('docket hold x-1', calls)
         self.assertIn('docket note x-1 needs review', calls)
         self.assertIn('open, waiting on the owner (x-s-123)', out)
+
+    def test_keep_step_run_sheet(self):
+        sheet = ('--machine', 'mac', '--note', 'Before starting', '--action', 'Open demo', '--run', 'demo',
+                 '--expect', 'Green', '--note', 'Check color', '--action', 'Close', '--expect', 'Gone',
+                 '--report', 'Color')
+        self.cli(*KEEP, '--step', 'Try demo', '--then', 'Ship', *sheet)
+        creates = [line for line in self.calls.read_text().splitlines() if line.startswith('docket step create')]
+        self.assertEqual(creates, ['docket step create Try demo --ticket x-1 --then Ship ' + ' '.join(sheet) + ' --json'])
+
+    def test_keep_step_does_not_reuse_a_different_sheet(self):
+        details = dict(machine='mac', report=None, actions=[], context=dict(notes=[], warnings=[], images=[]))
+        self.env['STEPS'] = json.dumps([dict(id='x-s-123', ticket='x-1', instruction='Try demo',
+                                             then='Ship', copy=None, state='open', details=details)])
+        args = (*KEEP, '--step', 'Try demo', '--then', 'Ship', '--machine')
+        self.assertIn('reuse or finish', self.cli(*args, 'linux', code=2))
+        self.assertIn('x-s-123', self.cli(*args, 'mac'))
+        self.assertNotIn('step create', self.calls.read_text())
+
+    def test_keep_step_invalid_before_sync(self):
+        for args in [('x' * 121,), ('two\nlines',), ('Try', '--action', 'Open'),
+                     ('Try', '--action', 'Open', '--action', 'Close', '--expect', 'Gone'),
+                     ('Try', '--run', 'demo'), ('Try', '--copy', 'demo', '--action', 'Open', '--expect', 'Green')]:
+            with self.subTest(args=args):
+                self.cli(*KEEP, '--step', *args, code=2)
+                self.assertEqual(self.calls.read_text(), '')
+                self.assertTrue(self.tree.exists())
 
     def test_keep_note_failure_and_retry(self):
         self.env['FAIL_NOTE'] = '1'
