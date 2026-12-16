@@ -42,8 +42,9 @@ elif name == 'hc' and args == ['ls', '--json']:
     print(os.environ['LIST'])
 elif name == 'hc' and args[0] == 'get':
     launched = Path(os.environ['LOG']).with_name('launched')
-    if args[1] == 't9' and launched.exists():
-        row = json.loads(launched.read_text())
+    records = json.loads(launched.read_text()) if launched.exists() else {}
+    if args[1] in records:
+        row = records[args[1]]
     else:
         row = next(t for t in json.loads(os.environ['LIST'])['terminals'] if t['address'] == args[1])
     if row['state'] == 'live':
@@ -70,9 +71,13 @@ elif name == 'hc' and args[0] == 'run':
     if os.environ['RUN_ERROR']:
         sys.exit('launch failed')
     labels = dict(args[i+1].split('=', 1) for i, arg in enumerate(args) if arg == '--label')
-    row = dict(address='t9', state='live', cwd=args[args.index('--cwd') + 1], labels=labels)
-    Path(os.environ['LOG']).with_name('launched').write_text(json.dumps(row))
-    print(json.dumps({'address': 't9', 'state': 'live'}))
+    launched = Path(os.environ['LOG']).with_name('launched')
+    records = json.loads(launched.read_text()) if launched.exists() else {}
+    address = 't' + str(9 + len(records))
+    records[address] = dict(address=address, state='live', cwd=args[args.index('--cwd') + 1],
+                            role=labels['role'], labels=labels, name=args[args.index('--name') + 1])
+    launched.write_text(json.dumps(records))
+    print(json.dumps({'address': address, 'state': 'live'}))
 elif name == 'herdr-app' and os.environ['APP'] == 'off':
     print('app unavailable', file=sys.stderr)
     sys.exit('connection refused')
@@ -123,6 +128,62 @@ else:
         self.assertEqual(run[run.index('--') + 1:-1], ['claude', '--resume', SESSION])
         self.assertRegex(run[-1], r'closed.*resumed.*new terminal.*\$HC_TERMINAL_ID.*dispatch/recovery\.md'
                          r'.*docket ready --go --json.*go-state\.py.*find your builds.*each live build.*new address')
+
+    def test_pair_starts_together_then_focuses_only_chat(self):
+        result = self.launch('--pair', caller='t3')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        rows = json.loads((self.root / 'launched').read_text())
+        self.assertEqual([(r['name'], r['labels']['role'], r['labels']['herdr.space'])
+                          for r in rows.values()], [('demo', 'coordinator', 'sp3'),
+                                                   ('demo-chat', 'owner-chat', 'sp3')])
+        self.assertEqual([c[-1] for c in self.calls if 'agent.focus' in c], ['t10'])
+        result = self.launch('--pair', listing=json.dumps({'terminals': list(rows.values())}))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(any('run' in c for c in self.calls))
+        self.assertEqual([c[-1] for c in self.calls if 'agent.focus' in c], ['t10'])
+
+    def live(self, role, address, space='custom'):
+        return dict(state='live', address=address, cwd=str(self.repo), role=role,
+                    labels={'role': role, 'herdr.space': space})
+
+    def test_pair_refuses_duplicate_or_unverified_roles_before_start(self):
+        for role in ('owner-chat', 'coordinator'):
+            row = self.live(role, 't2')
+            for rows in ([row, self.live(role, 't3')], [dict(row, labels={'role': 'build'})],
+                         [row, self.live('coordinator' if role == 'owner-chat' else 'owner-chat',
+                                         't3', 'different')]):
+                with self.subTest(rows=rows):
+                    result = self.launch('--pair', listing=json.dumps({'terminals': rows}))
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertFalse(any('run' in c or 'agent.focus' in c for c in self.calls))
+
+    def test_pair_resumes_only_local_chat_in_live_coordinator_space(self):
+        chat = dict(self.finished, role='owner-chat', labels={'role': 'owner-chat', 'session': SESSION})
+        out, run = self.after(self.live('coordinator', 't1'), self.live('owner-chat', 'host/t5'),
+                              dict(self.live('owner-chat', 't6'), cwd=str(self.root)), chat,
+                              args=('--pair',), caller='t3')
+        self.assertIn('herdr.space=custom', run)
+        self.assertIn('demo-chat: resumed t4', out)
+        self.assertEqual(run[run.index('--') + 1:-1], ['claude', '--resume', SESSION])
+        self.assertIn('dispatch/chat.md', run[-1])
+        self.assertNotIn('dispatch/recovery.md', run[-1])
+
+    def test_pair_pi_launch_and_recovery_by_role(self):
+        result = self.launch('--pair', '--agent', 'pi', '--model', 'provider/loop',
+                             '--chat-agent', 'pi', '--chat-model', 'provider/chat')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        runs = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertEqual(len(runs), 2)
+        for run, model in zip(runs, ['provider/loop', 'provider/chat']):
+            session = run[run.index('--session-id') + 1]
+            self.assertEqual(UUID(session).version, 4)
+            self.assertIn('session=' + session, run)
+            self.assertEqual(run[run.index('--') + 1:-1], ['pi', '--model', model, '--session-id', session])
+        rows = json.loads((self.root / 'launched').read_text())
+        chat = dict(self.finished, role='owner-chat', labels=rows['t10']['labels'])
+        _, resumed = self.after(rows['t9'], chat, args=('--pair',))
+        self.assertEqual(resumed[resumed.index('--') + 1:-1], ['pi', '--session-id', session])
+        self.assertIn('dispatch/chat.md', resumed[-1])
 
     def test_headless_start_and_reuse(self):
         for target, role, folder in [(str(self.repo), 'coordinator', self.repo),
