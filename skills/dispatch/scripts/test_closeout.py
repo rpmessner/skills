@@ -78,7 +78,12 @@ elif tool == 'docket':
         (root/'checked').write_text(' '.join(args[3:]) + chr(10) + Path(args[2]).read_text())
         print(os.environ['CHECK_BODY'])
         sys.exit(int(os.getenv('CHECK_BODY_EXIT', '0')))
-    elif args == ['question','ls','--json']: print(os.environ['ANSWERS'])
+    elif args == ['question','ls','--json']:
+        if os.getenv('RACING_QUESTION') and (root/'checked-asks').exists():
+            print(os.environ['RACING_QUESTION'])
+        else:
+            (root/'checked-asks').touch()
+            print(os.environ['ANSWERS'])
     elif args == ['ready','--go','--json']: print('[{"id":"x-1","pickup":"unclaimed"}]')
     elif args == ['stalled','--json']: print(os.getenv('STALLED', '{"tickets":[],"skipped":[]}'))
     elif args == ['doc','show','loop','x-1','--json'] and ('DOCKET_PATH' not in os.environ or 'LEGACY_LOOP' in os.environ):
@@ -1020,6 +1025,17 @@ No'''
         self.prepare('--self', '--also', 'x-2')
         self.env['STEPS'] = json.dumps([dict(id='x-s-other', ticket='x-2', state='open')])
         self.assertIn('x-s-other', self.cli(*KEEP, '--question', 'Ready?', code=2))
+        self.assertNotIn('question new', self.calls.read_text())
+
+    def test_keep_rechecks_after_preflight(self):
+        self.env['RACING_QUESTION'] = '[{"ticket":"x-1","id":"x-q-chat","status":"open"}]'
+        self.assertIn('x-q-chat', self.cli(*KEEP, '--step', 'Try demo', code=1))
+        self.assertNotIn('step create', self.calls.read_text())
+
+    def test_keep_refuses_open_pull(self):
+        row = dict(id='x-1', accounted=dict(kind='in_review', pull=42))
+        self.env['STALLED'] = json.dumps(dict(tickets=[row], skipped=[]))
+        self.assertIn('reuse or finish 42', self.cli(*KEEP, '--question', 'Ready?', code=2))
         self.assertNotIn('question new', self.calls.read_text())
 
     def test_keep_question_refusal(self):

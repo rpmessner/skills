@@ -101,6 +101,8 @@ elif name == 'docket' and args == ['ready', '--go', '--json']:
     print(os.getenv('READY', '[{"id":"demo-1","pickup":"unclaimed"}]'))
 elif name == 'docket' and args == ['stalled', '--json']:
     print(os.getenv('STALLED', '{"tickets":[],"skipped":[]}'))
+elif name == 'docket' and args[0] == 'update':
+    sys.exit(2 if args[1] == os.getenv('FAIL_CLAIM') else 0)
 elif name == 'docket' and args[0] == 'hold':
     sys.exit(int(os.getenv('HOLD_ERROR','0')))
 elif name == 'hc' and args[0] == 'send':
@@ -178,6 +180,7 @@ else:
         self.fill_from(dict(self.sections(), Design=NONE))
         self.assertEqual(self.cli('start', 'demo-1'), 't9')
         self.unchanged('start', 'already attempted')
+        self.assertFalse(any(c[:2] == ['docket', 'update'] for c in self.calls))
         self.assertEqual([c for c in self.calls if c[:2] in (['hc', 'send'], ['hc', 'run'])],
                          [['hc', 'send', 't9', f'Read {self.brief} and do what it says.']])
         loop = self.loop.read_text()
@@ -347,8 +350,10 @@ else:
         del self.env['LABEL']
         self.env['CAPACITY'] = '{"running":1,"remaining":0,"next":[]}'
         self.unchanged('start', 'capacity')
+        self.log.write_text('')
         self.env.update(READY='[{"id":"demo-1","pickup":"unclaimed"}]', CAPACITY='{"running":0,"next":["demo-1"]}')
         self.assertEqual(self.cli('start', 'demo-1'), 't10')
+        self.assertFalse(any(c[:2] == ['docket', 'update'] for c in self.calls))
 
     def test_round_rejects_holds_and_accounted_work(self):
         self.park()
@@ -455,9 +460,25 @@ else:
         self.assertIn('coordinator', self.fill_from({}, code=2))
         self.assertFalse(self.brief.exists())
 
+    def test_first_launch_claims_only_unclaimed_build_tickets_after_confirmation(self):
+        self.prepare('--also', 'demo-2', 'demo-3', 'demo-4')
+        self.fill()
+        self.env['READY'] = json.dumps([dict(id='demo-1', pickup='unclaimed'),
+                                        dict(id='demo-2', pickup='building'),
+                                        dict(id='demo-3', pickup='unclaimed'),
+                                        dict(id='demo-5', pickup='unclaimed')])
+        self.cli('start', 'demo-1')
+        self.assertEqual([c for c in self.calls if c[:2] in (['hc', 'get'], ['docket', 'update'])], [
+            ['hc', 'get', 't9', '--json'],
+            ['docket', 'update', 'demo-1', '--status', 'in_progress'],
+            ['docket', 'update', 'demo-3', '--status', 'in_progress'],
+        ])
+
     def test_two_ticket_start(self):
         self.prepare('--also', 'demo-2', '--model', 'provider/test')
         self.assertIn('demo-2', self.brief.read_text())
+        self.assertNotIn('docket update', self.brief.read_text())
+        self.assertIn('Do not change ticket status', self.brief.read_text())
         self.fill()
         self.assertIn('t9', self.cli('start', 'demo-1'))
         self.assertIn(['hc', 'run', '--bg', '--outlive-parent', '--json', '--name', 'demo-build',
@@ -763,6 +784,7 @@ else:
         self.cli('start', 'demo-1', code=1)
         self.assertIn('Terminal: t9', self.loop.read_text())
         self.assertIn('finished', self.loop.read_text())
+        self.assertFalse(any(c[:2] == ['docket', 'update'] for c in self.calls))
         self.cli('start', 'demo-1', code=2)
         self.assertEqual(sum(c[:2] == ['hc', 'run'] for c in self.calls), 1)
 
@@ -780,6 +802,21 @@ else:
         self.env['GET'] = '{"state":"live","turn":1,"status":null}'
         self.cli('start', 'demo-1')
         self.assertIn('turn=1', self.loop.read_text())
+
+    def test_failed_claim_preserves_launch_and_sibling_hold(self):
+        self.prepare('--also', 'demo-2')
+        self.fill()
+        self.env.update(FAIL_CLAIM='demo-1', READY=json.dumps([
+            dict(id='demo-1', pickup='unclaimed'), dict(id='demo-2', pickup='unclaimed')]))
+        error = self.cli('start', 'demo-1', code=1)
+        self.assertIn('claim demo-1 by hand', error)
+        self.assertIn('do not relaunch', error)
+        self.assertIn('Terminal: t9', self.loop.read_text())
+        self.assertIn('claim demo-1 by hand', self.loop.read_text())
+        self.assertIn('Held: demo-2', self.loop.read_text())
+        self.assertIn(['docket', 'update', 'demo-2', '--status', 'in_progress'], self.calls)
+        self.assertIn('already attempted', self.cli('start', 'demo-1', code=2))
+        self.assertEqual(sum(c[:2] == ['hc', 'run'] for c in self.calls), 1)
 
     def test_failed_hold_is_not_a_launch_refusal(self):
         self.prepare('--also', 'demo-2')
