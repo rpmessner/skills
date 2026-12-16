@@ -659,6 +659,8 @@ def check_round_pickup(ticket, ready, shown, stalled, live):
         raise ValueError(f"{ticket} absent from docket ready --go; docket show: {shown['status']}")
     pickup = ready['pickup']
     kind = stalled['accounted']['kind'] if stalled else None
+    if kind == 'waiting_for_undo':
+        raise ValueError(f'{ticket}: wait for the undo window to end')
     if ready.get('hold') is not None or kind == 'held':
         raise ValueError(f'{ticket} is held; review before running docket release {ticket}')
     # ready --go accounts for inherited Go and closed dependencies. Only hc can
@@ -698,6 +700,8 @@ def start(ticket):
         ready = json.loads(output('docket', 'ready', '--go', '--json'))
         rows = [row for row in ready if row['id'] == ticket]
         pickups = [row['pickup'] for row in rows]
+        if 'waiting_for_undo' in pickups:
+            raise ValueError(f'{ticket}: wait for the undo window to end')
         live = None
         if resuming:
             _, live = available(name, tickets, tree, previous=fields.get('Previous terminal'))

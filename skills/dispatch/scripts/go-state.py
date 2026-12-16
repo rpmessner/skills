@@ -36,7 +36,7 @@ import instruct
 STOPPED = {'turn_ended', 'build_blocked', 'build_error'}
 # in_review: an open pull request with no build terminal; the pull request is the ask.
 PICKUPS = {'unclaimed', 'building', 'held', 'waiting_on_you', 'waiting_for_slot', 'needs_design', 'in_review',
-           *STOPPED}
+           'waiting_for_undo', *STOPPED}
 
 
 def read(command, cwd=None):
@@ -263,7 +263,7 @@ def main():
             # docket ls exposes both legacy ticket marks and Git common-dir marks.
             if ticket.get("go") and ticket["id"] not in queued:
                 state = accounted.get(ticket["id"], {})
-                if ticket["status"] == "open" and state.get("kind") == "blocked_by":
+                if ticket["status"] == "open" and state.get("kind") in ("blocked_by", "waiting_for_undo"):
                     continue
                 entry = {"id": ticket["id"], "title": ticket["title"], "go": True,
                          "status": ticket["status"], "blocked_by": ticket["blocked_by"]}

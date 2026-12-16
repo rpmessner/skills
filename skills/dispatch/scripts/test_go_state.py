@@ -287,6 +287,20 @@ class GoStateTest(unittest.TestCase):
         self.assertEqual(out['needs_attention'], [])
         self.assertEqual(out['unreported'], [])
 
+    def test_waiting_for_undo_is_empty(self):
+        board = dict(board='empty', stale_holds=[], finished_epics=[], go_outside_queue=[],
+                     needs_design=[], needs_attention=[], skipped_builds=[], unreported=[])
+        for source, queued, summary in (('board', ['a-1'], board), ('legacy', ['a-1'], None),
+                                        ('stalled only', [], None)):
+            with self.subTest(source=source):
+                result, out = self.run_script(
+                    [ticket('a-1', 'open', go=GO)], queued=queued, board=summary,
+                    pickup={'a-1': 'waiting_for_undo'},
+                    stalled=[{'id': 'a-1', 'accounted': {'kind': 'waiting_for_undo'}}])
+                self.assertEqual(result.returncode, 4, result.stderr)
+                self.assertEqual(out['board'], 'empty')
+                self.assertNotIn('a-1', result.stdout)
+
     def test_waiting_for_slot_is_accounted_not_work(self):
         for why in ('limit_unset', 'limit_reached'):
             with self.subTest(why=why):
