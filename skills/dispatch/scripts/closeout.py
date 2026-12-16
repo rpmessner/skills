@@ -19,6 +19,7 @@ import tempfile
 # python -I (as the Stop hook runs these) leaves the script's folder off the import path.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ask
+import instruct
 import house_toml
 import loop_record
 from docket_query import config_path, query, unique_keys
@@ -274,6 +275,7 @@ def check_captures(a, approvals):
 
 def check_publish(a):
     build(a)
+    instruct.check_stops(a.tickets)
     require(a.gate and all(g.strip() for g in a.gate), 'provide at least one --gate')
     clean(a)
     a.deletions = set()
@@ -440,6 +442,21 @@ def check_posted_body(a):
             f'docket pull check-body: {found}')
 
 
+def submit(a, *args, cwd=None):
+    if a.command == 'records':
+        return output(*args, cwd=cwd)
+    # Serialize only submission. A gate, network wait or installer must not
+    # prevent chat from saving a stop against the next operation.
+    with ask.checkout_lock():
+        instruct.check_stops(a.tickets)
+        child = subprocess.Popen(args, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    with child:
+        stdout, stderr = child.communicate()
+        if child.returncode:
+            raise subprocess.CalledProcessError(child.returncode, args, stdout, stderr)
+        return os.fsdecode(stdout).removesuffix('\n')
+
+
 def push(a):
     clean(a)
     require(git(a.tree, 'rev-parse', 'HEAD') == a.head, 'commit changed before push')
@@ -450,7 +467,7 @@ def push(a):
             require(a.pr.read_text() == a.reviewed_body, 'pr.md changed; review again')
             check_captures(a, approvals)
             check_posted_body(a)
-    run('git', 'push', '-u', 'origin', f'{a.branch}:{a.branch}', cwd=a.tree)
+    submit(a, 'git', 'push', '-u', 'origin', f'{a.branch}:{a.branch}', cwd=a.tree)
 
 
 def pull_request(a):
@@ -474,9 +491,9 @@ def post_pull_request(a):
         require(prs[0]['baseRefName'] == a.base, 'existing PR targets a different base')
         url = prs[0]['url']
         if a.command == 'publish' and a.pending.exists():
-            run('gh', 'pr', 'edit', url, '--body-file', a.body)
+            submit(a, 'gh', 'pr', 'edit', url, '--body-file', a.body)
     else:
-        url = output('gh', 'pr', 'create', '--base', a.base, '--head', a.branch,
+        url = submit(a, 'gh', 'pr', 'create', '--base', a.base, '--head', a.branch,
                      '--title', a.title, '--body-file', a.body)
     if a.command == 'publish':
         a.pending.unlink(missing_ok=True)
@@ -974,6 +991,7 @@ Closed tickets: {', '.join(closed) or 'none'}.
 
 def check_install(a):
     build(a)
+    instruct.check_stops(a.tickets)
     pr = merged_pull(a)
     sha = pr['mergeCommit']['oid']
     require(pr['isCrossRepository'] is False and isinstance(sha, str) and re.fullmatch('[0-9a-f]{40}', sha),
@@ -1005,7 +1023,7 @@ def install(a):
     result = dict(target=a.destination, commit=a.head, time=datetime.now(timezone.utc).isoformat(), exit=None)
     save_record(a.result, result)  # A crash leaves an uncertain attempt, not a prior success.
     try:
-        run('sh', '-ec', a.install)
+        submit(a, 'sh', '-ec', a.install)
     except subprocess.CalledProcessError as error:
         log = gate_log(a, a.install, error)
         save_record(a.result, dict(result, exit=error.returncode, log=log.name))

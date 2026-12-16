@@ -58,7 +58,7 @@ class GoStateTest(unittest.TestCase):
             f'tickets={tickets!r}\nqueued={queued!r}\nready={ready!r}\npickup={pickup or {}!r}\n'
             'from pathlib import Path\n'
             f'if Path.cwd().name == "other": tickets={other!r}\n'
-            'if sys.argv[1:]==["ls","--json"]: print(json.dumps(tickets))\n'
+            'if sys.argv[1:]==["ls","--json"]: print(json.dumps([dict({"body":""}, **t) for t in tickets]))\n'
             'elif sys.argv[1:]==["stalled","--json"]:\n'
             f'    print(json.dumps({{"tickets": {stalled!r}, "skipped": {skipped!r}, **{board or {}!r}}}))\n'
             'elif sys.argv[1:] in (["question","ls","--json"], ["step","list","--json"]):\n'
@@ -92,7 +92,8 @@ class GoStateTest(unittest.TestCase):
             'else: sys.exit(2)\n')
         docket.chmod(0o755)
         result = subprocess.run([sys.executable, str(SCRIPT)], capture_output=True, text=True,
-                                cwd=temp.name, env={**os.environ, 'PATH': temp.name,
+                                cwd=temp.name, env={**os.environ, 'PATH': temp.name, 'HOME': temp.name,
+                                                    'XDG_DATA_HOME': temp.name,
                                                     'XDG_CONFIG_HOME': str(root / 'config')})
         return result, (json.loads(result.stdout) if result.stdout else None)
 
@@ -101,7 +102,13 @@ class GoStateTest(unittest.TestCase):
                      finished_epics=[], go_outside_queue=[], needs_design=[], needs_attention=[],
                      skipped_builds=[dict(id='a-2', kind='turn_ended', terminal='t2', reason='offline')],
                      unreported=[], unreported_reason=None)
-        result, out = self.run_script([], queued=None, board=board, skipped=['not a build'])
+        row = dict(id='a-1', status='in_progress', body=(
+            '- 2026-01-01 user: [instruction old] earlier\n'
+            '- 2026-01-01 user: [instruction old acting] started\n'
+            '- 2026-01-01 user: [instruction old done] verified\n'
+            '- 2026-01-01 user: [instruction abc] change'))
+        result, out = self.run_script([row], queued=None, board=board, skipped=['not a build'])
+        self.assertEqual(out['pending_instructions'], [dict(id='abc', ticket='a-1', kind='ordinary')])
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(out['skipped'], board['skipped_builds'])
         self.assertEqual(out['stale_holds'], board['stale_holds'])
@@ -268,7 +275,7 @@ class GoStateTest(unittest.TestCase):
              ticket('a-3', 'open'), ticket('a-4', 'closed', go=GO),
              ticket('a-5', 'open', go=GO, kind='epic')], queued=['a-2'])
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(out, {'go_outside_queue': [], 'board': 'work', 'unreported': [],
+        self.assertEqual(out, {'pending_instructions': [], 'go_outside_queue': [], 'board': 'work', 'unreported': [],
                                'stale_holds': [], 'needs_attention': [], 'finished_epics': []})
 
     def test_in_review_pickup_is_accounted_not_work(self):
@@ -337,7 +344,7 @@ class GoStateTest(unittest.TestCase):
             [ticket('a-4', 'open', blocked_by=['a-1']), ticket('a-5', 'deferred'),
              ticket('a-6', 'open', kind='epic')], queued=list(pickup), pickup=pickup)
         self.assertEqual(result.returncode, 4, result.stderr)
-        self.assertEqual(out, {'go_outside_queue': [], 'board': 'empty', 'unreported': [],
+        self.assertEqual(out, {'pending_instructions': [], 'go_outside_queue': [], 'board': 'empty', 'unreported': [],
                                'stale_holds': [], 'needs_attention': [], 'finished_epics': []})
 
     def test_stopped_build_needs_attention_even_outside_ready(self):

@@ -13,6 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 IMPORTERS = {
     'skills/dispatch/scripts/ask.py': ['--help'],
+    'skills/dispatch/scripts/instruct.py': ['--help'],
     'skills/dispatch/scripts/go-state.py': [],
     'skills/dispatch/scripts/launch.py': ['--help'],
     'skills/dispatch/scripts/closeout.py': ['--help'],
