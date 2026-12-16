@@ -11,6 +11,7 @@ SCRIPT = Path(__file__).resolve().with_name('launch.py')
 
 
 NONE = 'None: nothing a user sees changes.'
+SPECIFIED = 'Specified: the owner described the look'
 # docket-lqi.16, with fixture IDs. Go is inherited; the listed dependency is closed.
 CLAIM = dict(id='demo-1', pickup='building', status='in_progress', stale_claim=True)
 HOLD = dict(reason='waiting for launcher', waits_on='sk-etu', by='t1fx')
@@ -94,7 +95,10 @@ elif name == 'docket' and args == ['question', 'show', 'demo-q-2', '--json']:
     print(os.environ['SECOND'])
 elif name == 'docket' and args[0] == 'show' and args[2:] == ['--json']:
     labels = ['design'] if args[1] in os.getenv('MARKED', '').split() else []
+    specified = args[1] in os.getenv('SPECIFIED', '').split()
     print(json.dumps(dict(id=args[1], labels=labels, body=os.getenv('NOTES',''), status='in_progress', parent='demo-epic',
+                          visual='specified' if specified else 'yes' if labels else 'no',
+                          visual_quote='Align left.\\nKeep it blue.' if specified else None,
                           go=None, blocked_by=['demo-2'])))
 elif name == 'docket' and args == ['capacity', '--json']:
     print(os.getenv('CAPACITY', '{"running":0,"next":["demo-1"]}'))
@@ -439,6 +443,17 @@ else:
         self.brief.write_text(self.brief.read_text().replace(LINE, NONE))
         self.unchanged('start', 'Design')
 
+    def test_round_refreshes_specified_quote_without_changing_loop_design(self):
+        self.env['SPECIFIED'] = 'demo-1'
+        self.park(design=SPECIFIED)
+        self.brief = Path(self.cli('round', 'demo-1'))
+        self.fill(SPECIFIED + '\n> Outdated quote.')
+        self.cli('start', 'demo-1')
+        text = self.brief.read_text()
+        self.assertNotIn('Outdated quote.', text)
+        self.assertEqual(text.count(SPECIFIED + '\n> Align left.\n> Keep it blue.'), 1)
+        self.assertEqual(re.findall('^- Design: (.*)$', self.loop.read_text(), re.M), [SPECIFIED])
+
     def test_round_can_gain_an_approved_pick(self):
         self.park()
         self.brief = Path(self.cli('round', 'demo-1'))
@@ -632,6 +647,22 @@ else:
         self.assertIn('- Design: Design round: mockups only', self.loop.read_text())
         self.assertIn('- Report:', self.loop.read_text())
 
+    def test_specified(self):
+        self.prepare()
+        self.fill(SPECIFIED)
+        self.refuse_start()
+        self.env['MARKED'] = 'demo-1'
+        self.refuse_start()
+        self.env.update(MARKED='', SPECIFIED='demo-1')
+        original = self.brief.read_text()
+        self.brief.write_text(original.replace(SPECIFIED, NONE))
+        self.refuse_start()
+        self.brief.write_text(original)
+        self.assertIn('t9', self.cli('start', 'demo-1'))
+        self.assertIn(SPECIFIED + '\n> Align left.\n> Keep it blue.', self.brief.read_text())
+        self.assertIn('- Design: ' + SPECIFIED, self.loop.read_text())
+        self.assertFalse(any(c[:2] == ['docket', 'question'] for c in self.calls))
+
     def test_design_required(self):
         self.prepare()
         self.env['MARKED'] = 'demo-1'
@@ -692,6 +723,13 @@ else:
         self.env.update(MARKED='demo-1', QUESTION=json.dumps(question))
         self.prepare('--self', '--design', LINE)
         self.assertIn('- Design: ' + LINE, self.loop.read_text())
+
+    def test_self_mixed_specified(self):
+        self.env.update(MARKED='demo-1', QUESTION=json.dumps(QUESTION), SPECIFIED='demo-2')
+        args = ('--self', '--also', 'demo-2', 'demo-3', '--design', LINE, '--design', 'specified')
+        self.prepare(*args, '--design', 'specified', code=2)
+        self.prepare(*args, '--design', 'none')
+        self.assertEqual(re.findall('^- Design: (.*)$', self.loop.read_text(), re.M), [LINE, SPECIFIED, NONE])
 
     def test_self_design(self):
         self.assertIn('--design', self.prepare('--self', code=2))

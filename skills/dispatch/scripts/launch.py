@@ -145,6 +145,7 @@ def idle_turn(address):
 
 
 NO_DESIGN = 'None: nothing a user sees changes.'
+SPECIFIED = 'Specified: the owner described the look'
 DESIGN_ROUND = 'Design round: mockups only'
 DESIGN_FORM = 'TICKET QUESTION PROPOSAL OPTION'
 
@@ -168,7 +169,7 @@ def verified(line):
 
 
 def check_approval(lines, tickets, *, launching=False, records=True):
-    """Read live ticket marks and docket's derived verdict, never question history."""
+    """Map visible tickets to owner quotes or checked picks (None for unread pick records)."""
     def read(*args):
         try:
             result = json.loads(output('docket', *args, '--json', stderr=subprocess.PIPE))
@@ -180,17 +181,37 @@ def check_approval(lines, tickets, *, launching=False, records=True):
 
     requests = {}
     mockups = launching and lines == [DESIGN_ROUND]
-    if not mockups and lines not in ([NO_DESIGN], [NO_DESIGN.rstrip('.')]):
-        for line in lines:
+    # Anonymous Specified and None lines bind by ticket order. Preserve legacy
+    # builds with a single None or only the labelled tickets' named picks.
+    per_ticket = SPECIFIED in lines
+    none = (NO_DESIGN, NO_DESIGN.rstrip('.'))
+    if per_ticket and len(lines) != len(tickets):
+        raise ValueError('expected one Design line per ticket in ticket order')
+    if not mockups and not (len(lines) == 1 and lines[0] in none):
+        for index, line in enumerate(lines):
+            if per_ticket and line in (SPECIFIED, *none):
+                continue
             match = re.fullmatch(r'([\w.-]+) ([\w][\w.-]*) ([0-9a-f]{64}) (\S(?:.*\S)?)', line)
             if not match or match[1] in requests or match[1] not in tickets or len(line.splitlines()) != 1:
-                design_error(f'expected "{NO_DESIGN}" or one {DESIGN_FORM} per design ticket')
+                design_error(f'expected "{NO_DESIGN}", "{SPECIFIED}" or {DESIGN_FORM}')
+            if per_ticket and match[1] != tickets[index]:
+                raise ValueError('expected Design lines in ticket order')
             requests[match[1]] = match.groups()[1:]
     approved = {}
-    for ticket in tickets:
-        labels = read('show', ticket).get('labels')
+    for index, ticket in enumerate(tickets):
+        shown = read('show', ticket)
+        labels = shown.get('labels')
         if not isinstance(labels, list) or not all(isinstance(label, str) for label in labels):
             design_error(f'unreadable labels for {ticket}')
+        specified = shown.get('visual') == 'specified'
+        if specified != (per_ticket and lines[index] == SPECIFIED) or (specified and 'design' in labels):
+            raise ValueError(f'{ticket}: "{SPECIFIED}" requires a specified ticket without the design label')
+        if specified:
+            quote = shown.get('visual_quote')
+            if not isinstance(quote, str) or not quote.strip():
+                raise ValueError(f'{ticket}: missing visual_quote')
+            approved[ticket] = quote
+            continue
         if mockups:
             if 'design' not in labels:
                 raise ValueError(f'{ticket}: a design round requires the design label')
@@ -218,7 +239,23 @@ def brief_design(text):
     sections = re.findall(r'^## Design\n(.*?)(?=^## |\Z)', text, re.M | re.S)
     if len(sections) != 1 or not sections[0].strip():
         design_error('expected one filled ## Design section')
-    return sections[0].strip().splitlines()
+    lines = []
+    for line in sections[0].strip().splitlines():
+        # A retry may already have the generated quote. Always refresh it from docket.
+        if lines and lines[-1] == SPECIFIED and line.startswith('> '):
+            continue
+        lines.append(line)
+    return lines
+
+
+def quoted_brief(text, tickets, design, approved):
+    rendered = []
+    for ticket, line in zip(tickets, design):
+        rendered.append(line)
+        if line == SPECIFIED:
+            rendered.extend('> ' + part for part in approved[ticket].splitlines())
+    return re.sub(r'^## Design\n.*?(?=^## |\Z)', lambda _: '## Design\n' + '\n'.join(rendered) + '\n\n',
+                  text, flags=re.M | re.S)
 
 
 def prepare(args):
@@ -236,8 +273,8 @@ def prepare(args):
         raise ValueError('duplicate ticket')
     if args.self:
         if not args.design:
-            design_error(f'--self requires --design none, --design round or --design "{DESIGN_FORM}"')
-        design = [{'none': NO_DESIGN, 'round': DESIGN_ROUND}.get(line, line) for line in args.design]
+            design_error(f'--self requires --design none, --design specified, --design round or --design "{DESIGN_FORM}"')
+        design = [{'none': NO_DESIGN, 'specified': SPECIFIED, 'round': DESIGN_ROUND}.get(line, line) for line in args.design]
         check_approval(design, tickets, launching=True, records=False)
     elif args.design is not None:
         raise ValueError('--design is for --self; fill ## Design in the brief')
@@ -325,6 +362,8 @@ def record_design(ticket, lines):
             raise ValueError(f'{ticket}: a design round never takes a pick; retire it and launch the change')
         if not old:
             raise ValueError(f'{ticket}: not launched yet; put the pick under ## Design in its brief')
+        if SPECIFIED in old or SPECIFIED in lines:
+            raise ValueError('a specified look requires a fresh build, not a replacement pick')
         if any(line in (NO_DESIGN, NO_DESIGN.rstrip('.'), DESIGN_ROUND, 'none', 'round') for line in lines):
             design_error(f'expected one {DESIGN_FORM} per design ticket; a build cannot drop its design')
         check_approval(lines, fields['Tickets'].split(), records=False)
@@ -585,12 +624,16 @@ def fill(ticket, source):
         if not MARKER.search(text):
             raise ValueError(f'no blanks in {brief}')
         filled = render(text, source)
-        with tempfile.TemporaryDirectory(dir=brief.parent) as temp:
-            replacement = Path(temp) / brief.name
-            replacement.write_text(filled)
-            replacement.chmod(brief.stat().st_mode & 0o777)
-            replacement.replace(brief)
+        replace_brief(brief, filled)
         print(f'filled {brief}')
+
+
+def replace_brief(brief, text):
+    with tempfile.TemporaryDirectory(dir=brief.parent) as temp:
+        replacement = Path(temp) / brief.name
+        replacement.write_text(text)
+        replacement.chmod(brief.stat().st_mode & 0o777)
+        replacement.replace(brief)
 
 
 def stopped_advice(ticket):
@@ -714,12 +757,14 @@ def start(ticket):
                 for line in design:
                     note(record, 'Design', line)
             elif design != old:
-                if not approved or old not in (*none, []):
+                if SPECIFIED in design or not approved or old not in (*none, []):
                     design_error('round must match loop.md')
                 replace_design(record, loop_text, old or ['no line recorded'], design)
         else:
             for line in design:
                 note(record, 'Design', line)
+        if SPECIFIED in design:
+            replace_brief(brief, quoted_brief(text, tickets, design, approved))
         baseline = idle_turn(live) if effect == 'send' else 0
         with instruct.checkout_lock():
             instruct.check_stops(tickets)
@@ -781,7 +826,7 @@ def main():
     prep.add_argument('--worktree', type=Path)
     prep.add_argument('--model')
     prep.add_argument('--self', action='store_true')
-    prep.add_argument('--design', action='append', help=f'with --self: none, round or repeat {DESIGN_FORM}')
+    prep.add_argument('--design', action='append', help=f'with --self: none, specified, round or repeat {DESIGN_FORM}')
     go = commands.add_parser('go', parents=[prep], help='prepare, fill and start (prepare only for --self)')
     go.add_argument('--from', dest='source', type=Path, help='fills file, required unless --self')
     commands.add_parser('prepare', parents=[prep], help='prepare a worktree without starting')
