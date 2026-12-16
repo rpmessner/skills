@@ -16,7 +16,7 @@ Set `D=~/dev/utils/skills/skills/dispatch/scripts`. `coordinator-start [repo-pat
 Never push a default branch. **Never file a question to merge or approve a PR**, including `--pull` or a URL as evidence. Only docket’s Approve authorizes the current PR head. Never merge without the pinned command printed by `closeout.py approved`.
 
 - Before discovery, preparing or launching a build (`[docket] ready: <ids>`), read `launch.md`.
-- Before acting on `[<ticket> report] <path>`, close-out, PR approval or merge, read `closeout.md`.
+- Before acting on `[<ticket> report] <path>`, close-out, PR approval or merge, read `closeout.md`. `publish` carries build records and closed tickets, posts pictures from the `pr` evidence manifest and sets the PR hold. `retire` releases the merged PR hold. Leave unrelated holds alone.
 - Before model selection, switching, failure handling or a fix round, read `models.md`.
 - On coordinator restart or a build stopped without a report, read `recovery.md` before acting.
 

@@ -134,7 +134,17 @@ elif tool == 'docket':
         (root/'status').write_text('closed')
         print('{"status":"closed"}')
     elif args[0] == 'update': (root/'status').write_text(args[-1])
-    elif args[:2] == ['hold','--list']: print(os.getenv('HOLDS', '{}'))
+    elif args[0] in ('hold', 'release'):
+        path = root/'holds'
+        holds = json.loads(path.read_text() if path.exists() else os.getenv('HOLDS', '{}'))
+        if args[1] == '--list':
+            print(json.dumps(holds))
+        else:
+            if args[0] == 'release':
+                del holds[args[1]]
+            else:
+                holds[args[1]] = dict(reason=args[3], waits_on=args[5])
+            path.write_text(json.dumps(holds))
     elif args[0] == 'note' and os.getenv('FAIL_NOTE'): sys.exit('note failed')
     elif args[:2] == ['check', '--clean-closed'] and os.getenv('FAIL_CLEAN'): sys.exit('clean failed')
     elif args[0] not in ('hold','check','note','release'): sys.exit(96)
@@ -640,7 +650,8 @@ class CloseoutTest(unittest.TestCase):
         self.assertTrue((self.tree/'.pi/log').exists())
         self.assertTrue(nested.exists())
         self.assertFalse(any(line.startswith('docket ') and not line.startswith(('docket doc path ', 'docket doc show loop ',
-                                                                 'docket guard paths --json', 'docket show x-1 --json'))
+                                                                 'docket guard paths --json', 'docket show x-1 --json',
+                                                                 'docket hold --list --json', 'docket hold x-1 --reason '))
                              for line in self.calls.read_text().splitlines()))
 
     def test_conventional_merge(self):
@@ -1100,6 +1111,25 @@ No'''
         self.env['RACING_QUESTION'] = '[{"ticket":"x-1","id":"x-q-chat","status":"open"}]'
         self.assertIn('x-q-chat', self.cli(*KEEP, '--step', 'Try demo', code=1))
         self.assertNotIn('step create', self.calls.read_text())
+
+    def test_pull_hold_follows_merge_before_owner_ask(self):
+        self.publish()
+        holds = self.root/'holds'
+        self.assertTrue(holds.exists())
+        self.assertEqual(json.loads(holds.read_text())['x-1']['waits_on'], URL)
+        self.cli(*KEEP, '--step', 'Try demo', code=1)  # not in main yet
+        self.assertIn('x-1', json.loads(holds.read_text()))
+        self.git(self.tree, 'push', '-q', 'origin', 'HEAD:main')
+        self.cli(*KEEP, '--step', 'Try demo')
+        self.assertEqual(json.loads(holds.read_text()), {})
+
+    def test_unrelated_hold_survives_publish_and_retire(self):
+        holds = self.root/'holds'
+        holds.write_text(json.dumps({'x-1': {'reason': 'dependency', 'waits_on': 'x-4'}}))
+        self.publish()
+        self.git(self.tree, 'push', '-q', 'origin', 'HEAD:main')
+        self.cli(*KEEP, '--step', 'Try demo')
+        self.assertEqual(json.loads(holds.read_text())['x-1']['waits_on'], 'x-4')
 
     def test_keep_refuses_open_pull(self):
         row = dict(id='x-1', accounted=dict(kind='in_review', pull=42))

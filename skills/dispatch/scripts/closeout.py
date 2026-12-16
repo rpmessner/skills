@@ -609,6 +609,13 @@ def post_pull_request(a):
     if a.command == 'publish':
         a.pending.unlink(missing_ok=True)
     a.url = url
+    if a.command == 'publish':
+        require(re.fullmatch(r'https://github.com/[\w.-]+/[\w.-]+/pull/[1-9][0-9]*', url), 'invalid pull URL')
+        with ask.checkout_lock():
+            holds = json.loads(output('docket', 'hold', '--list', '--json'))
+            for target in a.tickets:
+                if target not in holds:
+                    run('docket', 'hold', target, '--reason', 'Review the pull request', '--waits-on', url)
 
 
 def owner_line(a):
@@ -836,7 +843,7 @@ def check_retire(a):
         if not a.discard_design_branch:
             verify_images(a)
     elif not a.unchanged:
-        merged_pull(a)
+        a.merged_url = merged_pull(a)['url']
     if os.path.lexists(a.tree):
         clean(a)
     if a.terminal:
@@ -923,6 +930,13 @@ def owner_ask(a, target, *, preflight=False):
 def ticket(a):
     parents = set()
     targets = [a.ticket] if a.only_primary else a.tickets
+    if not a.mockups and not a.unchanged:
+        # Only after verify_merged, before an owner ask checks for competing pulls.
+        with ask.checkout_lock():
+            for target in targets:
+                holds = json.loads(output('docket', 'hold', '--list', '--json'))
+                if holds.get(target, {}).get('waits_on') == a.merged_url:
+                    run('docket', 'release', target)
     if a.step or a.question:
         # Check every target before changing any ticket.
         for target in targets:
