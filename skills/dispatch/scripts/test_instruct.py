@@ -81,7 +81,8 @@ class Instructions(unittest.TestCase):
         self.assertIn('recorded', self.cli('status',key))
         def outcome(value, **kw):
             return self.cli('outcome','x-1',key,value,'--evidence','lookup confirmed',**kw)
-        outcome('done',fail=True)
+        outcome('done', fail=True)
+        self.assertFalse(self.loop.exists())
         for value in ('seen','acting','paused','seen','acting','done'):
             outcome(value)
             self.assertIn(value,self.cli('status',key))
@@ -109,6 +110,16 @@ class Instructions(unittest.TestCase):
         self.assertEqual(calls.count('docket hold x-1'),1)
         self.assertIn('idle',self.loop.read_text())
         self.assertIn('done',self.cli('status',key))
+
+    def test_stop_refuses_a_different_round_even_at_same_address(self):
+        self.build()
+        key = self.new('--stop').split()[1]
+        with self.loop.open('a') as loop:
+            loop.write('- Fix rounds: 2\n')
+        self.cli('stop', 'x-1', key, fail=True)
+        self.assertIn('paused', self.cli('status', key))
+        self.assertNotIn('hc interrupt', self.calls.read_text())
+        self.assertNotIn('docket hold', self.calls.read_text())
 
     def test_uncertain_stop_needs_lookup_not_replay(self):
         self.build()
