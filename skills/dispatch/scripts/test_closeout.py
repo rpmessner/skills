@@ -396,6 +396,48 @@ class CloseoutTest(unittest.TestCase):
         body = self.body.read_text().replace('Demo', example + summary).replace('Tests', evidence)
         return question, head, body, summary, table
 
+    def pictures(self):
+        evidence = self.docs/'evidence'
+        evidence.mkdir()
+        for name in ('before', 'after', 'detail'):
+            (evidence/f'{name}.png').write_bytes(b'\x89PNG\r\n\x1a\n' + name.encode())
+        rows = [{'change': 'x-1/badge', 'before': 'before.png', 'after': 'after.png', 'extra': ['detail.png']},
+                {'change': 'x-1/text', 'before': 'new', 'after': str(evidence/'after.png')}]
+        manifest = evidence/'manifest.json'
+        manifest.write_text(json.dumps(rows))
+        return manifest, rows
+
+    def test_picture_publish(self):
+        manifest, rows = self.pictures()
+        self.publish()
+        body = (self.root/'body').read_text()
+        self.assertIn('| Change | Before | After |', body)
+        tip = self.git(self.remote, 'rev-parse', 'pr-assets')
+        base = f'https://github.com/test/demo/blob/{tip}/x-1'
+        self.assertIn(f'| x-1/text | new | ![]({base}/text/after.png?raw=true) |', body)
+        self.assertIn(f'![]({base}/badge/detail.png?raw=true)', body.split('| x-1/text |')[1])
+        self.assertEqual(self.git(self.remote, 'ls-tree', '--name-only', tip), 'x-1')
+        self.assertFalse((self.tree/'builds/x-1/evidence').exists())
+        self.assertNotIn('github.com/test/demo', self.body.read_text())
+        (manifest.parent/'after.png').write_bytes(b'\x89PNG\r\n\x1a\nupdated')
+        rows[0].pop('extra')
+        manifest.write_text(json.dumps(rows))
+        self.publish()
+        self.assertEqual(self.git(self.remote, 'rev-parse', 'pr-assets^'), tip)
+
+    def test_design_manifest_checks_selected_changes(self):
+        _, _, body, _, table = self.design_body(self.git(self.repo, 'rev-parse', 'HEAD'))
+        self.body.write_text(body.replace(table, ''))
+        manifest, rows = self.pictures()
+        rows[1]['before'] = 'before.png'
+        manifest.write_text(json.dumps(rows[:1]))
+        self.assertIn('missing Before/After', self.publish(2))
+        manifest.write_text(json.dumps(rows))
+        self.cli(*PUBLISH, '--gate', 'false', code=1)
+        self.assertFalse(self.git(self.remote, 'branch', '--list', 'pr-assets'))
+        self.publish()
+        self.assertIn(self.git(self.remote, 'rev-parse', 'pr-assets'), (self.root/'body').read_text())
+
     def test_design_publish_merges_work_and_adds_documents_once(self):
         base = self.work_branch()
         (self.tree/'code').write_text('new')
