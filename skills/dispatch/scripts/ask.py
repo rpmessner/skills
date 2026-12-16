@@ -1,0 +1,122 @@
+#!/usr/bin/env python3
+"""File a single owner ask from chat, coordinator or closeout."""
+import argparse
+from contextlib import contextmanager
+import fcntl
+import json
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import docket_query
+
+
+@contextmanager
+def checkout_lock():
+    common = subprocess.check_output(['git', 'rev-parse', '--git-common-dir'], text=True).rstrip('\n')
+    with (Path(common)/'dispatch-ask.lock').open('a') as lock:
+        deadline = time.monotonic() + 2
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError('owner ask lock busy')
+                time.sleep(0.05)
+        yield
+
+
+def docket(*args):
+    raw = subprocess.check_output(['docket', *args, '--json'], timeout=30)
+    return json.loads(raw, object_pairs_hook=docket_query.unique_keys)
+
+
+def rows(data):
+    if not isinstance(data, list) or not all(isinstance(row, dict) for row in data):
+        raise ValueError('invalid docket list')
+    return data
+
+
+def pending(ticket, waits, replace_owner):
+    # A pull hold can mask in_review in the stalled report.
+    if waits is not None and not isinstance(waits, str):
+        raise ValueError('invalid hold target')
+    if waits and waits.startswith('https://github.com/') and '/pull/' in waits:
+        return [{'id': waits}]
+    # An owner hold is itself listed as a step; retire replaces it.
+    records = [s for s in rows(docket('step', 'list'))
+               if s.get('ticket') == ticket and s['state'] == 'open'
+               and not (replace_owner and waits == 'owner' and f'-s-hold-{ticket}-' in s['id'])]
+    records.extend(q for q in rows(docket('question', 'ls'))
+                   if q.get('ticket') == ticket and q['status'] == 'open')
+    if records:
+        return records
+    report = docket('stalled')
+    if not isinstance(report['skipped'], list):
+        raise ValueError('invalid skipped reads')
+    for skip in report['skipped']:
+        if isinstance(skip, dict):
+            if skip['id'] != ticket:
+                continue
+            skip = skip['reason']
+        if not isinstance(skip, str):
+            raise ValueError('invalid skipped read')
+        if 'pull request' in skip.lower():
+            raise ValueError(skip)
+    for row in rows(report['tickets']):
+        if row['id'] == ticket and row['accounted']['kind'] == 'in_review':
+            return [{'id': row['accounted']['pull']}]
+    return []
+
+
+def file_or_reuse(ticket, create, *, matches=None, preflight=False, replace_owner=False):
+    """Retire preflights every target, then repeats the check at write time."""
+    with checkout_lock():
+        holds = docket('hold', '--list')
+        if not isinstance(holds, dict):
+            raise ValueError('invalid holds')
+        waits = holds[ticket]['waits_on'] if ticket in holds else None
+        records = pending(ticket, waits, replace_owner)
+        match = next((r for r in records if matches is None or matches(r)), None)
+        if records and match is None:
+            raise Conflict(f"{ticket}: reuse or finish {records[0]['id']} first")
+        if preflight:
+            return
+        if replace_owner and waits == 'owner':
+            subprocess.run(['docket', 'release', ticket], check=True, timeout=30)
+        if match is not None:
+            return 'reused', match['id']
+        return 'filed', docket(*create)['id']
+
+
+class Conflict(ValueError):
+    """Retire needs a specific ask but another one is pending."""
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('kind', choices=['question', 'step'])
+    parser.add_argument('ticket')
+    parser.add_argument('args', nargs=argparse.REMAINDER)
+    a = parser.parse_args()
+    if any(arg.split('=', 1)[0] == '--ticket' for arg in a.args):
+        parser.error('supply the ticket only once, before docket arguments')
+    if a.kind == 'step':
+        if not a.args or a.args[0].startswith('-'):
+            parser.error('step requires an instruction first')
+        create = ['step', 'create', a.args[0], '--ticket', a.ticket, *a.args[1:]]
+    else:
+        create = ['question', 'new', '--ticket', a.ticket, *a.args]
+    try:
+        print(*file_or_reuse(a.ticket, create))
+    except (OSError, subprocess.SubprocessError, KeyError, TypeError, ValueError) as exc:
+        print(f'refused: {exc}', file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

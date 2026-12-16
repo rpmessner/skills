@@ -53,7 +53,7 @@ See `docket --skill` → Onboard a repo.
 
 If `docket question new`, `docket step create` or `docket hold` warns on stderr that the repo isn’t in Ryan’s config, the record won’t reach him. Request the repo as above or ask in chat.
 
-One ask, one record. An open pull request, question or step already counts as waiting on Ryan. Never add another or an owner hold. In the title and question, step or owner hold, say what to open, do and expect in plain words, without ticket shorthand.
+One ask, one record. In the main checkout, chat and coordinator use `python3 ~/.agents/skills/dispatch/scripts/ask.py question|step <id> …` instead of the raw create commands below (omit `--ticket <id>`). `reused` means an open pull request, question or step already counts. Never add another or an owner hold. In the title and question, step or owner hold, say what to open, do and expect in plain words, without ticket shorthand.
 
 - Decision: `docket question new` with a recommendation and, for a choice, options.
 - Something only Ryan can try or run: from the asking Herdr terminal run `docket step create 'Run <command> and report <expected result>' --ticket <id> --copy '<command>' --then 'Resume <id>: <next action>'`. Use one line per field. Omit `--copy` if there's no command or path to copy.
