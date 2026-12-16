@@ -2,7 +2,7 @@
 id: sk-aol
 title: "Dispatch accepts a ticket whose look the owner specified, with no mockup round"
 type: chore
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-16
-closed: null
-close_reason: null
+closed: 2026-12-16
+close_reason: "PR 133 merged: launch.py accepts Specified for a ticket docket reports as visual specified and copies the owner quote into the brief; publish requires Visual change lines and a manifest row per specified ticket, no pick. 369 tests pass. Queue pickup for an approved specified ticket is asserted by docket own test, first seen for real on the first such ticket."
 ---
 
 ## For you
