@@ -420,6 +420,17 @@ else:
         self.assertEqual(self.cli('start', 'demo-1'), 't10')
         self.assertFalse(any(c[:2] == ['docket', 'update'] for c in self.calls))
 
+    def test_undo_window_prevents_resume_from_either_read(self):
+        self.park()
+        self.brief = Path(self.cli('round', 'demo-1'))
+        self.fill()
+        for pickup, kind in (('waiting_for_undo', 'stalled'), ('unclaimed', 'waiting_for_undo')):
+            with self.subTest(pickup=pickup, kind=kind):
+                self.env['READY'] = json.dumps([dict(id='demo-1', pickup=pickup)])
+                row = dict(id='demo-1', accounted=dict(kind=kind))
+                self.env['STALLED'] = json.dumps(dict(tickets=[row], skipped=[]))
+                self.unchanged('start', 'wait for the undo window to end')
+
     def test_round_rejects_holds_and_accounted_work(self):
         self.park()
         self.brief = Path(self.cli('round', 'demo-1'))
@@ -791,6 +802,13 @@ else:
     def test_blank(self):
         self.prepare()
         self.refuse_start()
+
+    def test_undo_window_prevents_start_despite_capacity(self):
+        self.prepare()
+        self.fill()
+        self.env['READY'] = '[{"id":"demo-1","pickup":"waiting_for_undo"}]'
+        self.unchanged('start', 'wait for the undo window to end')
+        self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
 
     def test_held_despite_capacity(self):
         self.prepare()
