@@ -197,6 +197,43 @@ else:
         self.fill_from(dict(self.sections(), Design=NONE))
         self.stop_and_resume()
 
+    def test_round_from_findings(self):
+        self.live_build('idle')
+        source = self.root/'findings.md'
+        source.write_text('## This round\nFix the gate.')
+        before = self.brief.read_text()
+        self.assertEqual(self.cli('round', 'demo-1', '--from', source).splitlines()[-1], 't9')
+        brief = self.docs/'brief-r2.md'
+        after = brief.read_text()
+        self.assertIn('## This round\nFix the gate.', after)
+        self.assertIn(str(self.docs/'report-r2.md'), after)
+        self.assertEqual(after.split('## Read first')[1], before.split('## Read first')[1])
+        self.assertEqual(after.split('## Goal')[1].split('## This round')[0],
+                         before.split('## Goal')[1].split('## Read first')[0])
+        self.assertIn(['hc', 'send', 't9', f'Read {brief} and do what it says.'], self.calls)
+
+        (self.repo/'sent').unlink()  # The fake build is idle again.
+        (self.docs/'report-r2.md').write_text('second report')
+        self.env.update(BRIEF_SUFFIX='-r3', REPORT_SUFFIX='-r3')
+        source.write_text('## This round\nRetest.\n## Goal\nNew goal\n## Done when\nGreen')
+        self.cli('round', 'demo-1', '--from', source)
+        third = (self.docs/'brief-r3.md').read_text()
+        self.assertIn('## Goal\nNew goal', third)
+        self.assertIn('## Done when\nGreen', third)
+        self.assertNotIn('Fix the gate.', third)
+        self.assertEqual(third.split('## Skills')[1].split('## Done when')[0],
+                         before.split('## Skills')[1].split('## Done when')[0])
+
+    def test_round_from_requires_findings_before_advancing(self):
+        self.live_build('idle')
+        before = self.loop.read_bytes()
+        source = self.root/'findings.md'
+        source.write_text('## Goal\nNot enough')
+        self.assertIn('## This round', self.cli('round', 'demo-1', '--from', source, code=2))
+        self.assertEqual(self.loop.read_bytes(), before)
+        self.assertFalse((self.docs/'brief-r2.md').exists())
+        self.assertFalse(any(c[:2] == ['hc', 'send'] for c in self.calls))
+
     def test_round_sends_brief_to_idle_build_once(self):
         self.live_build('idle')
         self.brief = Path(self.cli('round', 'demo-1'))
@@ -443,6 +480,31 @@ else:
         self.git('-c', 'user.name=Test', '-c', 'user.email=test@example.org',
                  'commit', '-qm', 'changed', '--allow-empty', cwd=self.tree)
         self.unchanged('start', 'HEAD changed')
+
+    def go(self, *args, code=0):
+        return self.cli('go', 'demo-1', '--name', 'demo-build', '--branch', 'feat/demo-1-launch',
+                        '--model', 'test-model', *args, code=code)
+
+    def test_go(self):
+        template = (SCRIPT.parents[1]/'brief-template.md').read_text()
+        source = self.root/'fills.md'
+        source.write_text(''.join(f'## {name}\n{NONE if name == "Design" else name}\n'
+                                  for name in re.findall(r'<<FILL: (.*?)>>', template)))
+        self.assertEqual(self.go('--from', source).splitlines()[-1], 't9')
+        self.assertNotIn('<<FILL:', self.brief.read_text())
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertEqual(run[-3:], ['--model', 'test-model', f'Read {self.brief} and do what it says.'])
+
+    def test_go_stops_at_fill(self):
+        source = self.root/'fills.md'
+        source.write_text('## Goal\nonly this')
+        error = self.go('--from', source, code=2)
+        for part in ('missing:', 'fill demo-1 --from', 'start demo-1'):
+            self.assertIn(part, error)
+        self.assertTrue(self.tree.exists())
+        self.assertFalse(any(c[:2] == ['docket', 'capacity'] for c in self.calls))
+        self.fill_from(dict(self.sections(), Design=NONE))
+        self.assertEqual(self.cli('start', 'demo-1'), 't9')
 
     def test_fill_then_start(self):
         self.prepare()
