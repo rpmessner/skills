@@ -15,8 +15,8 @@ Set `D=~/dev/utils/skills/skills/dispatch/scripts`. `coordinator-start [repo-pat
 
 Never push a default branch. **Never file a question to merge or approve a PR**, including `--pull` or a URL as evidence. Only docket’s Approve authorizes the current PR head. Never merge without the pinned command printed by `closeout.py approved`.
 
-- Before discovery, preparing or launching a build (`[docket] ready: <ids>`), read `launch.md`.
-- Before acting on `[<ticket> report] <path>`, close-out, PR approval or merge, read `closeout.md`. `publish` carries build records and closed tickets, posts pictures from the `pr` evidence manifest and sets the PR hold. `retire` releases the merged PR hold. Leave unrelated holds alone.
+- Before discovery or launch (`[docket] ready: <ids>`), read `launch.md`. For a build, use `launch.py go <ticket> --name <build> --branch <branch> --model <model> --from <fills-file>` instead of separate prepare, fill and start commands. Use those steps for recovery only; inspect an attempted launch before retrying.
+- Before acting on `[<ticket> report] <path>`, close-out, PR approval or merge, read `closeout.md`.
 - Before model selection, switching, failure handling or a fix round, read `models.md`.
 - On coordinator restart or a build stopped without a report, read `recovery.md` before acting.
 
@@ -36,7 +36,7 @@ This is the coordinator's state machine. `closed` includes cleanup, not just a p
 | needs coordinator | Coordinator sends Ryan's answer | working | Confirm delivery, then wait for the next turn. |
 | working | Report message received and briefed report file exists | reported | Read the file; the message is only a prompt to read it. |
 | reported | Coordinator starts close-out | in review | Run the Close out checks. |
-| in review | Review returns findings | working | Send findings and a new round-specific report path; count the fix round. |
+| in review | Review returns findings | working | `launch.py round <ticket> --from <findings-file>` sends the next brief. Write `## This round` and only the fills that change; the rest carry over. Count the fix round. |
 | in review | Review passes and commit is authorized | closed | Complete publication/closure policy and cleanup in Close out. |
 | working, needs coordinator | Error, exit or usage limit | failed | Read the failure; apply fallback policy or ask Ryan. |
 | failed | Coordinator continues it with a model or fix | working | Confirm continuation; update the loop record. |
