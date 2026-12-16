@@ -13,7 +13,7 @@ Read-only except the capture-only ticket filing in step 6: no launches, terminal
 
 ## Repo roles
 
-Resolve `$HC_TERMINAL_ID` with `hc get`. Match each live `labels.role` by machine and resolved main checkout, never name; exclude builds and scratch terminals. Report both addresses or gaps; ambiguous roles stay unknown. For these roles omit even step 6's capture writes. Compare instruction notes with loop outcomes, then lead the answer with:
+Resolve `$HC_TERMINAL_ID` with `hc get`. Match each live `labels.role` by machine and resolved main checkout, never name; exclude builds and scratch terminals. Report both addresses or gaps; ambiguous roles stay unknown. Only `owner-chat` skips filing capture-only tickets in step 6; `coordinator` follows step 6 as written. Compare instruction notes with loop outcomes, then lead the answer with:
 
 - `owner-chat`: outstanding owner decisions, pending instructions, what changed and one next action.
 - `coordinator`: unhandled instruction notes, live builds, missing reports, holds, available slots and review state.
