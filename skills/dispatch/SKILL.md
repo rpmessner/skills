@@ -22,9 +22,9 @@ Never push a default branch. **Never file a question to merge or approve a PR**,
 
 ## Small changes
 
-**Small** means one area, under about 100 changed lines outside tests, and no change to how a shared script behaves for other repos. You may batch small chores into one ticket and PR if the whole batch stays small. List each under `## Touches`.
+**Small**: one area, under about 100 changed lines outside tests, no change to how a shared script behaves for other repos. Batching: `tickets`.
 
-In every brief’s **Done when**, name gates by path. Only the coordinator marks a qualifying brief `Small` there. After review, copy a small build’s report to `pr.md`, strip `## Review notes` and edit before publishing. Publish runs all gates.
+Name gates by path in every brief’s **Done when**; only the coordinator marks a brief `Small` there. After review, copy a small build’s report to `pr.md`, strip `## Review notes` and edit.
 
 ## Observe and steer
 
