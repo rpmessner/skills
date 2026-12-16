@@ -1936,6 +1936,39 @@ fi
         self.assertEqual(self.status.read_text(), 'in_progress')
         self.assertNotIn('hc kill', self.calls.read_text())
 
+    def test_records_list_is_read_only(self):
+        self.work_branch()
+        (self.repo/'tickets').mkdir()
+        (self.repo/'tickets/x-1.md').write_text('ticket')
+        (self.repo/'steps').mkdir()
+        (self.repo/'steps/s.json').write_text('{}')
+        (self.repo/'.git/FETCH_HEAD').unlink(missing_ok=True)
+
+        def snapshot():
+            return {p: p.read_bytes() for root in (self.repo, self.remote)
+                    for p in root.rglob('*') if p.is_file()}
+
+        before = snapshot()
+        out = self.cli('records', '--list', '--folder', 'tickets', '--folder', 'steps')
+        self.assertEqual(snapshot(), before)
+        self.assertNotIn('gh pr', self.calls.read_text())
+        self.assertEqual([line for line in out.splitlines() if '/' in line],
+                         ['steps/s.json', 'tickets/x-1.md'])
+        for count in ('tickets: 1', 'steps: 1'):
+            self.assertIn(count, out)
+
+    def test_records_folder(self):
+        self.work_branch()
+        (self.docs/'link').symlink_to(self.report)
+        (self.repo/'tickets').mkdir()
+        (self.repo/'tickets/x-1.md').write_text('ticket')
+        self.cli(*RECORDS, '--folder', 'tickets')
+        self.assertEqual(self.git(self.remote, 'diff', '--name-only', 'work', 'chore/x-1-records'),
+                         'tickets/x-1.md')
+        body = (self.root/'body').read_text()
+        self.assertIn('tickets: 1', body)
+        self.assertNotIn('builds: 3', body)
+
     def test_no_records(self):
         self.git(self.repo, 'add', 'builds')
         self.git(self.repo, 'commit', '-qm', 'records')

@@ -62,7 +62,7 @@ def run(*args, cwd=None):
 def checkout(a):
     if a.ticket is not None:
         require(re.fullmatch(r'[a-zA-Z0-9][\w.-]*', a.ticket), 'invalid ticket')
-    a.default, a.base, a.target = SYNC['checkout_base']()
+    a.default, a.base, a.target = SYNC['checkout_base'](dry_run=a.command == 'records' and a.list)
     a.separate = a.base != a.default
     a.protected = a.target if a.separate else 'HEAD'
     if a.command in ('publish', 'records') and not a.separate:
@@ -1129,10 +1129,13 @@ def records_branch(a):
 
 def check_records(a):
     checkout(a)
-    a.files, _ = SYNC['local_records'](a.target if a.separate else None)
-    require(a.files, 'nothing to publish')
-    a.branch = records_branch(a)
-    require(not git('.', 'ls-files', '--unmerged', '-z', '--', *FOLDERS), 'unmerged records')
+    folders = [folder for folder in FOLDERS if not a.folder or folder in a.folder]
+    require(not git('.', 'ls-files', '--unmerged', '-z', '--', *folders), 'unmerged records')
+    a.files, _ = SYNC['local_records'](a.target if a.separate else None, folders=folders)
+    a.counts = '\n'.join(f'- {folder}: {sum(f.parts[0] == folder for f in a.files)}' for folder in folders)
+    if not a.list:
+        require(a.files, 'nothing to publish')
+        a.branch = records_branch(a)
     a.deletions = set()
     for file in a.files:
         src = safe_path(Path.cwd(), file)
@@ -1151,7 +1154,6 @@ def records_commit(a):
     commit_files(a, f'docs({a.ticket}): coordinator records')
     changed = git(a.tree, 'diff', '--no-renames', '--name-only', '-z', a.target, a.head).split('\0')
     require(set(filter(None, changed)) == set(map(str, a.files)), 'unexpected records diff')
-    counts = '\n'.join(f'- {folder}: {sum(f.parts[0] == folder for f in a.files)}' for folder in FOLDERS)
     closed = []
     for file in a.files:
         if file.parent == Path('tickets') and file.suffix == '.md' and file not in a.deletions:
@@ -1161,7 +1163,7 @@ def records_commit(a):
     a.body = Path(git(a.tree, 'rev-parse', '--absolute-git-dir')) / 'records-pr.md'
     a.body.write_text(f'''## Summary
 
-{counts}
+{a.counts}
 
 Closed tickets: {', '.join(closed) or 'none'}.
 
@@ -1314,9 +1316,13 @@ def main():
     retire.add_argument('--waits-on', metavar='TICKET', help='wait for a non-closed ticket')
     retire.add_argument('--only-primary', action='store_true')
     records = commands.add_parser('records')
-    records.add_argument('--ticket', required=True)
-    records.add_argument('--title', required=True)
+    records.add_argument('--ticket')
+    records.add_argument('--title')
+    records.add_argument('--list', action='store_true', help='show paths and counts without publishing')
+    records.add_argument('--folder', action='append', choices=FOLDERS, help='limit to this folder (repeatable)')
     a = parser.parse_args()
+    if a.command == 'records' and not a.list and not (a.ticket and a.title):
+        records.error('--ticket and --title are required unless listing')
     if a.command == 'retire':
         selected = [v for v in (a.step, a.question, a.waits_on) if v is not None]
         if (len(selected) != int(a.keep is not None) or any(not v.strip() for v in selected)
@@ -1335,6 +1341,9 @@ def execute(a):
     while effect:
         try:
             detail = effect(a)
+            if effect is check_records and a.list:
+                print(*a.files, a.counts, sep='\n')
+                return 0
             if effect is check_retire:
                 if a.unchanged or a.mockups:
                     plan = tuple(f for f in plan if f is not verify_merged)
