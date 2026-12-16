@@ -38,7 +38,7 @@ With chat still closed, run `~/dev/utils/skills/skills/dispatch/scripts/coordina
 
 - You: Give Pi a real undecided choice and ask it to reply with just the unquoted question ending in `?`, without filing it first.
 - Expect: Pi continues without another prompt, files the question and cites its ID.
-- Evidence: `hc get <chat> --json` shows `role=owner-chat`, `session-agent=pi` and a `session` ID. Set `session` to that ID and run `rg -o 'File this ask with' ~/.pi/agent/sessions/--home-rpmessner-dev-utils-skills--/*_"$session".jsonl`. Expect a new guard reminder for that turn and one matching ID in `docket question ls`. Filing before the question isn't proof of the guard.
+- Evidence: `hc get <chat> --json` shows `role=owner-chat`, `session-agent=pi` and a `session` ID. Set `session` to that ID and run `rg -o 'File this ask with' ~/.pi/agent/sessions/*/*_"$session".jsonl`. Expect a new guard reminder for that turn and one matching ID in `docket question ls`. Filing before the question isn't proof of the guard.
 - Result:
 
 ## Not built — watch for it
