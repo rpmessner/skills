@@ -36,6 +36,7 @@ class LaunchTest(unittest.TestCase):
         self.log = self.root / 'calls'
         self.log.touch()
         self.env = dict(os.environ, PATH=f'{self.root}:{os.environ["PATH"]}',
+                        HOME=temp.name, XDG_CONFIG_HOME=temp.name, XDG_DATA_HOME=temp.name,
                         LOG=str(self.log), HC_TERMINAL_ID='t75')
         self.git('init', '-q', '-b', 'main', self.repo, cwd=self.root)
         self.git('-c', 'user.name=Test', '-c', 'user.email=test@example.org',
@@ -93,7 +94,7 @@ elif name == 'docket' and args == ['question', 'show', 'demo-q-2', '--json']:
     print(os.environ['SECOND'])
 elif name == 'docket' and args[0] == 'show' and args[2:] == ['--json']:
     labels = ['design'] if args[1] in os.getenv('MARKED', '').split() else []
-    print(json.dumps(dict(id=args[1], labels=labels, status='in_progress', parent='demo-epic',
+    print(json.dumps(dict(id=args[1], labels=labels, body=os.getenv('NOTES',''), status='in_progress', parent='demo-epic',
                           go=None, blocked_by=['demo-2'])))
 elif name == 'docket' and args == ['capacity', '--json']:
     print(os.getenv('CAPACITY', '{"running":0,"next":["demo-1"]}'))
@@ -172,6 +173,32 @@ else:
                         STALLED='{"tickets":[{"id":"demo-1","accounted":{"kind":"turn_ended","terminal":"t9"}}]}',
                         CAPACITY='{"running":1,"next":[],"remaining":0,"status":"limit reached"}')
         self.log.write_text('')
+
+    def stop_and_resume(self):
+        self.env['NOTES'] = '- 2026-01-01 user: [instruction abc stop round 1 terminal t9] stop\n'
+        self.assertIn('stop abc', self.cli('start', 'demo-1', code=2))
+        self.assertFalse(any(c[:2] in (['hc', 'run'], ['hc', 'send']) for c in self.calls))
+        self.env['NOTES'] += '- 2026-01-02 user: [instruction def] resume\n'
+        with self.loop.open('a') as loop:
+            loop.write('- Instruction: abc done idle\n- Instruction: def done resumed\n')
+        self.cli('start', 'demo-1')
+
+    def test_receipts_before_build_survive_prepare(self):
+        self.docs.mkdir(parents=True)
+        self.loop.write_text('# Loop: demo-1\n\n- Instruction: earlier done verified\n')
+        self.prepare()
+        self.assertIn('- Instruction: earlier done verified', self.loop.read_text())
+
+    def test_stop_before_launch(self):
+        self.prepare()
+        self.fill()
+        self.stop_and_resume()
+
+    def test_stop_before_send(self):
+        self.live_build('idle')
+        self.brief = Path(self.cli('round', 'demo-1'))
+        self.fill_from(dict(self.sections(), Design=NONE))
+        self.stop_and_resume()
 
     def test_round_sends_brief_to_idle_build_once(self):
         self.live_build('idle')

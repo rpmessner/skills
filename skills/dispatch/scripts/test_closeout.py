@@ -122,7 +122,8 @@ elif tool == 'docket':
         status = (root/'status').read_text() if args[1]=='x-1' else 'in_progress'
         if args[1] == 'x-3': status = 'closed'
         labels = ['design'] if os.getenv('DESIGN') else []
-        print(json.dumps(dict(id=args[1], labels=labels, status=status, parent=os.getenv('EPIC'))))
+        print(json.dumps(dict(id=args[1], labels=labels, status=status, parent=os.getenv('EPIC'),
+                              body=(root/'notes').read_text() if (root/'notes').exists() else '')))
     elif args == ['ls', '--json']:
         if os.getenv('FAIL_LS'): sys.exit(96)
         parent = os.environ['EPIC']
@@ -176,7 +177,7 @@ class CloseoutTest(unittest.TestCase):
         self.tree = self.root / 'build'
         self.remote = self.root / 'origin.git'
         self.answer = dict(kind='confirm', pull=URL, evidence=[URL], status='answered', answer='accept')
-        self.env = dict(os.environ, HOME=str(self.root), XDG_CONFIG_HOME=str(self.root),
+        self.env = dict(os.environ, HOME=str(self.root), XDG_CONFIG_HOME=str(self.root), XDG_DATA_HOME=str(self.root),
                         GIT_CONFIG_NOSYSTEM='1', PATH=f'{self.root}:/usr/bin:/bin',
                         URL=URL, ANSWERS=json.dumps([self.answer]))
         for name in ('docket', 'hc', 'devserve', 'gh'):
@@ -571,7 +572,7 @@ class CloseoutTest(unittest.TestCase):
         self.assertTrue((self.tree/'.pi/log').exists())
         self.assertTrue(nested.exists())
         self.assertFalse(any(line.startswith('docket ') and not line.startswith(('docket doc path ', 'docket doc show loop ',
-                                                                 'docket guard paths --json'))
+                                                                 'docket guard paths --json', 'docket show x-1 --json'))
                              for line in self.calls.read_text().splitlines()))
 
     def test_conventional_merge(self):
@@ -1228,6 +1229,32 @@ No'''
         self.git(self.tree, 'commit', '-qm', 'declare install')
         self.env['MERGED_SHA'] = self.git(self.tree, 'rev-parse', 'HEAD')
         self.git(self.tree, 'push', '-q', 'origin', 'HEAD:main')
+
+    STOP = '- 2026-01-01 user: [instruction abc stop round 1 terminal t1] stop'
+
+    def resume(self):
+        with (self.root/'notes').open('a') as notes:
+            notes.write('\n- 2026-01-02 user: [instruction def] resume\n')
+        with (self.docs/'loop.md').open('a') as loop:
+            loop.write('- Instruction: abc done idle\n- Instruction: def done resumed\n')
+
+    def test_stop_during_gate(self):
+        gate = f'echo "{self.STOP}" > "$HOME/notes"'
+        self.assertIn('stop abc', self.cli(*PUBLISH, '--gate', gate, code=1))
+        self.assertNotIn('feat/demo', self.git(self.remote, 'branch', '--list'))
+        self.assertIn('stop abc', self.publish(2))
+        self.resume()
+        self.publish()
+
+    def test_stop_before_install(self):
+        self.declare_install('touch $HOME/installed')
+        self.git(self.repo, 'merge', '-q', '--ff-only', 'origin/main')
+        (self.root/'notes').write_text(self.STOP)
+        self.assertIn('stop abc', self.cli('install', 'x-1', code=2))
+        self.assertFalse((self.root/'installed').exists())
+        self.resume()
+        self.cli('install', 'x-1')
+        self.assertTrue((self.root/'installed').exists())
 
     def test_install_at_verified_checkout(self):
         self.declare_install('git rev-parse HEAD > $HOME/installed')

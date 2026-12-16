@@ -28,6 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from docket_query import config_path, query
 import house_toml
 import loop_record
+import instruct
 
 
 # Legacy docket: stalled returned only tickets and skipped notes.
@@ -127,7 +128,10 @@ def unreported(tickets, excluded):
         loop = Path(read(['docket', 'doc', 'path', 'loop', key, '--json'])['path'])
         if not loop.is_file() or loop.resolve() != Path.cwd() / 'builds' / key / 'loop.md':
             continue
-        fields = loop_record.read(key, loop.read_text())
+        text = loop.read_text()
+        if instruct.receipts_only(key, text):
+            continue
+        fields = loop_record.read(key, text)
         if not all(fields.get(k) for k in ('Report', 'Terminal', 'Branch')):
             continue
         report = Path(fields['Report'])
@@ -189,8 +193,8 @@ def stopped_builds(report):
     return attention, skipped, accounted
 
 
-def emit(work, outside, needs_design, attention, skipped, reports, stale, finished):
-    print(json.dumps({"go_outside_queue": outside, "board": "work" if work else "empty",
+def emit(pending, work, outside, needs_design, attention, skipped, reports, stale, finished):
+    print(json.dumps({"pending_instructions": pending, "go_outside_queue": outside, "board": "work" if work else "empty",
                       **({'needs_design': needs_design} if needs_design else {}),
                       "needs_attention": attention, **({'skipped': skipped} if skipped else {}),
                       "unreported": reports, "stale_holds": stale, "finished_epics": finished}, indent=2))
@@ -201,6 +205,7 @@ def emit(work, outside, needs_design, attention, skipped, reports, stale, finish
 
 def main():
     try:
+        pending = instruct.pending()
         report = query('stalled')
         if report is None:
             raise ValueError('docket stalled unavailable')
@@ -213,7 +218,7 @@ def main():
                     not isinstance(report[k], list) or any(not isinstance(row, dict) or not row.get('id')
                                                           for row in report[k]) for k in keys):
                 raise ValueError('invalid docket stalled board')
-            return emit(report['board'] == 'work', *(report[key] for key in keys))
+            return emit(pending, report['board'] == 'work', *(report[key] for key in keys))
 
         # Legacy docket: reconstruct the board from the original stalled rows.
         tickets = ticket_rows("ls")
@@ -274,10 +279,10 @@ def main():
         reports = unreported(tickets, excluded | waiting)
         finished = finished_epics(tickets)
         work = work or bool(finished)
-    except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
         print(f"go-state: {error}", file=sys.stderr)
         return 1
-    return emit(work, outside, needs_design, attention, skipped, reports, stale, finished)
+    return emit(pending, work, outside, needs_design, attention, skipped, reports, stale, finished)
 
 
 if __name__ == "__main__":

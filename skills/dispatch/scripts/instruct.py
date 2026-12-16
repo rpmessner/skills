@@ -1,0 +1,329 @@
+#!/usr/bin/env python3
+"""Ticket notes are the inbox. Loop entries are the coordinator's receipts."""
+import argparse
+from contextlib import contextmanager
+from dataclasses import dataclass, replace
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import subprocess
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from ask import checkout_lock, docket
+from handoff_model import State, step
+import loop_record
+
+NOTE = re.compile(r'^- \d{4}-\d\d-\d\d [^:\n]+: \[instruction ([\w-]+)'
+                  r'(?: stop round (\d+) terminal (t[a-zA-Z0-9]+))?\] (.+)$', re.M)
+RECEIPT = re.compile(r'^- Instruction: ([\w-]+) (seen|acting|paused|done) (.+)$', re.M)
+ERRORS = (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError)
+
+
+@dataclass
+class Instruction:
+    ticket: str
+    id: str
+    round: str
+    address: str
+    text: str
+    status: str = 'recorded'
+    evidence: str = ''
+    order: int = 0
+
+    @property
+    def kind(self):
+        return 'stop' if self.address else 'ordinary'
+
+    def state(self):
+        phase = {'recorded': 'Pending', 'seen': 'Pending', 'acting': 'Acting',
+                 'paused': 'Paused', 'done': 'Done'}[self.status]
+        return State(self.kind, phase)
+
+
+def command(*args):
+    return subprocess.check_output(args, text=True, timeout=30).strip()
+
+
+def loop_path(ticket):
+    path = Path(command('docket', 'doc', 'path', 'loop', ticket))
+    if path != Path.cwd()/'builds'/ticket/'loop.md' or path.resolve() != path:
+        raise ValueError('unsafe loop path; run from the main checkout')
+    if path.exists() and path.stat().st_nlink != 1:
+        raise ValueError('loop must be a private file')
+    return path
+
+
+def notes(ticket):
+    result = {}
+    for match in NOTE.finditer(ticket['body']):
+        item = Instruction(ticket['id'], *match.groups())
+        if item.id in result:
+            raise ValueError('duplicate instruction id')
+        result[item.id] = item
+    return result
+
+
+def receipts_only(ticket, text):
+    # Before prepare, docket doc show loop would reject the missing build fields.
+    header = f'# Loop: {ticket}\n\n'
+    return (text.startswith(header) and RECEIPT.search(text) is not None
+            and not RECEIPT.sub('', text[len(header):]).strip())
+
+
+def receipts(items, text):
+    for match in RECEIPT.finditer(text):
+        key, status, evidence = match.groups()
+        if key in items:
+            item = items[key]
+            item.status, item.evidence, item.order = status, evidence, match.start() + 1
+
+
+def records(ticket):
+    items = notes(ticket)
+    if items:
+        path = loop_path(ticket['id'])
+        if path.exists():
+            receipts(items, path.read_text())
+    return list(items.values())
+
+
+def inbox(key=None):
+    for ticket in docket('ls'):
+        if key is None and ticket['status'] == 'closed':
+            continue
+        if key and key not in ticket['body']:
+            continue
+        for item in records(ticket):
+            if item.id == key or (key is None and item.status != 'done'):
+                yield item
+
+
+def pending():
+    return [dict(id=i.id, ticket=i.ticket, kind=i.kind) for i in inbox()]
+
+
+def show(ticket):
+    row = docket('show', ticket)
+    if row['id'] != ticket:
+        raise ValueError('wrong ticket')
+    return row
+
+
+def check_stops(tickets):
+    """Called inside checkout_lock just before submission, never around a gate."""
+    for ticket in tickets:
+        state = State('dispatch', 'Acting')
+        items = records(show(ticket))
+        for index, item in enumerate(items):
+            if item.kind != 'stop':
+                continue
+            if item.status == 'done' and any(later.kind == 'ordinary' and later.status == 'done'
+                                            and later.order > item.order for later in items[index+1:]):
+                continue
+            state, _ = step(state, 'stop')
+            break
+        _, effects = step(state, 'submit')
+        if 'dispatch' not in effects:
+            raise ValueError(f'{ticket}: stop {item.id} blocks submission until done and resumed')
+
+
+def terminal(label, value, cwd):
+    rows = json.loads(command('hc', 'ls', '--label', f'{label}={value}', '--json'))['terminals']
+    if any(r['state'] not in ('live', 'finished') for r in rows):
+        raise ValueError('incomplete terminal list')
+    live = [r for r in rows if r['state'] == 'live' and (label == 'ticket' or
+            ('/' not in r['address'] and Path(r['cwd']).resolve() == cwd))]
+    if len(live) != 1 or not re.fullmatch('t[a-zA-Z0-9]+', live[0]['address']):
+        raise ValueError(f'expected one live local {label}={value}')
+    address = live[0]['address']
+    row = json.loads(command('hc', 'get', address, '--json'))
+    if (row['address'] != address or row['state'] != 'live' or row['labels'][label] != value
+            or not Path(row['cwd']).is_absolute() or Path(row['cwd']).resolve(strict=True) != cwd):
+        raise ValueError(f'cannot verify {address} in {cwd}')
+    return address
+
+
+def target(ticket, text):
+    fields = loop_record.fields(text)
+    tree = Path(fields['Worktree'])
+    if (not tree.is_absolute() or tree == Path.cwd() or fields['Tickets'].split()[0] != ticket):
+        raise ValueError('wrong build loop')
+    address = terminal('ticket', ticket, tree)
+    if fields['Terminal'].split()[0] != address:
+        raise ValueError('loop terminal differs from live build')
+    return str(int(fields['Fix rounds']) + 1), address
+
+
+def new(args):
+    ticket, key = args.ticket, secrets.token_hex(6)
+    with checkout_lock():
+        suffix = ''
+        if args.stop:
+            try:
+                number, address = target(ticket, loop_path(ticket).read_text())
+            except ERRORS as exc:
+                raise ValueError(f'file one clarifying question: {exc}') from exc
+            suffix = f' stop round {number} terminal {address}'
+        text = one_line(args.text)
+        note = f'[instruction {key}{suffix}] {text}'
+        command('docket', 'note', ticket, note)
+        if notes(show(ticket))[key].text != text:
+            raise ValueError('note readback mismatch')
+        _, effects = step(State('stop' if args.stop else 'ordinary'), 'save')
+        print('recorded', key, flush=True)
+    if 'notify' in effects:
+        try:
+            address = terminal('role', 'coordinator', Path.cwd())
+            command('hc', 'send', address, f'[instruction {key}] {ticket}')
+        except ERRORS as exc:
+            print(f'wake failed: {exc}; reconcile with pending')
+
+
+def one_line(text):
+    value = ' '.join(text.splitlines()).strip()
+    if not value:
+        raise ValueError('empty text or evidence')
+    return value
+
+
+def append(file, item, status, evidence):
+    file.write(f'- Instruction: {item.id} {status} {one_line(evidence)}\n')
+    file.flush()
+    os.fsync(file.fileno())
+    item.status = status
+
+
+@contextmanager
+def locked_item(ticket, key):
+    with checkout_lock():
+        items = notes(show(ticket))
+        item = items[key]
+        path = loop_path(ticket)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open('a+') as file:
+            # launch already holds the loop lock when it checks stops.
+            fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            file.seek(0)
+            text = file.read()
+            receipts(items, text)
+            if not text:
+                file.write(f'# Loop: {ticket}\n\n')
+            elif not text.endswith('\n'):
+                file.write('\n')
+            yield file, item, text
+
+
+def outcome(args):
+    with locked_item(args.ticket, args.id) as (file, item, _):
+        status, evidence = args.status, one_line(args.evidence)
+        state = item.state()
+        if item.address and status != 'seen' and state.phase != 'Paused':
+            raise ValueError('use stop for a stop instruction')
+        if state.phase == 'Paused':
+            if not evidence.lower().startswith('lookup ') or status not in ('seen', 'done'):
+                raise ValueError('reconcile with lookup evidence before retry or completion')
+            state, effects = step(replace(state, submitted=status == 'done'), 'reconcile')
+            valid = 'lookup' in effects
+        elif status == 'seen':
+            valid = item.status == 'recorded'  # acknowledgement only, still Pending
+        elif status == 'acting':
+            state, effects = step(state, 'wake')
+            valid = 'attempt' in effects
+        elif status == 'paused':
+            state, _ = step(state, 'crash')
+            valid = state.phase == 'Paused'
+        else:
+            # Ordinary work is external. The coordinator attests submission and
+            # verification with evidence, not with the wake or attempt itself.
+            state, _ = step(state, 'submit')
+            state, effects = step(state, 'verify')
+            valid = 'evidence' in effects
+        if not valid:
+            raise ValueError(f'illegal transition {item.status} -> {status}')
+        append(file, item, status, evidence)
+        print(status, item.id)
+
+
+def stop(args):
+    with locked_item(args.ticket, args.id) as (file, item, text):
+        if not item.address:
+            raise ValueError('not a stop')
+        state = item.state()
+        state, effects = step(state, 'wake')
+        if 'attempt' not in effects:
+            if state.phase == 'Acting':
+                # The prior exclusive handler exited before recording a result.
+                state, _ = step(state, 'crash')
+                append(file, item, 'paused', f'{item.address}: uncertain interrupt; lookup required')
+            print(item.status, item.id)
+            return
+        append(file, item, 'acting', f'checking {item.address}')
+        observed = item.address
+        try:
+            if target(item.ticket, text) != (item.round, item.address):
+                raise ValueError('round or address changed')
+            state, effects = step(state, 'submit')
+            if 'stop' not in effects:
+                raise ValueError('submission blocked')
+            command('hc', 'interrupt', item.address)
+            row = json.loads(command('hc', 'get', item.address, '--json'))
+            status = row.get('status')
+            if isinstance(status, dict):
+                status = status.get('state')
+            observed += f" state={row['state']} status={status}"
+            if row['address'] != item.address:
+                raise ValueError('wrong address after interrupt')
+            command('docket', 'hold', item.ticket, '--reason',
+                    f"Stopped on the owner's instruction {item.id}", '--waits-on', 'owner')
+            observed += ' held'
+            if row['state'] != 'finished' and status not in ('idle', 'done'):
+                raise ValueError('stop not confirmed')
+        except ERRORS as exc:
+            state, _ = step(state, 'crash')
+            append(file, item, 'paused', f'{observed}: {exc}')
+            raise
+        state, effects = step(state, 'verify')
+        if 'evidence' in effects:
+            append(file, item, 'done', observed)
+            print('done', item.id, observed)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest='command', required=True)
+    create = commands.add_parser('new')
+    create.add_argument('ticket')
+    create.add_argument('--text', required=True)
+    create.add_argument('--stop', action='store_true')
+    commands.add_parser('pending').add_argument('--json', action='store_true')
+    commands.add_parser('status').add_argument('id')
+    record = commands.add_parser('outcome')
+    for sub in (record, commands.add_parser('stop')):
+        sub.add_argument('ticket')
+        sub.add_argument('id')
+    record.add_argument('status', choices=('seen', 'acting', 'paused', 'done'))
+    record.add_argument('--evidence', required=True)
+    args = parser.parse_args()
+    try:
+        if args.command == 'pending':
+            rows = pending()
+            if args.json:
+                print(json.dumps(rows))
+            else:
+                for row in rows:
+                    print(row['ticket'], row['id'], row['kind'])
+        elif args.command == 'status':
+            item, = inbox(args.id)
+            print(item.status, item.id, item.ticket, item.evidence or item.address or '')
+        else:
+            {'new': new, 'outcome': outcome, 'stop': stop}[args.command](args)
+    except ERRORS as exc:
+        parser.exit(2, ('unsaved: ' if args.command == 'new' else 'refused: ') + str(exc) + '\n')
+
+
+if __name__ == '__main__':
+    main()

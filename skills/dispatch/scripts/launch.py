@@ -18,6 +18,7 @@ import time
 # Isolated Python omits the script directory from the import path.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import loop_record
+import instruct
 import docket_query
 
 
@@ -43,6 +44,8 @@ def document(ticket, kind):
 
 def check_retired(ticket, loop, terminals):
     previous = loop.read_text()
+    if instruct.receipts_only(ticket, previous):
+        return previous  # Receipts can predate the first build.
     fields = loop_record.read(ticket, previous)
     tree = Path(fields['Worktree'])
     terminal = fields.get('Terminal', '').split()
@@ -284,6 +287,8 @@ def prepare(args):
             record.seek(0)
             record.truncate()
         record.write(f'# Loop: {args.ticket}\n\n')
+        for receipt in instruct.RECEIPT.finditer(previous or ''):
+            record.write(receipt.group() + '\n')
         for key, value in fields.items():
             record.write(f'- {key}: {value}\n')
         if args.self:
@@ -676,6 +681,7 @@ def start(ticket):
                    '--cwd', tree, '--label', f'ticket={ticket}', '--label', f'herdr.space={name}',
                    '--', 'env', f'DEVSERVE_OWNER={name}', 'pi', '--model', fields['Model'], prompt]
         approved = check_approval(design, tickets, launching=not resuming, records=False)
+        instruct.check_stops(tickets)  # Do not change Design on a refused start.
         if resuming:
             old = fields['Design']
             none = ([NO_DESIGN], [NO_DESIGN.rstrip('.')])
@@ -690,18 +696,22 @@ def start(ticket):
         else:
             for line in design:
                 note(record, 'Design', line)
-        baseline = 0
-        if effect == 'send':
-            baseline = idle_turn(live)
-            output('hc', 'send', live, prompt)
-        # A refused send is retryable; even a failed run can leave a live terminal.
-        note(record, 'Launch', 'attempted')
-        deadline = time.monotonic() + 60
+        baseline = idle_turn(live) if effect == 'send' else 0
+        with instruct.checkout_lock():
+            instruct.check_stops(tickets)
+            if effect == 'send':
+                output('hc', 'send', live, prompt)
+            # A refused send is retryable; even a failed run can leave a live terminal.
+            note(record, 'Launch', 'attempted')
+            deadline = time.monotonic() + 60
+            try:
+                address = live or json.loads(output(*command, timeout=60))['address']
+                if not isinstance(address, str) or not address.strip():
+                    raise ValueError('missing hc run address')
+                note(record, 'Terminal', address)
+            except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
+                return launch_error(record, exc)
         try:
-            address = live or json.loads(output(*command, timeout=60))['address']
-            if not isinstance(address, str) or not address.strip():
-                raise ValueError('missing hc run address')
-            note(record, 'Terminal', address)
             print(address, flush=True)
             confirm(address, record, deadline, baseline)
             if live:
@@ -727,9 +737,13 @@ def start(ticket):
             if claim_failed:
                 return 1
         except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
-            note(record, 'Check launch', exc)
-            print(f'launch: {exc}; inspect {record.name}, do not relaunch', file=sys.stderr)
-            return 1
+            return launch_error(record, exc)
+
+
+def launch_error(record, exc):
+    note(record, 'Check launch', exc)
+    print(f'launch: {exc}; inspect {record.name}, do not relaunch', file=sys.stderr)
+    return 1
 
 
 def main():
