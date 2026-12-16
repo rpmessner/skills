@@ -5,6 +5,8 @@ Real, wholly untracked .pi/ directories at any depth count as runtime state.
 Publish leaves them alone; retire deletes them just before removing the worktree.
 """
 import argparse
+from contextlib import ExitStack
+import fcntl
 from datetime import datetime, timezone
 import json
 import os
@@ -220,6 +222,78 @@ def capture_sections(lines):
     return sections['Summary'], sections['Evidence'], rows
 
 
+def prepare_pictures(a):
+    folder = Path.cwd()/a.pr.parent/'evidence'
+    manifest = folder/'manifest.json'
+    if not os.path.lexists(manifest):
+        return None
+    require(manifest.resolve() == manifest and manifest.is_file(), 'unsafe evidence manifest')
+    rows = json.loads(manifest.read_text(), object_pairs_hook=unique_keys)
+    require(isinstance(rows, list) and rows, 'expected a list of evidence rows')
+    files, changes = {}, set()
+    for row in rows:
+        require(isinstance(row, dict) and {'change', 'before', 'after'} <= row.keys()
+                <= {'change', 'before', 'after', 'extra'} and isinstance(row.get('extra', []), list),
+                'expected change, before, after and optional extra list')
+        key = row['change']
+        require(isinstance(key, str) and re.fullmatch(r'[\w.-]+/[\w-][\w.-]*', key)
+                and key.split('/')[0] in a.tickets and key not in changes, f'invalid or duplicate change: {key}')
+        changes.add(key)
+        sources = [row['after'], *row.get('extra', [])]
+        if row['before'] != 'new':
+            sources.append(row['before'])
+        for source in sources:
+            path = Path(source).expanduser()
+            if not path.is_absolute():
+                require(path.name == source, 'use an evidence filename or an absolute path')
+                path = folder/path
+            require(path.resolve() == path and path.is_file() and re.fullmatch(r'[\w-][\w.-]*\.png', path.name),
+                    f'unsafe or missing picture: {path}')
+            dest = f'{key}/{path.name}'
+            require(dest not in files, f'duplicate picture: {dest}')
+            data = path.read_bytes()
+            require(data.startswith(b'\x89PNG\r\n\x1a\n'), f'not a PNG: {path}')
+            files[dest] = SYNC['git']('hash-object', '-w', '--stdin', data=data).strip()
+
+    pin = picture_commit(a.ticket, files)
+    repo = output('gh', 'repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner')
+    table = ['| Change | Before | After |', '| --- | --- | --- |']
+    extras = []
+
+    def image(key, source):
+        if source == 'new':
+            return 'new'
+        return f'![](https://github.com/{repo}/blob/{pin}/{key}/{Path(source).name}?raw=true)'
+
+    for row in rows:
+        key = row['change']
+        table.append(f"| {key} | {image(key, row['before'])} | {image(key, row['after'])} |")
+        for source in row.get('extra', []):
+            extras.extend(['', f'{key}: {image(key, source)}'])
+    headings = list(re.finditer(r'^## Evidence[ \t]*$', a.reviewed_body, re.M))
+    require(len(headings) == 1, 'need one unambiguous Evidence heading')
+    pos = headings[0].end()
+    a.picture_body = a.reviewed_body[:pos] + '\n\n' + '\n'.join(table + extras) + '\n' + a.reviewed_body[pos:]
+    return pin, files
+
+
+def picture_commit(ticket_id, files):
+    # Build an orphan tree (or extend the remote tip) without checking out remote files.
+    parent = git('.', 'ls-remote', 'origin', 'refs/heads/pr-assets').split('\t')[0]
+    if parent:
+        run('git', 'fetch', '--no-tags', '--no-write-fetch-head', 'origin', parent)
+    with tempfile.TemporaryDirectory() as tmp:
+        env = dict(os.environ, GIT_INDEX_FILE=str(Path(tmp)/'index'))
+        subprocess.run(['git', 'read-tree', parent or '--empty'], env=env, check=True, capture_output=True)
+        entries = b''.join(b'100644 ' + blob + b'\t' + os.fsencode(name) + b'\0' for name, blob in files.items())
+        subprocess.run(['git', 'update-index', '-z', '--index-info'], env=env, input=entries, check=True, capture_output=True)
+        tree = subprocess.check_output(['git', 'write-tree'], env=env, text=True).strip()
+    pin = parent
+    if not parent or git('.', 'rev-parse', parent + '^{tree}') != tree:
+        pin = git('.', 'commit-tree', tree, *(['-p', parent] if parent else []), '-m', f'Evidence for {ticket_id}')
+    return pin
+
+
 def check_captures(a, approvals):
     summary, evidence, rows = capture_sections(a.template)
     tickets = [line[8:].split() for line in summary if line.startswith('Tickets:')]
@@ -260,6 +334,9 @@ def check_captures(a, approvals):
         pattern = rf'https://github.com/{re.escape(repo)}/blob/[0-9a-f]{{40}}/{re.escape(key)}/[\w-][\w.-]*\.png\?raw=true'
         pair = []
         for cell in (before, after):
+            if a.pictures and cell == 'new' and not pair:
+                pair.append(cell)
+                continue
             image = re.fullmatch(r'!\[[^\[\]]*\]\(([^()\s]+)\)', cell)
             require(image, f'{key}: embed exactly one image in each Before and After cell')
             src = image[1]
@@ -275,6 +352,13 @@ def check_captures(a, approvals):
 
 def check_publish(a):
     build(a)
+    for ticket_id in sorted(set(a.tickets)):
+        path = safe_path(Path.cwd(), Path('.git') / f'dispatch-publish-{ticket_id}.lock')
+        lock = a.locks.enter_context(path.open('a'))
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise ValueError(f'publish already running for {ticket_id}') from error
     instruct.check_stops(a.tickets)
     require(a.gate and all(g.strip() for g in a.gate), 'provide at least one --gate')
     clean(a)
@@ -287,15 +371,15 @@ def check_publish(a):
     a.reviewed_body = a.pr.read_text()
     approvals = publication_design(a)
     a.marked = bool(approvals)
-    text = a.reviewed_body.rstrip()
+    a.pictures = prepare_pictures(a)
+    text = (a.picture_body if a.pictures else a.reviewed_body).rstrip()
     body = list(template_lines(text)) if a.marked else text.splitlines()
     require([line for line in body if line in ('## Summary', '## Evidence', '## Merge Danger')]
             == ['## Summary', '## Evidence', '## Merge Danger'] and body[-1] == FOOTER,
             'pr.md needs Summary, Evidence, Merge Danger and final attribution')
     a.pending = Path(git(a.tree, 'rev-parse', '--absolute-git-dir')) / 'closeout-body-pending'
     if a.marked:
-        # A body containing the reviewed head cannot be committed into that head.
-        a.files.remove(a.pr)
+        # Commit the template; only the posted body names the resulting head.
         a.template = body
         a.head = a.capture_head = git(a.tree, 'rev-parse', 'HEAD')
         # Retry a failed gate, push or gh call only at the exact tip publish left.
@@ -322,7 +406,10 @@ def commit_files(a, subject):
             dest.unlink()
         else:
             dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src, dest)
+            if a.command == 'publish':
+                dest.write_bytes(SYNC['scrub'](src.read_bytes()))
+            else:
+                shutil.copy2(src, dest)
     if a.files:
         run('git', '--literal-pathspecs', 'add', '--', *a.files, cwd=a.tree)
     if git(a.tree, 'diff', '--cached', '--name-only', '-z'):
@@ -330,16 +417,40 @@ def commit_files(a, subject):
     a.head = git(a.tree, 'rev-parse', 'HEAD')
 
 
+def build_records(a):
+    files = set(a.files)
+    for ticket_id in a.tickets:
+        ticket_path = Path('tickets') / f'{ticket_id}.md'
+        if safe_path(Path.cwd(), ticket_path).is_file():
+            files.add(ticket_path)
+        folder = Path('builds') / ticket_id
+        for path in safe_path(Path.cwd(), folder).rglob('*'):
+            relative = path.relative_to(Path.cwd())
+            if SYNC['managed'](relative) and not path.is_dir():
+                require(safe_path(Path.cwd(), relative).is_file(), f'not a record file: {path}')
+                files.add(relative)
+    local, _ = SYNC['local_records'](a.target if a.separate else None)
+    for path in local:
+        if path.parent != Path('tickets') or path.suffix != '.md' or path in files:
+            continue
+        if safe_path(Path.cwd(), path).is_file() and 'status: closed' in path.read_text().split('\n---', 1)[0].splitlines():
+            print(f'Carrying closed ticket: {path.stem}')
+            files.add(path)
+    return sorted(files)
+
+
 def documents(a):
+    a.files = build_records(a)
     a.body = a.pr if a.marked else safe_path(a.tree, a.pr)
     # Keep the edit pending across a failed gate, push or gh call, not across
     # successful publishes (a later GitHub-only edit belongs to its author).
-    if a.marked or not a.body.exists() or a.body.read_bytes() != a.pr.read_bytes():
+    if a.marked or a.pictures or not a.body.exists() or a.body.read_bytes() != SYNC['scrub'](a.pr.read_bytes()):
         a.pending.touch()
     commit_files(a, f'docs({a.ticket}): publish change documents')
     if a.marked and a.capture_head != a.head:
         diff = subprocess.run(['git', 'diff', '--quiet', '--ignore-submodules=none', a.capture_head,
-                               a.head, '--', '.', ':(exclude)builds'], cwd=a.tree)
+                               a.head, '--', '.', ':(exclude)builds',
+                               *(f':(exclude,literal){p}' for p in a.files if p.parent == Path('tickets'))], cwd=a.tree)
         require(diff.returncode == 0,
                 f'recapture the final comparison and put "Captured: {a.target} {a.head}" in Evidence')
         a.pending.write_text(f'{a.target} {a.head} {a.capture_head}\n')
@@ -412,9 +523,12 @@ def run_gates(a, tree, branch, commit):
 def posted_body(a):
     """The body sent to GitHub: docket requires Captured to name the pull request's head.
 
-    documents() proved nothing outside builds/ differs between the captured tip and that head.
+    documents() proved nothing outside build records differs between the captured tip and that head.
     """
-    return a.reviewed_body.replace(f'Captured: {a.target} {a.capture_head}',
+    body = SYNC['scrub']((a.picture_body if a.pictures else a.reviewed_body).encode()).decode()
+    if not a.marked:
+        return body
+    return body.replace(f'Captured: {a.target} {a.capture_head}',
                                    f'Captured: {a.target} {a.head}')
 
 
@@ -467,11 +581,17 @@ def push(a):
             require(a.pr.read_text() == a.reviewed_body, 'pr.md changed; review again')
             check_captures(a, approvals)
             check_posted_body(a)
+    if a.command == 'publish' and a.pictures:
+        pin, files = a.pictures
+        submit(a, 'git', 'push', 'origin', f'{pin}:refs/heads/pr-assets')
+        tip = assets_tip()
+        for image in files:
+            verify_picture(pin, tip, image)
     submit(a, 'git', 'push', '-u', 'origin', f'{a.branch}:{a.branch}', cwd=a.tree)
 
 
 def pull_request(a):
-    if a.command == 'publish' and a.marked:
+    if a.command == 'publish' and (a.marked or a.pictures):
         # gh must post the bytes we checked even if the working copy changes during push.
         with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8') as snapshot:
             snapshot.write(posted_body(a))
@@ -498,6 +618,13 @@ def post_pull_request(a):
     if a.command == 'publish':
         a.pending.unlink(missing_ok=True)
     a.url = url
+    if a.command == 'publish':
+        require(re.fullmatch(r'https://github.com/[\w.-]+/[\w.-]+/pull/[1-9][0-9]*', url), 'invalid pull URL')
+        with ask.checkout_lock():
+            holds = json.loads(output('docket', 'hold', '--list', '--json'))
+            for target in a.tickets:
+                if target not in holds:
+                    run('docket', 'hold', target, '--reason', 'Review the pull request', '--waits-on', url)
 
 
 def owner_line(a):
@@ -645,13 +772,25 @@ def approved(a):
     require_approval(a, url, listed_head=pr['headRefOid'])
 
 
+def assets_tip():
+    tip = git('.', 'ls-remote', '--exit-code', 'origin', 'refs/heads/pr-assets').split('\t')[0]
+    run('git', 'fetch', '--no-tags', '--no-write-fetch-head', 'origin', tip)
+    return tip
+
+
+def verify_picture(pin, tip, image):
+    run('git', 'merge-base', '--is-ancestor', pin, tip)
+    entry = git('.', 'ls-tree', pin, '--', image)
+    require(entry.startswith('100644 blob ') and int(git('.', 'cat-file', '-s', f'{pin}:{image}')) > 0,
+            f'missing pr-assets image: {image}')
+
+
 def verify_images(a):
     report = safe_path(Path.cwd(), a.report).read_text()
     repo = output('gh', 'repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner')
     pattern = (rf'Image: https://github.com/{re.escape(repo)}/blob/([0-9a-f]{{40}})/'
                r'([\w.-]+)/([\w-][\w.-]*/[\w-][\w.-]*\.png)\?raw=true')
-    tip = git('.', 'ls-remote', '--exit-code', 'origin', 'refs/heads/pr-assets').split('\t')[0]
-    run('git', 'fetch', '--no-tags', '--no-write-fetch-head', 'origin', tip)
+    tip = assets_tip()
     covered = set()
     for line in report.splitlines():
         if not line.strip().startswith('Image:'):
@@ -660,11 +799,7 @@ def verify_images(a):
         match = re.fullmatch(pattern, line)
         require(match and match[2] in a.tickets, f'invalid design image: {line}')
         pin, ticket_id, path = match.groups()
-        run('git', 'merge-base', '--is-ancestor', pin, tip)
-        image = f'{ticket_id}/{path}'
-        entry = git('.', 'ls-tree', pin, '--', image)
-        require(entry.startswith('100644 blob ') and int(git('.', 'cat-file', '-s', f'{pin}:{image}')) > 0,
-                f'missing pr-assets image: {image}')
+        verify_picture(pin, tip, f'{ticket_id}/{path}')
         covered.add(ticket_id)
     require(covered == set(a.tickets), 'report needs Image: URL lines for every ticket on pr-assets')
 
@@ -717,7 +852,7 @@ def check_retire(a):
         if not a.discard_design_branch:
             verify_images(a)
     elif not a.unchanged:
-        merged_pull(a)
+        a.merged_url = merged_pull(a)['url']
     if os.path.lexists(a.tree):
         clean(a)
     if a.terminal:
@@ -804,6 +939,13 @@ def owner_ask(a, target, *, preflight=False):
 def ticket(a):
     parents = set()
     targets = [a.ticket] if a.only_primary else a.tickets
+    if not a.mockups and not a.unchanged:
+        # Only after verify_merged, before an owner ask checks for competing pulls.
+        with ask.checkout_lock():
+            for target in targets:
+                holds = json.loads(output('docket', 'hold', '--list', '--json'))
+                if holds.get(target, {}).get('waits_on') == a.merged_url:
+                    run('docket', 'release', target)
     if a.step or a.question:
         # Check every target before changing any ticket.
         for target in targets:
@@ -1134,6 +1276,11 @@ def main():
                 or ((a.copy is not None or a.then is not None) and not a.step)):
             parser.exit(2, f'refused: {forms}; --copy/--then need --step, '
                            '--option/--recommend/--evidence need --question\n')
+    with ExitStack() as a.locks:
+        return execute(a)
+
+
+def execute(a):
     plan = PLANS[a.command]
     index, effect = step(plan, -1, True)
     while effect:

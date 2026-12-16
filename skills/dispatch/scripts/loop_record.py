@@ -1,4 +1,5 @@
 """Read the latest value of each field in a dispatch loop.md record."""
+import os
 import re
 
 from docket_query import query
@@ -9,6 +10,14 @@ LABELS = ('Build name', 'Worktree', 'Branch', 'Base SHA', 'Coordinator', 'Author
 
 
 def read(ticket, text):
+    result = read_record(ticket, text)
+    for key in ('Worktree', 'Report', 'Brief'):
+        if result.get(key, '').startswith('~/'):
+            result[key] = os.path.expanduser(result[key])
+    return result
+
+
+def read_record(ticket, text):
     data = query('doc', 'show', 'loop', ticket)
     if data is None or 'state' not in data:
         # Legacy docket: parse the locked snapshot, including repeated Design lines.
