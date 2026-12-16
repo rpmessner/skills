@@ -549,7 +549,8 @@ def require_gates(a, view, listed_head):
     record = gate_record(a, listed_head)
     command = f'closeout.py regate {a.ticket}'
     require(record, f"missing gates; run {command} --gate '<command>' for all checks")
-    require(record.get('base') == a.target == view.get('baseRefOid'), f'base moved; run {command}')
+    # GitHub's baseRefOid is the base at the last head push, not the branch tip.
+    require(record.get('base') == a.target, f'base moved; run {command}')
 
 
 def passing(check):
@@ -1016,7 +1017,6 @@ def check_regate(a):
     build(a)
     pr = build_pull(a)
     require(pr['state'] == 'OPEN' and pr['isCrossRepository'] is False, 'need an open same-repo PR')
-    require(pr['baseRefOid'] == a.target, 'base moved during lookup; retry regate')
     a.head = pr['headRefOid']
     require(re.fullmatch('[0-9a-f]{40}', a.head) and
             git('.', 'rev-parse', 'refs/remotes/origin/' + a.branch) == a.head,

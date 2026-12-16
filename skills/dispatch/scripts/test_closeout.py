@@ -1309,6 +1309,7 @@ fi
         self.git(self.tree, 'commit', '-qam', 'feature')
         self.cli(*PUBLISH, '--gate', 'test "$(cat code)" = feature', '--gate', 'pwd > "$HOME/gated"')
         self.tip = self.git(self.tree, 'rev-parse', 'HEAD')
+        stale = self.git(self.repo, 'rev-parse', 'origin/main')  # GitHub keeps the base it saw at the last push.
         (self.repo/('code' if conflict else 'other')).write_text('base')
         self.git(self.repo, 'add', 'code' if conflict else 'other')
         self.git(self.repo, 'commit', '-qm', 'other change')
@@ -1317,7 +1318,7 @@ fi
         self.receipt = self.docs/'gates.json'
         self.worktrees = self.git(self.repo, 'worktree', 'list', '--porcelain')
         pr = dict(url=PULL, state='OPEN', headRefOid=self.tip, headRefName='feat/demo', baseRefName='main',
-                  baseRefOid=self.base, isCrossRepository=False, statusCheckRollup=[])
+                  baseRefOid=stale, isCrossRepository=False, statusCheckRollup=[])
         self.env.update(PRS=json.dumps([pr]), VIEW=json.dumps(pr), URL=PULL, RECORD=RECORD.replace(HEAD, self.tip),
                         CHECKOUT=json.dumps(dict(checkout=str(self.repo), reason='tracked')))
 
@@ -1380,9 +1381,14 @@ fi
         self.approval_build()
         self.env['VIEW'] = json.dumps(dict(self.view, headRefOid='b'*40))
         self.assertIn('publish again', self.cli('approved', 'x-1', code=2))
+        # GitHub's baseRefOid goes stale when the base moves; only the fetched tip counts.
         self.env['VIEW'] = json.dumps(dict(self.view, baseRefOid='b'*40))
-        self.assertIn('closeout.py regate x-1', self.cli('approved', 'x-1', code=2))
+        self.assertIn('gh pr merge', self.cli('approved', 'x-1'))
         self.env['VIEW'] = json.dumps(self.view)
+        good = self.receipt.read_text()
+        self.receipt.write_text(json.dumps(dict(json.loads(good), base='b'*40)))
+        self.assertIn('closeout.py regate x-1', self.cli('approved', 'x-1', code=2))
+        self.receipt.write_text(good)
         self.receipt.write_text(json.dumps(dict(base=self.view['baseRefOid'], tip='b'*40, gates=[
             dict(command='true', exit=0, time='2026-12-15T12:00:00+00:00')])))
         self.assertIn('publish again', self.cli('approved', 'x-1', code=2))
