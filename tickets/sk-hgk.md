@@ -2,7 +2,7 @@
 id: sk-hgk
 title: "Dispatch understands tickets you approve from a message: the undo window and the chat flag"
 type: chore
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-16
-closed: null
-close_reason: null
+closed: 2026-12-16
+close_reason: "PR 135 merged: go-state.py and launch.py treat waiting_for_undo as wait in both docket reads; chat.md has the owner request line (reps 0/5 to 5/5 on both cases). 378 tests pass. The real flag and state first run after docket-79v.2 merges."
 ---
 
 ## For you
