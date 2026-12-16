@@ -131,10 +131,13 @@ def build(a):
 
 
 def clean(a):
-    tree = a.tree
+    return clean_tree(a.tree, a.branch)
+
+
+def clean_tree(tree, branch):
     require((tree/'.git').is_file() and git(tree, 'rev-parse', '--show-toplevel') == str(tree)
             and Path(git(tree, 'rev-parse', '--path-format=absolute', '--git-common-dir')) == Path.cwd()/'.git'
-            and git(tree, 'branch', '--show-current') == a.branch, 'wrong worktree or branch')
+            and git(tree, 'branch', '--show-current') == branch, 'wrong worktree or branch')
     require(not Path(git(tree, 'rev-parse', '--absolute-git-dir'), 'MERGE_HEAD').exists(),
             'merge in progress')
     # Git status can hide local edits that worktree remove would discard.
@@ -381,10 +384,15 @@ def save_record(path, record):
 def gates(a):
     record = safe_path(Path.cwd(), a.pr.parent/'gates.json')
     record.unlink(missing_ok=True)  # A failed rerun must not leave a green receipt.
+    results = run_gates(a, a.tree, a.branch, a.head)
+    save_record(record, dict(base=a.target, tip=a.head, gates=results))
+
+
+def run_gates(a, tree, branch, commit):
     results = []
     for command in a.gate:
         try:
-            run('sh', '-ec', command, cwd=a.tree)
+            run('sh', '-ec', command, cwd=tree)
         except subprocess.CalledProcessError as error:
             path = gate_log(a, command, error)
             lines = os.fsdecode(error.stdout).splitlines() + os.fsdecode(error.stderr).splitlines()
@@ -393,9 +401,9 @@ def gates(a):
             summary = '\n'.join(failures or lines[-20:])
             raise ValueError(f'{error}\nlog: {path}\n{summary}') from error
         results.append(dict(command=command, exit=0, time=datetime.now(timezone.utc).isoformat()))
-        clean(a)
-        require(git(a.tree, 'rev-parse', 'HEAD') == a.head, 'commit changed during gates')
-    save_record(record, dict(base=a.target, tip=a.head, gates=results))
+        clean_tree(tree, branch)
+        require(git(tree, 'rev-parse', 'HEAD') == commit, 'commit changed during gates')
+    return results
 
 
 def posted_body(a):
@@ -518,19 +526,29 @@ def terminals(a):
     return targets
 
 
-def require_gates(a, view, listed_head):
-    retry = 'missing or stale gates; review and publish again, then get fresh approval'
+def gate_record(a, head):
+    retry = 'invalid gates or changed head; review and publish again, then get fresh approval'
+    path = safe_path(Path.cwd(), a.pr.parent/'gates.json')
     try:
-        path = safe_path(Path.cwd(), a.pr.parent/'gates.json')
         record = json.loads(path.read_text(), object_pairs_hook=unique_keys)
+    except FileNotFoundError:
+        return None
     except (OSError, ValueError, RecursionError) as exc:
         raise ValueError(retry) from exc
-    require(isinstance(record, dict) and record.get('base') == a.target == view.get('baseRefOid')
-            and record.get('tip') == listed_head == view.get('headRefOid')
+    require(isinstance(record, dict) and record.get('tip') == head
             and isinstance(record.get('gates'), list) and record['gates']
             and all(isinstance(g, dict) and type(g.get('exit')) is int and g['exit'] == 0
                     and all(isinstance(g.get(k), str) and g[k].strip() for k in ('command', 'time'))
                     for g in record['gates']), retry)
+    return record
+
+
+def require_gates(a, view, listed_head):
+    require(listed_head == view.get('headRefOid'), 'head changed; review and publish again')
+    record = gate_record(a, listed_head)
+    command = f'closeout.py regate {a.ticket}'
+    require(record, f"missing gates; run {command} --gate '<command>' for all checks")
+    require(record.get('base') == a.target == view.get('baseRefOid'), f'base moved; run {command}')
 
 
 def passing(check):
@@ -581,13 +599,9 @@ def require_approval(a, url, *, listed_head=None):
     print(f"gh pr merge {pull[3]} --merge --repo {repo} --match-head-commit {record['head']}")
 
 
-def approved(a):
-    if a.pull is not None:
-        checkout(a)
-        return require_approval(a, a.pull)
-    build(a)
+def build_pull(a):
     prs = json.loads(output('gh', 'pr', 'list', '--head', a.branch, '--state', 'all',
-                            '--json', 'state,url,headRefName,baseRefName,headRefOid'))
+                            '--json', 'state,url,headRefName,baseRefName,headRefOid,baseRefOid,isCrossRepository'))
     branch = [pr for pr in prs if pr['headRefName'] == a.branch]
     candidates = [pr for pr in branch if pr['state'] == 'OPEN']
     if not candidates:
@@ -596,6 +610,15 @@ def approved(a):
     require(len(candidates) == 1, 'ambiguous pull requests')
     pr = candidates[0]
     require(pr['baseRefName'] == a.base, 'PR targets a different base')
+    return pr
+
+
+def approved(a):
+    if a.pull is not None:
+        checkout(a)
+        return require_approval(a, a.pull)
+    build(a)
+    pr = build_pull(a)
     url = pr['url']
     if pr['state'] == 'MERGED':
         print(f'already merged {url}')
@@ -994,10 +1017,44 @@ def install(a):
     save_record(a.result, dict(result, exit=0))
 
 
+def check_regate(a):
+    build(a)
+    pr = build_pull(a)
+    require(pr['state'] == 'OPEN' and pr['isCrossRepository'] is False, 'need an open same-repo PR')
+    require(pr['baseRefOid'] == a.target, 'base moved during lookup; retry regate')
+    a.head = pr['headRefOid']
+    require(re.fullmatch('[0-9a-f]{40}', a.head) and
+            git('.', 'rev-parse', 'refs/remotes/origin/' + a.branch) == a.head,
+            'PR head differs from origin; review and publish again')
+    record = gate_record(a, a.head)
+    if not a.gate and record:
+        a.gate = [g['command'] for g in record['gates']]
+    require(a.gate and all(g.strip() for g in a.gate), 'provide --gate for every repo and ticket check')
+
+
+def regate(a):
+    path = safe_path(Path.cwd(), a.pr.parent/'gates.json')
+    path.unlink(missing_ok=True)  # Even a same-base rerun can fail.
+    with tempfile.TemporaryDirectory() as folder:
+        tree = Path(folder).resolve()/'trial'
+        try:
+            run('git', 'worktree', 'add', '--detach', tree, a.head)
+            run('git', 'merge', '--no-ff', '--no-edit', a.target, cwd=tree)
+            commit = git(tree, 'rev-parse', 'HEAD')
+            tree_id = git(tree, 'rev-parse', 'HEAD^{tree}')
+            results = run_gates(a, tree, '', commit)
+        finally:
+            # A failing post-checkout hook can leave the worktree registered.
+            if not tree.is_symlink() and (tree/'.git').is_file():
+                run('git', 'worktree', 'remove', '--force', tree)
+    save_record(path, dict(base=a.target, tip=a.head, tree=tree_id, gates=results))
+
+
 # Each plan starts with a read-only guard. Later failures leave work for a retry.
 PLANS = {
     'approved': (approved,),
     'install': (check_install, install),
+    'regate': (check_regate, regate),
     'publish': (check_publish, merge, documents, gates, push, pull_request),
     'records': (check_records, records_tree, records_commit, push, pull_request, remove_tree),
     'retire': (check_retire, sync_main, verify_merged, ticket, build_previews, try_it_previews,
@@ -1027,6 +1084,9 @@ def main():
     publish.add_argument('ticket')
     publish.add_argument('--title', required=True)
     publish.add_argument('--gate', action='append')
+    trial = commands.add_parser('regate')
+    trial.add_argument('ticket')
+    trial.add_argument('--gate', action='append')
     commands.add_parser('install').add_argument('ticket')
     retire = commands.add_parser('retire')
     retire.add_argument('ticket')
@@ -1094,6 +1154,8 @@ def main():
                         print(os.fsdecode(data).rstrip(), file=sys.stderr)
             if effect is approved:
                 return 2
+            if effect is regate:
+                print('trial failed; resolve and publish again', file=sys.stderr)
             for label, steps in [('completed', plan[:index]), ('remaining', plan[index:])]:
                 print(label + ':', ', '.join(f.__name__ for f in steps) or 'none', file=sys.stderr)
             return 2 if state == 'refused' else 1

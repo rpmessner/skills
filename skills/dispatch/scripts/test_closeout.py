@@ -1288,18 +1288,90 @@ fi
         self.receipt.write_text(json.dumps(dict(base=base, tip=HEAD, gates=[
             dict(command='true', exit=0, time='2026-12-15T12:00:00+00:00')])))
 
+    def advance_base(self, conflict=False):
+        (self.tree/'code').write_text('feature')
+        self.git(self.tree, 'commit', '-qam', 'feature')
+        self.cli(*PUBLISH, '--gate', 'test "$(cat code)" = feature', '--gate', 'pwd > "$HOME/gated"')
+        self.tip = self.git(self.tree, 'rev-parse', 'HEAD')
+        (self.repo/('code' if conflict else 'other')).write_text('base')
+        self.git(self.repo, 'add', 'code' if conflict else 'other')
+        self.git(self.repo, 'commit', '-qm', 'other change')
+        self.git(self.repo, 'push', '-q', 'origin', 'main')
+        self.base = self.git(self.repo, 'rev-parse', 'HEAD')
+        self.receipt = self.docs/'gates.json'
+        self.worktrees = self.git(self.repo, 'worktree', 'list', '--porcelain')
+        pr = dict(url=PULL, state='OPEN', headRefOid=self.tip, headRefName='feat/demo', baseRefName='main',
+                  baseRefOid=self.base, isCrossRepository=False, statusCheckRollup=[])
+        self.env.update(PRS=json.dumps([pr]), VIEW=json.dumps(pr), URL=PULL, RECORD=RECORD.replace(HEAD, self.tip),
+                        CHECKOUT=json.dumps(dict(checkout=str(self.repo), reason='tracked')))
+
+    def test_regate_preserves_approval(self):
+        self.advance_base()
+        self.assertIn('closeout.py regate x-1', self.cli('approved', 'x-1', code=2))
+        self.cli('regate', 'x-1')
+        record = json.loads(self.receipt.read_text())
+        self.assertEqual(record['base'], self.base)
+        self.assertEqual(record['tip'], self.tip)
+        self.assertEqual(self.git(self.repo, 'show', record['tree'] + ':other'), 'base')
+        self.assertEqual(self.git(self.repo, 'show', record['tree'] + ':code'), 'feature')
+        self.assertEqual(len(record['gates']), 2)
+        self.assertFalse(Path((self.root/'gated').read_text().strip()).exists())
+        self.assertEqual(self.worktrees, self.git(self.repo, 'worktree', 'list', '--porcelain'))
+        self.assertEqual(self.tip, self.git(self.remote, 'rev-parse', 'feat/demo'))
+        self.assertIn(f'--match-head-commit {self.tip}', self.cli('approved', 'x-1'))
+
+    def test_regate_legacy(self):
+        self.advance_base()
+        self.receipt.unlink()
+        self.assertIn('--gate', self.cli('regate', 'x-1', code=2))
+        self.cli('regate', 'x-1', '--gate', 'test -f other')
+        self.assertEqual(json.loads(self.receipt.read_text())['gates'][0]['command'], 'test -f other')
+        self.assertIn(f'--match-head-commit {self.tip}', self.cli('approved', 'x-1'))
+
+    def test_regate_failed_checkout(self):
+        self.advance_base()
+        hook = self.repo/'.git/hooks/post-checkout'
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text('#!/bin/sh\nexit 1\n')
+        hook.chmod(0o755)
+        self.cli('regate', 'x-1', code=1)
+        self.assertEqual(self.worktrees, self.git(self.repo, 'worktree', 'list', '--porcelain'))
+
+    def test_regate_conflict(self):
+        self.advance_base(conflict=True)
+        out = self.cli('regate', 'x-1', code=1)
+        self.assertEqual(self.worktrees, self.git(self.repo, 'worktree', 'list', '--porcelain'))
+        self.assertIn('publish again', out)
+
+    def test_regate_failure(self):
+        self.advance_base()
+        out = self.cli('regate', 'x-1', '--gate', 'touch dirt; echo failed >&2; exit 7', code=1)
+        self.assertEqual(self.worktrees, self.git(self.repo, 'worktree', 'list', '--porcelain'))
+        self.assertIn('stderr:\nfailed', (self.docs/'gate-fail-1.log').read_text())
+        self.assertIn('publish again', out)
+        self.assertFalse(self.receipt.exists())
+
+    def test_regate_changed_head(self):
+        self.advance_base()
+        self.git(self.tree, 'commit', '-qm', 'changed', '--allow-empty')
+        self.git(self.tree, 'push', '-q', 'origin', 'feat/demo')
+        pr = dict(json.loads(self.env['VIEW']), headRefOid=self.git(self.tree, 'rev-parse', 'HEAD'))
+        self.env.update(PRS=json.dumps([pr]), VIEW=json.dumps(pr))
+        self.assertIn('publish again', self.cli('regate', 'x-1', '--gate', 'true', code=2))
+        self.assertIn('publish again', self.cli('approved', 'x-1', code=2))
+
     def test_approved_requires_current_gates(self):
         self.approval_build()
-        for field in ('headRefOid', 'baseRefOid'):
-            with self.subTest(field=field):
-                self.env['VIEW'] = json.dumps(dict(self.view, **{field: 'b'*40}))
-                self.assertIn('publish again', self.cli('approved', 'x-1', code=2))
+        self.env['VIEW'] = json.dumps(dict(self.view, headRefOid='b'*40))
+        self.assertIn('publish again', self.cli('approved', 'x-1', code=2))
+        self.env['VIEW'] = json.dumps(dict(self.view, baseRefOid='b'*40))
+        self.assertIn('closeout.py regate x-1', self.cli('approved', 'x-1', code=2))
         self.env['VIEW'] = json.dumps(self.view)
         self.receipt.write_text(json.dumps(dict(base=self.view['baseRefOid'], tip='b'*40, gates=[
             dict(command='true', exit=0, time='2026-12-15T12:00:00+00:00')])))
         self.assertIn('publish again', self.cli('approved', 'x-1', code=2))
         self.receipt.unlink()
-        self.assertIn('publish again', self.cli('approved', 'x-1', code=2))
+        self.assertIn('closeout.py regate x-1 --gate', self.cli('approved', 'x-1', code=2))
 
     def test_approved_checks(self):
         self.approval_build()
