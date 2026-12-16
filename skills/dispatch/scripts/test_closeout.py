@@ -642,6 +642,40 @@ class CloseoutTest(unittest.TestCase):
     def test_design_legacy(self):
         self.assertIn('warning: no Design', self.publish())
 
+    def test_publish_ignores_unrelated_records(self):
+        self.work_branch()
+        other = self.repo/'builds/x-2'
+        other.mkdir()
+        (other/'report.md').symlink_to(self.report)
+        (self.repo/'tickets').mkdir()
+        (self.repo/'tickets/x-2.md').write_text('---\nstatus: closed\n---\n')
+        self.publish()
+        self.assertNotIn('x-2', self.git(self.remote, 'ls-tree', '-r', 'feat/demo'))
+
+    def test_publish_refuses_own_symlink(self):
+        (self.docs/'report-2.md').symlink_to(self.report)
+        self.assertIn('unsafe path', self.publish(code=1))
+
+    def test_publish_carries_pending_once(self):
+        self.work_branch()
+        (self.repo/'tickets').mkdir()
+        (self.repo/'tickets/x-3.md').write_text('---\nstatus: closed\n---\n')
+        pending = self.repo/'.git/dispatch-closed'
+        pending.write_text('x-3\n')
+        hook = self.remote/'hooks/pre-receive'
+        hook.write_text('#!/bin/sh\nexit 1\n')
+        hook.chmod(0o755)
+        self.assertIn('failed at push', self.publish(code=1))
+        self.assertEqual(pending.read_text(), 'x-3\n')
+        hook.unlink()
+        self.assertIn('Carrying closed ticket: x-3', self.publish())
+        self.assertEqual(pending.read_text(), '')
+        self.assertNotIn('Carrying closed ticket', self.publish())
+        self.git(self.remote, 'update-ref', 'refs/heads/work', 'feat/demo')
+        pending.write_text('x-3\n')
+        self.assertNotIn('Carrying closed ticket', self.publish())
+        self.assertEqual(pending.read_text(), '')
+
     def test_records_ride_publish_and_sync(self):
         tickets = self.repo/'tickets'
         tickets.mkdir()
@@ -652,7 +686,8 @@ class CloseoutTest(unittest.TestCase):
         (tickets/'x-2.md').write_text('---\nstatus: open\n---\n')
         (self.docs/'brief.md').write_text(f'work at {self.tree}')
         (self.docs/'gate-fail-1.log').write_text('private')
-        self.assertIn('x-3', self.publish())
+        (self.repo/'.git/dispatch-closed').write_text('x-3\n')
+        self.assertIn('Carrying closed ticket: x-3', self.publish())
         self.assertIn(str(self.tree), current.read_text())
         self.assertEqual(self.git(self.remote, 'show', 'feat/demo:builds/x-1/brief.md'), 'work at ~/build')
         self.assertTrue(self.git(self.remote, 'show', 'feat/demo:tickets/x-1.md').endswith('~/build'))
@@ -1779,6 +1814,7 @@ fi
         nested.touch()
         self.assert_retired_without_changes(self.cli(*RETIRE))
         self.assertEqual(self.status.read_text(), 'closed')
+        self.assertEqual((self.repo/'.git/dispatch-closed').read_text(), 'x-1\n')
 
     def test_close_clears_leftover_go_mark(self):
         self.build_without_pr()

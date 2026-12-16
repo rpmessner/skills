@@ -423,6 +423,43 @@ def commit_files(a, subject):
     a.head = git(a.tree, 'rev-parse', 'HEAD')
 
 
+def lock_closed(stack):
+    # checkout_base requires the main checkout. Keep this lock separate from
+    # ask.checkout_lock so a gate never blocks a stop request.
+    common = Path.cwd()/'.git'
+    lock = stack.enter_context(safe_path(common, 'dispatch-closed.lock').open('a'))
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    return safe_path(common, 'dispatch-closed')
+
+
+def pending_tickets(a):
+    with ExitStack() as stack:
+        pending = lock_closed(stack)
+        if not pending.exists():
+            return []
+        paths = []
+        ids = pending.read_text().splitlines()
+        for ticket_id in dict.fromkeys(ids):
+            require(re.fullmatch(r'[a-zA-Z0-9][\w.-]*', ticket_id), 'invalid pending ticket')
+            path = Path('tickets') / f'{ticket_id}.md'
+            src = safe_path(Path.cwd(), path)
+            if not src.is_file():
+                continue
+            if git('.', 'ls-tree', a.target, '--', path):
+                if SYNC['published_copy'](path, src.read_bytes(), SYNC['git']('show', f'{a.target}:{path}')):
+                    continue
+            paths.append(path)
+        if len(paths) != len(ids):
+            with tempfile.NamedTemporaryFile(dir=pending.parent, mode='w', delete=False) as tmp:
+                tmp.writelines(f'{path.stem}\n' for path in paths)
+            os.replace(tmp.name, pending)
+        if paths:
+            # Reserve the list through the branch push, including gates.
+            a.closed_lock = a.locks.enter_context(stack.pop_all())
+            a.closed_list = pending
+        return paths
+
+
 def build_records(a):
     files = set(a.files)
     for ticket_id in a.tickets:
@@ -432,16 +469,15 @@ def build_records(a):
         folder = Path('builds') / ticket_id
         for path in safe_path(Path.cwd(), folder).rglob('*'):
             relative = path.relative_to(Path.cwd())
-            if SYNC['managed'](relative) and not path.is_dir():
+            if SYNC['managed'](relative) and (path.is_symlink() or not path.is_dir()):
                 require(safe_path(Path.cwd(), relative).is_file(), f'not a record file: {path}')
                 files.add(relative)
-    local, _ = SYNC['local_records'](a.target if a.separate else None)
-    for path in local:
-        if path.parent != Path('tickets') or path.suffix != '.md' or path in files:
-            continue
-        if safe_path(Path.cwd(), path).is_file() and 'status: closed' in path.read_text().split('\n---', 1)[0].splitlines():
-            print(f'Carrying closed ticket: {path.stem}')
-            files.add(path)
+    closed = pending_tickets(a)
+    if closed:
+        print(f'Closed tickets: {len(closed)}')
+    for path in closed:
+        print(f'Carrying closed ticket: {path.stem}', flush=True)
+        files.add(path)
     return sorted(files)
 
 
@@ -594,6 +630,9 @@ def push(a):
         for image in files:
             verify_picture(pin, tip, image)
     submit(a, 'git', 'push', '-u', 'origin', f'{a.branch}:{a.branch}', cwd=a.tree)
+    if hasattr(a, 'closed_list'):
+        a.closed_list.write_text('')
+        a.closed_lock.close()
 
 
 def pull_request(a):
@@ -970,7 +1009,11 @@ def ticket(a):
                     run('docket', 'release', target)
         elif a.close:
             if status != 'closed':
-                run('docket', 'close', target, '--reason', a.close)
+                with ExitStack() as stack:
+                    pending = lock_closed(stack)
+                    with pending.open('a') as stream:
+                        run('docket', 'close', target, '--reason', a.close)
+                        print(target, file=stream)
                 if current.get('parent'):
                     parents.add(current['parent'])
         else:
