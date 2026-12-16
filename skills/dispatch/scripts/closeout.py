@@ -728,24 +728,7 @@ def terminals(a):
     require(parent or not children, 'cannot verify orphaned children')
     for child in children:
         require(child['state'] == 'finished', f'live child {child["address"]}')
-    targets = children + ([parent] if parent else [])
-    known = {row['address'] for row in targets}
-    scratch = json.loads(output('hc', 'ls', '--all', '--label', f'ticket={a.ticket}',
-                                '--label', 'scratch=1', '--json'))['terminals']
-    require(isinstance(scratch, list), 'invalid scratch listing')
-    for row in scratch:
-        address = row['address']
-        if address in known:
-            continue
-        info = json.loads(output('hc', 'get', address))
-        require(info['address'] == address, f'cannot verify ownership of {address}')
-        labels = info.get('labels', {})
-        if labels.get('ticket') != a.ticket or labels.get('scratch') != '1':
-            continue
-        require(info['state'] == 'finished', f'live scratch terminal {address}')
-        targets.append(info)
-        known.add(address)
-    return targets
+    return children + ([parent] if parent else [])
 
 
 def gate_record(a, head):
@@ -1133,6 +1116,38 @@ def remove_terminals(a):
     return removed
 
 
+def remove_scratch(a):
+    removed = []
+    errors = (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError)
+    for ticket_id in ([a.ticket] if a.only_primary else a.tickets):
+        try:
+            rows = json.loads(output('hc', 'ls', '--all', '--label', f'ticket={ticket_id}',
+                                     '--label', 'scratch=1', '--json'))['terminals']
+            require(isinstance(rows, list), 'invalid scratch listing')
+            addresses = [row['address'] for row in rows]
+            require(all(isinstance(addr, str) and addr for addr in addresses), 'invalid scratch address')
+        except errors as exc:
+            print(f'cannot list scratch terminals for {ticket_id}: {exc}', file=sys.stderr)
+            continue
+        for address in addresses:
+            if address == a.terminal:
+                continue
+            try:
+                info = json.loads(output('hc', 'get', address, '--json'))
+                require(info['address'] == address, f'cannot verify ownership of {address}')
+                labels = info['labels']
+                if labels['ticket'] != ticket_id or labels['scratch'] != '1':
+                    continue
+                if info['state'] != 'finished':
+                    print(f"keeping {info['state']} scratch terminal {address}")
+                    continue
+                run('hc', 'rm', address)
+                removed.append(address)
+            except errors as exc:
+                print(f'skipping scratch terminal {address}: {exc}', file=sys.stderr)
+    return removed
+
+
 def remove_tree(a):
     if os.path.lexists(a.tree):
         for runtime in clean(a):
@@ -1335,7 +1350,7 @@ PLANS = {
     'publish': (check_publish, merge, documents, gates, push, pull_request),
     'records': (check_records, records_tree, records_commit, push, pull_request, remove_tree),
     'retire': (check_retire, sync_main, verify_merged, ticket, build_previews, try_it_previews,
-               remove_terminals, remove_tree, remove_branch),
+               remove_terminals, remove_scratch, remove_tree, remove_branch),
 }
 
 
@@ -1347,7 +1362,7 @@ TARGETS = {
 
 
 def target(a, effect):
-    if effect is ticket and not a.only_primary:
+    if effect in (ticket, remove_scratch) and not a.only_primary:
         return ','.join(a.tickets)
     if effect is try_it_previews:
         return 'try-it-' + a.ticket
@@ -1427,9 +1442,9 @@ def execute(a):
                 if a.unchanged or a.mockups:
                     plan = tuple(f for f in plan if f is not verify_merged)
                 if not a.terminal:
-                    plan = tuple(f for f in plan if f is not remove_terminals)
+                    plan = tuple(f for f in plan if f not in (remove_terminals, remove_scratch))
             result = 'ok'
-            if effect is remove_terminals and detail:
+            if effect in (remove_terminals, remove_scratch) and detail:
                 result += ' removed ' + ' '.join(detail)
             if effect is ticket and a.mockups:
                 result = 'open for design approval'
