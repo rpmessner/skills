@@ -2,7 +2,7 @@
 id: sk-4wr.3
 title: "Give each role its own guards and stop condition"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: sk-4wr
 blocked_by: ["sk-4wr.1","sk-4wr.2"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-15
-closed: null
-close_reason: null
+closed: 2026-12-16
+close_reason: "PR 128 merged: house-guard runs recorded-asks.py and stalled-go.py at pi turn end (agent_before_settle), continues once on a block, reports a hook that cannot run; tests are isolated from the caller Herdr identity. Role command limits are live in dotfiles (pull request 93). A role-labelled pi session is first tried in sk-4wr.8."
 ---
 
 ## For you
