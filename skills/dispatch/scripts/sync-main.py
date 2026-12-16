@@ -5,6 +5,7 @@ import filecmp
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -92,8 +93,14 @@ FOLDERS = ('tickets', 'questions', 'steps', 'builds')
 
 
 def managed(path):
-    return (len(path.parts) > 1 and path.parts[0] in FOLDERS
-            and not (path.parts[0] == 'builds' and path.parts[2:3] == ('evidence',)))
+    if len(path.parts) < 2 or path.parts[0] not in FOLDERS:
+        return False
+    if path.parts[0] == 'builds':
+        if path.parts[2:3] == ('evidence',):
+            return False
+        if len(path.parts) == 3 and re.fullmatch(r'gate-fail-[0-9]+\.log', path.name):
+            return False
+    return True
 
 
 def local_records(work_tip=None):
