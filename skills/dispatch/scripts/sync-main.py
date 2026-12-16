@@ -109,19 +109,19 @@ def scrub(contents):
 
 
 def published_copy(path, contents, incoming):
-    return contents == incoming or (path.parts[0] in ('tickets', 'builds') and scrub(contents) == incoming)
+    return contents == incoming or (managed(path) and scrub(contents) == incoming)
 
 
-def local_records(work_tip=None):
+def local_records(work_tip=None, *, folders=FOLDERS):
     # Only local edits are candidates. Diffing against work directly would
     # mistake records present only on work for local deletions.
-    tracked = git('diff', '--no-renames', '--name-only', '-z', 'HEAD', '--', *FOLDERS)
-    new = git('ls-files', '--others', '--exclude-standard', '-z', '--', *FOLDERS)
+    tracked = git('--no-optional-locks', 'diff', '--no-renames', '--name-only', '-z', 'HEAD', '--', *folders)
+    new = git('ls-files', '--others', '--exclude-standard', '-z', '--', *folders)
     files = {Path(os.fsdecode(raw)) for raw in (tracked + new).split(b'\0') if raw}
     files = {path for path in files if managed(path)}
     identical = set()
     if work_tip:
-        entries = git('ls-tree', '-rz', work_tip, '--', *FOLDERS)
+        entries = git('ls-tree', '-rz', work_tip, '--', *folders)
         blobs = {}
         for entry in entries.split(b'\0')[:-1]:
             meta, raw = entry.split(b'\t', 1)
@@ -137,7 +137,8 @@ def local_records(work_tip=None):
             mode, blob = blobs[path]
             if not mode.startswith(b'100'):
                 raise Refused(f'not a regular record on work branch: {path}')
-            if path.is_file() and published_copy(path, path.read_bytes(), git('cat-file', 'blob', blob)):
+            if (path.is_file() and bool(path.stat().st_mode & 0o100) == (mode == b'100755')
+                    and published_copy(path, path.read_bytes(), git('cat-file', 'blob', blob))):
                 identical.add(path)
     return sorted(files - identical), sorted(identical)
 

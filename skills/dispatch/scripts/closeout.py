@@ -62,7 +62,7 @@ def run(*args, cwd=None):
 def checkout(a):
     if a.ticket is not None:
         require(re.fullmatch(r'[a-zA-Z0-9][\w.-]*', a.ticket), 'invalid ticket')
-    a.default, a.base, a.target = SYNC['checkout_base']()
+    a.default, a.base, a.target = SYNC['checkout_base'](dry_run=a.command == 'records' and a.list)
     a.separate = a.base != a.default
     a.protected = a.target if a.separate else 'HEAD'
     if a.command in ('publish', 'records') and not a.separate:
@@ -412,15 +412,51 @@ def commit_files(a, subject):
             dest.unlink()
         else:
             dest.parent.mkdir(parents=True, exist_ok=True)
-            if a.command == 'publish':
-                dest.write_bytes(SYNC['scrub'](src.read_bytes()))
-            else:
-                shutil.copy2(src, dest)
+            dest.write_bytes(SYNC['scrub'](src.read_bytes()))
+            if a.command == 'records':
+                shutil.copymode(src, dest)
     if a.files:
         run('git', '--literal-pathspecs', 'add', '--', *a.files, cwd=a.tree)
     if git(a.tree, 'diff', '--cached', '--name-only', '-z'):
         run('git', 'commit', '-m', subject, '-m', TRAILER, cwd=a.tree)
     a.head = git(a.tree, 'rev-parse', 'HEAD')
+
+
+def lock_closed(stack):
+    # checkout_base requires the main checkout. Keep this lock separate from
+    # ask.checkout_lock so a gate never blocks a stop request.
+    common = Path.cwd()/'.git'
+    lock = stack.enter_context(safe_path(common, 'dispatch-closed.lock').open('a'))
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    return safe_path(common, 'dispatch-closed')
+
+
+def pending_tickets(a):
+    with ExitStack() as stack:
+        pending = lock_closed(stack)
+        if not pending.exists():
+            return []
+        paths = []
+        ids = pending.read_text().splitlines()
+        for ticket_id in dict.fromkeys(ids):
+            require(re.fullmatch(r'[a-zA-Z0-9][\w.-]*', ticket_id), 'invalid pending ticket')
+            path = Path('tickets') / f'{ticket_id}.md'
+            src = safe_path(Path.cwd(), path)
+            if not src.is_file():
+                continue
+            if git('.', 'ls-tree', a.target, '--', path):
+                if SYNC['published_copy'](path, src.read_bytes(), SYNC['git']('show', f'{a.target}:{path}')):
+                    continue
+            paths.append(path)
+        if len(paths) != len(ids):
+            with tempfile.NamedTemporaryFile(dir=pending.parent, mode='w', delete=False) as tmp:
+                tmp.writelines(f'{path.stem}\n' for path in paths)
+            os.replace(tmp.name, pending)
+        if paths:
+            # Reserve the list through the branch push, including gates.
+            a.closed_lock = a.locks.enter_context(stack.pop_all())
+            a.closed_list = pending
+        return paths
 
 
 def build_records(a):
@@ -432,16 +468,15 @@ def build_records(a):
         folder = Path('builds') / ticket_id
         for path in safe_path(Path.cwd(), folder).rglob('*'):
             relative = path.relative_to(Path.cwd())
-            if SYNC['managed'](relative) and not path.is_dir():
+            if SYNC['managed'](relative) and (path.is_symlink() or not path.is_dir()):
                 require(safe_path(Path.cwd(), relative).is_file(), f'not a record file: {path}')
                 files.add(relative)
-    local, _ = SYNC['local_records'](a.target if a.separate else None)
-    for path in local:
-        if path.parent != Path('tickets') or path.suffix != '.md' or path in files:
-            continue
-        if safe_path(Path.cwd(), path).is_file() and 'status: closed' in path.read_text().split('\n---', 1)[0].splitlines():
-            print(f'Carrying closed ticket: {path.stem}')
-            files.add(path)
+    closed = pending_tickets(a)
+    if closed:
+        print(f'Closed tickets: {len(closed)}')
+    for path in closed:
+        print(f'Carrying closed ticket: {path.stem}', flush=True)
+        files.add(path)
     return sorted(files)
 
 
@@ -594,6 +629,9 @@ def push(a):
         for image in files:
             verify_picture(pin, tip, image)
     submit(a, 'git', 'push', '-u', 'origin', f'{a.branch}:{a.branch}', cwd=a.tree)
+    if hasattr(a, 'closed_list'):
+        a.closed_list.write_text('')
+        a.closed_lock.close()
 
 
 def pull_request(a):
@@ -970,7 +1008,11 @@ def ticket(a):
                     run('docket', 'release', target)
         elif a.close:
             if status != 'closed':
-                run('docket', 'close', target, '--reason', a.close)
+                with ExitStack() as stack:
+                    pending = lock_closed(stack)
+                    with pending.open('a') as stream:
+                        run('docket', 'close', target, '--reason', a.close)
+                        print(target, file=stream)
                 if current.get('parent'):
                     parents.add(current['parent'])
         else:
@@ -1086,10 +1128,13 @@ def records_branch(a):
 
 def check_records(a):
     checkout(a)
-    a.files, _ = SYNC['local_records'](a.target if a.separate else None)
-    require(a.files, 'nothing to publish')
-    a.branch = records_branch(a)
-    require(not git('.', 'ls-files', '--unmerged', '-z', '--', *FOLDERS), 'unmerged records')
+    folders = [folder for folder in FOLDERS if not a.folder or folder in a.folder]
+    require(not git('.', 'ls-files', '--unmerged', '-z', '--', *folders), 'unmerged records')
+    a.files, _ = SYNC['local_records'](a.target, folders=folders)
+    a.counts = '\n'.join(f'- {folder}: {sum(f.parts[0] == folder for f in a.files)}' for folder in folders)
+    if not a.list:
+        require(a.files, 'nothing to publish')
+        a.branch = records_branch(a)
     a.deletions = set()
     for file in a.files:
         src = safe_path(Path.cwd(), file)
@@ -1108,7 +1153,6 @@ def records_commit(a):
     commit_files(a, f'docs({a.ticket}): coordinator records')
     changed = git(a.tree, 'diff', '--no-renames', '--name-only', '-z', a.target, a.head).split('\0')
     require(set(filter(None, changed)) == set(map(str, a.files)), 'unexpected records diff')
-    counts = '\n'.join(f'- {folder}: {sum(f.parts[0] == folder for f in a.files)}' for folder in FOLDERS)
     closed = []
     for file in a.files:
         if file.parent == Path('tickets') and file.suffix == '.md' and file not in a.deletions:
@@ -1118,7 +1162,7 @@ def records_commit(a):
     a.body = Path(git(a.tree, 'rev-parse', '--absolute-git-dir')) / 'records-pr.md'
     a.body.write_text(f'''## Summary
 
-{counts}
+{a.counts}
 
 Closed tickets: {', '.join(closed) or 'none'}.
 
@@ -1271,9 +1315,13 @@ def main():
     retire.add_argument('--waits-on', metavar='TICKET', help='wait for a non-closed ticket')
     retire.add_argument('--only-primary', action='store_true')
     records = commands.add_parser('records')
-    records.add_argument('--ticket', required=True)
-    records.add_argument('--title', required=True)
+    records.add_argument('--ticket')
+    records.add_argument('--title')
+    records.add_argument('--list', action='store_true', help='show paths and counts without publishing')
+    records.add_argument('--folder', action='append', choices=FOLDERS, help='limit to this folder (repeatable)')
     a = parser.parse_args()
+    if a.command == 'records' and not a.list and not (a.ticket and a.title):
+        records.error('--ticket and --title are required unless listing')
     if a.command == 'retire':
         selected = [v for v in (a.step, a.question, a.waits_on) if v is not None]
         if (len(selected) != int(a.keep is not None) or any(not v.strip() for v in selected)
@@ -1292,6 +1340,9 @@ def execute(a):
     while effect:
         try:
             detail = effect(a)
+            if effect is check_records and a.list:
+                print(*a.files, a.counts, sep='\n')
+                return 0
             if effect is check_retire:
                 if a.unchanged or a.mockups:
                     plan = tuple(f for f in plan if f is not verify_merged)

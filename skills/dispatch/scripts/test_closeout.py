@@ -642,6 +642,40 @@ class CloseoutTest(unittest.TestCase):
     def test_design_legacy(self):
         self.assertIn('warning: no Design', self.publish())
 
+    def test_publish_ignores_unrelated_records(self):
+        self.work_branch()
+        other = self.repo/'builds/x-2'
+        other.mkdir()
+        (other/'report.md').symlink_to(self.report)
+        (self.repo/'tickets').mkdir()
+        (self.repo/'tickets/x-2.md').write_text('---\nstatus: closed\n---\n')
+        self.publish()
+        self.assertNotIn('x-2', self.git(self.remote, 'ls-tree', '-r', 'feat/demo'))
+
+    def test_publish_refuses_own_symlink(self):
+        (self.docs/'report-2.md').symlink_to(self.report)
+        self.assertIn('unsafe path', self.publish(code=1))
+
+    def test_publish_carries_pending_once(self):
+        self.work_branch()
+        (self.repo/'tickets').mkdir()
+        (self.repo/'tickets/x-3.md').write_text('---\nstatus: closed\n---\n')
+        pending = self.repo/'.git/dispatch-closed'
+        pending.write_text('x-3\n')
+        hook = self.remote/'hooks/pre-receive'
+        hook.write_text('#!/bin/sh\nexit 1\n')
+        hook.chmod(0o755)
+        self.assertIn('failed at push', self.publish(code=1))
+        self.assertEqual(pending.read_text(), 'x-3\n')
+        hook.unlink()
+        self.assertIn('Carrying closed ticket: x-3', self.publish())
+        self.assertEqual(pending.read_text(), '')
+        self.assertNotIn('Carrying closed ticket', self.publish())
+        self.git(self.remote, 'update-ref', 'refs/heads/work', 'feat/demo')
+        pending.write_text('x-3\n')
+        self.assertNotIn('Carrying closed ticket', self.publish())
+        self.assertEqual(pending.read_text(), '')
+
     def test_records_ride_publish_and_sync(self):
         tickets = self.repo/'tickets'
         tickets.mkdir()
@@ -652,7 +686,8 @@ class CloseoutTest(unittest.TestCase):
         (tickets/'x-2.md').write_text('---\nstatus: open\n---\n')
         (self.docs/'brief.md').write_text(f'work at {self.tree}')
         (self.docs/'gate-fail-1.log').write_text('private')
-        self.assertIn('x-3', self.publish())
+        (self.repo/'.git/dispatch-closed').write_text('x-3\n')
+        self.assertIn('Carrying closed ticket: x-3', self.publish())
         self.assertIn(str(self.tree), current.read_text())
         self.assertEqual(self.git(self.remote, 'show', 'feat/demo:builds/x-1/brief.md'), 'work at ~/build')
         self.assertTrue(self.git(self.remote, 'show', 'feat/demo:tickets/x-1.md').endswith('~/build'))
@@ -1779,6 +1814,7 @@ fi
         nested.touch()
         self.assert_retired_without_changes(self.cli(*RETIRE))
         self.assertEqual(self.status.read_text(), 'closed')
+        self.assertEqual((self.repo/'.git/dispatch-closed').read_text(), 'x-1\n')
 
     def test_close_clears_leftover_go_mark(self):
         self.build_without_pr()
@@ -1899,6 +1935,58 @@ fi
         self.assertIn('failed at sync_main', self.cli(*RETIRE, code=1))
         self.assertEqual(self.status.read_text(), 'in_progress')
         self.assertNotIn('hc kill', self.calls.read_text())
+
+    def test_records_scrub_and_sync(self):
+        files = ['questions/q', 'steps/s.json', 'tickets/x-1.md', 'builds/x-1/report.md']
+        for name in files:
+            path = self.repo/name
+            path.parent.mkdir(exist_ok=True)
+            path.write_text(f'"{self.tree}"')
+        self.cli(*RECORDS)
+        for name in files:
+            self.assertEqual(self.git(self.remote, 'show', f'chore/x-1-records:{name}'), '"~/build"')
+            self.assertEqual((self.repo/name).read_text(), f'"{self.tree}"')
+        self.git(self.remote, 'update-ref', 'refs/heads/main', 'chore/x-1-records')
+        subprocess.check_output([sys.executable, SCRIPT.with_name('sync-main.py'), '.'],
+                                cwd=self.repo, env=self.env)
+        self.assertEqual(self.git(self.repo, 'status', '--porcelain'), '')
+        for name in files:
+            self.assertEqual((self.repo/name).read_text(), '"~/build"')
+        (self.repo/files[0]).write_text(f'"{self.tree}"')
+        self.assertNotIn(files[0], self.cli('records', '--list'))
+
+    def test_records_list_is_read_only(self):
+        self.work_branch()
+        (self.repo/'tickets').mkdir()
+        (self.repo/'tickets/x-1.md').write_text('ticket')
+        (self.repo/'steps').mkdir()
+        (self.repo/'steps/s.json').write_text('{}')
+        (self.repo/'.git/FETCH_HEAD').unlink(missing_ok=True)
+
+        def snapshot():
+            return {p: p.read_bytes() for root in (self.repo, self.remote)
+                    for p in root.rglob('*') if p.is_file()}
+
+        before = snapshot()
+        out = self.cli('records', '--list', '--folder', 'tickets', '--folder', 'steps')
+        self.assertEqual(snapshot(), before)
+        self.assertNotIn('gh pr', self.calls.read_text())
+        self.assertEqual([line for line in out.splitlines() if '/' in line],
+                         ['steps/s.json', 'tickets/x-1.md'])
+        for count in ('tickets: 1', 'steps: 1'):
+            self.assertIn(count, out)
+
+    def test_records_folder(self):
+        self.work_branch()
+        (self.docs/'link').symlink_to(self.report)
+        (self.repo/'tickets').mkdir()
+        (self.repo/'tickets/x-1.md').write_text('ticket')
+        self.cli(*RECORDS, '--folder', 'tickets')
+        self.assertEqual(self.git(self.remote, 'diff', '--name-only', 'work', 'chore/x-1-records'),
+                         'tickets/x-1.md')
+        body = (self.root/'body').read_text()
+        self.assertIn('tickets: 1', body)
+        self.assertNotIn('builds: 3', body)
 
     def test_no_records(self):
         self.git(self.repo, 'add', 'builds')
