@@ -124,6 +124,23 @@ def pair_space(address, repo, role):
     return space
 
 
+# On --pair, verified live roles determine the ordered launches needed
+# to reach both-live. A failed launch stops the sequence; rerun to rediscover.
+PAIR_STARTS = {
+    (False, False): ('coordinator', 'owner-chat'),
+    (True, False): ('owner-chat',),
+    (False, True): ('coordinator',),
+    (True, True): (),
+}
+
+
+def pair_plan(spaces):
+    if len(set(spaces.values())) > 1:
+        raise ValueError('live chat and coordinator have different herdr.space labels')
+    state = ('coordinator' in spaces, 'owner-chat' in spaces)
+    return next(iter(spaces.values()), None), PAIR_STARTS[state]
+
+
 def launch_space(repo, layout):
     caller = os.environ.get('HC_TERMINAL_ID')
     if caller and layout:
@@ -166,8 +183,15 @@ def resume_id(repo, terminal):
 
 def recovery(repo, name, role, finished, fresh, agent, *, headless=False):
     # hc ls omits both finished_ms and labels. Never skip a newer normal exit.
-    records = (json.loads(subprocess.check_output(['hc', 'get', address, '--json']))
-               for address in finished)
+    records = []
+    for address in finished:
+        row = json.loads(subprocess.check_output(['hc', 'get', address, '--json']))
+        labels = row['labels']
+        if (row['address'] != address or row['state'] != 'finished'
+                or labels.get('role') != role or Path(row['cwd']).resolve() != repo
+                or 'ticket' in labels or 'scratch' in labels):
+            raise ValueError(f'cannot verify {address} as a finished {role} in {repo}')
+        records.append(row)
     last = max(records, key=lambda row: row['finished_ms'], default=None)
     if not last:
         return None, None, agent or 'claude'
@@ -320,33 +344,36 @@ def ensure(args, repo, name, role):
         layout = None
 
     should_focus = args.pair or args.focus or address is not None
-    targets = [(name, role, address, finished)]
-    space = name if args.global_role else launch_space(repo, layout)
+    focus_role = 'owner-chat' if args.pair else role
+    names = {role: name, 'owner-chat': name + '-chat'}
+    live, history = {role: address}, {role: finished}
+    starts = () if address else (role,)
+    space = name if args.global_role else None
     if args.pair:
-        targets.append((name + '-chat', 'owner-chat', *existing(repo, 'owner-chat', None, False)))
-        spaces = {pair_space(addr, repo, kind) for _, kind, addr, _ in targets if addr}
-        if len(spaces) > 1:
-            raise ValueError('live chat and coordinator have different herdr.space labels')
-        if spaces:
-            space = spaces.pop()
-    for name, role, address, finished in targets:
-        if address:
-            print(f'{name}: already running at {address}')
-            continue
-        agent, model = ((args.chat_agent, args.chat_model) if role == 'owner-chat'
+        live['owner-chat'], history['owner-chat'] = existing(repo, 'owner-chat', None, False)
+        space, starts = pair_plan({kind: pair_space(addr, repo, kind)
+                                   for kind, addr in live.items() if addr})
+    for kind, addr in live.items():
+        if addr:
+            print(f'{names[kind]}: already running at {addr}')
+    if starts and not space:
+        space = launch_space(repo, layout)
+    for kind in starts:
+        agent, model = ((args.chat_agent, args.chat_model) if kind == 'owner-chat'
                         else (args.agent, args.model))
-        session, previous, agent = recovery(repo, name, role, finished, args.fresh, agent)
-        address = start(repo, name, role, space, session, agent, model)
-        if args.pair and pair_space(address, repo, role) != space:
-            raise ValueError(f'{address} started in the wrong space')
+        session, previous, agent = recovery(repo, names[kind], kind, history[kind], args.fresh, agent)
+        addr = start(repo, names[kind], kind, space, session, agent, model)
+        if args.pair and pair_space(addr, repo, kind) != space:
+            raise ValueError(f'{addr} started in the wrong space')
+        live[kind] = addr
         action = f'resumed {previous}' if session else 'started'
-        print(f'{name}: {action} at {address}')
+        print(f'{names[kind]}: {action} at {addr}')
 
     if layout is None:
         print('herdr-app unavailable; running in the background', file=sys.stderr)
         return
     if should_focus:
-        focus(address)
+        focus(live[focus_role])
 
 
 if __name__ == '__main__':

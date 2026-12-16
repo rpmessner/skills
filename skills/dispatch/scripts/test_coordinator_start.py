@@ -47,6 +47,8 @@ elif name == 'hc' and args[0] == 'get':
         row = records[args[1]]
     else:
         row = next(t for t in json.loads(os.environ['LIST'])['terminals'] if t['address'] == args[1])
+    if row['state'] == 'finished':
+        row['labels'].setdefault('role', row.get('role', 'coordinator'))
     if row['state'] == 'live':
         row.update(json.loads(os.environ['VERIFY']))
     print(json.dumps(row))
@@ -73,7 +75,11 @@ elif name == 'hc' and args[0] == 'run':
     labels = dict(args[i+1].split('=', 1) for i, arg in enumerate(args) if arg == '--label')
     launched = Path(os.environ['LOG']).with_name('launched')
     records = json.loads(launched.read_text()) if launched.exists() else {}
-    address = 't' + str(9 + len(records))
+    occupied = {t['address'] for t in json.loads(os.environ['LIST'])['terminals']}
+    number = 9
+    while 't' + str(number) in occupied or 't' + str(number) in records:
+        number += 1
+    address = 't' + str(number)
     records[address] = dict(address=address, state='live', cwd=args[args.index('--cwd') + 1],
                             role=labels['role'], labels=labels, name=args[args.index('--name') + 1])
     launched.write_text(json.dumps(records))
@@ -167,6 +173,20 @@ else:
         self.assertEqual(run[run.index('--') + 1:-1], ['claude', '--resume', SESSION])
         self.assertIn('dispatch/chat.md', run[-1])
         self.assertNotIn('dispatch/recovery.md', run[-1])
+
+    def test_pair_refuses_changed_role_in_finished_record(self):
+        chat = dict(self.finished, role='owner-chat', labels={'role': 'coordinator', 'session': SESSION})
+        rows = [self.live('coordinator', 't1'), chat]
+        result = self.launch('--pair', listing=json.dumps({'terminals': rows}))
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertFalse(any('run' in c for c in self.calls))
+
+    def test_pair_replaces_coordinator_and_focuses_surviving_chat(self):
+        _, run = self.after(self.live('owner-chat', 't9'), args=('--pair', '--agent', 'pi'))
+        self.assertIn('herdr.space=custom', run)
+        self.assertIn('role=coordinator', run)
+        self.assertEqual(run[run.index('--') + 1], 'pi')
+        self.assertEqual([c[-1] for c in self.calls if 'agent.focus' in c], ['t9'])
 
     def test_pair_pi_launch_and_recovery_by_role(self):
         result = self.launch('--pair', '--agent', 'pi', '--model', 'provider/loop',
