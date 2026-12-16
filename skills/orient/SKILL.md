@@ -11,6 +11,13 @@ Give a brief assessment from live reads, then recommend one next step. On **ever
 
 Read-only except the capture-only ticket filing in step 6: no launches, terminal input, labels, ticket edits, fetches, commits, pushes or repairs. Recommend actions; wait for the user's answer before switching workflows. REQUIRED: read `hc --skill`, `herdr-app --skill`, and the `tickets` skill to select `$TICKETS` separately for each repo. Inspect warnings as well as exit status: a failed or incomplete read is **unknown**, not empty.
 
+## Repo roles
+
+Resolve `$HC_TERMINAL_ID` with `hc get`. Match each live `labels.role` by machine and resolved main checkout, never name; exclude builds and scratch terminals. Report both addresses or gaps; ambiguous roles stay unknown. Only `owner-chat` skips filing capture-only tickets in step 6; `coordinator` follows step 6 as written. Compare instruction notes with loop outcomes, then lead the answer with:
+
+- `owner-chat`: outstanding owner decisions, pending instructions, what changed and one next action.
+- `coordinator`: unhandled instruction notes, live builds, missing reports, holds, available slots and review state.
+
 ## Gather
 
 1. **Live terminals and app.** Record the observation time and read both sources independently:

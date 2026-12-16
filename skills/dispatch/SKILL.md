@@ -7,11 +7,11 @@ description: "Coordinator only: use for pi build sessions, build questions or re
 
 # Dispatch
 
-The coordinator is Claude Code in Herdr; builds are interactive pi sessions in separate worktrees. Read `hc --skill` before driving terminals, and the relevant command's `--help` for syntax. Use native `hc` status and messages, not output markers. Do not use a herdr-core template: the model is chosen per build and can change during it.
+The repo coordinator runs Claude Code or pi in Herdr; builds are interactive pi sessions in separate worktrees. Read `hc --skill` before driving terminals, and the relevant command's `--help` for syntax. Use native `hc` status and messages, not output markers. Do not use a herdr-core template: the model is chosen per build and can change during it.
 
 Use `tickets` → Ticket tool for `$TICKETS`. After owner approval follow `tickets` → Onboard a repo in the main checkout; only Ryan adds it. Dispatch never migrates repos or starts tracker services. Subagents require explicit user request.
 
-Set `D=~/dev/utils/skills/skills/dispatch/scripts`. `coordinator-start [repo-path]` starts or focuses the repo's coordinator. For `coordinator-start --global`, follow `global.md` instead.
+Set `D=~/dev/utils/skills/skills/dispatch/scripts`. `coordinator-start [repo-path]` starts or focuses the repo's coordinator. Add `--pair` to start or reuse both roles and focus owner chat (`chat.md`). For `coordinator-start --global`, follow `global.md` instead.
 
 Never push a default branch. **Never file a question to merge or approve a PR**, including `--pull` or a URL as evidence. Only docket’s Approve authorizes the current PR head. Never merge without the pinned command printed by `closeout.py approved`.
 

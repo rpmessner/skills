@@ -45,9 +45,14 @@ if tool == 'gh':
         (root/'body').write_bytes(Path(args[args.index('--body-file')+1]).read_bytes())
         print(os.environ['URL'])
     elif args[:2] == ['pr','view']:
+        if 'VIEW' in os.environ:
+            assert args[2:5] == ['7', '--repo', 'demo/alpha']
+            print(os.environ['VIEW'])
+            sys.exit(0)
         if os.getenv('NO_PR'): sys.exit('no pull requests found for branch')
         print(json.dumps(dict(url=os.environ['URL'],state=os.getenv('STATE','MERGED'),
                               headRefName=args[2] if args[2].startswith('chore/x-1-records') else 'feat/demo',
+                              mergeCommit=dict(oid=os.getenv('MERGED_SHA')),
                               isCrossRepository=bool(os.getenv('FORK')),baseRefName=os.getenv('PR_BASE','main'))))
     else: sys.exit(95)
 elif tool == 'docket':
@@ -258,8 +263,9 @@ class CloseoutTest(unittest.TestCase):
 
     def test_work_approved(self):
         self.approval_build()
-        self.work_branch()
+        base = self.work_branch()
         self.assertIn('different base', self.cli('approved', 'x-1', code=2))
+        self.gated(base, 'work')
         self.env['PRS'] = json.dumps([dict(self.pr, baseRefName='work')])
         self.assertIn('gh pr merge', self.cli('approved', 'x-1'))
 
@@ -921,7 +927,10 @@ No'''
         self.assertIn('Author: coordinator', (self.docs/'loop.md').read_text())
         self.assertEqual(self.report.read_text(), 'first')
         self.assertEqual(sorted(p.name for p in self.docs.iterdir()),
-                         ['brief-r2.md', 'brief.md', 'loop.md', 'pr.md', 'report-r2.md', 'report.md'])
+                         ['brief-r2.md', 'brief.md', 'gates.json', 'loop.md', 'pr.md', 'report-r2.md', 'report.md'])
+        receipt = json.loads((self.docs/'gates.json').read_text())
+        self.assertEqual(receipt['tip'], self.git(self.repo, 'rev-parse', 'HEAD'))
+        self.assertEqual(receipt['gates'][0]['command'], 'docket check')
 
     def test_keep_requires_one_form_before_any_calls(self):
         for args in [(), ('--step', 'Try', '--question', 'OK?'), ('--step', ' '),
@@ -1201,10 +1210,71 @@ No'''
                 first = data
         self.assertEqual((self.docs/'gate-fail-1.log').read_bytes(), first)
 
+    def test_install_without_declaration(self):
+        self.env['MERGED_SHA'] = self.git(self.repo, 'rev-parse', 'HEAD')
+        self.env['STATE'] = 'OPEN'
+        self.assertIn('MERGED', self.cli('install', 'x-1', code=2))
+        self.env['STATE'] = 'MERGED'
+        (self.repo/'.agents').mkdir()
+        (self.repo/'.agents/closeout.toml').write_text('target = "demo"\ninstall = "exit 1"\n')
+        self.assertIn('nothing to install', self.cli('install', 'x-1'))
+        self.assertFalse((self.docs/'install.json').exists())
+
+    def declare_install(self, command):
+        config = self.tree/'.agents/closeout.toml'
+        config.parent.mkdir()
+        config.write_text(f'target = "demo"\ninstall = "{command}"\n')
+        self.git(self.tree, 'add', '.agents')
+        self.git(self.tree, 'commit', '-qm', 'declare install')
+        self.env['MERGED_SHA'] = self.git(self.tree, 'rev-parse', 'HEAD')
+        self.git(self.tree, 'push', '-q', 'origin', 'HEAD:main')
+
+    def test_install_at_verified_checkout(self):
+        self.declare_install('git rev-parse HEAD > $HOME/installed')
+        self.assertIn('sync main', self.cli('install', 'x-1', code=2))
+        self.git(self.repo, 'merge', '-q', '--ff-only', 'origin/main')
+        self.git(self.repo, 'commit', '-qm', 'later', '--allow-empty')
+        self.git(self.repo, 'push', '-q', 'origin', 'main')
+        tip = self.git(self.repo, 'rev-parse', 'HEAD')
+        self.cli('install', 'x-1')
+        self.assertTrue((self.docs/'install.json').exists())
+        record = json.loads((self.docs/'install.json').read_text())
+        self.assertEqual((record['target'], record['commit'], record['exit']), ('demo', tip, 0))
+        self.assertEqual((self.root/'installed').read_text().strip(), tip)
+
+    def test_install_failure(self):
+        self.declare_install('echo start >> $HOME/attempts; echo details; echo smoke >&2; exit 8')
+        self.git(self.repo, 'merge', '-q', '--ff-only', 'origin/main')
+        out = self.cli('install', 'x-1', code=1)
+        log = self.docs/'gate-fail-1.log'
+        self.assertIn(str(log), out)
+        self.assertIn('stdout:\ndetails\n\nstderr:\nsmoke\n', log.read_text())
+        record = json.loads((self.docs/'install.json').read_text())
+        self.assertEqual((record['target'], record['commit'], record['exit'], record['log']),
+                         ('demo', self.env['MERGED_SHA'], 8, log.name))
+        self.assertEqual((self.root/'attempts').read_text(), 'start\n')
+        self.assertEqual(self.status.read_text(), 'in_progress')
+        self.assertNotIn('gh pr merge', self.calls.read_text())
+
+    def test_gate_record(self):
+        base = self.work_branch()
+        self.cli(*PUBLISH, '--gate', 'echo $HOME', '--gate', 'true')
+        path = self.docs/'gates.json'
+        self.assertTrue(path.is_file())
+        record = json.loads(path.read_text())
+        self.assertEqual(record['base'], base)
+        self.assertEqual(record['tip'], self.git(self.remote, 'rev-parse', 'feat/demo'))
+        self.assertEqual([(g['command'], g['exit']) for g in record['gates']], [('echo $HOME', 0), ('true', 0)])
+        self.assertTrue(all(g['time'] for g in record['gates']))
+        self.assertNotIn(str(self.root), path.read_text())
+        self.cli(*PUBLISH, '--gate', 'false', code=1)
+        self.assertFalse(path.exists())
+
     def test_gate_failure(self):
         out = self.cli(*PUBLISH, '--gate', 'true', '--gate', 'false', code=1)
         self.assertIn('completed', out)
         self.assertNotIn('feat/demo', self.git(self.remote, 'branch'))
+        self.assertFalse((self.docs/'gates.json').exists())
         self.publish()
 
     def approval_build(self):
@@ -1214,6 +1284,7 @@ No'''
         self.launch('start', 'x-1')
         self.pr = dict(url=PULL, state='OPEN', headRefOid=HEAD, headRefName='feat/demo', baseRefName='main')
         self.env.update(PRS=json.dumps([self.pr]), URL=PULL, ANSWERS='[]', RECORD=RECORD)
+        self.gated(self.git(self.repo, 'rev-parse', 'HEAD'), 'main')
         # Keep ls-remote on the local bare repo, but advertise a GitHub origin.
         git = self.root / 'git'
         git.write_text('''#!/bin/sh
@@ -1226,12 +1297,120 @@ fi
         git.chmod(0o755)
         self.calls.write_text('')
 
+    def gated(self, base, branch):
+        self.view = dict(self.pr, baseRefOid=base, baseRefName=branch, statusCheckRollup=[])
+        self.env['VIEW'] = json.dumps(self.view)
+        self.receipt = self.docs/'gates.json'
+        self.receipt.write_text(json.dumps(dict(base=base, tip=HEAD, gates=[
+            dict(command='true', exit=0, time='2026-12-15T12:00:00+00:00')])))
+
+    def advance_base(self, conflict=False):
+        (self.tree/'code').write_text('feature')
+        self.git(self.tree, 'commit', '-qam', 'feature')
+        self.cli(*PUBLISH, '--gate', 'test "$(cat code)" = feature', '--gate', 'pwd > "$HOME/gated"')
+        self.tip = self.git(self.tree, 'rev-parse', 'HEAD')
+        stale = self.git(self.repo, 'rev-parse', 'origin/main')  # GitHub keeps the base it saw at the last push.
+        (self.repo/('code' if conflict else 'other')).write_text('base')
+        self.git(self.repo, 'add', 'code' if conflict else 'other')
+        self.git(self.repo, 'commit', '-qm', 'other change')
+        self.git(self.repo, 'push', '-q', 'origin', 'main')
+        self.base = self.git(self.repo, 'rev-parse', 'HEAD')
+        self.receipt = self.docs/'gates.json'
+        self.worktrees = self.git(self.repo, 'worktree', 'list', '--porcelain')
+        pr = dict(url=PULL, state='OPEN', headRefOid=self.tip, headRefName='feat/demo', baseRefName='main',
+                  baseRefOid=stale, isCrossRepository=False, statusCheckRollup=[])
+        self.env.update(PRS=json.dumps([pr]), VIEW=json.dumps(pr), URL=PULL, RECORD=RECORD.replace(HEAD, self.tip),
+                        CHECKOUT=json.dumps(dict(checkout=str(self.repo), reason='tracked')))
+
+    def test_regate_preserves_approval(self):
+        self.advance_base()
+        self.assertIn('closeout.py regate x-1', self.cli('approved', 'x-1', code=2))
+        self.cli('regate', 'x-1')
+        record = json.loads(self.receipt.read_text())
+        self.assertEqual(record['base'], self.base)
+        self.assertEqual(record['tip'], self.tip)
+        self.assertEqual(self.git(self.repo, 'show', record['tree'] + ':other'), 'base')
+        self.assertEqual(self.git(self.repo, 'show', record['tree'] + ':code'), 'feature')
+        self.assertEqual(len(record['gates']), 2)
+        self.assertFalse(Path((self.root/'gated').read_text().strip()).exists())
+        self.assertEqual(self.worktrees, self.git(self.repo, 'worktree', 'list', '--porcelain'))
+        self.assertEqual(self.tip, self.git(self.remote, 'rev-parse', 'feat/demo'))
+        self.assertIn(f'--match-head-commit {self.tip}', self.cli('approved', 'x-1'))
+
+    def test_regate_legacy(self):
+        self.advance_base()
+        self.receipt.unlink()
+        self.assertIn('--gate', self.cli('regate', 'x-1', code=2))
+        self.cli('regate', 'x-1', '--gate', 'test -f other')
+        self.assertEqual(json.loads(self.receipt.read_text())['gates'][0]['command'], 'test -f other')
+        self.assertIn(f'--match-head-commit {self.tip}', self.cli('approved', 'x-1'))
+
+    def test_regate_failed_checkout(self):
+        self.advance_base()
+        hook = self.repo/'.git/hooks/post-checkout'
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text('#!/bin/sh\nexit 1\n')
+        hook.chmod(0o755)
+        self.cli('regate', 'x-1', code=1)
+        self.assertEqual(self.worktrees, self.git(self.repo, 'worktree', 'list', '--porcelain'))
+
+    def test_regate_conflict(self):
+        self.advance_base(conflict=True)
+        out = self.cli('regate', 'x-1', code=1)
+        self.assertEqual(self.worktrees, self.git(self.repo, 'worktree', 'list', '--porcelain'))
+        self.assertIn('publish again', out)
+
+    def test_regate_failure(self):
+        self.advance_base()
+        out = self.cli('regate', 'x-1', '--gate', 'touch dirt; echo failed >&2; exit 7', code=1)
+        self.assertEqual(self.worktrees, self.git(self.repo, 'worktree', 'list', '--porcelain'))
+        self.assertIn('stderr:\nfailed', (self.docs/'gate-fail-1.log').read_text())
+        self.assertIn('publish again', out)
+        self.assertFalse(self.receipt.exists())
+
+    def test_regate_changed_head(self):
+        self.advance_base()
+        self.git(self.tree, 'commit', '-qm', 'changed', '--allow-empty')
+        self.git(self.tree, 'push', '-q', 'origin', 'feat/demo')
+        pr = dict(json.loads(self.env['VIEW']), headRefOid=self.git(self.tree, 'rev-parse', 'HEAD'))
+        self.env.update(PRS=json.dumps([pr]), VIEW=json.dumps(pr))
+        self.assertIn('publish again', self.cli('regate', 'x-1', '--gate', 'true', code=2))
+        self.assertIn('publish again', self.cli('approved', 'x-1', code=2))
+
+    def test_approved_requires_current_gates(self):
+        self.approval_build()
+        self.env['VIEW'] = json.dumps(dict(self.view, headRefOid='b'*40))
+        self.assertIn('publish again', self.cli('approved', 'x-1', code=2))
+        # GitHub's baseRefOid goes stale when the base moves; only the fetched tip counts.
+        self.env['VIEW'] = json.dumps(dict(self.view, baseRefOid='b'*40))
+        self.assertIn('gh pr merge', self.cli('approved', 'x-1'))
+        self.env['VIEW'] = json.dumps(self.view)
+        good = self.receipt.read_text()
+        self.receipt.write_text(json.dumps(dict(json.loads(good), base='b'*40)))
+        self.assertIn('closeout.py regate x-1', self.cli('approved', 'x-1', code=2))
+        self.receipt.write_text(good)
+        self.receipt.write_text(json.dumps(dict(base=self.view['baseRefOid'], tip='b'*40, gates=[
+            dict(command='true', exit=0, time='2026-12-15T12:00:00+00:00')])))
+        self.assertIn('publish again', self.cli('approved', 'x-1', code=2))
+        self.receipt.unlink()
+        self.assertIn('closeout.py regate x-1 --gate', self.cli('approved', 'x-1', code=2))
+
+    def test_approved_checks(self):
+        self.approval_build()
+        for check in (dict(status='IN_PROGRESS'), dict(status='COMPLETED', conclusion='FAILURE'),
+                      dict(state='PENDING')):
+            self.env['VIEW'] = json.dumps(dict(self.view, statusCheckRollup=[check]))
+            self.assertIn('checks', self.cli('approved', 'x-1', code=2))
+        self.env['VIEW'] = json.dumps(dict(self.view, statusCheckRollup=[
+            dict(status='COMPLETED', conclusion='SUCCESS'), dict(state='SUCCESS')]))
+        self.assertIn('gh pr merge', self.cli('approved', 'x-1'))
+
     def test_approved(self):
         self.approval_build()
         old = dict(self.pr, state='MERGED', url=URL+'0')
         self.env['PRS'] = json.dumps([old, self.pr])
         self.assertEqual(self.cli('approved', 'x-1'),
-                         f'approved {PULL}\ngh pr merge 7 --merge --match-head-commit {HEAD}\n')
+                         f'approved {PULL}\ngh pr merge 7 --merge --repo demo/alpha --match-head-commit {HEAD}\n')
         calls = self.calls.read_text()
         self.assertIn(f'docket pull show {PULL} --json', calls)
         self.assertNotIn('question ls', calls)
@@ -1324,13 +1503,15 @@ fi
     def test_approved_records(self):
         self.approval_build()
         (self.docs/'loop.md').unlink()
+        self.receipt.unlink()
         self.assertEqual(self.cli('approved', '--pull', PULL),
-                         f'approved {PULL}\ngh pr merge 7 --merge --match-head-commit {HEAD}\n')
+                         f'approved {PULL}\ngh pr merge 7 --merge --repo demo/alpha --match-head-commit {HEAD}\n')
         self.env['RECORD'] = RECORD + ' garbage'
         self.assertIn('press Approve', self.cli('approved', '--pull', PULL, code=2))
         for url in (PULL+'/', PULL+'?x', PULL[:-1]+'07', PULL.replace('https:', 'http:')):
             self.assertIn('invalid pull', self.cli('approved', '--pull', url, code=2))
-        self.assertNotIn('gh pr', self.calls.read_text())
+        self.assertIn('gh pr view 7 --repo demo/alpha', self.calls.read_text())
+        self.assertNotIn('gh pr merge', self.calls.read_text())
 
     def test_unconfigured_owner_line(self):
         self.config.write_text('repos = []')
