@@ -494,8 +494,8 @@ def prepared(ticket, event):
         yield record, fields, brief, text, effect
 
 
-def prepare_round(ticket):
-    with prepared(ticket, 'round') as (record, fields, _, text, _):
+def prepare_round(ticket, source=None):
+    with prepared(ticket, 'round') as (record, fields, previous, text, _):
         head = round_tree(fields)
         brief = document(ticket, 'brief')
         report = document(ticket, 'report')
@@ -514,6 +514,8 @@ def prepare_round(ticket):
                                coordinator=coordinator, worktree=fields['Worktree'], branch=fields['Branch'],
                                repo=Path.cwd(), report=report, previous_report=fields['Report'],
                                base=fields['Base SHA'], name=fields['Build name'])
+        if source:
+            body = render(body, source, previous)
         updates = {'Coordinator': coordinator, 'Brief': brief, 'Report': report,
                    'Fix rounds': int(fields['Fix rounds']) + 1, 'Round HEAD': head}
         kept = re.sub(r'^- (?:Coordinator|Brief|Report|Fix rounds|Round HEAD|Launch|Terminal): .*\n?',
@@ -526,37 +528,63 @@ def prepare_round(ticket):
         print(brief)
 
 
+MARKER = re.compile(r'^<<FILL: (.+?)>>(\r?\n|\Z)', re.MULTILINE)
+HEADING = re.compile(r'^## ([^\r\n]+)\r?\n?', re.MULTILINE)
+
+
+def render(text, source, previous=None):
+    parts = HEADING.split(source.read_bytes().decode())
+    sections = {}
+    errors = []
+    if parts[0].strip():
+        errors.append('expected ## <blank name> before text')
+    for name, body in zip(parts[1::2], parts[2::2]):
+        if name in sections:
+            errors.append(f'duplicate: {name}')
+        sections[name] = body
+
+    if previous:
+        if not sections.get('This round', '').strip():
+            raise ValueError('expected ## This round with findings')
+        old = HEADING.split(previous.read_bytes().decode())
+        carried = dict(zip(old[1::2], old[2::2]))
+        # Carry whole rendered sections: Skills and Browser checks already include
+        # template instructions. Keep fresh standing rules and report addresses.
+        parts = HEADING.split(text)
+        for i in range(1, len(parts), 2):
+            heading, body = parts[i:i+2]
+            marker = MARKER.search(body)
+            if marker and marker[1] not in sections and heading in carried:
+                sections[marker[1]] = carried[heading]
+                parts[i+1] = marker[0]
+            parts[i] = f'## {heading}\n'
+        text = ''.join(parts)
+
+    blanks = {match[1] for match in MARKER.finditer(text)}
+    missing = [key for key in blanks if not sections.get(key, '').strip()]
+    unknown = sections.keys() - blanks
+    if missing:
+        errors.append('missing: ' + ', '.join(sorted(missing)))
+    if unknown:
+        errors.append('unknown: ' + ', '.join(sorted(unknown)))
+    if errors:
+        raise ValueError('; '.join(errors))
+
+    def substitute(match):
+        body = sections[match[1]]
+        return body if body.endswith('\n') else body + match[2]
+
+    return MARKER.sub(substitute, text)
+
+
 def fill(ticket, source):
     with prepared(ticket, 'fill') as (_, _, brief, _, _):
         if not re.fullmatch(r'brief(?:-r[0-9]+)?\.md', brief.name):
             raise ValueError('unexpected brief path')
-        marker = re.compile(r'^<<FILL: (.+?)>>(\r?\n|\Z)', re.MULTILINE)
         text = brief.read_bytes().decode()
-        blanks = {match[1] for match in marker.finditer(text)}
-        if not blanks:
+        if not MARKER.search(text):
             raise ValueError(f'no blanks in {brief}')
-        parts = re.split(r'^## ([^\r\n]+)\r?\n?', source.read_bytes().decode(), flags=re.MULTILINE)
-        sections = {}
-        errors = []
-        if parts[0].strip():
-            errors.append('expected ## <blank name> before text')
-        for name, body in zip(parts[1::2], parts[2::2]):
-            if name in sections:
-                errors.append(f'duplicate: {name}')
-            sections[name] = body
-        missing = [key for key in blanks if not sections.get(key, '').strip()]
-        unknown = sections.keys() - blanks
-        if missing:
-            errors.append('missing: ' + ', '.join(sorted(missing)))
-        if unknown:
-            errors.append('unknown: ' + ', '.join(sorted(unknown)))
-        if errors:
-            raise ValueError('; '.join(errors))
-        def substitute(match):
-            body = sections[match[1]]
-            return body if body.endswith('\n') else body + match[2]
-
-        filled = marker.sub(substitute, text)
+        filled = render(text, source)
         with tempfile.TemporaryDirectory(dir=brief.parent) as temp:
             replacement = Path(temp) / brief.name
             replacement.write_text(filled)
@@ -745,7 +773,8 @@ def launch_error(record, exc):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
-    prep = commands.add_parser('prepare')
+    prep = argparse.ArgumentParser(add_help=False)
+    prep.add_argument('ticket')
     prep.add_argument('--name', required=True)
     prep.add_argument('--branch', required=True)
     prep.add_argument('--also', nargs='+', action='extend', default=[])
@@ -753,21 +782,38 @@ def main():
     prep.add_argument('--model')
     prep.add_argument('--self', action='store_true')
     prep.add_argument('--design', action='append', help=f'with --self: none, round or repeat {DESIGN_FORM}')
-    fill_cmd = commands.add_parser('fill')
+    go = commands.add_parser('go', parents=[prep], help='prepare, fill and start (prepare only for --self)')
+    go.add_argument('--from', dest='source', type=Path, help='fills file, required unless --self')
+    commands.add_parser('prepare', parents=[prep], help='prepare a worktree without starting')
+    fill_cmd = commands.add_parser('fill', help='fill or retry a prepared brief')
     fill_cmd.add_argument('--from', dest='source', required=True, type=Path)
     design_cmd = commands.add_parser('design', help='record an approved pick for a running build')
     design_cmd.add_argument('--design', action='append', required=True, help=f'repeat {DESIGN_FORM}')
-    for command in (prep, fill_cmd, design_cmd, commands.add_parser('start'), commands.add_parser('round')):
+    start_cmd = commands.add_parser('start', help='start or retry a filled brief after a refused start')
+    round_cmd = commands.add_parser('round', help='prepare a fix round, or fill and start it with --from')
+    round_cmd.add_argument('--from', dest='source', type=Path, help='findings under ## This round; other fills optional')
+    for command in (fill_cmd, design_cmd, start_cmd, round_cmd):
         command.add_argument('ticket')
     args = parser.parse_args()
     if Path.cwd() != main_checkout(Path.cwd()):
         raise ValueError('run from the ticket repo main checkout')
     if not os.environ.get('HC_TERMINAL_ID'):
         raise ValueError('run from the coordinator terminal')
-    if args.command == 'prepare':
+    if args.command in ('prepare', 'go'):
+        if args.command == 'go' and not args.self and not args.source:
+            go.error('--from is required for a build')
         prepare(args)
+        if args.command == 'go' and not args.self:
+            try:
+                fill(args.ticket, args.source)
+            except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
+                raise ValueError(f'{exc}; retry launch.py fill {args.ticket} --from <file> '
+                                 f'then launch.py start {args.ticket}') from exc
+            return start(args.ticket)
     elif args.command == 'round':
-        prepare_round(args.ticket)
+        prepare_round(args.ticket, args.source)
+        if args.source:
+            return start(args.ticket)
     elif args.command == 'fill':
         fill(args.ticket, args.source)
     elif args.command == 'design':
