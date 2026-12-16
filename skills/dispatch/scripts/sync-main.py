@@ -103,6 +103,15 @@ def managed(path):
     return True
 
 
+def scrub(contents):
+    home = os.fsencode(Path.home())
+    return re.sub(re.escape(home) + rb'(?=/|$|[\s\x22\x27`])', b'~', contents)
+
+
+def published_copy(path, contents, incoming):
+    return contents == incoming or (path.parts[0] in ('tickets', 'builds') and scrub(contents) == incoming)
+
+
 def local_records(work_tip=None):
     # Only local edits are candidates. Diffing against work directly would
     # mistake records present only on work for local deletions.
@@ -128,9 +137,21 @@ def local_records(work_tip=None):
             mode, blob = blobs[path]
             if not mode.startswith(b'100'):
                 raise Refused(f'not a regular record on work branch: {path}')
-            if path.is_file() and incoming_copy(path, blob):
+            if path.is_file() and published_copy(path, path.read_bytes(), git('cat-file', 'blob', blob)):
                 identical.add(path)
     return sorted(files - identical), sorted(identical)
+
+
+def fresh_receipt(path, target):
+    # The live receipt postdates the documents commit it certifies.
+    if (len(path.parts) != 3 or path.parts[0] != 'builds' or path.name != 'gates.json'
+            or path.resolve() != Path.cwd()/path or not path.is_file()):
+        return False
+    try:
+        tip = json.loads(path.read_bytes())['tip']
+        return bool(re.fullmatch('[0-9a-f]{40}', tip)) and line('merge-base', tip, target) == tip
+    except (OSError, ValueError, TypeError, KeyError, subprocess.CalledProcessError):
+        return False
 
 
 def plan(target):
@@ -156,11 +177,12 @@ def plan(target):
             continue
         if not managed(path) or not path.is_file() or path.is_symlink() or not new.startswith(b'100'):
             raise Refused(f'local change blocks update: {path}')
-        same = path.read_bytes() == git('cat-file', 'blob', blob)
+        same = published_copy(path, path.read_bytes(), git('cat-file', 'blob', blob))
         records[path] = new + b' ' + blob + b'\t' + raw + b'\0'
-        messages.append(('dropped ' if same else 'kept ') + str(path))
+        if same or not fresh_receipt(path, target):
+            messages.append(('dropped ' if same else 'kept ') + str(path))
     for path in sorted(local.difference(records)):
-        if managed(path):
+        if managed(path) and not fresh_receipt(path, target):
             messages.append(f'kept {path}')
     return records, paths, messages
 
@@ -287,8 +309,15 @@ def apply(records, paths, scratch, head, target):
         if line('rev-parse', 'HEAD') != target:
             raise Refused('HEAD does not match origin')
         for path in records:
-            if path.is_symlink() or path.read_bytes() != (scratch / path).read_bytes():
+            saved = (scratch / path).read_bytes()
+            if path.is_symlink() or path.read_bytes() != saved:
                 raise Refused(f'record changed: {path}')
+            incoming = git('cat-file', 'blob', paths[path])
+            if saved != incoming and published_copy(path, saved, incoming):
+                with tempfile.TemporaryDirectory(dir=path.parent) as folder:
+                    replacement = Path(folder) / 'published'
+                    replacement.write_bytes(incoming)
+                    replacement.replace(path)
 
     effects = {
         'align_index': align_index,

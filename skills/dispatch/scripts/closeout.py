@@ -294,8 +294,7 @@ def check_publish(a):
             'pr.md needs Summary, Evidence, Merge Danger and final attribution')
     a.pending = Path(git(a.tree, 'rev-parse', '--absolute-git-dir')) / 'closeout-body-pending'
     if a.marked:
-        # A body containing the reviewed head cannot be committed into that head.
-        a.files.remove(a.pr)
+        # Commit the template; only the posted body names the resulting head.
         a.template = body
         a.head = a.capture_head = git(a.tree, 'rev-parse', 'HEAD')
         # Retry a failed gate, push or gh call only at the exact tip publish left.
@@ -322,7 +321,10 @@ def commit_files(a, subject):
             dest.unlink()
         else:
             dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src, dest)
+            if a.command == 'publish':
+                dest.write_bytes(SYNC['scrub'](src.read_bytes()))
+            else:
+                shutil.copy2(src, dest)
     if a.files:
         run('git', '--literal-pathspecs', 'add', '--', *a.files, cwd=a.tree)
     if git(a.tree, 'diff', '--cached', '--name-only', '-z'):
@@ -330,16 +332,40 @@ def commit_files(a, subject):
     a.head = git(a.tree, 'rev-parse', 'HEAD')
 
 
+def build_records(a):
+    files = set(a.files)
+    for ticket_id in a.tickets:
+        ticket_path = Path('tickets') / f'{ticket_id}.md'
+        if safe_path(Path.cwd(), ticket_path).is_file():
+            files.add(ticket_path)
+        folder = Path('builds') / ticket_id
+        for path in safe_path(Path.cwd(), folder).rglob('*'):
+            relative = path.relative_to(Path.cwd())
+            if SYNC['managed'](relative) and not path.is_dir():
+                require(safe_path(Path.cwd(), relative).is_file(), f'not a record file: {path}')
+                files.add(relative)
+    local, _ = SYNC['local_records'](a.target if a.separate else None)
+    for path in local:
+        if path.parent != Path('tickets') or path.suffix != '.md' or path in files:
+            continue
+        if safe_path(Path.cwd(), path).is_file() and 'status: closed' in path.read_text().split('\n---', 1)[0].splitlines():
+            print(f'Carrying closed ticket: {path.stem}')
+            files.add(path)
+    return sorted(files)
+
+
 def documents(a):
+    a.files = build_records(a)
     a.body = a.pr if a.marked else safe_path(a.tree, a.pr)
     # Keep the edit pending across a failed gate, push or gh call, not across
     # successful publishes (a later GitHub-only edit belongs to its author).
-    if a.marked or not a.body.exists() or a.body.read_bytes() != a.pr.read_bytes():
+    if a.marked or not a.body.exists() or a.body.read_bytes() != SYNC['scrub'](a.pr.read_bytes()):
         a.pending.touch()
     commit_files(a, f'docs({a.ticket}): publish change documents')
     if a.marked and a.capture_head != a.head:
         diff = subprocess.run(['git', 'diff', '--quiet', '--ignore-submodules=none', a.capture_head,
-                               a.head, '--', '.', ':(exclude)builds'], cwd=a.tree)
+                               a.head, '--', '.', ':(exclude)builds',
+                               *(f':(exclude,literal){p}' for p in a.files if p.parent == Path('tickets'))], cwd=a.tree)
         require(diff.returncode == 0,
                 f'recapture the final comparison and put "Captured: {a.target} {a.head}" in Evidence')
         a.pending.write_text(f'{a.target} {a.head} {a.capture_head}\n')
@@ -412,7 +438,7 @@ def run_gates(a, tree, branch, commit):
 def posted_body(a):
     """The body sent to GitHub: docket requires Captured to name the pull request's head.
 
-    documents() proved nothing outside builds/ differs between the captured tip and that head.
+    documents() proved nothing outside build records differs between the captured tip and that head.
     """
     return a.reviewed_body.replace(f'Captured: {a.target} {a.capture_head}',
                                    f'Captured: {a.target} {a.head}')

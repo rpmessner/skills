@@ -502,8 +502,8 @@ class CloseoutTest(unittest.TestCase):
         self.assertEqual(self.git(self.remote, 'branch', '--list', 'feat/demo'), '')
         self.body.write_text(body)
         self.assertIn(URL, self.publish())
-        self.assertEqual(self.git(self.remote, 'rev-parse', 'feat/demo'), head)
-        self.assertEqual((self.root/'body').read_text(), body)
+        final = self.git(self.remote, 'rev-parse', 'feat/demo')
+        self.assertEqual((self.root/'body').read_text(), body.replace(head, final))
 
     def test_named_design_publish(self):
         proposal = 'e' * 64
@@ -553,6 +553,32 @@ class CloseoutTest(unittest.TestCase):
     def test_design_legacy(self):
         self.assertIn('warning: no Design', self.publish())
 
+    def test_records_ride_publish_and_sync(self):
+        tickets = self.repo/'tickets'
+        tickets.mkdir()
+        current = tickets/'x-1.md'
+        current.write_text(f'---\nstatus: in_progress\n---\n{self.tree}\n')
+        closed = tickets/'x-3.md'
+        closed.write_text('---\nstatus: closed\n---\nretired\n')
+        (tickets/'x-2.md').write_text('---\nstatus: open\n---\n')
+        (self.docs/'brief.md').write_text(f'work at {self.tree}')
+        (self.docs/'gate-fail-1.log').write_text('private')
+        self.assertIn('x-3', self.publish())
+        self.assertIn(str(self.tree), current.read_text())
+        self.assertEqual(self.git(self.remote, 'show', 'feat/demo:builds/x-1/brief.md'), 'work at ~/build')
+        self.assertTrue(self.git(self.remote, 'show', 'feat/demo:tickets/x-1.md').endswith('~/build'))
+        self.assertEqual(self.git(self.remote, 'show', 'feat/demo:tickets/x-3.md'), closed.read_text().strip())
+        self.assertFalse((self.tree/'tickets/x-2.md').exists())
+        self.assertFalse((self.tree/'builds/x-1/gate-fail-1.log').exists())
+        (tickets/'x-2.md').unlink()
+        self.git(self.tree, 'push', '-q', 'origin', 'HEAD:main')
+        out = subprocess.check_output([sys.executable, SCRIPT.with_name('sync-main.py'), '.'],
+                                      cwd=self.repo, env=self.env, text=True)
+        self.assertNotIn('kept ', out)
+        self.assertIn('~/build', current.read_text())
+        self.assertEqual(self.git(self.repo, 'diff', '--name-only'), '')
+        self.cli(*RETIRE)
+
     def test_publish(self):
         (self.tree/'.pi').mkdir()
         (self.tree/'.pi/log').touch()
@@ -564,7 +590,7 @@ class CloseoutTest(unittest.TestCase):
         self.git(self.repo, 'push', '-q', 'origin', 'main')
         self.assertIn(URL, self.publish())
         self.assertEqual(self.git(self.remote, 'ls-tree', '-r', '--name-only', 'feat/demo').splitlines(),
-                         ['builds/x-1/pr.md', 'builds/x-1/report.md', 'code'])
+                         ['builds/x-1/loop.md', 'builds/x-1/pr.md', 'builds/x-1/report.md', 'code'])
         self.assertEqual(self.git(self.remote, 'show', 'feat/demo:code'), 'new')
         self.assertIn('Co-Authored-By:', self.git(self.remote, 'log', '-1', '--format=%B', 'feat/demo'))
         self.assertEqual(self.calls.read_text().count('gh pr create'), 1)
@@ -854,7 +880,7 @@ No'''
         brief.write_text(NONVISUAL)
         self.launch('start', 'x-1')
         (self.docs/'report-r2.md').write_text('verified')
-        self.cli(*PUBLISH, '--gate', 'test ! -e builds/x-1/report.md')
+        self.cli(*PUBLISH, '--gate', 'test -e builds/x-1/report.md')
         self.assertEqual(self.git(self.remote, 'show', 'feat/demo:builds/x-1/report-r2.md'), 'verified')
 
     def test_retire_rejects_invalid_docket_loop(self):
@@ -875,7 +901,7 @@ No'''
             record.write(f'- Report: {corrected}\n')
         # Only legacy docket permits an appended singleton override.
         self.env['LEGACY_LOOP'] = '1'
-        self.cli(*PUBLISH, '--gate', 'test ! -e builds/x-1/report.md')
+        self.cli(*PUBLISH, '--gate', 'test -e builds/x-1/report.md')
         self.assertEqual(self.git(self.remote, 'show', 'feat/demo:builds/x-1/report-r2.md'), 'verified')
         self.git(self.tree, 'push', '-q', 'origin', 'HEAD:main')
         self.cli(*RETIRE)
