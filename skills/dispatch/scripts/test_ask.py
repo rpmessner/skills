@@ -101,6 +101,12 @@ class AskTest(unittest.TestCase):
         self.cli(*QUESTION, success=False)
         self.assertFalse(self.writes.exists())
 
+    def test_ambiguous_records_never_report_success_or_file(self):
+        for state, key in [('open', None), (None, 'x-s-1')]:
+            self.env['STEPS'] = json.dumps([dict(ticket='x-1', state=state, id=key)])
+            self.cli(*QUESTION, success=False)
+        self.assertFalse(self.writes.exists())
+
     def test_cannot_override_checked_ticket(self):
         for override in [('--ticket', 'x-2'), ('--ticket=x-2',)]:
             self.cli(*QUESTION, *override, success=False)

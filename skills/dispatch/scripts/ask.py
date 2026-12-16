@@ -40,6 +40,23 @@ def rows(data):
     return data
 
 
+def record_id(record):
+    key = record['id']
+    if type(key) is int and key > 0:  # Pull number from docket stalled.
+        return str(key)
+    if not isinstance(key, str) or not key or any(c.isspace() for c in key):
+        raise ValueError('invalid owner ask id')
+    return key
+
+
+def open_for(record, ticket, field):
+    if record.get('ticket') != ticket:
+        return False
+    if not isinstance(record[field], str) or not record[field]:
+        raise ValueError(f'invalid owner ask {field}')
+    return record[field] == 'open'
+
+
 def pending(ticket, waits, replace_owner):
     # A pull hold can mask in_review in the stalled report.
     if waits is not None and not isinstance(waits, str):
@@ -48,10 +65,10 @@ def pending(ticket, waits, replace_owner):
         return [{'id': waits}]
     # An owner hold is itself listed as a step; retire replaces it.
     records = [s for s in rows(docket('step', 'list'))
-               if s.get('ticket') == ticket and s['state'] == 'open'
+               if open_for(s, ticket, 'state')
                and not (replace_owner and waits == 'owner' and f'-s-hold-{ticket}-' in s['id'])]
     records.extend(q for q in rows(docket('question', 'ls'))
-                   if q.get('ticket') == ticket and q['status'] == 'open')
+                   if open_for(q, ticket, 'status'))
     if records:
         return records
     report = docket('stalled')
@@ -83,13 +100,14 @@ def file_or_reuse(ticket, create, *, matches=None, preflight=False, replace_owne
         match = next((r for r in records if matches is None or matches(r)), None)
         if records and match is None:
             raise Conflict(f"{ticket}: reuse or finish {records[0]['id']} first")
+        existing = record_id(match) if match is not None else None
         if preflight:
             return
         if replace_owner and waits == 'owner':
             subprocess.run(['docket', 'release', ticket], check=True, timeout=30)
-        if match is not None:
-            return 'reused', match['id']
-        return 'filed', docket(*create)['id']
+        if existing:
+            return 'reused', existing
+        return 'filed', record_id(docket(*create))
 
 
 class Conflict(ValueError):
