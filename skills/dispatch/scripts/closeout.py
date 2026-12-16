@@ -960,6 +960,40 @@ def report_finished_epics(parents):
         print(f'could not check finished epics: {error}', file=sys.stderr)
 
 
+class StepOption(argparse.Action):
+    # Notes attach to the preceding action, so separate append lists lose meaning.
+    def __call__(self, parser, namespace, values, option_string=None):
+        namespace.sheet = [*namespace.sheet, (option_string, values)]
+
+
+def step_details(a):
+    """Validate before sync and match docket's step list shape on retry."""
+    def context():
+        return dict(notes=[], warnings=[], images=[])
+
+    details = dict(machine=None, report=None, context=context(), actions=[])
+    action = None
+    for flag, value in [('--step', a.step), ('--copy', a.copy), ('--then', a.then), *a.sheet]:
+        if value is None:
+            continue
+        require(value.strip() and '\n' not in value and '\r' not in value, f'{flag} needs one nonempty line')
+        if flag in ('--step', '--action'):
+            require(len(value) <= 120, f'{flag} must be at most 120 characters')
+        if flag == '--action':
+            require(a.copy is None, '--copy cannot be combined with --action')
+            action = dict(action=value, run=None, expect=None, context=context())
+            details['actions'].append(action)
+        elif flag == '--note':
+            (action or details)['context']['notes'].append(value)
+        elif flag in ('--run', '--expect', '--machine', '--report'):
+            target = action if flag in ('--run', '--expect') else details
+            require(target is not None, f'{flag} needs a preceding --action')
+            require(target[flag[2:]] is None, f'duplicate {flag}')
+            target[flag[2:]] = value
+    require(all(item['expect'] for item in details['actions']), 'each --action needs --expect')
+    return details
+
+
 def owner_ask(a, target, *, preflight=False):
     if a.step:
         resume = a.then or f'Read the result and close or continue {target}.'
@@ -967,6 +1001,8 @@ def owner_ask(a, target, *, preflight=False):
         create = ['step', 'create', a.step, '--ticket', target, '--then', resume]
         if a.copy:
             create.extend(['--copy', a.copy])
+        for pair in a.sheet:
+            create.extend(pair)
     else:
         kind = 'choice' if a.option else 'confirm'
         fields = dict(ticket=target, status='open', kind=kind, ask=a.question, options=a.option)
@@ -979,9 +1015,12 @@ def owner_ask(a, target, *, preflight=False):
             create.extend(['--evidence', item])
 
     def matches(record):
+        if not all(record.get(key) == value for key, value in fields.items()):
+            return False
+        if a.step:
+            return record.get('details') == a.details if 'details' in record else not a.sheet
         # Older retires used the keep reason as the question title.
-        return (all(record.get(key) == value for key, value in fields.items())
-                and (a.step or record['title'] in (a.question, a.keep)))
+        return record['title'] in (a.question, a.keep)
 
     try:
         return ask.file_or_reuse(target, create, matches=matches, preflight=preflight, replace_owner=True)
@@ -1319,6 +1358,9 @@ def main():
     retire.add_argument('--step', help='what the owner should try and see')
     retire.add_argument('--copy', help='command to copy for --step')
     retire.add_argument('--then', help='how to resume after --step')
+    retire.set_defaults(sheet=[])
+    for option in ('action', 'run', 'expect', 'machine', 'report', 'note'):
+        retire.add_argument('--' + option, action=StepOption, help=f'docket step create --{option}')
     retire.add_argument('--question', help='ask the owner for confirmation or a choice')
     retire.add_argument('--option', action='append', default=[], help='choice for --question (repeatable)')
     retire.add_argument('--recommend', metavar='TEXT', help='suggested answer for --question')
@@ -1339,9 +1381,14 @@ def main():
         if (len(selected) != int(a.keep is not None) or any(not v.strip() for v in selected)
                 or a.waits_on == 'owner'
                 or ((a.option or a.recommend is not None or a.evidence) and not a.question)
-                or ((a.copy is not None or a.then is not None) and not a.step)):
-            parser.exit(2, f'refused: {forms}; --copy/--then need --step, '
+                or ((a.copy is not None or a.then is not None or a.sheet) and not a.step)):
+            parser.exit(2, f'refused: {forms}; --copy/--then and run sheet options need --step, '
                            '--option/--recommend/--evidence need --question\n')
+        if a.step:
+            try:
+                a.details = step_details(a)
+            except ValueError as exc:
+                parser.exit(2, f'refused: {exc}\n')
     with ExitStack() as a.locks:
         return execute(a)
 

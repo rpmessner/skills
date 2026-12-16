@@ -1142,6 +1142,32 @@ No'''
         self.assertIn('docket note x-1 needs review', calls)
         self.assertIn('open, waiting on the owner (x-s-123)', out)
 
+    def test_keep_step_run_sheet(self):
+        sheet = ('--machine', 'mac', '--note', 'Before starting', '--action', 'Open demo', '--run', 'demo',
+                 '--expect', 'Green', '--note', 'Check color', '--action', 'Close', '--expect', 'Gone',
+                 '--report', 'Color')
+        self.cli(*KEEP, '--step', 'Try demo', '--then', 'Ship', *sheet)
+        creates = [line for line in self.calls.read_text().splitlines() if line.startswith('docket step create')]
+        self.assertEqual(creates, ['docket step create Try demo --ticket x-1 --then Ship ' + ' '.join(sheet) + ' --json'])
+
+    def test_keep_step_does_not_reuse_a_different_sheet(self):
+        details = dict(machine='mac', report=None, actions=[], context=dict(notes=[], warnings=[], images=[]))
+        self.env['STEPS'] = json.dumps([dict(id='x-s-123', ticket='x-1', instruction='Try demo',
+                                             then='Ship', copy=None, state='open', details=details)])
+        args = (*KEEP, '--step', 'Try demo', '--then', 'Ship', '--machine')
+        self.assertIn('reuse or finish', self.cli(*args, 'linux', code=2))
+        self.assertIn('x-s-123', self.cli(*args, 'mac'))
+        self.assertNotIn('step create', self.calls.read_text())
+
+    def test_keep_step_invalid_before_sync(self):
+        for args in [('x' * 121,), ('two\nlines',), ('Try', '--action', 'Open'),
+                     ('Try', '--action', 'Open', '--action', 'Close', '--expect', 'Gone'),
+                     ('Try', '--run', 'demo'), ('Try', '--copy', 'demo', '--action', 'Open', '--expect', 'Green')]:
+            with self.subTest(args=args):
+                self.cli(*KEEP, '--step', *args, code=2)
+                self.assertEqual(self.calls.read_text(), '')
+                self.assertTrue(self.tree.exists())
+
     def test_keep_note_failure_and_retry(self):
         self.env['FAIL_NOTE'] = '1'
         out = self.cli(*KEEP, '--step', 'Try demo', code=1)
