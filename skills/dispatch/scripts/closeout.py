@@ -18,6 +18,7 @@ import tempfile
 
 # python -I (as the Stop hook runs these) leaves the script's folder off the import path.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ask
 import house_toml
 import loop_record
 from docket_query import config_path, query, unique_keys
@@ -676,7 +677,7 @@ def report_finished_epics(parents):
         print(f'could not check finished epics: {error}', file=sys.stderr)
 
 
-def owner_ask(a, target, hold):
+def owner_ask(a, target, *, preflight=False):
     if a.step:
         resume = a.then or f'Read the result and close or continue {target}.'
         fields = dict(ticket=target, state='open', instruction=a.step, then=resume, copy=a.copy)
@@ -693,21 +694,19 @@ def owner_ask(a, target, hold):
             create.extend(['--recommend', a.recommend])
         for item in a.evidence or [a.ticket]:
             create.extend(['--evidence', item])
-    steps = json.loads(output('docket', 'step', 'list', '--json'))
-    questions = json.loads(output('docket', 'question', 'ls', '--json'))
-    # An owner hold is itself listed as a step; retire replaces it.
-    pending = [s for s in steps if s.get('ticket') == target and s['state'] == 'open'
-               and not (hold.get('waits_on') == 'owner' and f'-s-hold-{target}-' in s['id'])]
-    pending.extend(q for q in questions if q.get('ticket') == target and q['status'] == 'open')
-    for record in pending:
+
+    def matches(record):
         # Older retires used the keep reason as the question title.
-        if (all(record.get(key) == value for key, value in fields.items())
-                and (a.step or record['title'] in (a.question, a.keep))):
-            return record['id'], None
-    if pending:
-        print(f"refused: {target}: reuse or finish {pending[0]['id']} first", file=sys.stderr)
+        return (all(record.get(key) == value for key, value in fields.items())
+                and (a.step or record['title'] in (a.question, a.keep)))
+
+    try:
+        return ask.file_or_reuse(target, create, matches=matches, preflight=preflight, replace_owner=True)
+    except ask.Conflict as exc:
+        if not preflight:  # A concurrent ask after updates is a partial retire.
+            raise
+        print(f'refused: {exc}', file=sys.stderr)
         raise SystemExit(2)
-    return None, ['docket', *create, '--json']
 
 
 def ticket(a):
@@ -715,8 +714,8 @@ def ticket(a):
     targets = [a.ticket] if a.only_primary else a.tickets
     if a.step or a.question:
         # Check every target before changing any ticket.
-        holds = json.loads(output('docket', 'hold', '--list', '--json'))
-        asks = {t: owner_ask(a, t, holds.get(t, {})) for t in targets}
+        for target in targets:
+            owner_ask(a, target, preflight=True)
         a.ask_ids = []
     for target in targets:
         current = json.loads(output('docket', 'show', target, '--json'))
@@ -742,13 +741,9 @@ def ticket(a):
                 if hold.get('reason') != a.keep or hold.get('waits_on') != a.waits_on:
                     run('docket', 'hold', target, '--reason', a.keep, '--waits-on', a.waits_on)
             else:
-                ask, create = asks[target]
-                if holds.get(target, {}).get('waits_on') == 'owner':
-                    run('docket', 'release', target)
-                if create:
-                    ask = json.loads(subprocess.check_output(create))['id']
-                a.ask_ids.append(ask)
-                print(f'{target}: {ask}', flush=True)
+                _, ask_id = owner_ask(a, target)
+                a.ask_ids.append(ask_id)
+                print(f'{target}: {ask_id}', flush=True)
                 run('docket', 'note', target, a.keep)
     if parents:
         report_finished_epics(parents)
