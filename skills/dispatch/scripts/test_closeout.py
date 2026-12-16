@@ -124,6 +124,7 @@ elif tool == 'docket':
         labels = ['design'] if os.getenv('DESIGN') else []
         print(json.dumps(dict(id=args[1], labels=labels, status=status, parent=os.getenv('EPIC'),
                               body=(root/'notes').read_text() if (root/'notes').exists() else '')))
+    elif args == ['ls', '--json'] and os.getenv('BOARD_TEST'): print('[]')
     elif args == ['ls', '--json']:
         if os.getenv('FAIL_LS'): sys.exit(96)
         parent = os.environ['EPIC']
@@ -1335,6 +1336,17 @@ No'''
             notes.write('\n- 2026-01-02 user: [instruction def] resume\n')
             notes.write('- 2026-01-02 user: [instruction abc done] idle\n'
                         '- 2026-01-02 user: [instruction def done] resumed\n')
+
+    def test_running_publish_is_not_unreported(self):
+        board = dict(board='empty', stale_holds=[], finished_epics=[], go_outside_queue=[], needs_design=[],
+                     needs_attention=[], skipped_builds=[], unreported=[{'id': 'x-1'}, {'id': 'x-2'}])
+        self.env.update(BOARD_TEST='1', STALLED=json.dumps(board))
+        script = SCRIPT.with_name('go-state.py')
+        gate = f'cd "$HOME/demo"; {sys.executable} {script} > "$HOME/result" || test $? = 4; exit 9'
+        self.cli(*PUBLISH, '--gate', gate, code=1)
+        self.assertEqual(json.loads((self.root/'result').read_text())['unreported'], [{'id': 'x-2'}])
+        after = subprocess.run([sys.executable, script], cwd=self.repo, env=self.env, capture_output=True)
+        self.assertEqual(json.loads(after.stdout)['unreported'], board['unreported'])
 
     def test_stop_during_gate(self):
         gate = f'echo "{self.STOP}" > "$HOME/notes"'

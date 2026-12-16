@@ -17,6 +17,7 @@ Exit 0: work with no hidden marks.
 """
 from collections import Counter
 from datetime import datetime, timedelta, timezone
+import fcntl
 import json
 from pathlib import Path
 import re
@@ -190,7 +191,23 @@ def stopped_builds(report):
     return attention, skipped, accounted
 
 
+def publishing(ticket):
+    # The lock survives as an empty file. Only contention means a live publish.
+    if not re.fullmatch(r'[a-zA-Z0-9][\w.-]*', ticket):
+        raise ValueError('invalid unreported ticket')
+    path = Path('.git') / f'dispatch-publish-{ticket}.lock'
+    if not path.is_file() or path.is_symlink():
+        return False
+    with path.open() as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+    return False
+
+
 def emit(pending, work, outside, needs_design, attention, skipped, reports, stale, finished):
+    reports = [row for row in reports if not publishing(row['id'])]
     print(json.dumps({"pending_instructions": pending, "go_outside_queue": outside, "board": "work" if work else "empty",
                       **({'needs_design': needs_design} if needs_design else {}),
                       "needs_attention": attention, **({'skipped': skipped} if skipped else {}),
@@ -276,10 +293,10 @@ def main():
         reports = unreported(tickets, excluded | waiting)
         finished = finished_epics(tickets)
         work = work or bool(finished)
+        return emit(pending, work, outside, needs_design, attention, skipped, reports, stale, finished)
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
         print(f"go-state: {error}", file=sys.stderr)
         return 1
-    return emit(pending, work, outside, needs_design, attention, skipped, reports, stale, finished)
 
 
 if __name__ == "__main__":

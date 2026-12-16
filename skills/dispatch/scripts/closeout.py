@@ -5,6 +5,8 @@ Real, wholly untracked .pi/ directories at any depth count as runtime state.
 Publish leaves them alone; retire deletes them just before removing the worktree.
 """
 import argparse
+from contextlib import ExitStack
+import fcntl
 from datetime import datetime, timezone
 import json
 import os
@@ -350,6 +352,13 @@ def check_captures(a, approvals):
 
 def check_publish(a):
     build(a)
+    for ticket_id in sorted(set(a.tickets)):
+        path = safe_path(Path.cwd(), Path('.git') / f'dispatch-publish-{ticket_id}.lock')
+        lock = a.locks.enter_context(path.open('a'))
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise ValueError(f'publish already running for {ticket_id}') from error
     instruct.check_stops(a.tickets)
     require(a.gate and all(g.strip() for g in a.gate), 'provide at least one --gate')
     clean(a)
@@ -1267,6 +1276,11 @@ def main():
                 or ((a.copy is not None or a.then is not None) and not a.step)):
             parser.exit(2, f'refused: {forms}; --copy/--then need --step, '
                            '--option/--recommend/--evidence need --question\n')
+    with ExitStack() as a.locks:
+        return execute(a)
+
+
+def execute(a):
     plan = PLANS[a.command]
     index, effect = step(plan, -1, True)
     while effect:
