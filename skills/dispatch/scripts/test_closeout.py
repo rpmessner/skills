@@ -122,7 +122,10 @@ elif tool == 'docket':
         status = (root/'status').read_text() if args[1]=='x-1' else 'in_progress'
         if args[1] == 'x-3': status = 'closed'
         labels = ['design'] if os.getenv('DESIGN') else []
+        specified = args[1] in os.getenv('SPECIFIED', '').split()
         print(json.dumps(dict(id=args[1], labels=labels, status=status, parent=os.getenv('EPIC'),
+                              visual='specified' if specified else 'yes' if labels else 'no',
+                              visual_quote='Align left.\\nKeep it blue.' if specified else None,
                               body=(root/'notes').read_text() if (root/'notes').exists() else '')))
     elif args == ['ls', '--json'] and os.getenv('BOARD_TEST'): print('[]')
     elif args == ['ls', '--json']:
@@ -435,6 +438,39 @@ class CloseoutTest(unittest.TestCase):
         manifest.write_text(json.dumps(rows))
         self.publish()
         self.assertEqual(self.git(self.remote, 'rev-parse', 'pr-assets^'), tip)
+
+    def test_specified_manifest(self):
+        line = 'Specified: the owner described the look'
+        self.env['SPECIFIED'] = 'x-1'
+        with (self.docs/'loop.md').open('a') as record:
+            print('- Design:', line, file=record)
+        base = self.git(self.repo, 'rev-parse', 'HEAD')
+        self.git(self.tree, 'commit', '--allow-empty', '-qm', 'move title')
+        head = self.git(self.tree, 'rev-parse', 'HEAD')
+        summary = f'Tickets: x-1\nDesign: {line}\nVisual change: x-1/title: Move left'
+        body = self.body.read_text().replace('Demo', summary).replace('Tests', f'Captured: {base} {head}')
+        self.body.write_text(body)
+        self.assertIn('manifest', self.publish(2))
+        manifest, rows = self.pictures()
+        manifest.write_text(json.dumps([dict(rows[0], change='x-1/title')]))
+        self.body.write_text(body.replace('Visual change:', 'Description:'))
+        self.assertIn('Visual change:', self.publish(2))
+        self.body.write_text(body)
+        self.assertIn(URL, self.publish())
+        self.assertIn('| x-1/title | ![](', (self.root/'body').read_text())
+        self.assertNotIn('docket question show', self.calls.read_text())
+
+    def test_specified_needs_evidence_for_each_ticket(self):
+        line = 'Specified: the owner described the look'
+        self.env['SPECIFIED'] = 'x-1 x-2'
+        with (self.docs/'loop.md').open('a') as record:
+            print(f'- Tickets: x-1 x-2\n- Design: {line}\n- Design: {line}', file=record)
+        base = self.git(self.repo, 'rev-parse', 'HEAD')
+        summary = f'Tickets: x-1 x-2\nDesign: {line}\nDesign: {line}\nVisual change: x-1/badge: Blue'
+        self.body.write_text(self.body.read_text().replace('Demo', summary).replace('Tests', f'Captured: {base} {base}'))
+        manifest, rows = self.pictures()
+        manifest.write_text(json.dumps(rows[:1]))
+        self.assertIn('x-2: need a Before/After row', self.publish(2))
 
     def test_design_manifest_checks_selected_changes(self):
         _, _, body, _, table = self.design_body(self.git(self.repo, 'rev-parse', 'HEAD'))

@@ -225,12 +225,13 @@ def capture_sections(lines):
 def prepare_pictures(a):
     folder = Path.cwd()/a.pr.parent/'evidence'
     manifest = folder/'manifest.json'
+    a.manifest_changes = set()
     if not os.path.lexists(manifest):
         return None
     require(manifest.resolve() == manifest and manifest.is_file(), 'unsafe evidence manifest')
     rows = json.loads(manifest.read_text(), object_pairs_hook=unique_keys)
     require(isinstance(rows, list) and rows, 'expected a list of evidence rows')
-    files, changes = {}, set()
+    files, changes = {}, a.manifest_changes
     for row in rows:
         require(isinstance(row, dict) and {'change', 'before', 'after'} <= row.keys()
                 <= {'change', 'before', 'after', 'extra'} and isinstance(row.get('extra', []), list),
@@ -303,6 +304,11 @@ def check_captures(a, approvals):
     changes = set()
     proposals = set()
     for ticket, record in approvals.items():
+        if isinstance(record, str):  # Owner quote: the manifest names the changes, not a picked option.
+            keys = {key for key in a.manifest_changes if key.startswith(ticket + '/')}
+            require(keys, f'{ticket}: need a Before/After row in evidence/manifest.json')
+            changes.update(keys)
+            continue
         options = record.get('design_options')
         if not isinstance(options, dict) or not options.get(record['approved_option']):
             LAUNCH['design_error'](f'missing selected changes for {ticket}')
