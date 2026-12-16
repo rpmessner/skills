@@ -404,7 +404,7 @@ def merge(a):
     clean(a)
 
 
-def commit_files(a, subject):
+def commit_files(a, subject, rollback=None):
     for file in a.files:
         src = safe_path(Path.cwd(), file)
         dest = safe_path(a.tree, file)
@@ -412,13 +412,24 @@ def commit_files(a, subject):
             dest.unlink()
         else:
             dest.parent.mkdir(parents=True, exist_ok=True)
+            if rollback is not None:
+                if dest.exists():
+                    rollback.callback(dest.write_bytes, dest.read_bytes())
+                else:
+                    rollback.callback(dest.unlink, missing_ok=True)
             dest.write_bytes(SYNC['scrub'](src.read_bytes()))
             if a.command == 'records':
                 shutil.copymode(src, dest)
+    if rollback is not None:
+        run('docket', 'check', '--all', cwd=a.tree)
     if a.files:
         run('git', '--literal-pathspecs', 'add', '--', *a.files, cwd=a.tree)
+        if rollback is not None:
+            rollback.callback(run, 'git', '--literal-pathspecs', 'restore', '--staged', '--', *a.files, cwd=a.tree)
     if git(a.tree, 'diff', '--cached', '--name-only', '-z'):
         run('git', 'commit', '-m', subject, '-m', TRAILER, cwd=a.tree)
+    if rollback is not None:
+        rollback.pop_all()
     a.head = git(a.tree, 'rev-parse', 'HEAD')
 
 
@@ -487,7 +498,8 @@ def documents(a):
     # successful publishes (a later GitHub-only edit belongs to its author).
     if a.marked or a.pictures or not a.body.exists() or a.body.read_bytes() != SYNC['scrub'](a.pr.read_bytes()):
         a.pending.touch()
-    commit_files(a, f'docs({a.ticket}): publish change documents')
+    with ExitStack() as rollback:
+        commit_files(a, f'docs({a.ticket}): publish change documents', rollback)
     if a.marked and a.capture_head != a.head:
         diff = subprocess.run(['git', 'diff', '--quiet', '--ignore-submodules=none', a.capture_head,
                                a.head, '--', '.', ':(exclude)builds',

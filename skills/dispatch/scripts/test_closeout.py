@@ -642,6 +642,30 @@ class CloseoutTest(unittest.TestCase):
     def test_design_legacy(self):
         self.assertIn('warning: no Design', self.publish())
 
+    def test_refused_documents_commit_is_retryable(self):
+        report = self.tree / 'builds/x-1/report.md'
+        report.parent.mkdir(parents=True)
+        report.write_text('previous')
+        self.git(self.tree, 'add', '.')
+        self.git(self.tree, 'commit', '-qm', 'previous report')
+        runtime = self.tree / '.pi/session'
+        runtime.parent.mkdir()
+        runtime.write_text('keep')
+        before = self.git(self.tree, 'status', '--short')
+        hook = self.repo / '.git/hooks/pre-commit'
+        hook.write_text('#!/bin/sh\nif git diff --cached --name-only | grep -qx builds/x-1/pr.md; then\n'
+                        '  echo "refused pr.md" >&2; exit 1\nfi\n')
+        hook.chmod(0o755)
+        self.assertIn('refused pr.md', self.publish(1))
+        hook.unlink()
+        after = self.git(self.tree, 'status', '--short')
+        with self.subTest('clean'):
+            self.assertEqual(after, before)
+            self.assertEqual(report.read_text(), 'previous')
+            self.assertEqual(runtime.read_text(), 'keep')
+        self.publish()
+        self.assertEqual(report.read_text(), 'tested')
+
     def test_publish_ignores_unrelated_records(self):
         self.work_branch()
         other = self.repo/'builds/x-2'
@@ -722,7 +746,8 @@ class CloseoutTest(unittest.TestCase):
         self.assertTrue((self.tree/'.pi/log').exists())
         self.assertTrue(nested.exists())
         self.assertFalse(any(line.startswith('docket ') and not line.startswith(('docket doc path ', 'docket doc show loop ',
-                                                                 'docket guard paths --json', 'docket show x-1 --json',
+                                                                 'docket check --all', 'docket guard paths --json',
+                                                                 'docket show x-1 --json',
                                                                  'docket hold --list --json', 'docket hold x-1 --reason '))
                              for line in self.calls.read_text().splitlines()))
 
@@ -993,6 +1018,13 @@ No'''
         self.git(self.repo, 'add', 'docket.toml', 'tickets')
         self.git(self.repo, 'commit', '-qm', 'init docket')
         self.git(self.repo, 'push', '-q', 'origin', 'main')
+
+    def test_publish_checks_copied_paths_before_staging(self):
+        self.use_real_documents()
+        self.env['LEGACY_LOOP'] = '1'
+        (self.docs / 'report-r1.md').write_text('bad path')
+        self.assertIn('builds/x-1/report-r1.md', self.publish(1))
+        self.assertEqual(self.git(self.tree, 'status', '--short'), '')
 
     def test_publish_after_parked_round(self):
         self.use_real_documents()
