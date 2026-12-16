@@ -1,6 +1,7 @@
 // Run: node pi/house-guard/test.ts  (Node >= 23 strips the types). Exits 1 on any wrong verdict.
+import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import guard, { check } from "./index.ts";
@@ -9,6 +10,8 @@ const repo = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "house-guard-"));
 // An inherited index or worktree overrides even git -C. No fixture may use the caller's repository.
 for (const key of Object.keys(process.env)) if (key.startsWith("GIT_")) delete process.env[key];
 process.env.GIT_CONFIG_NOSYSTEM = "1";
+// A caller's live role belongs to its own checkout, never to these scratch repos.
+delete process.env.HC_TERMINAL_ID;
 // Resolve the parser before replacing HOME: a mise shim needs the hook directory's toolchain.
 const hooksDir = process.env.HOUSE_GUARD_HOOKS_DIR ?? join(process.env.HOME!, ".claude/hooks");
 const shfmt = execFileSync("sh", ["-c", `case $(command -v shfmt) in
@@ -19,6 +22,84 @@ process.env.PATH = `${dirname(shfmt)}:${process.env.PATH}`;
 process.env.HOME = repo;
 delete process.env.XDG_DATA_HOME;
 process.env.XDG_CONFIG_HOME = join(repo, ".config");
+const stopDir = join(repo, "stop");
+mkdirSync(stopDir);
+process.env.HOUSE_GUARD_HOOKS_DIR = stopDir;
+const stopGuard = (await import(new URL("./index.ts?stop", import.meta.url).href)).default;
+process.env.HOUSE_GUARD_HOOKS_DIR = hooksDir;
+const handlers = new Map<string, Function>();
+stopGuard({ on(name: string, handler: Function) { handlers.set(name, handler); } });
+const prior = { type: "custom", customType: "prior" };
+const messages: unknown[] = [{ role: "user" }, { role: "assistant", content: [{ type: "text", text: "Ready?" }] }];
+const settle = () => handlers.get("agent_before_settle")?.({
+	outcome: "completed", entries: [prior], context: { contextMessages: messages },
+}, { cwd: repo });
+const wrapper = join(stopDir, "hook-python.sh");
+writeFileSync(wrapper, `#!/bin/sh
+[ "$1" = --stop ] || exit 1
+exec python3 -I "$2"
+`, { mode: 0o755 });
+const asks = join(stopDir, "recorded-asks.py");
+const stalled = join(stopDir, "stalled-go.py");
+writeFileSync(asks, `import json, sys
+e = json.load(sys.stdin)
+assert e['hook_event_name'] == 'Stop' and e['stop_hook_active'] is False
+assert e['cwd'] == ${JSON.stringify(repo)} and e['last_assistant_message'] == 'Ready?'
+print(json.dumps(dict(decision='block', reason='Record the ask.')))
+`);
+writeFileSync(stalled, "");
+const blocked = await settle();
+assert.equal(blocked?.continue, true, "Stop must request a continuation");
+assert.deepEqual(blocked.entries, [prior, { type: "custom_message", customType: "house-guard",
+	content: "Record the ask.", display: false }]);
+assert.equal(await settle(), undefined, "a second block cannot keep the agent running");
+await handlers.get("agent_settled")?.();
+writeFileSync(asks, "");
+assert.equal(await settle(), undefined, "passing hooks allow settlement");
+console.log("ok   Stop block, bounded re-entry and pass");
+await handlers.get("agent_settled")?.();
+writeFileSync(stalled, `import sys
+sys.exit('missing interpreter')`);
+const warning = await settle();
+assert.match(warning?.entries.at(-1).content, /stalled-go.py.*missing interpreter/);
+assert.ok(!warning.continue, "a failed hook must not request more work");
+assert.equal(await settle(), undefined, "report only once before settlement");
+await handlers.get("agent_settled")?.();
+writeFileSync(stalled, `import sys
+sys.stderr.write('Check stalled work.')
+sys.exit(2)`);
+assert.equal((await settle())?.continue, true, "exit 2 blocks with stderr");
+await handlers.get("agent_settled")?.();
+writeFileSync(stalled, `print('not json')`);
+const malformed = await settle();
+assert.match(malformed?.entries.at(-1).content, /stalled-go.py/);
+assert.ok(!malformed.continue);
+await handlers.get("agent_settled")?.();
+unlinkSync(stalled);
+const missingScript = await settle();
+assert.ok(!missingScript.continue, "Python also exits 2 for a missing script; do not continue");
+assert.match(missingScript.entries.at(-1).content, /stalled-go.py/);
+console.log("ok   Stop failure notice, exit 2, malformed output and missing script");
+await handlers.get("agent_settled")?.();
+writeFileSync(stalled, "");
+messages.unshift({ role: "assistant", content: [{ type: "text", text: "Earlier turn" }] });
+messages.splice(-1, 0, { role: "assistant", content: [
+	{ type: "toolCall", name: "bash", id: "q", arguments: { command: "docket question new" } },
+	{ type: "toolCall", name: "bash", id: "fail", arguments: { command: "failed" } },
+] }, { role: "toolResult", toolCallId: "q", isError: false },
+{ role: "toolResult", toolCallId: "fail", isError: true });
+writeFileSync(asks, `import json, sys
+path = json.load(sys.stdin)['transcript_path']
+with open(path) as f:
+    call, result = [json.loads(line) for line in f]
+assert call == {'type':'assistant','message':{'content':[{'type':'tool_use','id':'q','name':'Bash','input':{'command':'docket question new'}}]}}
+assert result['type'] == 'user' and result['message']['content'][0]['tool_use_id'] == 'q'
+print(json.dumps(dict(decision='block', reason=path)))`);
+const transcript = await settle();
+assert.equal(transcript?.continue, true, transcript?.entries.at(-1).content);
+assert.ok(!existsSync(transcript.entries.at(-1).content), "remove the temporary transcript");
+console.log("ok   Stop transcript carries successful bash calls only");
+
 const git = (...a: string[]) => execFileSync("git", ["-C", repo, ...a], { stdio: "pipe" });
 git("init", "-q");
 git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "base");
@@ -396,10 +477,14 @@ writeFileSync(join(repo, ".config/docket/require-merge-approval"), "");
 const unreadable = `Could not read approval for ${url}`;
 const unexpected = `Unexpected approval response for ${url}`;
 const absent = `No approval on record for ${url}`;
-expect("block", merge, repo, unreadable); // docket missing
+expect("block", merge, repo, `Check docket pull checkout ${url}`); // docket missing
 const record = (value: unknown, status = 0) => {
 	writeFileSync(join(repo, "record.json"), typeof value === "string" ? value : JSON.stringify(value));
-	stub("docket", `[ "$#" = 4 ] && [ "$*" = 'pull show ${url} --json' ] || exit 1
+	stub("docket", `if [ "$*" = 'pull checkout ${url} --json' ]; then
+  echo '{"checkout":${JSON.stringify(repo)},"reason":"tracked"}'
+  exit 0
+fi
+[ "$#" = 4 ] && [ "$*" = 'pull show ${url} --json' ] || exit 1
 cat record.json || exit 1
 exit ${status}`);
 };
@@ -458,6 +543,29 @@ for (const status of [0, 2]) {
 	if (!ok) failed++;
 	console.log(`${ok ? "ok  " : "FAIL"} scratch hook: silent exit ${status}`);
 }
+
+const roleReason = "BLOCKED: coordinator-only: write an instruction note on the ticket instead";
+writeFileSync(shellHook, `#!/bin/sh\necho '${roleReason}' >&2\nexit 2\n`);
+assert.deepEqual(await register(scratch.default)({ type: "tool_call", toolName: "bash",
+	input: { command: "docket close demo-1" } }, { cwd: repo }), { block: true, reason: roleReason });
+console.log("ok   coordinator-only refusal passed through unchanged");
+
+// Exercise the installed guard too: a coordinator outside its launch checkout is a conflict.
+const roleBin = join(repo, "role-bin");
+mkdirSync(roleBin);
+writeFileSync(join(roleBin, "hc"), `#!/bin/sh
+case "$*" in
+  'get t991 --json') echo '{"address":"t991","state":"live","cwd":"/","labels":{"role":"coordinator"}}' ;;
+  'get t992 --json') echo '{"address":"t992","state":"live","cwd":"/","labels":{"ticket":"demo-1"}}' ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o755 });
+process.env.PATH = `${roleBin}:${priorPath}`;
+const closeTicket = { command: "docket close demo-1 --reason done" };
+process.env.HC_TERMINAL_ID = "t992";
+await verdict("allow", "bash", closeTicket, "", { label: "ticket terminal" });
+process.env.HC_TERMINAL_ID = "t991";
+await verdict("block", "bash", closeTicket, roleReason, { label: "coordinator outside checkout" });
 
 execFileSync("/usr/bin/rm", ["-rf", repo]);
 console.log(failed ? `${failed} FAILED` : "all ok");
