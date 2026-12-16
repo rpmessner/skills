@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Publish a build, retire it after merge, or publish coordinator records.
+"""Publish a build, install or retire it after merge, or publish coordinator records.
 
 Real, wholly untracked .pi/ directories at any depth count as runtime state.
 Publish leaves them alone; retire deletes them just before removing the worktree.
@@ -371,7 +371,17 @@ def exunit_failure(line):
     return re.match(r'\s*\d+\) test .+', line)
 
 
+def save_record(path, record):
+    with tempfile.NamedTemporaryFile(dir=path.parent, mode='w', delete=False) as tmp:
+        json.dump(record, tmp, indent=2)
+        tmp.write('\n')
+    os.replace(tmp.name, path)
+
+
 def gates(a):
+    record = safe_path(Path.cwd(), a.pr.parent/'gates.json')
+    record.unlink(missing_ok=True)  # A failed rerun must not leave a green receipt.
+    results = []
     for command in a.gate:
         try:
             run('sh', '-ec', command, cwd=a.tree)
@@ -382,6 +392,10 @@ def gates(a):
                         if unittest_failure(line) or cargo_failure(line) or exunit_failure(line)]
             summary = '\n'.join(failures or lines[-20:])
             raise ValueError(f'{error}\nlog: {path}\n{summary}') from error
+        results.append(dict(command=command, exit=0, time=datetime.now(timezone.utc).isoformat()))
+        clean(a)
+        require(git(a.tree, 'rev-parse', 'HEAD') == a.head, 'commit changed during gates')
+    save_record(record, dict(base=a.target, tip=a.head, gates=results))
 
 
 def posted_body(a):
@@ -504,6 +518,27 @@ def terminals(a):
     return targets
 
 
+def require_gates(a, view, listed_head):
+    retry = 'missing or stale gates; review and publish again, then get fresh approval'
+    try:
+        path = safe_path(Path.cwd(), a.pr.parent/'gates.json')
+        record = json.loads(path.read_text(), object_pairs_hook=unique_keys)
+    except (OSError, ValueError, RecursionError) as exc:
+        raise ValueError(retry) from exc
+    require(isinstance(record, dict) and record.get('base') == a.target == view.get('baseRefOid')
+            and record.get('tip') == listed_head == view.get('headRefOid')
+            and isinstance(record.get('gates'), list) and record['gates']
+            and all(isinstance(g, dict) and type(g.get('exit')) is int and g['exit'] == 0
+                    and all(isinstance(g.get(k), str) and g[k].strip() for k in ('command', 'time'))
+                    for g in record['gates']), retry)
+
+
+def passing(check):
+    if 'status' in check:
+        return check['status'] == 'COMPLETED' and check.get('conclusion') in ('SUCCESS', 'NEUTRAL', 'SKIPPED')
+    return check.get('state') == 'SUCCESS'
+
+
 def require_approval(a, url, *, listed_head=None):
     pull = re.fullmatch(r'https://github\.com/([A-Za-z0-9_-]+)/([A-Za-z0-9_.-]+)/pull/([1-9][0-9]*)', url)
     require(pull and pull[2] not in ('.', '..') and int(pull[3]) < 2**64, 'invalid pull request URL')
@@ -521,6 +556,16 @@ def require_approval(a, url, *, listed_head=None):
     # GH_REPO or gh's default remote can redirect a bare PR number.
     target_url = output('gh', 'repo', 'view', '--json', 'url', '--jq', '.url')
     require(target_url == url.rsplit('/pull/', 1)[0], 'gh target differs from the pull request repo')
+    repo = f'{pull[1]}/{pull[2]}'
+    view = json.loads(output('gh', 'pr', 'view', pull[3], '--repo', repo, '--json',
+                             'state,baseRefName,baseRefOid,headRefName,headRefOid,statusCheckRollup'))
+    require(view['state'] == 'OPEN' and view['baseRefName'] == a.base, 'need an open PR into ' + a.base)
+    if a.pull is None:
+        require(view['headRefName'] == a.branch, 'wrong PR branch')
+        require_gates(a, view, listed_head)
+    checks = view.get('statusCheckRollup')
+    require(isinstance(checks, list) and all(isinstance(c, dict) and passing(c) for c in checks),
+            'PR checks missing, pending or failed')
     need = f"{url}: owner must press Approve on docket's Pull requests tab for the current head"
     try:
         raw = subprocess.check_output(['docket', 'pull', 'show', url, '--json'], stderr=subprocess.PIPE, timeout=10)
@@ -530,10 +575,10 @@ def require_approval(a, url, *, listed_head=None):
     require(isinstance(record, dict) and record.keys() == {'version', 'pull', 'head', 'approved', 'reason'}
             and type(record['version']) is int and record['version'] == 1 and record['pull'] == url
             and isinstance(record['head'], str) and re.fullmatch('[0-9a-f]{40}', record['head'])
-            and (a.pull is not None or record['head'] == listed_head)
+            and record['head'] == view['headRefOid']
             and record['approved'] is True and record['reason'] == 'owner_approved', need)
     print(f'approved {url}')
-    print(f"gh pr merge {pull[3]} --merge --match-head-commit {record['head']}")
+    print(f"gh pr merge {pull[3]} --merge --repo {repo} --match-head-commit {record['head']}")
 
 
 def approved(a):
@@ -630,13 +675,19 @@ def check_retire(a):
         if not a.discard_design_branch:
             verify_images(a)
     elif not a.unchanged:
-        pr = json.loads(output('gh', 'pr', 'view', a.branch, '--json', 'state,url,headRefName,baseRefName'))
-        require(pr['state'] == 'MERGED' and pr['headRefName'] == a.branch and pr['baseRefName'] == a.base
-                and pr['url'], f'need a MERGED pull request for {a.branch} into {a.base}')
+        merged_pull(a)
     if os.path.lexists(a.tree):
         clean(a)
     if a.terminal:
         terminals(a)
+
+
+def merged_pull(a):
+    pr = json.loads(output('gh', 'pr', 'view', a.branch, '--json',
+                           'state,url,headRefName,baseRefName,mergeCommit,isCrossRepository'))
+    require(pr['state'] == 'MERGED' and pr['headRefName'] == a.branch and pr['baseRefName'] == a.base
+            and pr['url'], f'need a MERGED pull request for {a.branch} into {a.base}')
+    return pr
 
 
 def sync_main(a):
@@ -902,9 +953,51 @@ Closed tickets: {', '.join(closed) or 'none'}.
 ''')
 
 
+def check_install(a):
+    build(a)
+    pr = merged_pull(a)
+    sha = pr['mergeCommit']['oid']
+    require(pr['isCrossRepository'] is False and isinstance(sha, str) and re.fullmatch('[0-9a-f]{40}', sha),
+            'need a same-repo merge commit')
+    a.head = git('.', 'rev-parse', 'HEAD')
+    require(git('.', 'merge-base', sha, a.head) == sha, 'sync main to the merge commit first')
+    config = '.agents/closeout.toml'
+    entry = git('.', 'ls-tree', a.head, '--', config)
+    a.install = None
+    if not entry:
+        return
+    require(entry.startswith('100'), 'install declaration must be a regular file')
+    declaration = house_toml.loads(git('.', 'show', f'{a.head}:{config}'))
+    require(set(declaration) == {'target', 'install'} and
+            all(isinstance(v, str) and v.strip() for v in declaration.values()),
+            f'{config} needs target and install strings')
+    a.install = declaration['install']
+    a.destination = declaration['target']
+    a.result = safe_path(Path.cwd(), a.pr.parent/'install.json')
+    run('git', 'merge-base', '--is-ancestor', a.head, 'refs/remotes/origin/' + a.default)
+    run('git', 'diff', '--quiet', a.head, '--', '.', *(f':(exclude){d}' for d in FOLDERS))
+    require(git('.', 'rev-parse', 'HEAD') == a.head, 'checkout changed before install')
+
+
+def install(a):
+    if a.install is None:
+        print('nothing to install')
+        return
+    result = dict(target=a.destination, commit=a.head, time=datetime.now(timezone.utc).isoformat(), exit=None)
+    save_record(a.result, result)  # A crash leaves an uncertain attempt, not a prior success.
+    try:
+        run('sh', '-ec', a.install)
+    except subprocess.CalledProcessError as error:
+        log = gate_log(a, a.install, error)
+        save_record(a.result, dict(result, exit=error.returncode, log=log.name))
+        raise ValueError(f'{error}\nlog: {log}') from error
+    save_record(a.result, dict(result, exit=0))
+
+
 # Each plan starts with a read-only guard. Later failures leave work for a retry.
 PLANS = {
     'approved': (approved,),
+    'install': (check_install, install),
     'publish': (check_publish, merge, documents, gates, push, pull_request),
     'records': (check_records, records_tree, records_commit, push, pull_request, remove_tree),
     'retire': (check_retire, sync_main, verify_merged, ticket, build_previews, try_it_previews,
@@ -934,6 +1027,7 @@ def main():
     publish.add_argument('ticket')
     publish.add_argument('--title', required=True)
     publish.add_argument('--gate', action='append')
+    commands.add_parser('install').add_argument('ticket')
     retire = commands.add_parser('retire')
     retire.add_argument('ticket')
     approval = commands.add_parser('approved').add_mutually_exclusive_group(required=True)
