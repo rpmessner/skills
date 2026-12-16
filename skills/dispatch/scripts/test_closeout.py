@@ -95,6 +95,8 @@ elif tool == 'docket':
     elif 'DOCKET_PATH' in os.environ and args[0] in ('doc', 'check'):
         os.environ['PATH'] = os.environ['DOCKET_PATH']
         os.execvp('docket', ['docket', *args])
+    elif args == ['check', '--all', '--json']:
+        print(os.getenv('CHECK_ALL', '{"valid":true,"errors":[]}'))
     elif args[:2] == ['doc', 'path']:
         docs = Path.cwd()/'builds'/args[3]
         suffix = '-r2' if '--next' in args and args[2] in ('brief','report') and (docs/'report.md').exists() else ''
@@ -1019,11 +1021,29 @@ No'''
         self.git(self.repo, 'commit', '-qm', 'init docket')
         self.git(self.repo, 'push', '-q', 'origin', 'main')
 
-    def test_publish_checks_copied_paths_before_staging(self):
+    def use_real_documents_with_stray_notes(self):
         self.use_real_documents()
         self.env['LEGACY_LOOP'] = '1'
+        (self.tree / 'NOTES.md').write_text('unrelated')
+        self.git(self.tree, 'add', 'NOTES.md')
+        self.git(self.tree, 'commit', '-qm', 'unrelated notes')
+
+    def test_publish_ignores_unrelated_document_errors(self):
+        self.use_real_documents_with_stray_notes()
+        self.assertIn(URL, self.publish())
+        self.assertEqual((self.tree / 'NOTES.md').read_text(), 'unrelated')
+
+    def test_publish_defers_to_hook_on_unexpected_check_output(self):
+        self.env['CHECK_ALL'] = '{"valid":false,"errors":[{"file":"builds/x-1/pr.md"}]}'
+        self.assertIn('skipping document pre-check', self.publish())
+
+    def test_publish_checks_copied_paths_before_staging(self):
+        self.use_real_documents_with_stray_notes()
         (self.docs / 'report-r1.md').write_text('bad path')
-        self.assertIn('builds/x-1/report-r1.md', self.publish(1))
+        out = self.publish(1)
+        self.assertIn('builds/x-1/report-r1.md: not a document layout path', out)
+        self.assertIn('docket doc path report x-1 --next', out)
+        self.assertNotIn('NOTES.md', out)
         self.assertEqual(self.git(self.tree, 'status', '--short'), '')
 
     def test_publish_after_parked_round(self):

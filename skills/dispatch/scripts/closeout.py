@@ -404,6 +404,27 @@ def merge(a):
     clean(a)
 
 
+def check_copied_documents(a):
+    # --all includes unrelated tracked documents and exits 2 on validation errors.
+    try:
+        check = subprocess.run(['docket', 'check', '--all', '--json'], cwd=a.tree,
+                               capture_output=True, timeout=30)
+        report = json.loads(check.stdout)
+        errors = report['errors']
+        require(check.returncode in (0, 2) and isinstance(report['valid'], bool)
+                and isinstance(errors, list) and report['valid'] == (not errors)
+                and all(isinstance(error[key], str) for error in errors for key in ('file', 'reason', 'command')),
+                'unexpected docket check report')
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError):
+        print('warning: skipping document pre-check; no usable docket check --all --json report; '
+              'deferring to commit hook', file=sys.stderr)
+        return
+    copied = {str(path) for path in a.files}
+    failures = ['{file}: {reason}; {command}'.format(**error) for error in errors if error['file'] in copied]
+    if failures:
+        raise ValueError('\n'.join(failures))
+
+
 def commit_files(a, subject, rollback=None):
     for file in a.files:
         src = safe_path(Path.cwd(), file)
@@ -421,7 +442,7 @@ def commit_files(a, subject, rollback=None):
             if a.command == 'records':
                 shutil.copymode(src, dest)
     if rollback is not None:
-        run('docket', 'check', '--all', cwd=a.tree)
+        check_copied_documents(a)
     if a.files:
         run('git', '--literal-pathspecs', 'add', '--', *a.files, cwd=a.tree)
         if rollback is not None:
