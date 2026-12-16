@@ -116,6 +116,7 @@ Each link opens the instructions. To see which steps you start yourself, look fo
 ## Install the skills
 
 Clone this repo somewhere permanent. The links point to that checkout, so edits there affect both tools. You don't need the upstream repos to use the skills.
+To check the catalog on a new machine, run `python3 scripts/check.py` and use the `git clone` commands it prints to fetch missing upstream repos.
 
 From the repo root, preview the links with Python 3:
 
