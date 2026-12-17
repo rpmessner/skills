@@ -2,7 +2,7 @@
 id: sk-4wr.12
 title: "ask.py refuses every question in a repo with no pull-request source"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: sk-4wr
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-17
-closed: null
-close_reason: null
+closed: 2026-12-17
+close_reason: "Merged in PR 155: ask.py files asks when git lists no GitHub remote; trial check 4 passed with it"
 ---
 
 ## For you
