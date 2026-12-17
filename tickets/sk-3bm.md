@@ -2,7 +2,7 @@
 id: sk-3bm
 title: "Merge queue and shared checkout lock"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: ["sk-e21"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-16
-closed: null
-close_reason: null
+closed: 2026-12-17
+close_reason: "PR 146 merged: closeout.py hand-over, queue and queue --gate (approval order, cumulative trials, send-back with log; never merges); scoped sessions refused at approved; one bounded Git lock per checkout across publish, retire, records, sync-main and launch; global merges only without a repo coordinator. 438 tests pass. Approval time read from the local receipt until sk-4x9 switches to approved_at."
 ---
 
 ## For you

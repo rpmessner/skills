@@ -49,8 +49,14 @@ if 'QUEUE' in os.environ:
         else:
             assert args[1] == 'show'
             approved = args[2] != os.getenv('DENIED') and not (root/'revoked').exists()
-            print(json.dumps(dict(version=1, pull=args[2], head=pr['headRefOid'], approved=approved,
-                                  reason='owner_approved' if approved else 'missing')))
+            verdict = dict(version=1, pull=args[2], head=pr['headRefOid'], approved=approved,
+                           reason='owner_approved' if approved else 'missing')
+            times = json.loads(os.environ['APPROVED_AT'])
+            if approved and (root/'reapproved').exists():
+                verdict['approved_at'] = '2026-12-17T01:00:01Z'
+            elif args[2] in times:
+                verdict['approved_at'] = times[args[2]] if approved else None
+            print(json.dumps(verdict))
         sys.exit()
     if tool == 'hc' and args[0] == 'send': sys.exit()
 if tool == 'pi' and args[0] == '--list-models':
@@ -1885,6 +1891,7 @@ fi
 
     def queue_builds(self, breaks=False):
         pulls = []
+        times = {}
         base = self.git(self.repo, 'rev-parse', 'HEAD')
         for n in (1, 2, 3):
             ticket = f'x-{n}'
@@ -1909,17 +1916,14 @@ fi
             url = PULL[:-1] + str(n)
             pulls.append(dict(url=url, state='OPEN', headRefName=branch, headRefOid=tip,
                               baseRefName='main', isCrossRepository=False, statusCheckRollup=[]))
-            receipts = self.repo/'.git/docket/approvals/demo/alpha'/str(n)
-            receipts.mkdir(parents=True)
-            at = '2026-12-17T01:00:00.00000000' + {1:'2', 2:'1', 3:'3'}[n] + 'Z'
-            (receipts/f'{tip}.json').write_text(json.dumps(dict(version=1, head=tip, pull=url,
-                                                               by='owner', source='window', at=at)))
+            times[url] = '2026-12-17T01:00:00.00000000' + {1: '2', 2: '1', 3: '3'}[n] + 'Z'
             labels = dict(role='coordinator')
             if n != 3:
                 labels['scope'] = f'epic-{n}'
             self.terminals.append(dict(address=f't{n+2}', state='live', cwd=str(self.repo), labels=labels))
         self.terms.write_text(json.dumps(self.terminals))
-        self.env.update(QUEUE=json.dumps(pulls), PRS=json.dumps(pulls), SAVE_NOTES='1', HC_TERMINAL_ID='t5')
+        self.env.update(QUEUE=json.dumps(pulls), PRS=json.dumps(pulls), APPROVED_AT=json.dumps(times),
+                        SAVE_NOTES='1', HC_TERMINAL_ID='t5')
         return pulls
 
     def hand_over(self):
@@ -1933,7 +1937,9 @@ fi
         self.assertNotIn(one['url'], self.cli('queue'))
         self.hand_over()
         self.assertEqual(self.calls.read_text().count('hc send t5 '), 2)
+        before = self.calls.read_text().count('docket pull show ')
         listed = self.cli('queue')
+        self.assertEqual(self.calls.read_text().count('docket pull show ') - before, 3)
         self.assertNotIn('gh pr merge', listed)
         self.assertLess(listed.index(two['headRefOid']), listed.index(one['headRefOid']))
         before = self.git(self.repo, 'worktree', 'list', '--porcelain')
@@ -1977,11 +1983,14 @@ fi
         self.hand_over()
         gates = self.docs/'gates.json'
         record = json.loads(gates.read_text())
-        record['gates'][0]['command'] = 'touch "$HOME/revoked"'
-        gates.write_text(json.dumps(record))
-        output = self.cli('queue', '--gate', code=2)
-        self.assertIn('approval changed', output)
-        self.assertNotIn('gh pr merge', output)
+        for change in ('revoked', 'reapproved'):
+            with self.subTest(change=change):
+                record['gates'][0]['command'] = f'touch "$HOME/{change}"'
+                gates.write_text(json.dumps(record))
+                output = self.cli('queue', '--gate', code=2)
+                (self.root/change).unlink()
+                self.assertIn('approval changed', output)
+                self.assertNotIn('gh pr merge', output)
 
     def test_queue_handover_is_head_specific_and_survives_lost_prompt(self):
         one, two, own = self.queue_builds()
@@ -1995,7 +2004,7 @@ fi
         self.assertNotIn(one['url'], output)
         self.assertIn(two['url'], output)
 
-    def test_queue_requires_live_verdict_and_receipt_time(self):
+    def test_queue_requires_live_verdict(self):
         one, two, own = self.queue_builds()
         self.env['HC_TERMINAL_ID'] = 't3'
         self.assertIn('hand-over', self.cli('approved', 'x-1', code=2))
@@ -2009,11 +2018,16 @@ fi
         self.hand_over()
         self.env['DENIED'] = two['url']
         self.assertNotIn(two['headRefOid'], self.cli('queue'))
-        path = next((self.repo/'.git/docket/approvals/demo/alpha/1').glob('*.json'))
-        path.write_text(json.dumps(dict(json.loads(path.read_text()), at='yesterday')))
-        self.assertIn('approval time', self.cli('queue', code=2))
-        path.unlink()
-        self.assertIn('approval time', self.cli('queue', code=2))
+
+    def test_queue_requires_valid_approved_at(self):
+        _, _, own = self.queue_builds()
+        url = own['url']
+        for times in ({url: None}, {}, {url: 'yesterday'}, {url: '2026-02-30T01:00:00Z'}):
+            with self.subTest(times=times):
+                self.env['APPROVED_AT'] = json.dumps(times)
+                output = self.cli('queue', code=2)
+                self.assertIn(url, output)
+                self.assertIn('approved_at', output)
 
     def test_retire_ended_initiative(self):
         self.env.update(EPIC='x-0', SIBLING='closed', HC_TERMINAL_ID='t9')
