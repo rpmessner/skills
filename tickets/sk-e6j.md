@@ -2,7 +2,7 @@
 id: sk-e6j
 title: "Pin the build's model on the brief's read-only test sessions"
 type: chore
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-17
-closed: null
-close_reason: null
+closed: 2026-12-17
+close_reason: "PR #164 merged at 4b36835; brief test-session command pins pi --model {model} (launch model in prepare, current model in rounds)."
 ---
 
 ## For you

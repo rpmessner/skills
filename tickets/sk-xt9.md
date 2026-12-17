@@ -2,7 +2,7 @@
 id: sk-xt9
 title: "Give coordinators a command to record a model switch or recovery in loop.md"
 type: chore
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-17
-closed: null
-close_reason: null
+closed: 2026-12-17
+close_reason: "PR #165 merged at 86a6f3d; loop_record.py update appends validated Switch model / Switch coordinator / Recovery lines; docs name it."
 ---
 
 ## For you
