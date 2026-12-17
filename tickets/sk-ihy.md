@@ -2,7 +2,7 @@
 id: sk-ihy
 title: "Owner step with a command but no machine -> retire and ask.py require --machine"
 type: chore
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["lesson"]
 created: 2026-12-16
-closed: null
-close_reason: null
+closed: 2026-12-16
+close_reason: "PR 138 merged: retire and ask.py step refuse a step with --copy or --run and no --machine, before any change. 389 tests pass."
 ---
 
 ## For you
