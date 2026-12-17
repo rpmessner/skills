@@ -88,7 +88,21 @@ elif name == 'herdr-app' and os.environ['APP'] == 'off':
     print('app unavailable', file=sys.stderr)
     sys.exit('connection refused')
 elif name == 'herdr-app' and args == ['ls']:
-    print(os.environ['LAYOUT'])
+    layout = json.loads(os.environ['LAYOUT'])
+    launched = Path(os.environ['LOG']).with_name('launched')
+    records = json.loads(launched.read_text()) if launched.exists() else {}
+    for t in [*json.loads(os.environ['LIST'])['terminals'], *records.values()]:
+        space = t.get('labels', {}).get('herdr.space')
+        if space and t['state'] == 'live':
+            tab = {'id': 'tab-' + t['address'], 'terminals': [{'terminal': t['address']}]}
+            if os.environ['APP'] == 'split' and t['role'] == 'coordinator':
+                tab['terminals'].append({'terminal': 't99'})
+            layout['spaces'].append({'id': space, 'name': space, 'tabs': [tab]})
+    print(json.dumps(layout))
+elif name == 'herdr-app' and args[:2] == ['do', 'tab.rename']:
+    if os.environ['APP'] == 'reject-rename':
+        sys.exit('rename refused')
+    print('{}')
 elif name == 'herdr-app' and args[:2] == ['do', 'agent.focus']:
     if os.environ['APP'] == 'reject':
         print(json.dumps({'error': 'focus refused'}, indent=2))
@@ -120,7 +134,7 @@ else:
         self.calls = [json.loads(line) for line in self.log.read_text().splitlines()]
         if '--headless' in args:
             self.assertFalse(any(c[0] == 'herdr-app' for c in self.calls))
-        if '--expect' in args:
+        if '--expect' in args and '--pair' not in args:
             self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
         return result
 
@@ -151,6 +165,41 @@ else:
     def live(self, role, address, space='custom'):
         return dict(state='live', address=address, cwd=str(self.repo), role=role,
                     labels={'role': role, 'herdr.space': space})
+
+    def test_pair_focus_expected_coordinator_starts_then_reuses_chat(self):
+        args = ('--pair', '--focus', '--expect', 't4')
+        rows = [self.live('coordinator', 't4')]
+        for first in (True, False):
+            result = self.launch(*args, listing=json.dumps({'terminals': rows}))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            runs = [c for c in self.calls if 'run' in c]
+            if first:
+                run, = runs
+                self.assertIn('role=owner-chat', run)
+                self.assertIn('herdr.space=custom', run)
+                rows.append(self.live('owner-chat', 't9'))
+            else:
+                self.assertFalse(runs)
+            self.assertEqual([c[-1] for c in self.calls if 'agent.focus' in c], ['t9'])
+            self.assertEqual([c[3:] for c in self.calls if 'tab.rename' in c], [
+                ['--id', 'tab-t4', '--name', 'coordinator'],
+                ['--id', 'tab-t9', '--name', 'chat']])
+
+    def test_pair_expect_refuses_wrong_or_duplicate_coordinator(self):
+        for rows in ([self.live('coordinator', 't5')],
+                     [self.live('coordinator', 't4'), self.live('coordinator', 't5')]):
+            result = self.launch('--pair', '--focus', '--expect', 't4',
+                                 listing=json.dumps({'terminals': rows}))
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertFalse(any('run' in c or 'do' in c for c in self.calls))
+
+    def test_pair_tab_names_best_effort_and_only_private_tabs(self):
+        for app, names in [('split', ['chat']), ('reject-rename', ['coordinator', 'chat']), ('off', [])]:
+            result = self.launch('--pair', app=app)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual([c[-1] for c in self.calls if 'tab.rename' in c], names)
+            self.assertEqual(result.stderr, 'herdr-app unavailable; running in the background\n'
+                             if app == 'off' else '')
 
     def test_pair_refuses_duplicate_or_unverified_roles_before_start(self):
         for role in ('owner-chat', 'coordinator'):
@@ -204,6 +253,32 @@ else:
         _, resumed = self.after(rows['t9'], chat, args=('--pair',))
         self.assertEqual(resumed[resumed.index('--') + 1:-1], ['pi', '--session-id', session])
         self.assertIn('dispatch/chat.md', resumed[-1])
+
+    def test_pair_headless_start_and_reuse(self):
+        args = ('--pair', '--headless', '--json')
+        expected = ('{"coordinator":{"address":"t9","role":"coordinator"},'
+                    '"chat":{"address":"t10","role":"owner-chat"}}\n')
+        result = self.launch(*args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, expected)
+        rows = json.loads((self.root / 'launched').read_text())
+        self.assertEqual([r['labels']['herdr.space'] for r in rows.values()], ['demo', 'demo'])
+        result = self.launch(*args, listing=json.dumps({'terminals': list(rows.values())}))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, expected)
+        self.assertFalse(any('run' in c for c in self.calls))
+
+    def test_pair_resume_from_only_selects_coordinator(self):
+        args = ('--pair', '--headless', '--json', '--resume-from', 't4')
+        result = self.launch(*args, listing=json.dumps({'terminals': [self.finished]}))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(result.stdout.splitlines()), 1)
+        coordinator, chat = [c for c in self.calls if 'run' in c]
+        self.assert_resume(coordinator)
+        self.assertNotIn('--resume', chat)
+        result = self.launch(*args)
+        self.assertEqual(result.returncode, 1)
+        self.assertFalse(any('run' in c for c in self.calls))
 
     def test_headless_start_and_reuse(self):
         for target, role, folder in [(str(self.repo), 'coordinator', self.repo),
@@ -270,7 +345,7 @@ else:
         self.assert_resume(run)
 
     def test_headless_usage_errors(self):
-        for args in [('--headless',), ('--json',), ('--headless', '--json', '--focus'),
+        for args in [('--pair', '--global'), ('--headless',), ('--json',), ('--headless', '--json', '--focus'),
                      ('--headless', '--json', '--focus', '--expect', 't4'), ('--resume-from', 't4'),
                      ('--headless', '--json', '--fresh', '--resume-from', 't4')]:
             result = self.launch(*args)
