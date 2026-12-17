@@ -27,6 +27,8 @@ Every dispatch reader that finds a ticket's build now skips `role=issue-chat` te
 
 **Rollout dependency:** nothing calls `--issue` until docket-tn7 ships the window button, and docket-tn7 also makes docket exclude `role=issue-chat` from builds, so merging this first is safe. docket-core `src/herdr.rs:73–87,126–132,251` still excludes scratch but not `role=issue-chat` in `Terminal::build`. A working chat can consume capacity and mask a stale claim; idle or blocked chats can look like stopped builds. Launch’s ready/pickup checks, go-state’s stalled board and legacy capacity/ready reads, and orient’s docket claim/pickup results depend on docket excluding this role. The coordinator has notified docket. Verify there with a chat alone and alongside a build before enabling the window action.
 
-**Not verified:** a real issue chat from the window; docket-tn7's exact launcher contract is still to come, and a difference would be a new round.
+**Docket contract (docket-tn7):** `coordinator-start <absolute-repo> --issue <ticket> --headless --json`, one JSON object under 4096 bytes, return within 10 seconds (9-second deadline here, including the lock wait), labels and cwd visible by return, unsupported flags exit 2. Covered by `test_issue_docket_wire_contract`, `test_issue_deadline_includes_lock`, `test_issue_deadline_after_run_reports_address`, `test_issue_rejects_oversized_reply` and `test_issue_refusals`. Merged with sk-3bm (merge queue, Git lock): chat removal at retire runs outside the Git lock, like other terminal work; 454 tests pass.
+
+**Not verified:** a real issue chat from the window.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
