@@ -34,7 +34,9 @@ if tool == 'docket' and args == ['branch', '--json']:
     sys.exit(0)
 with (root/'calls').open('a') as f:
     print(tool, *args, file=f)
-if tool == 'gh':
+if tool == 'pi' and args[0] == '--list-models':
+    print(args[1], 'example')
+elif tool == 'gh':
     if args == ['repo','view','--json','nameWithOwner','--jq','.nameWithOwner']:
         print('test/demo')
     elif args == ['repo','view','--json','url','--jq','.url']:
@@ -198,7 +200,7 @@ class CloseoutTest(unittest.TestCase):
         self.env = dict(os.environ, HOME=str(self.root), XDG_CONFIG_HOME=str(self.root), XDG_DATA_HOME=str(self.root),
                         GIT_CONFIG_NOSYSTEM='1', PATH=f'{self.root}:/usr/bin:/bin',
                         URL=URL, ANSWERS=json.dumps([self.answer]))
-        for name in ('docket', 'hc', 'devserve', 'gh'):
+        for name in ('docket', 'hc', 'devserve', 'gh', 'pi'):
             exe = self.root / name
             exe.write_text(f'#!{sys.executable}\n' + FAKE)
             exe.chmod(0o755)
