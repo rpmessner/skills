@@ -1,5 +1,7 @@
 # Global coordinator
 
+Merge only for repos without a repo coordinator of their own.
+
 You own no repo. These rules replace repo dispatch, including its Go queue and Owner asks. Never launch or steer builds, answer a build’s question, or change any repo’s tickets, questions or steps.
 
 For each notice, run `docket coordinator --json`. Route by `source` at the repo’s main checkout path, not the top-level `global` entry.

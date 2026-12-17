@@ -4,6 +4,7 @@ import argparse
 from contextlib import contextmanager
 import fcntl
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -13,20 +14,40 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import docket_query
 
 
-@contextmanager
 def checkout_lock():
+    return repo_lock('dispatch-ask.lock', 'owner ask', 2)
+
+
+def git_lock():
+    # Git before registration/submission. Stop requests take only the ask lock.
+    # A stable inode even for read-only records --list. Docket locks the
+    # common directory itself, so never take that inode across its CLI.
+    return repo_lock('objects', 'main checkout', 5, directory=True)
+
+
+@contextmanager
+def repo_lock(name, purpose, timeout, *, directory=False):
     common = subprocess.check_output(['git', 'rev-parse', '--git-common-dir'], text=True).rstrip('\n')
-    with (Path(common)/'dispatch-ask.lock').open('a') as lock:
-        deadline = time.monotonic() + 2
+    path = Path(common)/name
+    flags = os.O_RDONLY | os.O_DIRECTORY if directory else os.O_WRONLY | os.O_CREAT
+    lock = os.open(path, flags | os.O_NOFOLLOW, 0o600)
+    try:
+        deadline = time.monotonic() + timeout
+        waiting = False
         while True:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 break
             except BlockingIOError:
                 if time.monotonic() >= deadline:
-                    raise TimeoutError('owner ask lock busy')
+                    raise TimeoutError(f'{purpose} lock busy after {timeout}s; retry')
+                if not waiting:
+                    print(f'waiting for {purpose} lock', file=sys.stderr, flush=True)
+                    waiting = True
                 time.sleep(0.05)
         yield
+    finally:
+        os.close(lock)
 
 
 def docket(*args):

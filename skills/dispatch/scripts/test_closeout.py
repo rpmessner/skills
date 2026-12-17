@@ -27,6 +27,9 @@ tool = Path(sys.argv[0]).name
 args = sys.argv[1:]
 if tool == 'docket' and args == ['branch', '--json']:
     assert Path.cwd() == root/'demo'
+    if os.getenv('PAUSE_BRANCH'):
+        (root/'entered').touch()
+        sys.stdin.readline()
     if 'BRANCHES' not in os.environ:
         print("error: unknown command 'branch'. Did you mean 'docket graph'?", file=sys.stderr)
         sys.exit(2)
@@ -34,6 +37,22 @@ if tool == 'docket' and args == ['branch', '--json']:
     sys.exit(0)
 with (root/'calls').open('a') as f:
     print(tool, *args, file=f)
+if 'QUEUE' in os.environ:
+    pulls = json.loads(os.environ['QUEUE'])
+    if tool == 'gh' and args[:2] == ['pr','view']:
+        print(json.dumps(next(p for p in pulls if p['url'].endswith('/'+args[2]))))
+        sys.exit()
+    if tool == 'docket' and args[0] == 'pull':
+        pr = next(p for p in pulls if p['url'] == args[2])
+        if args[1] == 'checkout':
+            print(json.dumps(dict(reason='tracked',checkout=os.getcwd())))
+        else:
+            assert args[1] == 'show'
+            approved = args[2] != os.getenv('DENIED') and not (root/'revoked').exists()
+            print(json.dumps(dict(version=1, pull=args[2], head=pr['headRefOid'], approved=approved,
+                                  reason='owner_approved' if approved else 'missing')))
+        sys.exit()
+    if tool == 'hc' and args[0] == 'send': sys.exit()
 if tool == 'pi' and args[0] == '--list-models':
     print(args[1], 'example')
 elif tool == 'gh':
@@ -154,6 +173,9 @@ elif tool == 'docket':
             else:
                 holds[args[1]] = dict(reason=args[3], waits_on=args[5])
             path.write_text(json.dumps(holds))
+    elif args[0] == 'note' and os.getenv('SAVE_NOTES'):
+        with (root/'notes').open('a') as notes:
+            print('- 2026-12-17 docket:', args[2], file=notes)
     elif args[0] == 'note' and os.getenv('FAIL_NOTE'): sys.exit('note failed')
     elif args[:2] == ['check', '--clean-closed'] and os.getenv('FAIL_CLEAN'): sys.exit('clean failed')
     elif args[0] not in ('hold','check','note','release'): sys.exit(96)
@@ -164,7 +186,7 @@ elif tool == 'hc':
     path = root/'terms'
     terms = json.loads(path.read_text())
     if args[0] == 'ls':
-        assert '--all' in args or ('--label' in args and not terms)
+        assert '--all' in args or '--label' in args
         if 'scratch=1' in args and os.getenv('FAIL_SCRATCH_LS'): sys.exit('listing unavailable')
         for i, arg in enumerate(args):
             if arg == '--label':
@@ -201,6 +223,7 @@ class CloseoutTest(unittest.TestCase):
         self.env = dict(os.environ, HOME=str(self.root), XDG_CONFIG_HOME=str(self.root), XDG_DATA_HOME=str(self.root),
                         GIT_CONFIG_NOSYSTEM='1', PATH=f'{self.root}:/usr/bin:/bin',
                         URL=URL, ANSWERS=json.dumps([self.answer]))
+        self.env.pop('HC_TERMINAL_ID', None)  # Never inherit the runner's real Herdr address.
         for name in ('docket', 'hc', 'devserve', 'gh', 'pi'):
             exe = self.root / name
             exe.write_text(f'#!{sys.executable}\n' + FAKE)
@@ -1574,6 +1597,43 @@ No'''
         after = subprocess.run([sys.executable, script], cwd=self.repo, env=self.env, capture_output=True)
         self.assertEqual(json.loads(after.stdout)['unreported'], board['unreported'])
 
+    def test_closeouts_serialize_and_sync_times_out(self):
+        import time
+        cmd = [sys.executable, SCRIPT, 'records', '--list']
+        with subprocess.Popen(cmd, cwd=self.repo, env=dict(self.env, PAUSE_BRANCH='1'),
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE) as first:
+            try:
+                deadline = time.monotonic() + 5
+                while not (self.root/'entered').exists():
+                    self.assertLess(time.monotonic(), deadline)
+                    time.sleep(.02)
+                sync = subprocess.run([sys.executable, SCRIPT.with_name('sync-main.py')],
+                                      cwd=self.repo, env=self.env, text=True, capture_output=True, timeout=10)
+                self.assertEqual(sync.returncode, 2, sync.stdout)
+                self.assertIn('checkout lock busy', sync.stderr)
+                with subprocess.Popen(cmd, cwd=self.repo, env=self.env, stderr=subprocess.PIPE,
+                                      stdout=subprocess.PIPE, text=True) as second:
+                    try:
+                        self.assertIn('waiting', second.stderr.readline())
+                        self.assertIsNone(second.poll())
+                    finally:
+                        first.communicate(b'go\n', timeout=5)
+                    out, err = second.communicate(timeout=5)
+                    self.assertEqual(second.returncode, 0, out + err)
+            finally:
+                if first.poll() is None:
+                    first.communicate(b'go\n', timeout=5)
+            self.assertEqual(first.returncode, 0)
+
+    def test_real_stop_and_sync_during_gate(self):
+        self.env['SAVE_NOTES'] = '1'
+        with (self.docs/'loop.md').open('a') as loop:
+            print('- Tickets: x-1\n- Fix rounds: 0', file=loop)
+        gate = (f'cd "$HOME/demo"; {sys.executable} {SCRIPT.with_name("sync-main.py")}; '
+                f'{sys.executable} {SCRIPT.with_name("instruct.py")} new x-1 --stop --text pause')
+        self.assertIn('blocks submission', self.cli(*PUBLISH, '--gate', gate, code=1))
+        self.assertNotIn('feat/demo', self.git(self.remote, 'branch', '--list'))
+
     def test_stop_during_gate(self):
         gate = f'echo "{self.STOP}" > "$HOME/notes"'
         self.assertIn('stop abc', self.cli(*PUBLISH, '--gate', gate, code=1))
@@ -1767,6 +1827,132 @@ fi
         self.env['VIEW'] = json.dumps(dict(self.view, statusCheckRollup=[
             dict(status='COMPLETED', conclusion='SUCCESS'), dict(state='SUCCESS')]))
         self.assertIn('gh pr merge', self.cli('approved', 'x-1'))
+
+    def queue_builds(self, breaks=False):
+        pulls = []
+        base = self.git(self.repo, 'rev-parse', 'HEAD')
+        for n in (1, 2, 3):
+            ticket = f'x-{n}'
+            branch = f'feat/{ticket}'
+            tree = self.root/ticket
+            self.git(self.repo, 'worktree', 'add', '-qb', branch, tree)
+            (tree/ticket).touch()
+            self.git(tree, 'add', ticket)
+            self.git(tree, 'commit', '-qm', ticket)
+            self.git(tree, 'push', '-q', 'origin', branch)
+            tip = self.git(tree, 'rev-parse', 'HEAD')
+            docs = self.docs.parent/ticket
+            docs.mkdir(exist_ok=True)
+            scope = f'- Coordinator scope: epic-{n}\n' if n != 3 else ''
+            (docs/'loop.md').write_text(f'# Loop: {ticket}\n- Tickets: {ticket}\n- Author: coordinator\n'
+                                       f'- Build name: {ticket}\n- Branch: {branch}\n- Worktree: {tree}\n{scope}')
+            check = 'test ! -e x-1 || test ! -e x-2' if breaks and n == 2 else 'true'
+            if n == 3:
+                check = 'test -e x-2 && test ! -e x-1' if breaks else 'test -e x-1 && test -e x-2'
+            (docs/'gates.json').write_text(json.dumps(dict(base=base, tip=tip, gates=[
+                dict(command=check, exit=0, time='2026-12-17T01:00:00Z')])))
+            url = PULL[:-1] + str(n)
+            pulls.append(dict(url=url, state='OPEN', headRefName=branch, headRefOid=tip,
+                              baseRefName='main', isCrossRepository=False, statusCheckRollup=[]))
+            receipts = self.repo/'.git/docket/approvals/demo/alpha'/str(n)
+            receipts.mkdir(parents=True)
+            at = '2026-12-17T01:00:00.00000000' + {1:'2', 2:'1', 3:'3'}[n] + 'Z'
+            (receipts/f'{tip}.json').write_text(json.dumps(dict(version=1, head=tip, pull=url,
+                                                               by='owner', source='window', at=at)))
+            labels = dict(role='coordinator')
+            if n != 3:
+                labels['scope'] = f'epic-{n}'
+            self.terminals.append(dict(address=f't{n+2}', state='live', cwd=str(self.repo), labels=labels))
+        self.terms.write_text(json.dumps(self.terminals))
+        self.env.update(QUEUE=json.dumps(pulls), PRS=json.dumps(pulls), SAVE_NOTES='1', HC_TERMINAL_ID='t5')
+        return pulls
+
+    def hand_over(self):
+        for n in (1, 2):
+            self.env['HC_TERMINAL_ID'] = f't{n+2}'
+            self.assertNotIn('gh pr merge', self.cli('hand-over', f'x-{n}'))
+        self.env['HC_TERMINAL_ID'] = 't5'
+
+    def test_queue_order_and_pins(self):
+        one, two, own = self.queue_builds()
+        self.assertNotIn(one['url'], self.cli('queue'))
+        self.hand_over()
+        self.assertEqual(self.calls.read_text().count('hc send t5 '), 2)
+        listed = self.cli('queue')
+        self.assertNotIn('gh pr merge', listed)
+        self.assertLess(listed.index(two['headRefOid']), listed.index(one['headRefOid']))
+        before = self.git(self.repo, 'worktree', 'list', '--porcelain')
+        output = self.cli('queue', '--gate')
+        self.assertEqual([s for s in output.splitlines() if s.startswith('gh pr merge')], [
+            f"gh pr merge {n} --merge --repo demo/alpha --match-head-commit {pr['headRefOid']}"
+            for n, pr in [(2, two), (1, one), (3, own)]])
+        self.assertNotIn('gh pr merge', self.calls.read_text())
+        self.assertEqual(self.git(self.repo, 'worktree', 'list', '--porcelain'), before)
+
+    def test_queue_combined_failure(self):
+        one, two, own = self.queue_builds(breaks=True)
+        self.hand_over()
+        output = self.cli('queue', '--gate')
+        self.assertIn('gh pr merge 2 ', output)
+        self.assertNotIn('gh pr merge 1 ', output)
+        self.assertIn('gh pr merge 3 ', output)
+        self.assertLess(output.index('gh pr merge 2 '), output.index('breaks'))
+        self.assertLess(output.index('breaks'), output.index('gh pr merge 3 '))
+        log = self.docs/'gate-fail-1.log'
+        self.assertIn('test ! -e x-1', log.read_text())
+        self.assertIn(str(log), (self.root/'notes').read_text())
+        self.assertEqual(self.calls.read_text().count('hc send t3 '), 1)
+
+    def test_queue_rechecks_approval_after_gates(self):
+        self.queue_builds()
+        self.hand_over()
+        gates = self.docs/'gates.json'
+        record = json.loads(gates.read_text())
+        record['gates'][0]['command'] = 'touch "$HOME/revoked"'
+        gates.write_text(json.dumps(record))
+        output = self.cli('queue', '--gate', code=2)
+        self.assertIn('approval changed', output)
+        self.assertNotIn('gh pr merge', output)
+
+    def test_queue_handover_is_head_specific_and_survives_lost_prompt(self):
+        one, two, own = self.queue_builds()
+        self.terms.write_text(json.dumps(self.terminals[:-1]))
+        self.hand_over()
+        self.assertNotIn('hc send', self.calls.read_text())
+        self.terms.write_text(json.dumps(self.terminals))
+        notes = self.root/'notes'
+        notes.write_text(notes.read_text().replace(one['headRefOid'], HEAD))
+        output = self.cli('queue')
+        self.assertNotIn(one['url'], output)
+        self.assertIn(two['url'], output)
+
+    def test_queue_requires_live_verdict_and_receipt_time(self):
+        one, two, own = self.queue_builds()
+        self.env['HC_TERMINAL_ID'] = 't3'
+        self.assertIn('hand-over', self.cli('approved', 'x-1', code=2))
+        self.assertIn('hand-over', self.cli('approved', '--pull', one['url'], code=2))
+        self.assertIn('outside coordinator scope', self.cli('hand-over', 'x-2', code=2))
+        self.assertIn('hand-over', self.cli('queue', '--gate', code=2))
+        self.env['DENIED'] = one['url']
+        self.assertIn('Approve', self.cli('hand-over', 'x-1', code=2))
+        self.assertNotIn('docket note', self.calls.read_text())
+        del self.env['DENIED']
+        self.hand_over()
+        self.env['DENIED'] = two['url']
+        self.assertNotIn(two['headRefOid'], self.cli('queue'))
+        path = next((self.repo/'.git/docket/approvals/demo/alpha/1').glob('*.json'))
+        path.write_text(json.dumps(dict(json.loads(path.read_text()), at='yesterday')))
+        self.assertIn('approval time', self.cli('queue', code=2))
+        path.unlink()
+        self.assertIn('approval time', self.cli('queue', code=2))
+
+    def test_retire_ended_initiative(self):
+        self.env.update(EPIC='x-0', SIBLING='closed', HC_TERMINAL_ID='t9')
+        with (self.docs/'loop.md').open('a') as loop:
+            print('- Coordinator: t8\n- Coordinator scope: x-0', file=loop)
+        self.assertIn('README', self.cli(*RETIRE))
+        self.assertNotIn('hc send', self.calls.read_text())
+        self.assertFalse(self.tree.exists())
 
     def test_approved(self):
         self.approval_build()
