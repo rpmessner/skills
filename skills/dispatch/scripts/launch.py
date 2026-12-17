@@ -1013,8 +1013,9 @@ def switch(ticket):
                     or os.path.lexists(fields['Report'])):
                 raise ValueError(f'inspect stopped build: hc get {address}')
             holds = json.loads(output('docket', 'hold', '--list', '--json'))
-            if not isinstance(holds, dict) or any(t in holds and (t == ticket or holds[t]['waits_on'] != ticket)
-                                                  for t in tickets):
+            if not isinstance(holds, dict) or any(
+                    t in holds and (t == ticket or not isinstance(holds[t], dict) or holds[t].get('waits_on') != ticket)
+                    for t in tickets):
                 raise ValueError(f'{ticket}: held or unreadable holds')
             if json.loads(output('docket', 'capacity', '--json')).get('status') == 'parked':
                 raise ValueError('project is parked')

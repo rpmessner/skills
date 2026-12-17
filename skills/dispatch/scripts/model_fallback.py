@@ -121,7 +121,7 @@ def screen(address, listed):
         body, footer = lines[:rules[-2]], lines[rules[-1]+1:]
     else:
         # Compact displays put the current model last, above optional Bifrost status.
-        end = -2 if lines and lines[-1].startswith('Bifrost ·') else -1
+        end = -2 if lines and 'Bifrost ·' in lines[-1] else -1
         body, footer = lines[:end], lines[end:]
     match = FOOTER.fullmatch(footer[0]) if footer else None
     if not match:
@@ -135,8 +135,14 @@ def screen(address, listed):
         model = names[0]
     if not re.fullmatch(MODEL, model):
         raise ValueError('invalid current Pi model')
-    bifrost = [line for line in footer if 'Bifrost ·' in line]
-    if bifrost and (len(bifrost) != 1 or not re.fullmatch(r'Bifrost · (?:on|off|pinned|auto)', bifrost[0])):
+    bifrost = []
+    for line in footer:
+        if 'Bifrost ·' in line:
+            tokens = re.findall(r'(?:^|\s{2,})(Bifrost · (?:on|off|pinned|auto))(?=$|\s{2,})', line)
+            if len(tokens) != 1:
+                raise ValueError('ambiguous Bifrost status')
+            bifrost.extend(tokens)
+    if len(bifrost) > 1:
         raise ValueError('ambiguous Bifrost status')
     return model, bifrost, body
 
@@ -145,6 +151,6 @@ def refusal(body):
     if body and not (len(body) > 1 and re.search(r'(?i)\b(?:example|quote|sample|fixture)\b|```', body[-2])):
         error = body[-1]
         match = re.fullmatch(r'(?:Provider )?Error: (.+)', error, re.I)
-        if match and LIMIT.match(match[1]):
+        if match and LIMIT.search(match[1]):
             return error
     raise ValueError('no current provider limit error; inspect terminal')

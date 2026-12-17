@@ -566,7 +566,7 @@ else:
                         MODELS='provider model context\nopenai-codex gpt-6.3-astra 128K\nanthropic claude-opus-5-5 128K',
                         SCREEN='Error: 429 Too Many Requests\n───── /tmp ─\n─────\n49K (18.0%) • 55 tok/s    gpt-6.3-astra • medium\nBifrost · on',
                         AFTER_MODEL='Current model: anthropic/claude-opus-5-5\nBifrost · on',
-                        AFTER_PIN='Current model: anthropic/claude-opus-5-5\nBifrost · pinned')
+                        AFTER_PIN='Current model: anthropic/claude-opus-5-5\njev: ok  Bifrost · pinned')
 
     def test_fallback_switches_current_not_launch_model_and_pins_before_continuing(self):
         self.limited_build()
@@ -586,7 +586,7 @@ else:
         directory.mkdir()
         (directory/'fallback').write_text('absent/model\nopenai-codex/gpt-6.3-astra\nother/custom\nanthropic/claude-opus-5-5\n')
         self.env.update(MODELS=self.env['MODELS'] + '\nother custom 128K',
-                        SCREEN="Error: You've hit your usage limit. Try again in 20 minutes.\nCurrent model: openai-codex/gpt-6.3-astra",
+                        SCREEN="Error: OpenAI API returned 429: You've hit your usage limit. Try again in 20 minutes.\nCurrent model: openai-codex/gpt-6.3-astra",
                         AFTER_MODEL='Current model: other/custom')
         self.cli('fallback', 'demo-1')
         self.assertEqual([c[3] for c in self.calls if c[:2] == ['hc', 'send']][0], '/model other/custom')
