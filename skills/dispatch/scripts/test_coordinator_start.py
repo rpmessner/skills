@@ -59,8 +59,12 @@ elif name == 'hc' and args[0] == 'get':
     if row.get('role') != 'shell':
         row.setdefault('labels', {}).setdefault('role', row.get('role', 'coordinator'))
     if row['state'] == 'live':
+        row.setdefault('status', {'app': 'claude-code', 'state': 'idle'})
+        row.setdefault('foreground', {'name': 'claude'})
         row.update(json.loads(os.environ['VERIFY']))
     print(json.dumps(row))
+elif name == 'hc' and args[0] in ('label', 'kill'):
+    print('{}')
 elif name == 'hc' and args[0] == 'read':
     row = next(t for t in json.loads(os.environ['LIST'])['terminals'] if t['address'] == args[1])
     print(json.dumps({'complete': True, 'text': row['screen']}))
@@ -626,6 +630,45 @@ else:
             self.assertNotIn('--session-id', run)
             self.assertFalse(any(arg.startswith('session=') for arg in run))
             self.assertTrue(any(c[:2] == ['hc', 'exec'] for c in self.calls))
+
+    def test_shell_left_by_restart_is_replaced_and_resumed(self):
+        # hc reopens kept terminals as plain shells that keep their labels.
+        zsh = dict(argv=['/usr/bin/zsh'], foreground={'name': 'zsh', 'argv': ['/usr/bin/zsh']})
+        for shell in [dict(zsh, status=None),
+                      dict(zsh, status={'app': 'claude-code', 'state': 'idle'})]:
+            with self.subTest(shell=shell):
+                stale = dict(self.finished, state='live', finished_ms=None, **shell)
+                listing = json.dumps({'terminals': [stale]})
+                refused = self.launch('--focus', '--expect', 't4', listing=listing)
+                self.assertNotEqual(refused.returncode, 0)
+                self.assertFalse(any(c[:2] == ['hc', 'label'] for c in self.calls))
+                result = self.launch('--focus', listing=listing)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, 'demo: started at t9\n')
+                self.assertIn('t4 has no agent', result.stderr)
+                runs = [i for i, c in enumerate(self.calls) if c[:2] == ['hc', 'run']]
+                self.assertEqual(len(runs), 1)
+                before = self.calls[:runs[0]]
+                self.assertLess(before.index(['hc', 'label', 't4', 'role=']),
+                                before.index(['hc', 'kill', 't4']))
+                self.assert_resume(self.calls[runs[0]])
+                self.assertIn(['herdr-app', 'do', 'agent.focus', '--terminal', 't9'], self.calls)
+                _, run = self.after(stale, args=['--fresh'])
+                self.assertNotIn('--resume', run)
+                self.assertIn(['hc', 'label', 't4', 'role='], self.calls)
+
+    def test_busy_shell_is_never_closed(self):
+        busy = dict(self.finished, state='live', status=None, argv=['/usr/bin/zsh'],
+                    foreground={'name': 'nvim', 'argv': ['nvim']})
+        result = self.launch(listing=json.dumps({'terminals': [busy]}))
+        self.assertIn('t4 has no agent but is in use', result.stderr)
+        self.assertFalse(any(c[1] in ('run', 'label', 'kill') for c in self.calls))
+
+    def test_blocked_agent_is_still_live(self):
+        busy = dict(self.finished, state='live', status={'app': 'claude-code', 'state': 'blocked'})
+        result = self.launch(listing=json.dumps({'terminals': [busy]}))
+        self.assertEqual(result.stdout, 'demo: already running at t4\n')
+        self.assertFalse(any(c[1] in ('run', 'label') for c in self.calls))
 
     def test_live_wins_and_expect_never_consults_history(self):
         live = dict(self.finished, state='live', address='t9')
