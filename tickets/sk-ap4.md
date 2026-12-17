@@ -2,7 +2,7 @@
 id: sk-ap4
 title: "Restart a build that failed at startup without editing its loop"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-16
-closed: null
-close_reason: null
+closed: 2026-12-16
+close_reason: "PR 143 merged: launch.py restart retries an untouched build after a failed start, optionally on another model, appending restart lines to the loop; go, start and restart refuse a provider pi lists no models for. 413 tests pass. First real use: restart sk-e21."
 ---
 
 ## For you
