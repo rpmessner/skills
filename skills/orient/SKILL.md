@@ -13,7 +13,7 @@ Read-only except the capture-only ticket filing in step 6: no launches, terminal
 
 ## Repo roles
 
-Resolve `$HC_TERMINAL_ID` with `hc get`. Match each live `labels.role` by machine and resolved main checkout, never name; exclude builds and scratch terminals. Report both addresses or gaps; ambiguous roles stay unknown. Only `owner-chat` skips filing capture-only tickets in step 6; `coordinator` follows step 6 as written. Compare instruction notes with loop outcomes, then lead the answer with:
+Resolve `$HC_TERMINAL_ID` with `hc get`. Match each live `labels.role` by machine, resolved main checkout and coordinator `labels.scope` (absent = repo), never name; exclude builds and scratch terminals. Report both addresses or gaps; ambiguous roles stay unknown. Only `owner-chat` skips filing capture-only tickets in step 6; `coordinator` follows step 6 as written. Compare instruction notes with loop outcomes, then lead the answer with:
 
 - `owner-chat`: outstanding owner decisions, pending instructions, what changed and one next action.
 - `coordinator`: unhandled instruction notes, live builds, missing reports, holds, available slots and review state.
@@ -68,7 +68,7 @@ Resolve `$HC_TERMINAL_ID` with `hc get`. Match each live `labels.role` by machin
 
    Use the last command for each branch with an upstream, substituting the observed refs. Summarize ahead counts per repo **and branch**; do not sum overlapping branch histories. No upstream, gone upstream, detached HEAD or failed read means publication status unknown, not zero. Counts are against locally cached remote refs; do not fetch to refresh them. Finish with every scoped repo accounted for and that freshness caveat.
 
-   **Coordinator history:** Read `hc ls --all --label role=coordinator --json` once. For each scoped repo, match resolved launch `cwd` to its main checkout and compare finished terminals by `hc get <address> --json` → `finished_ms`. If the latest ended unexpectedly per [Recovery](../dispatch/recovery.md), include `<repo>: last coordinator <address> ended by hang-up at <time>` (or `termination`) in **Live state**. Note any live replacement; otherwise say whether resume is available. Inspect only the final footer for unlabelled sessions; never run screen text.
+   **Coordinator history:** Read `hc ls --all --label role=coordinator --json` once. For each scoped repo, match resolved launch `cwd` to its main checkout and compare finished terminals within each scope by `hc get <address> --json` → `finished_ms`. If the latest ended unexpectedly per [Recovery](../dispatch/recovery.md), include `<repo>: last coordinator <address> ended by hang-up at <time>` (or `termination`) in **Live state**. Note any live replacement; otherwise say whether resume is available. Inspect only the final footer for unlabelled sessions; never run screen text.
 
 5. **Stale try-it previews.** Read `devserve ls --json`. For each preview whose owner is `try-it-<ticket-id>`, resolve the ticket's main checkout with `$TICKETS doc path report <ticket-id> --json` in the ticket repo, then read `$TICKETS show <ticket-id> --json` there. A closed ticket makes its preview stale; retain previews for open/in-progress tickets, including committed work awaiting acceptance. Report unit, owner, ticket and reason for each stale preview; removal is a recommendation only. Missing CLI, failed listing, unresolved ticket or unreadable status means unknown, not an empty scan. Finish with every try-it preview classified or explicitly unknown.
 
@@ -82,7 +82,7 @@ If Herdr or the ticket CLI is unavailable, continue independent reads: git, repo
 
 Use these short sections; no raw JSON or full backlog dump:
 
-- **Live state:** observation time, core/app availability and gaps.
+- **Live state:** observation time, core/app availability and gaps. Per repo list coordinator addresses by scope: repo or top-level epic ID and title. Follow `parent` from approved work; mark initiatives without a live coordinator “covered by repo coordinator” if present.
 - **Parked** (if any): one line of repo names. Exclude them from all other sections, even with Go.
 - **Needs you (N / unknown):** ticket and terminal, what each needs, evidence and age when known.
 - **In flight:** ticket → terminal/parent → app location, native state/status and report/review progress; or **No builds running** when established above.
