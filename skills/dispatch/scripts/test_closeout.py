@@ -52,6 +52,7 @@ if tool == 'gh':
         if os.getenv('NO_PR'): sys.exit('no pull requests found for branch')
         print(json.dumps(dict(url=os.environ['URL'],state=os.getenv('STATE','MERGED'),
                               headRefName=args[2] if args[2].startswith('chore/x-1-records') else 'feat/demo',
+                              headRefOid=os.getenv('PR_HEAD') if 'headRefOid' in args[-1] else None,
                               mergeCommit=dict(oid=os.getenv('MERGED_SHA')),
                               isCrossRepository=bool(os.getenv('FORK')),baseRefName=os.getenv('PR_BASE','main'))))
     else: sys.exit(95)
@@ -739,7 +740,9 @@ class CloseoutTest(unittest.TestCase):
         (self.repo/'code').write_text('new')
         self.git(self.repo, 'commit', '-qam', 'update')
         self.git(self.repo, 'push', '-q', 'origin', 'main')
-        self.assertIn(URL, self.publish())
+        out = self.publish()
+        self.assertIn(URL, out)
+        self.assertIn(f'Commits made in {self.tree} after this point are not in the pull request.', out.splitlines())
         self.assertEqual(self.git(self.remote, 'ls-tree', '-r', '--name-only', 'feat/demo').splitlines(),
                          ['builds/x-1/loop.md', 'builds/x-1/pr.md', 'builds/x-1/report.md', 'code'])
         self.assertEqual(self.git(self.remote, 'show', 'feat/demo:code'), 'new')
@@ -2012,6 +2015,72 @@ fi
         (self.tree/'code').write_text('private edit')
         self.cli(*RETIRE, code=2)
         self.assertEqual((self.tree/'code').read_text(), 'private edit')
+
+    def merge_published(self):
+        self.publish()
+        self.env['PR_HEAD'] = self.git(self.remote, 'rev-parse', 'feat/demo')
+        self.base = self.root/'base'
+        self.git(self.repo, 'worktree', 'add', '-q', '--detach', self.base, 'main')
+        self.git(self.base, 'merge', '-q', '--no-ff', '-m', 'merge PR', 'feat/demo')
+        self.env['MERGED_SHA'] = self.git(self.base, 'rev-parse', 'HEAD')
+        self.git(self.base, 'push', '-q', 'origin', 'HEAD:main')
+
+    def advance_main(self):
+        (self.base/'code').write_text('advanced')
+        self.git(self.base, 'commit', '-qam', 'advance main')
+        self.git(self.base, 'push', '-q', 'origin', 'HEAD:main')
+
+    def merge_base_locally(self):
+        self.git(self.tree, 'merge', '-q', '--no-ff', '-m', 'sync', 'origin/main')
+        return self.git(self.tree, 'rev-parse', 'HEAD')
+
+    def test_retire_local_base_merge(self):
+        self.merge_published()
+        self.advance_main()
+        tip = self.merge_base_locally()
+        out = self.cli(*RETIRE)
+        self.assertEqual(out.count(tip), 1)
+        self.assertFalse(self.tree.exists())
+        self.assertNotIn('feat/demo', self.git(self.repo, 'branch'))
+
+    def test_retire_two_local_base_merges(self):
+        self.merge_published()
+        first = self.merge_base_locally()
+        self.advance_main()
+        second = self.merge_base_locally()
+        out = self.cli(*RETIRE)
+        self.assertCountEqual([line for line in out.splitlines() if 'accepted local merge' in line],
+                              [f'accepted local merge {first}', f'accepted local merge {second}'])
+        self.assertFalse(self.tree.exists())
+
+    def assert_local_work_preserved(self):
+        tip = self.git(self.tree, 'rev-parse', 'HEAD')
+        out = self.cli(*RETIRE, code=1)
+        self.assertIn('feat/demo tip not merged into main', out)
+        self.assertNotIn('accepted local merge', out)
+        self.assertEqual(self.git(self.tree, 'rev-parse', 'HEAD'), tip)
+        self.assertEqual(self.status.read_text(), 'in_progress')
+        self.assertNotIn('hc kill', self.calls.read_text())
+
+    def test_retire_local_file_change(self):
+        self.merge_published()
+        (self.tree/'code').write_text('private')
+        self.git(self.tree, 'commit', '-qam', 'unpublished')
+        self.assert_local_work_preserved()
+
+    def test_retire_local_merge_unpublished_parent(self):
+        self.merge_published()
+        self.git(self.base, 'commit', '-qm', 'private', '--allow-empty')
+        private = self.git(self.base, 'rev-parse', 'HEAD')
+        self.git(self.tree, 'merge', '-q', '--no-ff', '-m', 'sync', private)
+        self.assert_local_work_preserved()
+
+    def test_retire_local_merge_new_content(self):
+        self.merge_published()
+        self.merge_base_locally()
+        (self.tree/'code').write_text('private')
+        self.git(self.tree, 'commit', '-qa', '--amend', '--no-edit')
+        self.assert_local_work_preserved()
 
     def test_post_merge_commit(self):
         self.publish()

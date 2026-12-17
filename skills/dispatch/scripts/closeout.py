@@ -662,6 +662,8 @@ def push(a):
         for image in files:
             verify_picture(pin, tip, image)
     submit(a, 'git', 'push', '-u', 'origin', f'{a.branch}:{a.branch}', cwd=a.tree)
+    if a.command == 'publish':
+        print(f'Commits made in {a.tree} after this point are not in the pull request.')
     if hasattr(a, 'closed_list'):
         a.closed_list.write_text('')
         a.closed_lock.close()
@@ -912,7 +914,8 @@ def check_retire(a):
         if not a.discard_design_branch:
             verify_images(a)
     elif not a.unchanged:
-        a.merged_url = merged_pull(a)['url']
+        a.merged_pr = merged_pull(a)
+        a.merged_url = a.merged_pr['url']
     if os.path.lexists(a.tree):
         clean(a)
     if a.terminal:
@@ -921,7 +924,7 @@ def check_retire(a):
 
 def merged_pull(a):
     pr = json.loads(output('gh', 'pr', 'view', a.branch, '--json',
-                           'state,url,headRefName,baseRefName,mergeCommit,isCrossRepository'))
+                           'state,url,headRefName,headRefOid,baseRefName,mergeCommit,isCrossRepository'))
     require(pr['state'] == 'MERGED' and pr['headRefName'] == a.branch and pr['baseRefName'] == a.base
             and pr['url'], f'need a MERGED pull request for {a.branch} into {a.base}')
     return pr
@@ -932,11 +935,39 @@ def sync_main(a):
         run(sys.executable, SCRIPTS/'sync-main.py', Path.cwd())
 
 
+def local_base_merges(pr, tip, base):
+    head = pr.get('headRefOid')
+    if not head or git('.', 'merge-base', head, base) != head:
+        return []
+    trees = {git('.', 'rev-parse', base + '^{tree}')}
+    merged = (pr.get('mergeCommit') or {}).get('oid')
+    if merged and git('.', 'merge-base', merged, base) == merged:
+        trees.add(git('.', 'rev-parse', merged + '^{tree}'))
+
+    # Follow the build's first parents all the way back to the published head.
+    accepted = []
+    while tip != head:
+        tree, *parents = git('.', 'show', '-s', '--no-notes', '--format=%T %P', tip).split()
+        if len(parents) < 2 or tree not in trees:
+            return []
+        if any(git('.', 'merge-base', parent, base) != parent for parent in parents[1:]):
+            return []
+        accepted.append(tip)
+        tip = parents[0]
+    return accepted
+
+
 def verify_merged(a):
     # branch -d by itself may only check the feature's upstream, not the base.
     if git('.', 'branch', '--list', a.branch):
         tip = git('.', 'rev-parse', 'refs/heads/' + a.branch)
-        require(git('.', 'merge-base', tip, a.protected) == tip, f'{a.branch} tip not merged into {a.base}')
+        base = git('.', 'rev-parse', a.protected)
+        if git('.', 'merge-base', tip, base) != tip:
+            merges = local_base_merges(a.merged_pr, tip, base)
+            require(merges, f'{a.branch} tip not merged into {a.base}')
+            a.local_merge_tip = tip
+            for commit in merges:
+                print(f'accepted local merge {commit}')
         return tip
 
 
@@ -1163,9 +1194,13 @@ def remove_tree(a):
 
 def remove_branch(a):
     if git('.', 'branch', '--list', a.branch):
-        if a.mockups or a.separate:
-            # branch -d would check the default checkout or the feature upstream.
-            if a.mockups:
+        local_tip = getattr(a, 'local_merge_tip', None)
+        if a.mockups or a.separate or local_tip:
+            # branch -d checks the default checkout or upstream, neither of which
+            # contains a local-only merge. Delete only the tip verified above.
+            if local_tip:
+                tip = local_tip
+            elif a.mockups:
                 tip = a.tip
             else:
                 tip = a.base_sha if a.unchanged else verify_merged(a)
