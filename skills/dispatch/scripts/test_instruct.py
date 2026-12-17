@@ -31,6 +31,9 @@ else:
     if a[0]=='ls':
         rows = [coord] if 'role=coordinator' in a else [build]
         if os.getenv('TWO'): rows.append(dict(build,address='t3'))
+        if 'role=issue-chat' in a: rows = []
+        if os.getenv('ISSUE_CHAT') and ('ticket=x-1' in a or 'role=issue-chat' in a):
+            rows.append(dict(address='t4', state='live', cwd=str(root)))
         print(json.dumps(dict(terminals=rows)))
     elif a[0]=='get': print(json.dumps(coord if a[1]=='t1' else build))
     elif a[0]=='send': sys.exit(int(os.getenv('FAIL_WAKE',0)))
@@ -102,6 +105,14 @@ class Instructions(unittest.TestCase):
         result = self.new()
         self.assertIn('wake failed',result)
         self.assertIn(result.split()[1],self.cli('pending'))
+
+    def test_stop_with_issue_chat(self):
+        self.build()
+        self.env['ISSUE_CHAT'] = '1'
+        key = self.new('--stop').split()[1]
+        self.cli('stop', 'x-1', key)
+        interrupts = [line for line in self.calls.read_text().splitlines() if line.startswith('hc interrupt')]
+        self.assertEqual(interrupts, ['hc interrupt t2'])
 
     def test_stop_once(self):
         self.build()
