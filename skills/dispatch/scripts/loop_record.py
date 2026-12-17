@@ -1,7 +1,17 @@
-"""Read the latest value of each field in a dispatch loop.md record."""
+#!/usr/bin/env python3
+"""Read and append validated updates to a dispatch loop.md record."""
+import argparse
+import fcntl
+import json
 import os
+from pathlib import Path
 import re
+import subprocess
+import sys
 
+_SCRIPTS = str(Path(__file__).resolve().parent)
+if _SCRIPTS not in sys.path:
+    sys.path.insert(0, _SCRIPTS)
 from docket_query import query
 
 
@@ -58,11 +68,15 @@ def reviewed(text, report):
 
 
 def apply_restarts(result, text):
-    # Docket rejects duplicate Model, Launch and Terminal fields. The model
-    # carries into later rounds; only the active attempt owns a terminal.
-    models = re.findall(r'^- (?:Restart|Fallback) model: (.+)$', text, re.M)
+    # Docket rejects duplicate Model, Launch, Terminal and Coordinator fields.
+    # Model and coordinator switches carry into later rounds; only the active
+    # attempt owns a terminal.
+    models = re.findall(r'^- (?:Restart|Fallback|Switch) model: (.+)$', text, re.M)
     if models:
         result['Model'] = models[-1]
+    coordinators = re.findall(r'^- Switch coordinator: (.+)$', text, re.M)
+    if coordinators:
+        result['Coordinator'] = coordinators[-1]
     current = text.rpartition('\n- Round HEAD: ')[2]
     _, restart, attempt = current.rpartition('\n- Restart: ')
     if restart:
@@ -71,3 +85,101 @@ def apply_restarts(result, text):
         if terminal:
             result['Terminal'] = terminal[1]
     return result
+
+
+def output(*args, **kwargs):
+    return subprocess.check_output(args, text=True, **kwargs).strip()
+
+
+def main_checkout(tree):
+    common = Path(output('git', '-C', str(tree), 'rev-parse', '--path-format=absolute', '--git-common-dir'))
+    return common.parent
+
+
+def check_model(model):
+    if not re.fullmatch(r'[\w][\w.-]*/\S+', model):
+        raise ValueError('expected --model provider/model')
+    provider, _, name = model.partition('/')
+    if (provider, name) == ('provider', 'model'):
+        raise ValueError('pi --list-models does not list provider/model')
+    try:
+        listing = output('pi', '--list-models', provider, stderr=subprocess.PIPE, timeout=15)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ValueError(f'cannot verify model {model} with pi --list-models: {exc}') from exc
+    if not any(line.split()[:2] == [provider, name] for line in listing.splitlines()):
+        raise ValueError(f'pi --list-models does not list {model}')
+
+
+def check_coordinator(address):
+    if not re.fullmatch(r'[A-Za-z0-9][\w./:-]*', address):
+        raise ValueError('expected a live hc address for --coordinator')
+    try:
+        info = json.loads(output('hc', 'get', address, '--json', stderr=subprocess.PIPE, timeout=10))
+    except (OSError, subprocess.SubprocessError, ValueError) as exc:
+        raise ValueError(f'coordinator {address} is not a live hc address') from exc
+    if not isinstance(info, dict) or info.get('state') != 'live':
+        raise ValueError(f'coordinator {address} is not live')
+    if info.get('address') != address:
+        raise ValueError(f'{address} is not a live hc address')
+
+
+def check_recovery(text):
+    if '\n' in text or '\r' in text:
+        raise ValueError('recovery note must be single-line')
+    cleaned = text.strip()
+    if not cleaned:
+        raise ValueError('recovery note must be non-empty')
+    return cleaned
+
+
+def update(ticket, *, model=None, coordinator=None, recovery=None):
+    if not re.fullmatch(r'[a-zA-Z0-9][\w.-]*', ticket):
+        raise ValueError('invalid ticket')
+    additions = []
+    if model is not None:
+        check_model(model)
+        additions.append(('Switch model', model))
+    if coordinator is not None:
+        check_coordinator(coordinator)
+        additions.append(('Switch coordinator', coordinator))
+    if recovery is not None:
+        additions.append(('Recovery', check_recovery(recovery)))
+    if not additions:
+        raise ValueError('specify at least one of --model, --coordinator, or --recovery')
+    loop = Path(output('docket', 'doc', 'path', 'loop', ticket, stderr=subprocess.PIPE, timeout=15))
+    if not loop.exists():
+        raise ValueError(f'no build recorded for {ticket}')
+    with loop.open('r+') as record:
+        fcntl.flock(record, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        text = record.read()
+        current = read(ticket, text)
+        if os.fstat(record.fileno()).st_nlink != 1 or current.get('Tickets', '').split()[:1] != [ticket]:
+            raise ValueError(f'inspect existing build: {loop}')
+        if text and not text.endswith('\n'):
+            record.write('\n')
+        for key, value in additions:
+            record.write(f'- {key}: {value}\n')
+        record.flush()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest='command', required=True)
+    upd = commands.add_parser('update', help='append a model switch, coordinator change or recovery note')
+    upd.add_argument('ticket')
+    upd.add_argument('--model', help='provider/model listed by pi --list-models')
+    upd.add_argument('--coordinator', help='live hc address of the coordinator')
+    upd.add_argument('--recovery', help='single-line recovery or error note')
+    args = parser.parse_args()
+    if Path.cwd().resolve() != main_checkout(Path.cwd()):
+        raise ValueError('run from the ticket repo main checkout')
+    if args.command == 'update':
+        update(args.ticket, model=args.model, coordinator=args.coordinator, recovery=args.recovery)
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main())
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
+        print(f'loop_record: {exc}', file=sys.stderr)
+        sys.exit(2)
