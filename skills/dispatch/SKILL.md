@@ -44,7 +44,7 @@ This is the coordinator's state machine. `closed` includes cleanup, not just a p
 | reported | Coordinator starts close-out | in review | Run the Close out checks. |
 | in review | Review returns findings | working | `launch.py round <ticket> --from <findings-file>` sends the next brief. Write `## This round` and only the fills that change; the rest carry over. Count the fix round. |
 | in review | Review passes and commit is authorized | closed | Complete publication/closure policy and cleanup in Close out. |
-| working, needs coordinator | Error, exit or usage limit | failed | Read the failure; apply fallback policy or ask Ryan. |
+| working, needs coordinator | Error, exit or usage limit | failed | Read the failure; on a usage limit run `launch.py fallback <ticket>` per `models.md`, otherwise ask Ryan. |
 | failed | Coordinator continues it with a model or fix | working | Confirm continuation; update the loop record. |
 | Any except closed | Ryan explicitly abandons it | closed | Record remaining work and clean up owned resources. |
 
