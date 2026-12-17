@@ -284,6 +284,43 @@ else:
         self.assertEqual(result.stdout, expected)
         self.assertFalse(any('run' in c for c in self.calls))
 
+    def test_pair_headless_expected_coordinator_starts_then_reuses_chat(self):
+        args = (str(self.repo), '--pair', '--headless', '--json', '--expect', 't4')
+        expected = ('{"coordinator":{"address":"t4","role":"coordinator"},'
+                    '"chat":{"address":"t9","role":"owner-chat"}}\n')
+        coordinator = self.live('coordinator', 't4')
+        stdout, run = self.after(coordinator, args=args)
+        self.assertEqual(stdout, expected)
+        self.assertIn('role=owner-chat', run)
+        self.assertIn('herdr.space=custom', run)
+        rows = [coordinator, self.live('owner-chat', 't9')]
+        result = self.launch(*args, listing=json.dumps({'terminals': rows}))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, expected)
+        self.assertFalse(any('run' in c for c in self.calls))
+
+    def test_pair_headless_expect_refuses_wrong_ended_or_scoped_coordinator(self):
+        scoped = self.live('coordinator', 't4')
+        scoped['labels']['scope'] = 'feature'
+        wrong_role = self.live('coordinator', 't4')
+        wrong_role['labels']['role'] = 'owner-chat'
+        for row in (self.live('coordinator', 't5'), self.finished, scoped, wrong_role):
+            with self.subTest(row=row):
+                result = self.launch('--pair', '--headless', '--json', '--expect', 't4',
+                                     listing=json.dumps({'terminals': [row]}))
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertEqual(result.stdout, '')
+                self.assertEqual(result.stderr, 'coordinator-start: t4 is not a live coordinator for demo\n')
+                self.assertFalse(any('run' in c for c in self.calls))
+
+    def test_pair_headless_expect_refuses_chat_in_another_space(self):
+        rows = [self.live('coordinator', 't4'), self.live('owner-chat', 't9', 'other')]
+        result = self.launch('--pair', '--headless', '--json', '--expect', 't4',
+                             listing=json.dumps({'terminals': rows}))
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn('different herdr.space labels', result.stderr)
+        self.assertFalse(any('run' in c for c in self.calls))
+
     def test_pair_resume_from_only_selects_coordinator(self):
         args = ('--pair', '--headless', '--json', '--resume-from', 't4')
         result = self.launch(*args, listing=json.dumps({'terminals': [self.finished]}))
@@ -363,6 +400,8 @@ else:
     def test_headless_usage_errors(self):
         for args in [('--pair', '--global'), ('--headless',), ('--json',), ('--headless', '--json', '--focus'),
                      ('--headless', '--json', '--focus', '--expect', 't4'), ('--resume-from', 't4'),
+                     ('--headless', '--json', '--expect', 't4'), ('--pair', '--expect', 't4'),
+                     ('--pair', '--headless', '--json', '--expect', 't4', '--resume-from', 't5'),
                      ('--headless', '--json', '--fresh', '--resume-from', 't4')]:
             result = self.launch(*args)
             self.assertEqual(result.returncode, 2)

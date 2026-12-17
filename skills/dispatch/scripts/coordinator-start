@@ -149,20 +149,23 @@ def existing(repo, role, expected, headless):
     return live, finished
 
 
-def verified_terminal(address, repo, role):
+def verified_terminal(address, repo, role, *, pinned=False):
     if not re.fullmatch(r't[a-zA-Z0-9]+', address):
         raise ValueError('invalid local terminal address')
     row = json.loads(subprocess.check_output(['hc', 'get', address, '--json']))
     cwd = Path(row.get('cwd') or '')
     if (row.get('address') != address or row.get('state') != 'live'
             or row.get('labels', {}).get('role') != role
-            or not cwd.is_absolute() or cwd.resolve() != repo):
+            or not cwd.is_absolute() or cwd.resolve() != repo
+            or (pinned and 'scope' in row['labels'])):
+        if pinned:
+            raise ValueError(f'{address} is not a live coordinator for {repo.name}')
         raise ValueError(f'cannot verify {address} as a live {role} in {repo}')
     return row
 
 
-def pair_space(address, repo, role):
-    labels = verified_terminal(address, repo, role)['labels']
+def pair_space(address, repo, role, *, pinned=False):
+    labels = verified_terminal(address, repo, role, pinned=pinned)['labels']
     space = labels.get('herdr.space')
     if not space or 'ticket' in labels or 'scratch' in labels:
         raise ValueError(f'cannot pair {address}: missing space or build/scratch labels')
@@ -329,11 +332,12 @@ def main():
         parser.error('--pair cannot be used with --global')
     if args.headless != args.json:
         parser.error('--headless and --json must be used together')
-    if args.headless and (args.focus or args.expect is not None):
+    headless_pair = args.pair and args.headless and args.resume_from is None
+    if args.headless and (args.focus or (args.expect is not None and not headless_pair)):
         parser.error('--headless cannot be used with --focus or --expect')
     if args.resume_from is not None and not args.headless:
         parser.error('--resume-from requires --headless')
-    if args.expect is not None and not args.focus:
+    if args.expect is not None and not args.focus and not headless_pair:
         parser.error('--expect requires --focus')
     if args.global_role and args.repo is not None:
         parser.error('--global cannot be used with a repo')
@@ -384,8 +388,9 @@ def ensure(args, repo, name, role):
     space = name if args.global_role and not args.headless else None
     if args.pair:
         live['owner-chat'], history['owner-chat'] = existing(repo, 'owner-chat', None, args.headless)
-        space, starts = pair_plan({kind: pair_space(addr, repo, kind)
-                                   for kind, addr in live.items() if addr})
+        space, starts = pair_plan({
+            kind: pair_space(addr, repo, kind, pinned=args.headless and addr == args.expect)
+            for kind, addr in live.items() if addr})
     for kind, addr in live.items():
         if addr and not args.headless:
             print(f'{names[kind]}: already running at {addr}')
