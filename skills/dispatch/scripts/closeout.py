@@ -631,9 +631,9 @@ class GateFailure(ValueError):
         self.path = path
 
 
-def run_gates(a, tree, branch, commit):
+def run_gates(a, tree, branch, commit, *, commands=None):
     results = []
-    for command in a.gate:
+    for command in (a.gate if commands is None else commands):
         try:
             run('sh', '-ec', command, cwd=tree)
         except subprocess.CalledProcessError as error:
@@ -865,7 +865,6 @@ def require_approval(a, url, *, listed_head=None):
             and record['approved'] is True and record['reason'] == 'owner_approved', need)
     if a.command == 'queue':
         require(checks_pass, f'{url}: PR checks missing, pending or failed')
-        a.gate = require_gates(a, listed_head)
     return f"gh pr merge {pull[3]} --merge --repo {repo} --match-head-commit {record['head']}"
 
 
@@ -1536,11 +1535,14 @@ def candidates(a):
             body = json.loads(output('docket', 'show', item.ticket, '--json'))['body']
             handed = re.search(r'^- \d{4}-\d\d-\d\d [^:\n]+: ' + re.escape(note) + '$', body, re.M)
             event = 'handed-over' if handed else 'not-handed-over'
-        item.state, _ = merge_queue.step('approved', event)
-        if item.state != 'queued':
+        state, effects = merge_queue.step('open', event)
+        if 'verify' not in effects:
             continue
-        if not require_approval(item, item.url, listed_head=item.head):
+        command = require_approval(item, item.url, listed_head=item.head)
+        item.state, effects = merge_queue.step(state, 'approved' if command else 'unapproved')
+        if 'order' not in effects:
             continue
+        item.gate = require_gates(item, item.head)
         require(git('.', 'rev-parse', 'refs/remotes/origin/' + item.branch) == item.head,
                 f'{item.ticket}: PR head differs from origin')
         item.at = merge_queue.approval_time(item.url, item.head)
@@ -1555,9 +1557,9 @@ def trial_merge(item, base, commands):
             path = gate_log(item, f'git merge {item.head} into {base}', error)
             raise GateFailure(path, error, 'trial merge failed') from error
         commit = git(tree, 'rev-parse', 'HEAD')
-        item.gate = list(dict.fromkeys(commands + item.gate))
-        run_gates(item, tree, '', commit)
-        return commit
+        combined = list(dict.fromkeys(commands + item.gate))
+        run_gates(item, tree, '', commit, commands=combined)
+        return commit, combined
 
 
 def queue(a):
@@ -1575,14 +1577,14 @@ def queue(a):
             continue
         if 'trial' in effects:
             try:
-                commit = trial_merge(item, base, commands)
+                trial = trial_merge(item, base, commands)
                 event = 'pass'
             except GateFailure as error:
                 event = 'fail'
                 message = f'{pin} breaks; log: {error.path}'
             state, effects = merge_queue.step(state, event)
         if 'advance' in effects:
-            base, commands = commit, item.gate
+            base, commands = trial
         if 'command' in effects:
             results.append((item, pin, None))
         if 'note' in effects:
@@ -1595,15 +1597,18 @@ def queue(a):
     # A gate can take minutes. Never emit a command from the earlier snapshot.
     with ask.git_lock():
         require(SYNC['checkout_base']() == (a.default, a.base, a.target), 'base moved; rerun queue --gate')
+    lines = []
     for item, pin, failure in results:
         if failure:
-            print(failure)
+            lines.append(failure)
             continue
-        instruct.check_stops(item.tickets)
         command = require_approval(item, item.url, listed_head=item.head)
-        require(command, f'{pin}: approval changed; rerun queue --gate')
-        print(f'{pin} ready to merge')
-        print(command)
+        require(command and merge_queue.approval_time(item.url, item.head) == item.at,
+                f'{pin}: approval changed; rerun queue --gate')
+        require(require_gates(item, item.head) == item.gate, f'{pin}: gates changed; rerun queue --gate')
+        instruct.check_stops(item.tickets)
+        lines.extend((f'{pin} ready to merge', command))
+    print(*lines, sep='\n')
 
 
 # Each plan starts with a read-only guard. Later failures leave work for a retry.

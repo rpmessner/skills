@@ -9,9 +9,11 @@ from docket_query import unique_keys
 
 # (state, event) -> next state, effects. The coordinator, not this machine, merges.
 QUEUE = {
-    ('approved', 'own'): ('queued', ()),
-    ('approved', 'handed-over'): ('queued', ()),
-    ('approved', 'not-handed-over'): ('waiting', ()),
+    ('open', 'own'): ('candidate', ('verify',)),
+    ('open', 'handed-over'): ('candidate', ('verify',)),
+    ('open', 'not-handed-over'): ('waiting', ()),
+    ('candidate', 'approved'): ('queued', ('order',)),
+    ('candidate', 'unapproved'): ('waiting', ()),
     ('queued', 'list'): ('listed', ('pin',)),
     ('queued', 'gate'): ('checking', ('trial',)),
     ('checking', 'pass'): ('ready', ('advance', 'command')),

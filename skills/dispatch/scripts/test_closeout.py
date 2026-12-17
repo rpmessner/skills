@@ -1828,6 +1828,24 @@ fi
             dict(status='COMPLETED', conclusion='SUCCESS'), dict(state='SUCCESS')]))
         self.assertIn('gh pr merge', self.cli('approved', 'x-1'))
 
+    def test_queue_transitions(self):
+        from merge_queue import QUEUE, step
+        expected = {
+            'open': {'own': 'candidate', 'handed-over': 'candidate', 'not-handed-over': 'waiting'},
+            'candidate': {'approved': 'queued', 'unapproved': 'waiting'},
+            'queued': {'list': 'listed', 'gate': 'checking'},
+            'checking': {'pass': 'ready', 'fail': 'returned'},
+        }
+        pairs = {(state, event) for state, events in expected.items() for event in events}
+        self.assertEqual(set(QUEUE), pairs)
+        states = set(expected).union(*(events.values() for events in expected.values()))
+        for state in states:
+            for event in {event for _, event in pairs}:
+                target, effects = step(state, event)
+                self.assertEqual(target, expected.get(state, {}).get(event, 'invalid'))
+                self.assertEqual('command' in effects, target == 'ready')
+                self.assertEqual('advance' in effects, target == 'ready')
+
     def queue_builds(self, breaks=False):
         pulls = []
         base = self.git(self.repo, 'rev-parse', 'HEAD')
@@ -1902,6 +1920,20 @@ fi
         self.assertIn('test ! -e x-1', log.read_text())
         self.assertIn(str(log), (self.root/'notes').read_text())
         self.assertEqual(self.calls.read_text().count('hc send t3 '), 1)
+
+    def test_queue_refuses_changed_gate_plan_before_printing_commands(self):
+        self.queue_builds()
+        self.hand_over()
+        gates = self.docs/'gates.json'
+        record = json.loads(gates.read_text())
+        replacement = json.loads(gates.read_text())
+        replacement['gates'][0]['command'] = 'false'
+        (self.root/'replacement').write_text(json.dumps(replacement))
+        record['gates'][0]['command'] = 'cp "$HOME/replacement" "$HOME/demo/builds/x-1/gates.json"'
+        gates.write_text(json.dumps(record))
+        output = self.cli('queue', '--gate', code=2)
+        self.assertIn('gates changed', output)
+        self.assertNotIn('gh pr merge', output)
 
     def test_queue_rechecks_approval_after_gates(self):
         self.queue_builds()
