@@ -2,7 +2,7 @@
 id: sk-d8n
 title: "Chat reported an approved PR as unapproved when docket pull show was unavailable -> chat.md rule plus go-state read"
 type: chore
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["lesson"]
 created: 2026-12-17
-closed: null
-close_reason: null
+closed: 2026-12-17
+close_reason: "Merged in PR 153: chat.md reports a failed or unavailable read as unknown, with a test"
 ---
 
 ## For you

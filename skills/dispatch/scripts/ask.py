@@ -6,6 +6,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import time
@@ -78,6 +79,16 @@ def open_for(record, ticket, field):
     return record[field] == 'open'
 
 
+def has_github_remote():
+    # Git expands insteadOf aliases. Check the host in both URL and scp syntax.
+    remotes = subprocess.check_output(['git', 'remote', '-v'], text=True, timeout=30)
+    for line in remotes.splitlines():
+        _, url = line.split('\t', 1)
+        if re.match(r'(?:[\w+.-]+://)?(?:[^/]*@)?github\.com[:/]', url, re.I):
+            return True
+    return False
+
+
 def pending(ticket, waits, replace_owner):
     # A pull hold can mask in_review in the stalled report.
     if waits is not None and not isinstance(waits, str):
@@ -96,6 +107,9 @@ def pending(ticket, waits, replace_owner):
     if not isinstance(report['skipped'], list):
         raise ValueError('invalid skipped reads')
     for skip in report['skipped']:
+        # Docket gives the same global skip for an absent forge and a failed read.
+        if skip == 'Pull request read skipped.' and not has_github_remote():
+            continue
         if isinstance(skip, dict):
             if skip['id'] != ticket:
                 continue

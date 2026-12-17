@@ -2,7 +2,7 @@
 id: sk-4wr.11
 title: "Headless pair start leaves the chat tab unnamed"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: sk-4wr
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-17
-closed: null
-close_reason: null
+closed: 2026-12-17
+close_reason: "Merged in PR 152: a headless pair start names newly started tabs coordinator and chat after flushing the JSON reply"
 ---
 
 ## For you

@@ -2,7 +2,7 @@
 id: sk-4wr.8
 title: "Trial the pair in skills and connect it to the inbox"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: sk-4wr
 blocked_by: ["sk-4wr.1","sk-4wr.2","sk-4wr.3","sk-4wr.4","sk-4wr.5","sk-4wr.6","sk-4wr.7"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-15
-closed: null
-close_reason: null
+closed: 2026-12-17
+close_reason: "Merged in PR 154: trial.md Result lines (1,3,4,5 PASS; 2 PARTIAL; 6 not proven) and README 'Chat and coordinator'. Unproven parts filed as sk-3k1."
 ---
 
 ## For you

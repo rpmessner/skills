@@ -108,7 +108,26 @@ class AskTest(unittest.TestCase):
         self.assertEqual(self.cli('question', 'x-2', *QUESTION[2:]), 'reused https://github.com/org/repo/pull/7')
         self.assertFalse(self.writes.exists())
 
+    def test_no_remote_files_one_question_despite_skipped_pull_read(self):
+        self.env['STALLED'] = '{"tickets":[],"skipped":["Pull request read skipped."]}'
+        self.assertEqual(self.cli(*QUESTION), 'filed x-q-1')
+        self.assertEqual(self.cli(*QUESTION), 'reused x-q-1')
+        self.assertEqual(json.loads(self.writes.read_text()),
+                         ['question', 'new', '--ticket', 'x-1', *QUESTION[2:], '--json'])
+
+    def test_non_github_remote_allows_step_but_github_upstream_blocks_it(self):
+        self.env['STALLED'] = '{"tickets":[],"skipped":["Pull request read skipped."]}'
+        step = ('step', 'x-1', 'Try', '--then', 'Resume')
+        subprocess.run(['git', 'remote', 'add', 'origin', 'https://example.org/github.com/mirror'],
+                       cwd=self.root, env=self.env, check=True)
+        self.assertEqual(self.cli(*step), 'filed x-s-1')
+        subprocess.run(['git', 'remote', 'add', 'upstream', 'git@github.com:org/repo.git'],
+                       cwd=self.root, env=self.env, check=True)
+        self.assertIn('skipped', self.cli(*step, success=False))
+
     def test_unknown_pull_or_step_state_refuses(self):
+        subprocess.run(['git', 'remote', 'add', 'origin', 'https://github.com/org/repo.git'],
+                       cwd=self.root, env=self.env, check=True)
         for skip in ('Pull request read skipped.', dict(id='x-1', reason='Pull request read skipped.')):
             self.env['STALLED'] = json.dumps(dict(tickets=[], skipped=[skip]))
             self.assertIn('skipped', self.cli(*QUESTION, success=False))
