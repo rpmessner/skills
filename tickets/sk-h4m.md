@@ -2,7 +2,7 @@
 id: sk-h4m
 title: "Concurrent publish fails while another carries closed tickets"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["lesson"]
 created: 2026-12-17
-closed: null
-close_reason: null
+closed: 2026-12-17
+close_reason: "PR 149 merged: a publish that finds the closed-tickets reservation held carries none that time and continues; the carrier removes only the ids it carried after push, keeping ids queued meanwhile. 440 tests pass."
 ---
 
 ## For you
