@@ -122,14 +122,14 @@ def document(ticket, kind):
     return path
 
 
-def check_retired(ticket, loop, terminals):
+def check_retired(ticket, loop, terminals, checkout):
     previous = loop.read_text()
     fields = loop_record.read(ticket, previous)
     tree = Path(fields['Worktree'])
     terminal = fields.get('Terminal', '').split()
     if (not tree.is_absolute() or os.path.lexists(tree) or loop.stat().st_nlink != 1
             or (terminal and any(row.get('address') == terminal[0] for row in terminals))
-            or git('.', 'branch', '--list', '--', fields['Branch'])):
+            or git(checkout, 'branch', '--list', '--', fields['Branch'])):
         raise ValueError(f'inspect existing build: {loop}')
     return previous
 
@@ -139,16 +139,22 @@ def main_checkout(tree):
     return Path(first.removeprefix('worktree ')).resolve(strict=True)
 
 
-def check_branch(tree, branch):
+def check_branch(tree, branch, project):
     checkout = main_checkout(tree)
-    names = SYNC['branches'](checkout)
+    code, names = project
+    if code and checkout != code:
+        raise ValueError('worktree does not belong to code_repo')
+    if not code and checkout != Path.cwd():
+        _, names = SYNC['project'](checkout)
     if names:
         default, work = names
         if branch in ('main', 'master', default):
             raise ValueError(f'default branch: {branch}')
         if branch == work:
             raise ValueError(f'work branch: {branch}')
-        return SYNC['remote_tip'](work, checkout) if work != default else 'HEAD'
+        if work != default:
+            return SYNC['remote_tip'](work, checkout)
+        return 'refs/heads/' + default if code else 'HEAD'
     default = subprocess.run(['git', '-C', tree, 'symbolic-ref', '-q', 'refs/remotes/origin/HEAD'],
                              capture_output=True, text=True, check=False)
     if default.returncode not in (0, 1):
@@ -434,11 +440,12 @@ def launch_model(ticket, header=None):
     return fallback.choose(ticket, fallback.catalog(), marks)
 
 
-def prepare(args):
+def prepare(args, project):
     repo = Path.cwd()
     if not re.fullmatch(r'[a-z0-9]+(-[a-z0-9]+)*', args.name):
         raise ValueError('expected a kebab-case build name')
-    target = args.worktree or repo.parent / args.name
+    checkout = project[0] or repo
+    target = args.worktree or checkout.parent / args.name
     if target.is_symlink():
         raise ValueError(f'symlink worktree target: {target}')
     tree = target.resolve()
@@ -457,7 +464,7 @@ def prepare(args):
         raise ValueError('--design is for --self; fill ## Design in the brief')
     terminals, _ = available(args.name, tickets, tree)
     loop = document(args.ticket, 'loop')
-    previous = check_retired(args.ticket, loop, terminals) if loop.exists() else None
+    previous = check_retired(args.ticket, loop, terminals, checkout) if loop.exists() else None
     if not args.self or design == [DESIGN_ROUND]:
         report = document(args.ticket, 'report')
         if report.exists():
@@ -474,12 +481,12 @@ def prepare(args):
     if args.command == 'go' and not args.self:
         check_provider(model)
     if not args.worktree or not tree.exists():
-        start_point = check_branch(repo, args.branch)
+        start_point = check_branch(checkout, args.branch, project)
         if tree.exists() or tree.is_symlink():
             raise ValueError(f'worktree path in use: {tree}')
-        git(repo, 'worktree', 'add', '--no-track', '-b', args.branch, tree, start_point)
+        git(checkout, 'worktree', 'add', '--no-track', '-b', args.branch, tree, start_point)
     else:
-        check_branch(tree, args.branch)
+        check_branch(tree, args.branch, project)
     base = check_tree(tree, args.branch)
     fields = {'Build name': args.name, 'Tickets': ' '.join(tickets), 'Worktree': tree,
               'Branch': args.branch, 'Base SHA': base, 'Coordinator': coordinator}
@@ -727,6 +734,9 @@ def prepared(ticket, event):
 def prepare_round(ticket, source=None):
     with prepared(ticket, 'round') as (record, fields, previous, text, _):
         own, _ = check_scope(fields['Tickets'].split())
+        project = SYNC['project']()
+        if project[0]:
+            check_branch(Path(fields['Worktree']), fields['Branch'], project)
         head = round_tree(fields)
         brief = document(ticket, 'brief')
         report = document(ticket, 'report')
@@ -889,7 +899,7 @@ def start(ticket, *, restart=False, model=None, checked_model=None):
         if not text.strip() or '<<FILL:' in text:
             raise ValueError(f'fill all slots in {brief}')
         tree = Path(fields['Worktree'])
-        check_branch(tree, fields['Branch'])
+        check_branch(tree, fields['Branch'], SYNC['project']())
         head = round_tree(fields) if resuming or restart else check_tree(tree, fields['Branch'])
         if restart:
             if head != fields['Base SHA']:
@@ -1178,8 +1188,8 @@ def main():
     if args.command in ('prepare', 'go'):
         if args.command == 'go' and not args.self and not args.source:
             go.error('--from is required for a build')
-        with ask.git_lock():
-            checked_model = prepare(args)
+        with SYNC['locked_project']() as project:
+            checked_model = prepare(args, project)
         if args.command == 'go' and not args.self:
             try:
                 fill(args.ticket, args.source)

@@ -80,6 +80,36 @@ exit 2
         self.assertEqual(ticket.read_text(), 'closed at ~/checkout')
         self.assertEqual(report.read_text(), f'{self.repo} plus local notes')
 
+    def test_linked_code_paths_are_not_coordinator_records(self):
+        tickets = self.repo.parent/'tickets'
+        self.git(self.repo, 'init', '-qb', 'main', tickets)
+        self.env['BRANCHES'] = ('{"work_branch":"main","default_branch":"main",'
+                                f'"code_repo":"{self.repo}"}}')
+        (self.repo/'questions/q').write_text('local code')
+        self.publish({'questions/q': 'incoming code'})
+        result = subprocess.run([sys.executable, SCRIPT, tickets], env=self.env,
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 2, result.stdout)
+        self.assertIn('local change blocks update', result.stderr)
+        self.assertEqual((self.repo/'questions/q').read_text(), 'local code')
+
+    def test_linked_checkout(self):
+        tickets = self.repo.parent/'tickets'
+        self.git(self.repo, 'init', '-qb', 'main', tickets)
+        self.publish({'code': 'new'})
+        for path in ('../checkout', str(self.repo/'questions'), str(self.repo)):
+            self.env['BRANCHES'] = ('{"work_branch":"main","default_branch":"main",'
+                                    f'"code_repo":"{path}"}}')
+            result = subprocess.run([sys.executable, SCRIPT, tickets], env=self.env,
+                                    capture_output=True, text=True)
+            if path != str(self.repo):
+                self.assertEqual(result.returncode, 2)
+                self.assertIn('code_repo', result.stderr)
+            else:
+                self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.repo/'code').read_text(), 'new')
+        self.assertFalse((tickets/'code').exists())
+
     def test_work_branch(self):
         self.env['BRANCHES'] = '{"work_branch":"work","default_branch":"main"}'
         self.git(self.origin, 'switch', '-qc', 'work')

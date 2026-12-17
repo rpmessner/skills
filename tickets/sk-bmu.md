@@ -2,7 +2,7 @@
 id: sk-bmu
 title: "Gate once per change: reuse the build's passing gate, rerun only after a failure"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-17
-closed: null
-close_reason: null
+closed: 2026-12-17
+close_reason: "Merged in PR 159: build records its gate once; publish and approved reuse the pass; base move alone no regate; 470 tests pass."
 ---
 
 ## For you

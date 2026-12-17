@@ -1418,6 +1418,35 @@ else:
     def test_default_branch(self):
         self.assertIn('default', self.prepare(branch='main', code=2))
 
+    def test_linked_default_is_not_an_unrelated_head(self):
+        code = self.root/'code'
+        self.git('clone', '-q', self.repo, code)
+        self.git('switch', '-qc', 'other', cwd=code)
+        self.git('-c', 'user.name=Test', '-c', 'user.email=test@example.org',
+                 'commit', '-qm', 'unrelated', '--allow-empty', cwd=code)
+        self.env['BRANCHES'] = json.dumps(dict(code_repo=str(code), work_branch='main', default_branch='main'))
+        self.prepare()
+        self.assertEqual(self.git('rev-parse', 'HEAD', cwd=self.tree), self.git('rev-parse', 'main', cwd=code))
+        self.fill()
+        self.env['BRANCHES'] = json.dumps(dict(code_repo=str(self.repo), work_branch='main', default_branch='main'))
+        self.assertIn('code_repo', self.cli('start', 'demo-1', code=2))
+
+    def test_linked_code_repo(self):
+        code = self.root/'src'/'code'
+        self.git('clone', '-q', self.repo, code)
+        self.git('update-ref', 'refs/remotes/origin/work', 'HEAD', cwd=code)
+        self.env.update(OTHER=str(code), BRANCHES=json.dumps(dict(
+            code_repo=str(code), work_branch='work', default_branch='main')))
+        self.tree = code.parent/'demo-build'
+        self.assertEqual(self.prepare(), str(self.brief))
+        self.assertIn(str(self.tree), self.loop.read_text())
+        self.assertIn(str(self.repo), self.brief.read_text())
+        self.assertFalse(self.git('branch', '--list', 'feat/*'))
+        self.assertEqual(self.git('rev-parse', 'feat/demo-1-launch', cwd=code),
+                         self.git('rev-parse', 'origin/work', cwd=code))
+        self.fill()
+        self.cli('start', 'demo-1')
+
     def test_other_repo_work_branch(self):
         other = self.root/'other'
         self.git('clone', '-q', self.repo, other)
