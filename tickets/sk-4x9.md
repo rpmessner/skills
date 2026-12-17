@@ -2,7 +2,7 @@
 id: sk-4x9
 title: "Merge queue: order by docket approved_at, not the receipt file"
 type: chore
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-17
-closed: null
-close_reason: null
+closed: 2026-12-17
+close_reason: "PR 147 merged the verdict-shape fix (approved accepts optional approved_at, refuses other keys); PR 148 merged the queue switch: order and recheck by docket approved_at, receipt reader removed. 440 tests pass."
 ---
 
 ## For you

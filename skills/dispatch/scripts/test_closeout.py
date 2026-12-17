@@ -780,6 +780,51 @@ class CloseoutTest(unittest.TestCase):
         self.assertTrue((self.tree/'tickets/x-2.md').read_text().endswith('original'))
         self.assertEqual((self.tree/'docs/specs/demo.md').read_text(), 'build at ~/build')
 
+    def test_concurrent_publish_leaves_reserved_tickets(self):
+        import time
+        for ticket, name in [('x-2', 'carrier'), ('x-4', 'other')]:
+            docs = self.repo/'builds'/ticket
+            docs.mkdir()
+            self.git(self.repo, 'worktree', 'add', '-qb', f'feat/{name}', self.root/name)
+            for file in self.docs.iterdir():
+                text = file.read_text().replace('x-1', ticket).replace('feat/demo', f'feat/{name}')
+                (docs/file.name).write_text(text.replace(str(self.tree), str(self.root/name)))
+        (self.repo/'tickets').mkdir()
+        (self.repo/'tickets/x-3.md').write_text('---\nstatus: closed\n---\n')
+        pending = self.repo/'.git/dispatch-closed'
+        pending.write_text('x-3\n')
+        hook = self.remote/'hooks/post-receive'
+        hook.write_text('#!/bin/sh\ncp "$HOME/demo/.git/dispatch-closed" "$HOME/at-push"\n')
+        hook.chmod(0o755)
+        cmd = [sys.executable, '-S', SCRIPT, 'publish', 'x-2', '--title', 'Carrier',
+               '--gate', 'touch "$HOME/entered"; read go']
+        with subprocess.Popen(cmd, cwd=self.repo, env=self.env, stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as first:
+            try:
+                deadline = time.monotonic() + 10
+                while not (self.root/'entered').exists():
+                    self.assertIsNone(first.poll())
+                    self.assertLess(time.monotonic(), deadline)
+                    time.sleep(.02)
+                second = self.cli('publish', 'x-4', '--title', 'Other', '--gate', 'true')
+                notice = 'Closed tickets: left for a later publish (another publish holds the list)'
+                self.assertEqual(second.splitlines().count(notice), 1)
+                self.assertNotIn('waiting for closed tickets', second)
+                self.assertNotIn('Carrying closed ticket', second)
+                self.assertEqual(pending.read_text(), 'x-3\n')
+                self.build_without_pr()
+                self.cli(*RETIRE)
+                self.assertEqual(pending.read_text(), 'x-3\nx-1\n')
+            finally:
+                out, _ = first.communicate('go\n', timeout=10)
+            self.assertEqual(first.returncode, 0, out)
+        self.assertIn('Carrying closed ticket: x-3', out)
+        self.assertEqual(self.calls.read_text().count('gh pr create '), 2)
+        self.assertTrue(self.git(self.remote, 'ls-tree', 'feat/carrier', '--', 'tickets/x-3.md'))
+        self.assertFalse(self.git(self.remote, 'ls-tree', 'feat/other', '--', 'tickets/x-3.md'))
+        self.assertEqual((self.root/'at-push').read_text(), 'x-3\nx-1\n')
+        self.assertEqual(pending.read_text(), 'x-1\n')
+
     def test_publish_carries_pending_once(self):
         self.work_branch()
         (self.repo/'tickets').mkdir()
