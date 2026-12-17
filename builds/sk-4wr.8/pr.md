@@ -1,39 +1,33 @@
 ## Summary
 
-Preparation for the trial day of the chat and coordinator pair. No script changes.
-
-```diff
- skills/dispatch/
-+├── trial.md     # the day's checklist: five checks, each with what you do, what you should see,
-+│                # the evidence the coordinator records, and an empty Result line
- └── chat.md      # one new rule: "What did X find?" → read X's inbox, cite the message id and title, never copy it
+```text
+skills/dispatch/trial.md   Result lines for checks 1–5, plus check 6
+README.md                  new section: Chat and coordinator
 ```
 
-The five checks in `trial.md`:
+Tickets: sk-4wr.8 (last open work in epic sk-4wr besides sk-4wr.12, PR in flight)
 
-1. You get an answer from chat while a publish gate is running.
-2. "Stop that build" reaches the right build and the push that follows is refused.
-3. The coordinator is closed and restarted mid-day; every instruction and ask still exists once, with its original id.
-4. Chat is closed and a build's question still reaches you as a docket question.
-5. A pi session started as chat is made to continue by the turn-end check when it ends on an unrecorded question.
-
-It also lists two things that are not built, to watch for: no reservation before a pull request is posted, and no timer for a missed wake.
+| Check | Result |
+| --- | --- |
+| 1 Talk during a gate | PASS (Claude chat, real publish) |
+| 2 Stop the right build | PARTIAL: stop blocked the push; no hold (scratch ticket had no Go) |
+| 3 Restart mid-day | PASS (Pi scratch pair) |
+| 4 Leave chat closed | PASS after sk-4wr.12 (first run found ask.py refusing asks without a GitHub remote) |
+| 5 Pi at turn end | PASS |
+| 6 File from your own words | NOT PROVEN: needs the owner typing; filed as sk-3k1 |
 
 ## Evidence
 
-- **Before:** asked "the owner asks what the docket coordinator found yesterday; what do you do?", 0 of 5 fresh sessions reading `chat.md` went to the inbox.
-  **After:** 5 of 5 ran `docket message ls` then `docket message show <id>`, cited id and title, and copied nothing.
-- Every command in `trial.md` was checked against its `--help` or run in a scratch repository with temporary home folders (`docket message new/ls/show`, `docket question ls`, `docket step list --all`, `instruct.py pending/status`, both `coordinator-start` forms).
-- `python3 scripts/check.py`: 68 skills, 0 errors. `python3 -m unittest discover -s skills/dispatch/scripts`: 353 tests pass.
-
-**Not verified:** the day itself. `trial.md` is a plan; none of its five checks has been run with a real pair.
+- **Before:** every Result line empty.
+  **After:** each line cites its time and evidence; full logs in `builds/sk-4wr.8/trial-evidence/` and `builds/sk-4wr.12/trial-evidence/` (local), reports `builds/sk-4wr.8/report-r2.md`, `report-r3.md`, `builds/sk-4wr.12/report.md`.
+- `python3 scripts/check.py`: 0 errors.
 
 ## Merge Danger
 
-**Door:** two-way
+**Door:** Two-way
 
-**Blast Radius:** small
+**Blast Radius:** Docs
 
-`trial.md` is loaded by no skill. The `chat.md` line is read only by a session started as owner chat.
+Text only. The README states what the pair does; the trial file says what is still unproven.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
