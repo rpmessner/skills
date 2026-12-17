@@ -1563,7 +1563,7 @@ def execute(a):
                 result = 'closed' if a.close else 'open on hold' if a.waits_on else f"open, waiting on the owner ({', '.join(a.ask_ids)})"
             if effect is remove_branch and a.unchanged:
                 result = 'retired a build with no changes'
-            if effect is not approved:
+            if effect is not approved and (effect is not remove_issue_chats or detail):
                 print(f'{effect.__name__} {target(a, effect)}: {result}', flush=True)
             if effect is push and a.command == 'publish':
                 print(f'Commits made in {a.tree} after this point are not in the pull request.', flush=True)
