@@ -87,7 +87,7 @@ elif tool == 'docket':
             print(os.environ['ANSWERS'])
     elif args == ['ready','--go','--json']: print('[{"id":"x-1","pickup":"unclaimed"}]')
     elif args == ['stalled','--json']: print(os.getenv('STALLED', '{"tickets":[],"skipped":[]}'))
-    elif args == ['doc','show','loop','x-1','--json'] and ('DOCKET_PATH' not in os.environ or 'LEGACY_LOOP' in os.environ):
+    elif args[:3] == ['doc','show','loop'] and args[-1] == '--json' and ('DOCKET_PATH' not in os.environ or 'LEGACY_LOOP' in os.environ):
         if 'LOOP' in os.environ:
             print(os.environ['LOOP'])
         else:
@@ -683,6 +683,65 @@ class CloseoutTest(unittest.TestCase):
     def test_publish_refuses_own_symlink(self):
         (self.docs/'report-2.md').symlink_to(self.report)
         self.assertIn('unsafe path', self.publish(code=1))
+
+    def test_publish_new_epic(self):
+        self.use_real_documents()
+        self.env['LEGACY_LOOP'] = '1'
+        tickets = self.repo/'tickets'
+        fixture = next(tickets.glob('*.md'))
+        template = fixture.read_text().replace(f'id: {fixture.stem}', 'id: x-1')
+        specs = self.repo/'docs/specs'
+        specs.mkdir(parents=True)
+        (specs/'child.md').write_text('spec')
+        (specs/'child.design.md').write_text('design')
+        (tickets/'x-1.md').write_text(template.replace('parent: null', 'parent: x-2') + '\nSee docs/specs/child.md\n')
+        epic = template.replace('id: x-1', 'id: x-2').replace('type: task', 'type: epic')
+        (tickets/'x-2.md').write_text(epic)
+        hook = self.repo/'.git/hooks/pre-commit'
+        hook.write_text('#!/bin/sh\nexec docket check --all\n')
+        hook.chmod(0o755)
+        out = self.publish()
+        self.assertEqual(out.count('Carrying parent ticket: x-2'), 1)
+        self.assertEqual((self.tree/'tickets/x-2.md').read_text(), epic)
+        self.assertEqual((self.tree/'docs/specs/child.md').read_text(), 'spec')
+        self.assertEqual((self.tree/'docs/specs/child.design.md').read_text(), 'design')
+
+    def test_publish_siblings_share_ancestors_and_specs(self):
+        self.work_branch()
+        tickets = self.repo/'tickets'
+        tickets.mkdir()
+        specs = self.repo/'docs/specs'
+        specs.mkdir(parents=True)
+        (specs/'demo.md').write_text(f'build at {self.tree}')
+        (specs/'demo.design.md').write_text('pack')
+        (specs/'private.md').write_text('draft')
+        (tickets/'x-3.md').write_text('---\nparent: null\n---\nSee `docs/specs/demo.md`.')
+        parent = tickets/'x-2.md'
+        parent.write_text('---\nparent: x-3\n---\noriginal')
+        child = '---\nparent: x-2\n---\n'
+        (tickets/'x-4.md').write_text(child)
+        first = self.repo/'builds/x-4'
+        first.mkdir()
+        for file in self.docs.iterdir():
+            (first/file.name).write_text(file.read_text().replace('x-1', 'x-4'))
+        out = self.cli('publish', 'x-4', '--title', 'First', '--gate', 'true')
+        for name in ('x-2', 'x-3'):
+            self.assertEqual(out.count(f'Carrying parent ticket: {name}'), 1)
+        for name in ('demo.md', 'demo.design.md'):
+            self.assertEqual(out.count(f'Carrying spec: docs/specs/{name}'), 1)
+        self.assertEqual((self.tree/'docs/specs/demo.md').read_text(), 'build at ~/build')
+        self.assertEqual((self.tree/'docs/specs/demo.design.md').read_text(), 'pack')
+        self.assertFalse((self.tree/'docs/specs/private.md').exists())
+
+        self.git(self.remote, 'update-ref', 'refs/heads/work', 'feat/demo')
+        parent.write_text('---\nparent: x-3\n---\nedited')
+        (specs/'demo.md').write_text('edited')
+        (tickets/'x-1.md').write_text(child + 'See docs/specs/demo.md')
+        out = self.publish()
+        self.assertNotIn('Carrying parent ticket:', out)
+        self.assertNotIn('Carrying spec:', out)
+        self.assertTrue((self.tree/'tickets/x-2.md').read_text().endswith('original'))
+        self.assertEqual((self.tree/'docs/specs/demo.md').read_text(), 'build at ~/build')
 
     def test_publish_carries_pending_once(self):
         self.work_branch()
@@ -2160,6 +2219,24 @@ fi
                          ['steps/s.json', 'tickets/x-1.md'])
         for count in ('tickets: 1', 'steps: 1'):
             self.assertIn(count, out)
+
+    def test_records_docs_only_specs(self):
+        specs = self.repo/'docs/specs'
+        specs.mkdir(parents=True)
+        (specs/'demo.md').write_text(f'build at {self.tree}')
+        (specs.parent/'other.md').write_text('local')
+        out = self.cli('records', '--list', '--folder', 'docs')
+        self.assertEqual([line for line in out.splitlines() if '/' in line], ['docs/specs/demo.md'])
+        self.assertIn('docs: 1', out)
+        self.cli(*RECORDS, '--folder', 'docs')
+        self.assertEqual(self.git(self.remote, 'diff', '--name-only', 'main', 'chore/x-1-records'),
+                         'docs/specs/demo.md')
+        self.git(self.remote, 'update-ref', 'refs/heads/main', 'chore/x-1-records')
+        out = subprocess.check_output([sys.executable, SCRIPT.with_name('sync-main.py'), '.'],
+                                      cwd=self.repo, env=self.env, text=True)
+        self.assertIn('dropped docs/specs/demo.md', out)
+        self.assertNotIn('other.md', out)
+        self.assertEqual((specs/'demo.md').read_text(), 'build at ~/build')
 
     def test_records_folder(self):
         self.work_branch()
