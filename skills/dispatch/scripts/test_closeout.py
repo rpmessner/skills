@@ -2014,6 +2014,21 @@ fi
         self.assertNotIn('question ls', calls)
         self.assertNotIn('gh pr merge', calls)
 
+    def test_approved_optional_timestamp(self):
+        self.approval_build()
+        record = json.loads(RECORD)
+        for fields in ({}, {'approved_at': None}, {'approved_at': '2026-12-17T10:00:00.123456789Z'}):
+            with self.subTest(fields=fields):
+                self.env['RECORD'] = json.dumps(dict(record, **fields))
+                self.assertIn('gh pr merge 7 ', self.cli('approved', 'x-1'))
+        for at in ('yesterday', False, '2026-12-17T10:00:00'):
+            with self.subTest(at=at):
+                self.env['RECORD'] = json.dumps(dict(record, approved_at=at))
+                output = self.cli('approved', 'x-1', code=2)
+                self.assertIn('approved_at', output)
+                self.assertIn(PULL, output)
+                self.assertNotIn('gh pr merge', output)
+
     def test_approved_refusals(self):
         self.approval_build()
         answer = dict(self.answer, pull=PULL, evidence=[PULL], history=[dict(action='accept', head=HEAD)])
