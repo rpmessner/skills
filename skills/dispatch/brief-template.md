@@ -1,4 +1,4 @@
-Default model: openai-codex/gpt-6.3-astra
+Default model: google-ai-ultra/gemini-4-neon
 
 # Brief: {tickets}
 
