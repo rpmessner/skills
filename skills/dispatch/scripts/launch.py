@@ -2,7 +2,7 @@
 """Prepare a docket build, then start it after the coordinator fills the brief."""
 
 import argparse
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 import fcntl
 import json
@@ -28,6 +28,72 @@ TEMPLATE = Path(__file__).resolve().parents[1] / 'brief-template.md'
 
 def output(*args, **kwargs):
     return subprocess.check_output(args, text=True, **kwargs).strip()
+
+
+def coordinator_scope():
+    """Return the session initiative and unique peer owners in this checkout."""
+    address = os.environ.get('HC_TERMINAL_ID')
+    if not address:
+        return None, set()
+
+    def initiative(addr):
+        labels = json.loads(output('hc', 'get', addr, '--json', timeout=10))['labels']
+        if not isinstance(labels, dict):
+            raise ValueError('invalid terminal labels')
+        if labels.get('role') != 'coordinator' or 'scope' not in labels:
+            return None
+        if not re.fullmatch(r'[A-Za-z0-9.-]+', labels['scope']):
+            raise ValueError(f'invalid coordinator scope at {addr}')
+        return labels['scope']
+
+    own = initiative(address)
+    if own:
+        return own, set()
+    rows = json.loads(output('hc', 'ls', '--label', 'role=coordinator', '--json', timeout=10))['terminals']
+    counts = {}
+    for row in rows:
+        addr = row['address']
+        if (addr == address or '/' in addr or row['state'] != 'live'
+                or Path(row['cwd']).resolve() != Path.cwd()):
+            continue
+        peer = initiative(addr)
+        if peer:
+            counts[peer] = counts.get(peer, 0) + 1
+    # A conflict falls back to the repo, just as in docket --scope repo.
+    return None, {key for key, count in counts.items() if count == 1}
+
+
+def scope_flags(own, peers):
+    return ['--scope', own or 'repo'] if own or peers else []
+
+
+def owned_ids(own, peers, rows, ids):
+    # Blocked siblings and instruction targets need not occur in ready or stalled.
+    tickets = {row['id']: row for row in rows}
+    owned = set()
+    for key in ids:
+        root = tickets[key]
+        seen = set()
+        while root['parent'] is not None:
+            if root['id'] in seen:
+                raise ValueError(f'parent cycle for {key}')
+            seen.add(root['id'])
+            root = tickets[root['parent']]
+        epic = root['id'] if root['type'] == 'epic' else None
+        if (epic == own if own else epic not in peers):
+            owned.add(key)
+    return owned
+
+
+def check_scope(tickets):
+    own, peers = coordinator_scope()
+    if own or peers:
+        rows = json.loads(output('docket', 'ls', '--json'))
+        owned = owned_ids(own, peers, rows, tickets)
+        for key in tickets:
+            if key not in owned:
+                raise ValueError(f'{key} outside coordinator scope {own or "repo"}')
+    return own, scope_flags(own, peers)
 
 
 def git(tree, *args):
@@ -271,6 +337,7 @@ def prepare(args):
         raise ValueError('invalid ticket')
     if len(set(tickets)) != len(tickets):
         raise ValueError('duplicate ticket')
+    own, _ = check_scope(tickets)
     if args.self:
         if not args.design:
             design_error(f'--self requires --design none, --design specified, --design round or --design "{DESIGN_FORM}"')
@@ -304,6 +371,8 @@ def prepare(args):
     base = check_tree(tree, args.branch)
     fields = {'Build name': args.name, 'Tickets': ' '.join(tickets), 'Worktree': tree,
               'Branch': args.branch, 'Base SHA': base, 'Coordinator': coordinator}
+    if own:
+        fields['Coordinator scope'] = own
     if args.self:
         fields['Author'] = 'coordinator'
         if design == [DESIGN_ROUND]:
@@ -535,6 +604,7 @@ def prepared(ticket, event):
 
 def prepare_round(ticket, source=None):
     with prepared(ticket, 'round') as (record, fields, previous, text, _):
+        own, _ = check_scope(fields['Tickets'].split())
         head = round_tree(fields)
         brief = document(ticket, 'brief')
         report = document(ticket, 'report')
@@ -557,7 +627,9 @@ def prepare_round(ticket, source=None):
             body = render(body, source, previous)
         updates = {'Coordinator': coordinator, 'Brief': brief, 'Report': report,
                    'Fix rounds': int(fields['Fix rounds']) + 1, 'Round HEAD': head}
-        kept = re.sub(r'^- (?:Coordinator|Brief|Report|Fix rounds|Round HEAD|Launch|Terminal): .*\n?',
+        if own:
+            updates['Coordinator scope'] = own
+        kept = re.sub(r'^- (?:Coordinator|Coordinator scope|Brief|Report|Fix rounds|Round HEAD|Launch|Terminal): .*\n?',
                       '', text, flags=re.M)
         updates['Previous terminal'] = fields['Terminal'].split()[0]
         updated = kept.rstrip('\n') + '\n' + ''.join(f'- {key}: {value}\n' for key, value in updates.items())
@@ -636,10 +708,10 @@ def replace_brief(brief, text):
         replacement.replace(brief)
 
 
-def stopped_advice(ticket):
+def stopped_advice(ticket, flags):
     lookup = f'hc ls --label ticket={ticket}'
     try:
-        report = json.loads(output('docket', 'stalled', '--json', timeout=30))
+        report = json.loads(output('docket', 'stalled', *flags, '--json', timeout=30))
         for row in report['tickets']:
             if row['id'] == ticket and row['accounted'].get('terminal'):
                 return f"hc read {row['accounted']['terminal']}"
@@ -679,7 +751,7 @@ def check_round_pickup(ticket, ready, shown, stalled, live):
 
 
 def start(ticket):
-    with prepared(ticket, 'start') as (record, fields, brief, loop_text, effect):
+    with prepared(ticket, 'start') as (record, fields, brief, loop_text, effect), ExitStack() as registration:
         resuming = effect == 'resume'
         name = fields['Build name']
         tickets = fields['Tickets'].split()
@@ -692,12 +764,19 @@ def start(ticket):
         head = round_tree(fields) if resuming else check_tree(tree, fields['Branch'])
         if head != fields.get('Round HEAD', fields['Base SHA']):
             raise ValueError('worktree HEAD changed since prepare')
+        # Serialize the last ownership and slot reads through terminal registration,
+        # not the subsequent wait for the agent to start working.
+        registration.enter_context(instruct.checkout_lock())
+        own, flags = check_scope(tickets)
+        # This dispatch-only field is not part of docket doc show's projection.
+        if loop_record.fields(loop_text).get('Coordinator scope') != own:
+            raise ValueError(f'{ticket}: coordinator scope changed since prepare')
         capacity = json.loads(output('docket', 'capacity', '--json'))
         if isinstance(capacity, dict) and capacity.get('status') == 'parked':
             raise ValueError(f'{ticket}: this project is parked; only the owner brings it back')
         if type(capacity['running']) is not int or capacity['running'] < 0:
             raise ValueError('Herdr unreadable; cannot check capacity')
-        ready = json.loads(output('docket', 'ready', '--go', '--json'))
+        ready = json.loads(output('docket', 'ready', '--go', *flags, '--json'))
         rows = [row for row in ready if row['id'] == ticket]
         pickups = [row['pickup'] for row in rows]
         if 'waiting_for_undo' in pickups:
@@ -710,7 +789,7 @@ def start(ticket):
             if pickup == 'turn_ended' and live:
                 continue
             if pickup in ('turn_ended', 'build_blocked', 'build_error'):
-                raise ValueError(f'{ticket} {pickup}; {stopped_advice(ticket)} for the report, '
+                raise ValueError(f'{ticket} {pickup}; {stopped_advice(ticket, flags)} for the report, '
                                  'question or error; no second build launched')
         # Docket excludes needs_design from next even with free slots.
         proposal = pickups == ['needs_design'] and design == [DESIGN_ROUND]
@@ -735,7 +814,7 @@ def start(ticket):
             if len(rows) > 1:
                 raise ValueError(f'{ticket}: ambiguous docket ready --go')
             shown = json.loads(output('docket', 'show', ticket, '--json')) if not rows else None
-            stalled = json.loads(output('docket', 'stalled', '--json'))['tickets'] if rows else []
+            stalled = json.loads(output('docket', 'stalled', *flags, '--json'))['tickets'] if rows else []
             accounted = next((row for row in stalled if row['id'] == ticket), None)
             check_round_pickup(ticket, rows[0] if rows else None, shown, accounted, live)
         elif not proposal and pickups != ['unclaimed']:
@@ -750,6 +829,7 @@ def start(ticket):
         prompt = f'Read {brief} and do what it says.'
         command = ['hc', 'run', '--bg', '--outlive-parent', '--json', '--name', name,
                    '--cwd', tree, '--label', f'ticket={ticket}', '--label', f'herdr.space={name}',
+                   *(['--label', f'scope={own}'] if own else []),
                    '--', 'env', f'DEVSERVE_OWNER={name}', 'pi', '--model', fields['Model'], prompt]
         approved = check_approval(design, tickets, launching=not resuming, records=False)
         instruct.check_stops(tickets)  # Do not change Design on a refused start.
@@ -770,20 +850,20 @@ def start(ticket):
         if SPECIFIED in design:
             replace_brief(brief, quoted_brief(text, tickets, design, approved))
         baseline = idle_turn(live) if effect == 'send' else 0
-        with instruct.checkout_lock():
-            instruct.check_stops(tickets)
-            if effect == 'send':
-                output('hc', 'send', live, prompt)
-            # A refused send is retryable; even a failed run can leave a live terminal.
-            note(record, 'Launch', 'attempted')
-            deadline = time.monotonic() + 60
-            try:
-                address = live or json.loads(output(*command, timeout=60))['address']
-                if not isinstance(address, str) or not address.strip():
-                    raise ValueError('missing hc run address')
-                note(record, 'Terminal', address)
-            except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
-                return launch_error(record, exc)
+        instruct.check_stops(tickets)
+        if effect == 'send':
+            output('hc', 'send', live, prompt)
+        # A refused send is retryable; even a failed run can leave a live terminal.
+        note(record, 'Launch', 'attempted')
+        deadline = time.monotonic() + 60
+        try:
+            address = live or json.loads(output(*command, timeout=60))['address']
+            if not isinstance(address, str) or not address.strip():
+                raise ValueError('missing hc run address')
+            note(record, 'Terminal', address)
+        except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
+            return launch_error(record, exc)
+        registration.close()
         try:
             print(address, flush=True)
             confirm(address, record, deadline, baseline)

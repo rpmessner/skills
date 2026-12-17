@@ -173,6 +173,7 @@ elif tool == 'hc':
     elif args[0] == 'run':
         path.write_text(os.environ['TERMS'])
         print('{"address":"t1"}')
+    elif args == ['get', 't9', '--json']: print('{"labels":{"role":"coordinator"}}')
     elif args[0] == 'get': print(json.dumps(next(t for t in terms if t['address']==args[1])))
     else:
         t = next(t for t in terms if t['address']==args[1])
@@ -1503,6 +1504,7 @@ No'''
     def test_running_publish_is_not_unreported(self):
         board = dict(board='empty', stale_holds=[], finished_epics=[], go_outside_queue=[], needs_design=[],
                      needs_attention=[], skipped_builds=[], unreported=[{'id': 'x-1'}, {'id': 'x-2'}])
+        self.env.pop('HC_TERMINAL_ID', None)
         self.env.update(BOARD_TEST='1', STALLED=json.dumps(board))
         script = SCRIPT.with_name('go-state.py')
         gate = f'cd "$HOME/demo"; {sys.executable} {script} > "$HOME/result" || test $? = 4; exit 9'
