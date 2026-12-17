@@ -2,7 +2,7 @@
 id: sk-y87
 title: "A stop's owner hold shows the owner a step card with nothing to do -> hold the stopped ticket without an owner step"
 type: chore
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["lesson"]
 created: 2026-12-17
-closed: null
-close_reason: null
+closed: 2026-12-17
+close_reason: "Merged in PR 156: stop holds with a re-scope hold naming resume-in-chat, no owner card; resume done releases it; go-state accounts for it. instruction:<id> target follows in sk-o52."
 ---
 
 ## For you
