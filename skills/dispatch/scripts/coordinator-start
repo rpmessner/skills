@@ -540,7 +540,11 @@ def ensure(args, repo, name, role):
             if not matches_scope(row['labels'], args.scope):
                 raise ValueError(f"wrong scope for {live[role]}")
             reply = {'address': live[role]}
-        print(json.dumps(reply, separators=(',', ':')))
+        # The window needs the reply before any best-effort tab lookup.
+        print(json.dumps(reply, separators=(',', ':')), flush=True)
+        if args.pair and space and starts:
+            rename_tabs(space, {row['address']: title for title, row in reply.items()
+                                if row['role'] in starts})
         return
 
     if layout is None:
