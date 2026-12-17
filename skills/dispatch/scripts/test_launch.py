@@ -1348,8 +1348,33 @@ else:
         self.assertIn(f'cd "{self.repo}"', done)
         self.assertIn('closeout.py gate demo-1 --gate', done)
         for item in ('hc send t75', 'hc kill', 'guard refuses', 'docket hold', '<<FILL: Goal>>',
+                     'pi --model google-ai-ultra/gemini-4-neon --tools read --no-mcp --no-skills --no-context-files --no-session',
                      str(self.repo), str(self.tree), str(self.docs / 'report.md'), self.git('rev-parse', 'HEAD')):
             self.assertIn(item, text)
+        self.assertNotIn('{model}', text)
         for item in ('google-ai-ultra/gemini-4-neon', 'demo-build', 'feat/demo-1-launch', str(self.brief),
                      'Fix rounds: 0', self.git('rev-parse', 'HEAD')):
             self.assertIn(item, self.loop.read_text())
+
+    def test_brief_pins_model_on_test_sessions(self):
+        self.prepare('--model', 'first/model')
+        first = self.brief.read_text()
+        self.assertIn('pi --model first/model --tools read --no-mcp --no-skills --no-context-files --no-session', first)
+        self.assertNotIn('{model}', first)
+        self.assertIn('- Model: first/model\n', self.loop.read_text())
+
+        self.fill()
+        self.cli('start', 'demo-1')
+        self.git('-c', 'user.name=Test', '-c', 'user.email=test@example.org',
+                 'commit', '-qm', 'parked', '--allow-empty', cwd=self.tree)
+        (self.docs/'report.md').write_text('first report')
+        row = dict(address='t9', name='demo-build', state='live', cwd=str(self.tree))
+        self.env.update(ADDRESS='t9', HC_TERMINAL_ID='t76', LIVE='idle', TERMINALS=json.dumps([row]),
+                        READY='[{"id":"demo-1","pickup":"turn_ended"}]',
+                        STALLED='{"tickets":[{"id":"demo-1","accounted":{"kind":"turn_ended","terminal":"t9"}}]}',
+                        CAPACITY='{"running":1,"next":[],"remaining":0,"status":"limit reached"}')
+        self.loop.write_text(self.loop.read_text() + '- Restart model: second/model\n')
+        second = Path(self.cli('round', 'demo-1')).read_text()
+        self.assertIn('pi --model second/model --tools read --no-mcp --no-skills --no-context-files --no-session', second)
+        self.assertNotIn('--model first/model', second)
+        self.assertNotIn('{model}', second)
