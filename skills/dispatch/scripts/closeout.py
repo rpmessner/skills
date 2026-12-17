@@ -48,8 +48,17 @@ def require(condition, message):
         raise ValueError(message)
 
 
+# One project per CLI invocation. Keep the process in the ticket checkout for
+# docket, locks and documents. Only Git and GitHub default to the code checkout.
+CODE = None
+
+
+def command_dir(args, cwd):
+    return CODE if cwd in (None, '.') and args[0] in ('git', 'gh') else cwd
+
+
 def output(*args, cwd=None):
-    return os.fsdecode(subprocess.check_output(args, cwd=cwd, stderr=subprocess.PIPE)).removesuffix('\n')
+    return os.fsdecode(subprocess.check_output(args, cwd=command_dir(args, cwd), stderr=subprocess.PIPE)).removesuffix('\n')
 
 
 def git(cwd, *args):
@@ -57,13 +66,38 @@ def git(cwd, *args):
 
 
 def run(*args, cwd=None):
-    subprocess.run(args, cwd=cwd, check=True, capture_output=True)
+    subprocess.run(args, cwd=command_dir(args, cwd), check=True, capture_output=True)
+
+
+@contextmanager
+def git_phase(a):
+    global CODE
+    with ExitStack() as locks:
+        locks.enter_context(ask.git_lock())
+        if not hasattr(a, 'project'):
+            a.project = SYNC['project']()
+            CODE = None if a.command == 'records' else a.project[0]
+        if CODE and CODE != Path.cwd():
+            with SYNC['in_checkout'](CODE):
+                locks.enter_context(ask.git_lock())
+        yield
+
+
+def checkout_base(a, *, refresh=False):
+    project = SYNC['project']() if refresh else a.project
+    require(project == a.project, 'docket branch or code_repo changed; retry')
+    code, names = project
+    # Records belong to the ticket remote, never the linked work branch.
+    if code and a.command == 'records':
+        names = None
+    with SYNC['in_checkout'](CODE):
+        return SYNC['checkout_base'](names, dry_run=a.command == 'records' and a.list)
 
 
 def checkout(a):
     if a.ticket is not None:
         require(re.fullmatch(r'[a-zA-Z0-9][\w.-]*', a.ticket), 'invalid ticket')
-    a.default, a.base, a.target = SYNC['checkout_base'](dry_run=a.command == 'records' and a.list)
+    a.default, a.base, a.target = checkout_base(a)
     a.separate = a.base != a.default
     a.protected = a.target if a.separate else 'HEAD'
     if a.command in ('publish', 'records') and not a.separate:
@@ -146,7 +180,7 @@ def clean(a):
 
 def clean_tree(tree, branch):
     require((tree/'.git').is_file() and git(tree, 'rev-parse', '--show-toplevel') == str(tree)
-            and Path(git(tree, 'rev-parse', '--path-format=absolute', '--git-common-dir')) == Path.cwd()/'.git'
+            and Path(git(tree, 'rev-parse', '--path-format=absolute', '--git-common-dir')) == (CODE or Path.cwd())/'.git'
             and git(tree, 'branch', '--show-current') == branch, 'wrong worktree or branch')
     require(not Path(git(tree, 'rev-parse', '--absolute-git-dir'), 'MERGE_HEAD').exists(),
             'merge in progress')
@@ -260,7 +294,7 @@ def prepare_pictures(a):
             require(dest not in files, f'duplicate picture: {dest}')
             data = path.read_bytes()
             require(data.startswith(b'\x89PNG\r\n\x1a\n'), f'not a PNG: {path}')
-            files[dest] = SYNC['git']('hash-object', '-w', '--stdin', data=data).strip()
+            files[dest] = SYNC['git']('-C', CODE or '.', 'hash-object', '-w', '--stdin', data=data).strip()
 
     pin = picture_commit(a.ticket, files)
     repo = output('gh', 'repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner')
@@ -291,10 +325,10 @@ def picture_commit(ticket_id, files):
         run('git', 'fetch', '--no-tags', '--no-write-fetch-head', 'origin', parent)
     with tempfile.TemporaryDirectory() as tmp:
         env = dict(os.environ, GIT_INDEX_FILE=str(Path(tmp)/'index'))
-        subprocess.run(['git', 'read-tree', parent or '--empty'], env=env, check=True, capture_output=True)
+        subprocess.run(['git', 'read-tree', parent or '--empty'], cwd=CODE, env=env, check=True, capture_output=True)
         entries = b''.join(b'100644 ' + blob + b'\t' + os.fsencode(name) + b'\0' for name, blob in files.items())
-        subprocess.run(['git', 'update-index', '-z', '--index-info'], env=env, input=entries, check=True, capture_output=True)
-        tree = subprocess.check_output(['git', 'write-tree'], env=env, text=True).strip()
+        subprocess.run(['git', 'update-index', '-z', '--index-info'], cwd=CODE, env=env, input=entries, check=True, capture_output=True)
+        tree = subprocess.check_output(['git', 'write-tree'], cwd=CODE, env=env, text=True).strip()
     pin = parent
     if not parent or git('.', 'rev-parse', parent + '^{tree}') != tree:
         pin = git('.', 'commit-tree', tree, *(['-p', parent] if parent else []), '-m', f'Evidence for {ticket_id}')
@@ -379,7 +413,8 @@ def check_publish(a):
     a.files.append(a.pr)
     for file in a.files:
         require(safe_path(Path.cwd(), file).is_file(), f'missing {file}')
-        safe_path(a.tree, file)
+        if not CODE:
+            safe_path(a.tree, file)
     a.reviewed_body = a.pr.read_text()
     approvals = publication_design(a)
     a.marked = bool(approvals)
@@ -577,6 +612,12 @@ def build_records(a, closed):
 
 
 def documents(a):
+    if CODE:
+        # Publish the reviewed body without copying ticket records into code.
+        a.head = git(a.tree, 'rev-parse', 'HEAD')
+        require(not a.marked or a.head == a.capture_head, 'recapture the final comparison')
+        a.pending.touch()
+        return
     with ExitStack() as phase:
         closed = pending_tickets(a, phase)
         write_documents(a, closed)
@@ -714,7 +755,7 @@ def submit(a, *args, cwd=None):
     # prevent chat from saving a stop against the next operation.
     with ask.checkout_lock():
         instruct.check_stops(a.tickets)
-        child = subprocess.Popen(args, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        child = subprocess.Popen(args, cwd=command_dir(args, cwd), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     with child:
         stdout, stderr = child.communicate()
         if child.returncode:
@@ -725,7 +766,7 @@ def submit(a, *args, cwd=None):
 def push(a):
     clean(a)
     require(git(a.tree, 'rev-parse', 'HEAD') == a.head, 'commit changed before push')
-    require(SYNC['checkout_base']() == (a.default, a.base, a.target), 'base moved; sync and recapture')
+    require(checkout_base(a, refresh=True) == (a.default, a.base, a.target), 'base moved; sync and recapture')
     if a.command == 'publish' and a.design:
         approvals = LAUNCH['check_approval'](a.design, a.tickets)
         if approvals:
@@ -750,7 +791,7 @@ def push(a):
 
 
 def pull_request(a):
-    if a.command == 'publish' and (a.marked or a.pictures):
+    if a.command == 'publish' and (CODE or a.marked or a.pictures):
         # gh must post the bytes we checked even if the working copy changes during push.
         with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8') as snapshot:
             snapshot.write(posted_body(a))
@@ -969,7 +1010,7 @@ def handover_note(url, head):
 def hand_over(a):
     scope = session_scope(coordinator=True)
     require(scope, 'hand-over requires an initiative coordinator')
-    with ask.git_lock():
+    with git_phase(a):
         build(a)
     require(a.scope == scope, 'build outside coordinator scope')
     pr = build_pull(a)
@@ -1522,7 +1563,7 @@ def install(a):
     result = dict(target=a.destination, commit=a.head, time=datetime.now(timezone.utc).isoformat(), exit=None)
     save_record(a.result, result)  # A crash leaves an uncertain attempt, not a prior success.
     try:
-        submit(a, 'sh', '-ec', a.install)
+        submit(a, 'sh', '-ec', a.install, cwd=CODE)
     except subprocess.CalledProcessError as error:
         log = gate_log(a, a.install, error)
         save_record(a.result, dict(result, exit=error.returncode, log=log.name))
@@ -1545,24 +1586,24 @@ def check_regate(a):
 
 
 @contextmanager
-def trial_tree(start):
+def trial_tree(a, start):
     with tempfile.TemporaryDirectory() as folder:
         tree = Path(folder).resolve()/'trial'
         try:
-            with ask.git_lock():
+            with git_phase(a):
                 run('git', 'worktree', 'add', '--detach', tree, start)
             yield tree
         finally:
             # A failing post-checkout hook can leave the worktree registered.
             if not tree.is_symlink() and (tree/'.git').is_file():
-                with ask.git_lock():
+                with git_phase(a):
                     run('git', 'worktree', 'remove', '--force', tree)
 
 
 def regate(a):
     path = safe_path(Path.cwd(), a.pr.parent/'gates.json')
     path.unlink(missing_ok=True)  # Even a same-base rerun can fail.
-    with trial_tree(a.head) as tree:
+    with trial_tree(a, a.head) as tree:
         run('git', 'merge', '--no-ff', '--no-edit', a.target, cwd=tree)
         commit = git(tree, 'rev-parse', 'HEAD')
         tree_id = git(tree, 'rev-parse', 'HEAD^{tree}')
@@ -1616,7 +1657,7 @@ def candidates(a):
 
 
 def trial_merge(item, base, commands):
-    with trial_tree(base) as tree:
+    with trial_tree(item, base) as tree:
         try:
             run('git', 'merge', '--no-ff', '--no-edit', item.head, cwd=tree)
         except subprocess.CalledProcessError as error:
@@ -1630,7 +1671,7 @@ def trial_merge(item, base, commands):
 
 def queue(a):
     repo_only()
-    with ask.git_lock():
+    with git_phase(a):
         checkout(a)
     items = sorted(candidates(a), key=lambda item: (item.at, item.url))
     base, commands = a.target, []
@@ -1661,8 +1702,8 @@ def queue(a):
     if not results:
         return
     # A gate can take minutes. Never emit a command from the earlier snapshot.
-    with ask.git_lock():
-        require(SYNC['checkout_base']() == (a.default, a.base, a.target), 'base moved; rerun queue --gate')
+    with git_phase(a):
+        require(checkout_base(a, refresh=True) == (a.default, a.base, a.target), 'base moved; rerun queue --gate')
     lines = []
     for item, pin, failure in results:
         if failure:
@@ -1787,7 +1828,7 @@ def execute(a):
                     checkout_phase = None
             elif not checkout_phase:
                 checkout_phase = a.locks.enter_context(ExitStack())
-                checkout_phase.enter_context(ask.git_lock())
+                checkout_phase.enter_context(git_phase(a))
             detail = effect(a)
             if effect is check_records and a.list:
                 print(*a.files, a.counts, sep='\n')

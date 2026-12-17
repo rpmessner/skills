@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Fast-forward the main checkout without displacing local coordinator records."""
 import argparse
+from contextlib import contextmanager
 import filecmp
 import json
 import os
@@ -34,12 +35,12 @@ def unique_keys(pairs):
     return data
 
 
-def branches(checkout='.'):
-    """Return (default, work) in the coordinator checkout, or None for legacy docket."""
+def project(checkout='.'):
+    """Read the optional code checkout and branch pair together from the ticket checkout."""
     result = subprocess.run(['docket', 'branch', '--json'], cwd=checkout, capture_output=True, text=True)
     if result.returncode:
         if result.returncode == 2 and result.stderr.startswith("error: unknown command 'branch'."):
-            return None
+            return None, None
         raise Refused(result.stderr.strip() or result.stdout.strip() or 'docket branch --json failed')
     try:
         data = json.loads(result.stdout, object_pairs_hook=unique_keys)
@@ -50,7 +51,17 @@ def branches(checkout='.'):
             git('check-ref-format', 'refs/heads/' + name)
     except (KeyError, TypeError, ValueError, subprocess.CalledProcessError):
         raise Refused('invalid docket branch --json: expected default_branch and work_branch names')
-    return names
+    if 'code_repo' not in data:
+        return None, names
+    raw = data['code_repo']
+    if isinstance(raw, str) and Path(raw).is_absolute():
+        try:
+            code = Path(raw).resolve(strict=True)
+            if (code/'.git').is_dir() and line('-C', code, 'rev-parse', '--show-toplevel') == str(code):
+                return code, names
+        except (OSError, RuntimeError, ValueError, subprocess.CalledProcessError):
+            pass
+    raise Refused('invalid docket code_repo: expected an absolute path to a main Git checkout')
 
 
 def remote_tip(branch, checkout='.'):
@@ -61,7 +72,18 @@ def remote_tip(branch, checkout='.'):
         raise Refused(f'missing origin/{branch}; fetch origin and check the work branch')
 
 
-def checkout_base(*, dry_run=False):
+@contextmanager
+def in_checkout(code):
+    previous = Path.cwd()
+    try:
+        if code:
+            os.chdir(code)
+        yield
+    finally:
+        os.chdir(previous)
+
+
+def checkout_base(names, *, dry_run=False):
     if any(os.environ.get(key) for key in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE')):
         raise Refused('explicit Git directory, worktree or index override')
     if line('rev-parse', '--show-toplevel') != str(Path.cwd()) or not Path('.git').is_dir():
@@ -76,7 +98,7 @@ def checkout_base(*, dry_run=False):
         raise Refused(f'expected default branch {branch}')
     if not dry_run:
         git('fetch', '-q', '--prune', 'origin')
-    default, work = branches() or (branch, branch)
+    default, work = names or (branch, branch)
     if default != branch:
         raise Refused('docket default branch differs from origin HEAD')
     target = advertised.partition('\t')[0]
@@ -252,16 +274,17 @@ def main():
     parser.add_argument('--dry-run', action='store_true')
     args = parser.parse_args()
     os.chdir(args.repo)
-    with ask.git_lock():
-        sync_checkout(args)
+    code, names = project()
+    with in_checkout(code), ask.git_lock():
+        sync_checkout(args, names, code)
 
 
-def sync_checkout(args):
-    default, branch, target = checkout_base(dry_run=args.dry_run)
+def sync_checkout(args, names, code):
+    default, branch, target = checkout_base(names, dry_run=args.dry_run)
     if branch != default:
         # Dropping a copy normally means advancing the index underneath it.
         # Leave both intact here; records excludes copies already on this tip.
-        if not args.dry_run:
+        if not args.dry_run and not code:
             _, identical = local_records(target)
             for path in identical:
                 print(f'already on origin/{branch}; skipped by records: {path}')
