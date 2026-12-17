@@ -25,6 +25,8 @@ from pathlib import Path
 root = Path.home()
 tool = Path(sys.argv[0]).name
 args = sys.argv[1:]
+if tool == 'gh' and 'CODE_CWD' in os.environ:
+    assert os.getcwd() == os.environ['CODE_CWD']
 if tool == 'docket' and args == ['branch', '--json']:
     assert Path.cwd() == root/'demo'
     if os.getenv('PAUSE_BRANCH'):
@@ -302,6 +304,42 @@ class CloseoutTest(unittest.TestCase):
         self.git(self.repo, 'push', '-q', 'origin', 'work')
         self.git(self.repo, 'switch', '-q', 'main')
         return self.git(self.repo, 'rev-parse', 'origin/work')
+
+    def test_linked_publish_regate_approved_retire(self):
+        code = self.root/'src'
+        remote = self.root/'src.git'
+        self.git(self.root, 'clone', '-q', '--bare', self.repo, remote)
+        self.git(self.root, 'clone', '-q', remote, code)
+        self.git(code, 'config', 'user.name', 'test')
+        self.git(code, 'config', 'user.email', 'test@example.org')
+        self.git(self.repo, 'worktree', 'remove', self.tree)
+        self.git(code, 'worktree', 'add', '-qb', 'feat/demo', self.tree)
+        self.env.update(CODE_CWD=str(code), BRANCHES=json.dumps(dict(
+            code_repo=str(code), work_branch='main', default_branch='main')))
+        (self.tree/'code').write_text('feature')
+        self.git(self.tree, 'commit', '-qam', 'feature')
+        tip = self.git(self.tree, 'rev-parse', 'HEAD')
+        self.assertIn(URL, self.cli(*PUBLISH, '--gate', 'test -f code && test ! -e builds'))
+        self.assertEqual(self.git(remote, 'rev-parse', 'feat/demo'), tip)
+        self.assertFalse(self.git(self.remote, 'branch', '--list', 'feat/demo'))
+        receipt = self.docs/'gates.json'
+        self.assertEqual(json.loads(receipt.read_text())['tip'], tip)
+        pr = dict(url=PULL, state='OPEN', headRefOid=tip, headRefName='feat/demo', baseRefName='main',
+                  baseRefOid=self.git(code, 'rev-parse', 'HEAD'), isCrossRepository=False, statusCheckRollup=[])
+        self.env.update(PRS=json.dumps([pr]), VIEW=json.dumps(pr), URL=PULL, RECORD=RECORD.replace(HEAD, tip),
+                        CHECKOUT=json.dumps(dict(checkout=str(self.repo), reason='tracked')))
+        self.cli('regate', 'x-1')
+        self.assertIn('tree', json.loads(receipt.read_text()))
+        self.assertIn('--match-head-commit ' + tip, self.cli('approved', 'x-1'))
+        self.git(remote, 'update-ref', 'refs/heads/main', tip)
+        del self.env['VIEW']
+        self.cli(*RETIRE)
+        self.assertEqual(self.git(code, 'rev-parse', 'HEAD'), tip)
+        self.assertFalse(self.tree.exists())
+        self.assertFalse(self.git(code, 'branch', '--list', 'feat/demo'))
+        self.assertTrue(self.git(self.repo, 'branch', '--list', 'feat/demo'))
+        self.assertEqual((self.repo/'code').read_text(), 'old')
+        self.assertTrue(self.report.exists())
 
     def test_work_publish_retire(self):
         base = self.work_branch()
