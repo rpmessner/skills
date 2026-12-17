@@ -740,9 +740,7 @@ class CloseoutTest(unittest.TestCase):
         (self.repo/'code').write_text('new')
         self.git(self.repo, 'commit', '-qam', 'update')
         self.git(self.repo, 'push', '-q', 'origin', 'main')
-        out = self.publish()
-        self.assertIn(URL, out)
-        self.assertIn(f'Commits made in {self.tree} after this point are not in the pull request.', out.splitlines())
+        self.assertIn(URL, self.publish())
         self.assertEqual(self.git(self.remote, 'ls-tree', '-r', '--name-only', 'feat/demo').splitlines(),
                          ['builds/x-1/loop.md', 'builds/x-1/pr.md', 'builds/x-1/report.md', 'code'])
         self.assertEqual(self.git(self.remote, 'show', 'feat/demo:code'), 'new')
@@ -1411,7 +1409,9 @@ No'''
         self.assertEqual(list(self.docs.glob('gate-fail-*.log')), [])
         self.assertEqual(out.splitlines(), [
             'check_publish x-1: ok', 'merge main: ok', 'documents x-1: ok',
-            'gates feat/demo: ok', 'push feat/demo: ok', 'pull_request feat/demo: ok',
+            'gates feat/demo: ok', 'push feat/demo: ok',
+            f'Commits made in {self.tree} after this point are not in the pull request.',
+            'pull_request feat/demo: ok',
             URL, f'Review in docket’s Pull requests screen: {URL}'])
         self.git(self.tree, 'push', '-q', 'origin', 'HEAD:main')
         self.assertEqual(self.cli(*RETIRE).splitlines(), [
@@ -2073,6 +2073,18 @@ fi
         self.git(self.base, 'commit', '-qm', 'private', '--allow-empty')
         private = self.git(self.base, 'rev-parse', 'HEAD')
         self.git(self.tree, 'merge', '-q', '--no-ff', '-m', 'sync', private)
+        self.assert_local_work_preserved()
+
+    def test_retire_local_merge_unrelated_parent(self):
+        self.merge_published()
+        private = self.git(self.base, 'commit-tree', 'HEAD^{tree}', '-m', 'unrelated')
+        self.git(self.tree, 'merge', '-q', '--allow-unrelated-histories', '-m', 'sync', private)
+        self.assert_local_work_preserved()
+
+    def test_retire_local_merge_after_empty_commit(self):
+        self.merge_published()
+        self.git(self.tree, 'commit', '-qm', 'private', '--allow-empty')
+        self.merge_base_locally()
         self.assert_local_work_preserved()
 
     def test_retire_local_merge_new_content(self):

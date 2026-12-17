@@ -662,8 +662,6 @@ def push(a):
         for image in files:
             verify_picture(pin, tip, image)
     submit(a, 'git', 'push', '-u', 'origin', f'{a.branch}:{a.branch}', cwd=a.tree)
-    if a.command == 'publish':
-        print(f'Commits made in {a.tree} after this point are not in the pull request.')
     if hasattr(a, 'closed_list'):
         a.closed_list.write_text('')
         a.closed_lock.close()
@@ -950,7 +948,7 @@ def local_base_merges(pr, tip, base):
         tree, *parents = git('.', 'show', '-s', '--no-notes', '--format=%T %P', tip).split()
         if len(parents) < 2 or tree not in trees:
             return []
-        if any(git('.', 'merge-base', parent, base) != parent for parent in parents[1:]):
+        if git('.', 'rev-list', '-1', *parents[1:], '--not', base):
             return []
         accepted.append(tip)
         tip = parents[0]
@@ -1491,6 +1489,8 @@ def execute(a):
                 result = 'retired a build with no changes'
             if effect is not approved:
                 print(f'{effect.__name__} {target(a, effect)}: {result}', flush=True)
+            if effect is push and a.command == 'publish':
+                print(f'Commits made in {a.tree} after this point are not in the pull request.', flush=True)
             if effect is pull_request:
                 owner_line(a)
         except (ValueError, KeyError, TypeError, IndexError, OSError, subprocess.SubprocessError,
