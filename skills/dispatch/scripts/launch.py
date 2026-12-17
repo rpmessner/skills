@@ -17,6 +17,7 @@ import time
 
 # Isolated Python omits the script directory from the import path.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ask
 import loop_record
 import instruct
 import docket_query
@@ -30,37 +31,49 @@ def output(*args, **kwargs):
     return subprocess.check_output(args, text=True, **kwargs).strip()
 
 
-def coordinator_scope():
-    """Return the session initiative and unique peer owners in this checkout."""
-    address = os.environ.get('HC_TERMINAL_ID')
-    if not address:
-        return None, set()
+def terminal_labels(addr):
+    labels = json.loads(output('hc', 'get', addr, '--json', timeout=10))['labels']
+    if not isinstance(labels, dict):
+        raise ValueError('invalid terminal labels')
+    return labels
 
-    def initiative(addr):
-        labels = json.loads(output('hc', 'get', addr, '--json', timeout=10))['labels']
-        if not isinstance(labels, dict):
-            raise ValueError('invalid terminal labels')
-        if labels.get('role') != 'coordinator' or 'scope' not in labels:
-            return None
-        if not re.fullmatch(r'[A-Za-z0-9.-]+', labels['scope']):
-            raise ValueError(f'invalid coordinator scope at {addr}')
-        return labels['scope']
 
-    own = initiative(address)
-    if own:
-        return own, set()
+def initiative(addr, labels):
+    if 'scope' not in labels:
+        return None
+    if not re.fullmatch(r'[A-Za-z0-9.-]+', labels['scope']):
+        raise ValueError(f'invalid coordinator scope at {addr}')
+    return labels['scope']
+
+
+def coordinator_peers(address):
+    """Unique live owners in this checkout, keyed by scope (None for repo)."""
     rows = json.loads(output('hc', 'ls', '--label', 'role=coordinator', '--json', timeout=10))['terminals']
-    counts = {}
+    peers = {}
     for row in rows:
         addr = row['address']
         if (addr == address or '/' in addr or row['state'] != 'live'
                 or Path(row['cwd']).resolve() != Path.cwd()):
             continue
-        peer = initiative(addr)
-        if peer:
-            counts[peer] = counts.get(peer, 0) + 1
+        labels = terminal_labels(addr)
+        if labels.get('role') != 'coordinator':
+            continue
+        peer = initiative(addr, labels)
+        peers.setdefault(peer, []).append(addr)
     # A conflict falls back to the repo, just as in docket --scope repo.
-    return None, {key for key, count in counts.items() if count == 1}
+    return {key: owners[0] for key, owners in peers.items() if len(owners) == 1}
+
+
+def coordinator_scope():
+    """Return the session initiative and unique peer owners in this checkout."""
+    address = os.environ.get('HC_TERMINAL_ID')
+    if not address:
+        return None, set()
+    labels = terminal_labels(address)
+    own = initiative(address, labels) if labels.get('role') == 'coordinator' else None
+    if own:
+        return own, set()
+    return None, set(coordinator_peers(address)) - {None}
 
 
 def scope_flags(own, peers):
@@ -788,6 +801,7 @@ def check_round_pickup(ticket, ready, shown, stalled, live):
 def start(ticket, *, restart=False, model=None, checked_model=None):
     event = 'restart' if restart else 'start'
     with ExitStack() as build, ExitStack() as registration:
+        registration.enter_context(ask.git_lock())
         # Restart checks the previous terminal inside prepared(). Keep that check
         # under the registration lock, but only hold the loop during confirmation.
         if restart:
@@ -998,7 +1012,8 @@ def main():
     if args.command in ('prepare', 'go'):
         if args.command == 'go' and not args.self and not args.source:
             go.error('--from is required for a build')
-        checked_model = prepare(args)
+        with ask.git_lock():
+            checked_model = prepare(args)
         if args.command == 'go' and not args.self:
             try:
                 fill(args.ticket, args.source)
@@ -1009,7 +1024,8 @@ def main():
     elif args.command == 'restart':
         return start(args.ticket, restart=True, model=args.model)
     elif args.command == 'round':
-        prepare_round(args.ticket, args.source)
+        with ask.git_lock():
+            prepare_round(args.ticket, args.source)
         if args.source:
             return start(args.ticket)
     elif args.command == 'fill':

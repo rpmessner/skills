@@ -2,7 +2,7 @@
 id: sk-e21
 title: "Scoped launch, queue and stop checks"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-16
-closed: null
-close_reason: null
+closed: 2026-12-16
+close_reason: "PR 145 merged: coordinator-start --scope <epic>; go-state.py and launch.py read the session scope and pass --scope to docket ready/stalled; scoped launches stay inside their initiative and label builds scope=<epic>; orient lists coordinators by scope. 427 tests pass. Not verified with a real initiative coordinator."
 ---
 
 ## For you
