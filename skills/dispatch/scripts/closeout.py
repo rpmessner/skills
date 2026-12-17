@@ -871,17 +871,19 @@ def require_approval(a, url, *, listed_head=None):
         raise ValueError(f'approval lookup failed; {need}') from exc
     if (a.command == 'queue' and isinstance(record, dict) and record.get('approved') is False
             and record.get('reason') in ('missing', 'stale') and record.get('pull') == url):
-        return None
-    require(isinstance(record, dict) and record.keys() - {'approved_at'} == {'version', 'pull', 'head', 'approved', 'reason'}
+        return None, None
+    required = {'version', 'pull', 'head', 'approved', 'reason'}
+    require(isinstance(record, dict) and record.keys() - {'approved_at'} == required
             and type(record['version']) is int and record['version'] == 1 and record['pull'] == url
             and isinstance(record['head'], str) and re.fullmatch('[0-9a-f]{40}', record['head'])
             and record['head'] == view['headRefOid']
             and record['approved'] is True and record['reason'] == 'owner_approved', need)
-    if record.get('approved_at') is not None:
-        merge_queue.parse_approved_at(url, record['approved_at'])
+    at = record.get('approved_at')
+    if a.command == 'queue' or at is not None:
+        at = merge_queue.parse_approved_at(url, at)
     if a.command == 'queue':
         require(checks_pass, f'{url}: PR checks missing, pending or failed')
-    return f"gh pr merge {pull[3]} --merge --repo {repo} --match-head-commit {record['head']}"
+    return f"gh pr merge {pull[3]} --merge --repo {repo} --match-head-commit {record['head']}", at
 
 
 def build_pull(a):
@@ -917,7 +919,7 @@ def approved(a):
     if a.pull is not None:
         checkout(a)
         url = a.pull
-        command = require_approval(a, url)
+        command, _ = require_approval(a, url)
     else:
         build(a)
         pr = build_pull(a)
@@ -925,7 +927,7 @@ def approved(a):
         if pr['state'] == 'MERGED':
             print(f'already merged {url}')
             return
-        command = require_approval(a, url, listed_head=pr['headRefOid'])
+        command, _ = require_approval(a, url, listed_head=pr['headRefOid'])
     print(f'approved {url}')
     print(command)
 
@@ -1554,14 +1556,13 @@ def candidates(a):
         state, effects = merge_queue.step('open', event)
         if 'verify' not in effects:
             continue
-        command = require_approval(item, item.url, listed_head=item.head)
+        command, item.at = require_approval(item, item.url, listed_head=item.head)
         item.state, effects = merge_queue.step(state, 'approved' if command else 'unapproved')
         if 'order' not in effects:
             continue
         item.gate = require_gates(item, item.head)
         require(git('.', 'rev-parse', 'refs/remotes/origin/' + item.branch) == item.head,
                 f'{item.ticket}: PR head differs from origin')
-        item.at = merge_queue.approval_time(item.url, item.head)
         yield item
 
 
@@ -1618,8 +1619,8 @@ def queue(a):
         if failure:
             lines.append(failure)
             continue
-        command = require_approval(item, item.url, listed_head=item.head)
-        require(command and merge_queue.approval_time(item.url, item.head) == item.at,
+        command, at = require_approval(item, item.url, listed_head=item.head)
+        require(command and at == item.at,
                 f'{pin}: approval changed; rerun queue --gate')
         require(require_gates(item, item.head) == item.gate, f'{pin}: gates changed; rerun queue --gate')
         instruct.check_stops(item.tickets)
