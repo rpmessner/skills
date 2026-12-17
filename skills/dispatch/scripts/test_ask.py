@@ -83,6 +83,22 @@ class AskTest(unittest.TestCase):
         self.assertEqual(json.loads(self.writes.read_text()),
                          ['step', 'create', 'Try it', '--ticket', 'x-2', '--then', 'Resume', '--json'])
 
+    def test_step_command_requires_machine_before_filing(self):
+        step = ('step', 'x-1', 'Try demo', '--then', 'Resume')
+        for args in [('--copy', 'demo'), ('--copy=demo', '--machine', ' '),
+                     ('--action', 'Open', '--run=demo', '--expect', 'Green')]:
+            with self.subTest(args=args):
+                self.assertIn('--machine work_mac', self.cli(*step, *args, success=False))
+                self.assertFalse(self.writes.exists())
+
+    def test_step_forwards_command_and_machine(self):
+        for args in [('--copy', 'demo', '--machine', 'ryanpc'),
+                     ('--machine=work_mac', '--action', 'Open', '--run', 'demo', '--expect', 'Green')]:
+            with self.subTest(args=args):
+                self.assertEqual(self.cli('step', 'x-1', 'Try', '--then', 'Resume', *args), 'filed x-s-1')
+                self.assertEqual(json.loads(self.writes.read_text()),
+                                 ['step', 'create', 'Try', '--ticket', 'x-1', '--then', 'Resume', *args, '--json'])
+
     def test_pull_is_the_ask(self):
         row = dict(id='x-1', accounted=dict(kind='in_review', pull=42))
         self.env['STALLED'] = json.dumps(dict(tickets=[row], skipped=[]))

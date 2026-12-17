@@ -114,6 +114,11 @@ class Conflict(ValueError):
     """Retire needs a specific ask but another one is pending."""
 
 
+def require_step_machine(has_command, machine):
+    if has_command and not (machine and machine.strip()):
+        raise ValueError('for --copy or --run add --machine <name>, for example --machine work_mac')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('kind', choices=['question', 'step'])
@@ -125,6 +130,16 @@ def main():
     if a.kind == 'step':
         if not a.args or a.args[0].startswith('-'):
             parser.error('step requires an instruction first')
+        # Inspect only the command and machine; forward the original ordered sheet to docket.
+        options = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+        options.add_argument('--copy')
+        options.add_argument('--run')
+        options.add_argument('--machine')
+        step, _ = options.parse_known_args(a.args[1:])
+        try:
+            require_step_machine(step.copy is not None or step.run is not None, step.machine)
+        except ValueError as exc:
+            parser.error(str(exc))
         create = ['step', 'create', a.args[0], '--ticket', a.ticket, *a.args[1:]]
     else:
         create = ['question', 'new', '--ticket', a.ticket, *a.args]
