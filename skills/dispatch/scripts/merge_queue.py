@@ -37,11 +37,18 @@ def approval_time(url, head):
         if type(receipt.get('version')) is not int or receipt != dict(
                 version=1, pull=url, head=head, by='owner', source='window'):
             raise ValueError('wrong receipt')
-        # Keep Jiff's nanoseconds: datetime alone truncates simultaneous approvals.
-        match = re.fullmatch(r'(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,9}))?(Z|[+-]\d\d:[0-5]\d)', at)
+        return parse_approved_at(url, at)
+    except (OSError, ValueError, TypeError, AttributeError, KeyError, RecursionError) as exc:
+        raise ValueError(f'missing or invalid approval time at {path}: {exc}') from exc
+
+
+def parse_approved_at(url, at):
+    # Keep Jiff's nanoseconds: datetime alone truncates simultaneous approvals.
+    try:
+        match = re.fullmatch(r'(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,9}))?(Z|[+-]\d\d:[0-5]\d)', at, re.ASCII)
         if not match:
             raise ValueError('expected RFC3339')
         instant = datetime.fromisoformat(match[1] + match[3].replace('Z', '+00:00'))
         return instant, (match[2] or '').ljust(9, '0')
-    except (OSError, ValueError, TypeError, AttributeError, KeyError, RecursionError) as exc:
-        raise ValueError(f'missing or invalid approval time at {path}: {exc}') from exc
+    except (ValueError, TypeError) as exc:
+        raise ValueError(f'{url}: missing or invalid approved_at; expected RFC 3339') from exc

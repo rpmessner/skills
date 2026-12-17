@@ -858,11 +858,13 @@ def require_approval(a, url, *, listed_head=None):
     if (a.command == 'queue' and isinstance(record, dict) and record.get('approved') is False
             and record.get('reason') in ('missing', 'stale') and record.get('pull') == url):
         return None
-    require(isinstance(record, dict) and record.keys() == {'version', 'pull', 'head', 'approved', 'reason'}
+    require(isinstance(record, dict) and record.keys() - {'approved_at'} == {'version', 'pull', 'head', 'approved', 'reason'}
             and type(record['version']) is int and record['version'] == 1 and record['pull'] == url
             and isinstance(record['head'], str) and re.fullmatch('[0-9a-f]{40}', record['head'])
             and record['head'] == view['headRefOid']
             and record['approved'] is True and record['reason'] == 'owner_approved', need)
+    if record.get('approved_at') is not None:
+        merge_queue.parse_approved_at(url, record['approved_at'])
     if a.command == 'queue':
         require(checks_pass, f'{url}: PR checks missing, pending or failed')
     return f"gh pr merge {pull[3]} --merge --repo {repo} --match-head-commit {record['head']}"
