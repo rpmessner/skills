@@ -481,7 +481,7 @@ def prepare(args):
     else:
         text = template.format(tickets=', '.join(tickets), ticket=args.ticket, coordinator=coordinator,
                                worktree=tree, branch=args.branch, repo=repo, report=report,
-                               base=base, name=args.name)
+                               base=base, name=args.name, model=model)
         fields.update({'Model': model, 'Brief': brief, 'Report': report, 'Fix rounds': 0})
     loop.parent.mkdir(parents=True, exist_ok=True)
     with loop.open('r+' if previous is not None else 'x') as record:
@@ -729,7 +729,7 @@ def prepare_round(ticket, source=None):
         body = template.format(ticket=ticket, tickets=', '.join(fields['Tickets'].split()),
                                coordinator=coordinator, worktree=fields['Worktree'], branch=fields['Branch'],
                                repo=Path.cwd(), report=report, previous_report=fields['Report'],
-                               base=fields['Base SHA'], name=fields['Build name'])
+                               base=fields['Base SHA'], name=fields['Build name'], model=fields['Model'])
         if source:
             body = render(body, source, previous)
         updates = {'Coordinator': coordinator, 'Brief': brief, 'Report': report,
