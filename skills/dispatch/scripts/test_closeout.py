@@ -1154,11 +1154,21 @@ No'''
                 self.assertIn('--question', out)
                 self.assertEqual(self.calls.read_text(), '')
 
+    def test_keep_step_command_requires_machine_before_sync(self):
+        for args in [('--copy', 'demo'), ('--action', 'Open', '--run', 'demo', '--expect', 'Green')]:
+            with self.subTest(args=args):
+                out = self.cli(*KEEP, '--step', 'Try demo', *args, code=2)
+                self.assertIn('--machine work_mac', out)
+                self.assertEqual(self.calls.read_text(), '')
+                self.assertTrue(self.tree.exists())
+
     def test_keep_step(self):
-        out = self.cli(*KEEP, '--step', 'Run demo; see green', '--copy', 'demo', '--then', 'Ship')
+        out = self.cli(*KEEP, '--step', 'Run demo; see green', '--copy', 'demo', '--then', 'Ship',
+                       '--machine', 'ryanpc')
         self.assertIn('x-s-123', out)
         calls = self.calls.read_text()
-        self.assertIn('docket step create Run demo; see green --ticket x-1 --then Ship --copy demo --json', calls)
+        self.assertIn('docket step create Run demo; see green --ticket x-1 --then Ship '
+                      '--copy demo --machine ryanpc --json', calls)
         self.assertNotIn('docket hold x-1', calls)
         self.assertIn('docket note x-1 needs review', calls)
         self.assertIn('open, waiting on the owner (x-s-123)', out)

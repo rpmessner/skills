@@ -2,7 +2,7 @@
 id: sk-b48
 title: "Retire removes the scratch sessions a build started"
 type: chore
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-16
-closed: null
-close_reason: null
+closed: 2026-12-16
+close_reason: "PR 137 merged: retire sweeps finished scratch sessions for all covered tickets after the build, names and keeps live independent ones, and no longer fails on an unreadable listing. The base already removed finished children; the ticket premise was mostly wrong. 386 tests pass."
 ---
 
 ## For you

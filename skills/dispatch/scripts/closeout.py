@@ -995,6 +995,8 @@ def step_details(a):
             require(target[flag[2:]] is None, f'duplicate {flag}')
             target[flag[2:]] = value
     require(all(item['expect'] for item in details['actions']), 'each --action needs --expect')
+    ask.require_step_machine(a.copy is not None or any(item['run'] for item in details['actions']),
+                             details['machine'])
     return details
 
 
