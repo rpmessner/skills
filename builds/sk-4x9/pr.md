@@ -1,6 +1,6 @@
 ## Summary
 
-Includes 5aeb780, the urgent verdict-shape fix also opened alone as pull request 147; once 147 merges, this pull request adds only the queue switch (b37daf7).
+The verdict-shape fix (5aeb780) merged first as pull request 147; this adds the queue switch (b37daf7).
 
 ```text
 Before: live verdict → approval; private receipt → queue order
