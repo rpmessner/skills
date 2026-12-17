@@ -1044,7 +1044,8 @@ class CloseoutTest(unittest.TestCase):
         self.assertIn(URL, self.cli(*PUBLISH, '--gate', 'test -f builds/x-1/pr.md'))
         self.git(self.tree, 'push', '-q', 'origin', 'HEAD:main')
         self.cli(*RETIRE)
-        self.assertNotIn('hc ', self.calls.read_text())
+        self.assertEqual([line for line in self.calls.read_text().splitlines() if line.startswith('hc ')],
+                         ['hc ls --all --label role=issue-chat --label ticket=x-1 --json'])
         self.assertFalse(self.tree.exists())
         self.assertEqual(self.status.read_text(), 'closed')
 
@@ -1898,6 +1899,26 @@ fi
         self.assertEqual(self.status.read_text(), 'open')
         self.assertIn('docket note x-1 needs review', self.calls.read_text())
         self.assertIn('question ls', self.calls.read_text())
+
+    def test_close_removes_only_local_issue_chat_after_close(self):
+        chat = dict(address='t3', state='live', cwd=str(self.repo), labels=dict(role='issue-chat', ticket='x-1'))
+        kept = [dict(chat, address='far/t3'), dict(chat, address='t4', cwd=str(self.tree)),
+                dict(chat, address='t5', labels=dict(role='issue-chat', ticket='x-2'))]
+        self.terms.write_text(json.dumps(self.terminals + [chat] + kept))
+        out = self.cli(*RETIRE)
+        self.assertIn('remove_issue_chats x-1: ok removed t3', out)
+        self.assertEqual(json.loads(self.terms.read_text()), kept)
+        calls = self.calls.read_text()
+        self.assertLess(calls.index('docket close x-1'), calls.index('hc kill t3'))
+        self.assertLess(calls.index('hc kill t3'), calls.index('hc rm t3'))
+
+    def test_keep_preserves_issue_chats_including_children_and_scratch(self):
+        labels = dict(role='issue-chat', ticket='x-1')
+        kept = [dict(address='t3', state='live', cwd=str(self.repo), labels=labels, parent='t1'),
+                dict(address='t4', state='finished', labels=dict(labels, scratch='1'))]
+        self.terms.write_text(json.dumps(self.terminals + kept))
+        self.cli(*KEEP, '--waits-on', 'x-2')
+        self.assertEqual(json.loads(self.terms.read_text()), kept)
 
     def test_finished_scratch(self):
         labels = dict(ticket='x-1', scratch='1')
