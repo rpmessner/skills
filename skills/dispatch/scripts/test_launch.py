@@ -38,8 +38,8 @@ class LaunchTest(unittest.TestCase):
         self.log = self.root / 'calls'
         self.log.touch()
         self.env = dict(os.environ, PATH=f'{self.root}:{os.environ["PATH"]}',
-                        HOME=temp.name, XDG_CONFIG_HOME=temp.name, XDG_DATA_HOME=temp.name,
-                        LOG=str(self.log), HC_TERMINAL_ID='t75')
+                        HOME=temp.name, XDG_CONFIG_HOME=temp.name, XDG_DATA_HOME=temp.name, XDG_STATE_HOME=temp.name,
+                        DISPATCH_SWITCH_WAIT='0', LOG=str(self.log), HC_TERMINAL_ID='t75')
         self.git('init', '-q', '-b', 'main', self.repo, cwd=self.root)
         self.git('-c', 'user.name=Test', '-c', 'user.email=test@example.org',
                  'commit', '-qm', 'base', '--allow-empty')
@@ -74,7 +74,7 @@ elif name == 'docket' and args == ['ls','--json']:
                       dict(id='demo-1',type='task',parent=os.getenv('PARENT','demo-nested')),
                       dict(id='demo-2',type='task',parent='demo-b')]))
 elif name == 'pi' and args[0] == '--list-models':
-    print(os.getenv('MODELS', f'provider model context\\n{args[1]} example 128K'))
+    print(os.getenv('MODELS', f'provider model context\\n{args[-1]} example 128K'))
 elif name == 'docket' and args == ['branch', '--json']:
     if 'BRANCHES' not in os.environ:
         print("error: unknown command 'branch'. Did you mean 'docket graph'?", file=sys.stderr)
@@ -83,7 +83,7 @@ elif name == 'docket' and args == ['branch', '--json']:
         print('{"work_branch":"integration","default_branch":"main"}')
     else:
         print(os.environ['BRANCHES'])
-elif name == 'docket' and args == ['doc', 'show', 'loop', 'demo-1', '--json']:
+elif name == 'docket' and args[:3] == ['doc', 'show', 'loop'] and args[4:] == ['--json']:
     if 'LOOP' not in os.environ:
         print('error: unknown command show', file=sys.stderr)
         sys.exit(2)
@@ -142,11 +142,21 @@ elif name == 'docket' and args == ['stalled', '--json']:
     print(os.getenv('STALLED', '{"tickets":[],"skipped":[]}'))
 elif name == 'docket' and args[0] == 'update':
     sys.exit(2 if args[1] == os.getenv('FAIL_CLAIM') else 0)
+elif name == 'docket' and args == ['hold', '--list', '--json']:
+    print(os.getenv('HOLDS', '{}'))
+elif name == 'hc' and args == ['read', '--lines', '0', 't9']:
+    screen = Path('screen')
+    print(screen.read_text() if screen.exists() else os.environ['SCREEN'])
 elif name == 'docket' and args[0] == 'hold':
     sys.exit(int(os.getenv('HOLD_ERROR','0')))
 elif name == 'hc' and args[0] == 'send':
     if os.getenv('SEND_ERROR'):
         sys.exit(9)
+    if 'SCREEN' in os.environ:
+        if args[2].startswith('/model '):
+            Path('screen').write_text(os.environ['AFTER_MODEL'])
+        elif args[2] == '/bifrost pin':
+            Path('screen').write_text(os.environ['AFTER_PIN'])
     Path('sent').touch()
 elif name == 'hc' and args[0] == 'wait' and os.getenv('LIVE'):
     Path('waited').touch()
@@ -545,6 +555,115 @@ else:
     def go(self, *args, code=0):
         return self.cli('go', 'demo-1', '--name', 'demo-build', '--branch', 'feat/demo-1-launch',
                         '--model', 'test-model', *args, code=code)
+
+    def limited_build(self):
+        self.prepare('--model', 'launch/only')
+        self.fill()
+        self.cli('start', 'demo-1')
+        self.log.write_text('')
+        self.env.update(GET=json.dumps(dict(state='live', status=dict(app='pi', state='error'), turn=4,
+                                            labels=dict(ticket='demo-1'), cwd=str(self.tree), name='demo-build')),
+                        MODELS='provider model context\nopenai-codex gpt-6.3-astra 128K\nanthropic claude-opus-5-5 128K',
+                        SCREEN='Error: 429 Too Many Requests\n───── /tmp ─\n─────\n49K (18.0%) • 55 tok/s    gpt-6.3-astra • medium\nBifrost · on',
+                        AFTER_MODEL='Current model: anthropic/claude-opus-5-5\nBifrost · on',
+                        AFTER_PIN='Current model: anthropic/claude-opus-5-5\nBifrost · pinned')
+
+    def test_fallback_switches_current_not_launch_model_and_pins_before_continuing(self):
+        self.limited_build()
+        self.cli('fallback', 'demo-1')
+        sends = [call[2:] for call in self.calls if call[:2] == ['hc', 'send']]
+        self.assertEqual(sends[:2], [['t9', '/model anthropic/claude-opus-5-5'], ['t9', '/bifrost pin']])
+        self.assertEqual(len(sends), 3)
+        self.assertEqual(sends[2][0], 't9')
+        self.assertIn('Continue', sends[2][1])
+        self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
+        self.assertIn('demo-1 t9 openai-codex/gpt-6.3-astra -> anthropic/claude-opus-5-5: Error: 429 Too Many Requests', self.loop.read_text())
+        self.assertIn('- Fallback model: anthropic/claude-opus-5-5', self.loop.read_text())
+
+    def test_fallback_new_build_uses_first_listed_unlimited_then_reset_restores_default(self):
+        self.limited_build()
+        directory = self.root/'dispatch'
+        directory.mkdir()
+        (directory/'fallback').write_text('absent/model\nopenai-codex/gpt-6.3-astra\nother/custom\nanthropic/claude-opus-5-5\n')
+        self.env.update(MODELS=self.env['MODELS'] + '\nother custom 128K',
+                        SCREEN="Error: You've hit your usage limit. Try again in 20 minutes.\nCurrent model: openai-codex/gpt-6.3-astra",
+                        AFTER_MODEL='Current model: other/custom')
+        self.cli('fallback', 'demo-1')
+        self.assertEqual([c[3] for c in self.calls if c[:2] == ['hc', 'send']][0], '/model other/custom')
+        self.assertNotIn(['hc', 'send', 't9', '/bifrost pin'], self.calls)
+        self.assertIsNotNone(json.loads((directory/'limited.json').read_text())['openai-codex/gpt-6.3-astra']['until'])
+        self.env.update(ADDRESS='t10', GET='{"state":"live","status":{"state":"working"},"turn":1}',
+                        READY='[{"id":"demo-2","pickup":"unclaimed"}]', CAPACITY='{"running":0,"next":["demo-2"]}')
+        self.cli('prepare', 'demo-2', '--name', 'next', '--branch', 'feat/next')
+        self.brief = self.repo/'builds/demo-2/brief.md'
+        self.fill()
+        self.cli('start', 'demo-2')
+        self.assertEqual([c for c in self.calls if c[:2] == ['hc', 'run']][-1][-2], 'other/custom')
+        self.cli('reset-limit', 'openai-codex/gpt-6.3-astra')
+        self.cli('prepare', 'demo-3', '--name', 'reset', '--branch', 'feat/reset')
+        self.assertIn('- Model: openai-codex/gpt-6.3-astra', (self.repo/'builds/demo-3/loop.md').read_text())
+
+    def test_fallback_expiry_and_explicit_pin(self):
+        state = self.root/'dispatch'
+        state.mkdir()
+        (state/'limited.json').write_text(json.dumps({'openai-codex/gpt-6.3-astra': {'until': '2000-01-01T00:00:00.905031462Z'},
+                                                      'other/custom': {'until': None}}))
+        self.prepare()
+        self.assertIn('- Model: openai-codex/gpt-6.3-astra', self.loop.read_text())
+        self.cli('prepare', 'demo-2', '--name', 'next', '--branch', 'feat/next', '--model', 'other/custom')
+        self.assertIn('- Model: other/custom', (self.repo/'builds/demo-2/loop.md').read_text())
+
+    def test_fallback_no_remaining_model_proposes_one_question_without_sending(self):
+        self.limited_build()
+        self.env['MODELS'] = 'openai-codex gpt-6.3-astra 128K'
+        error = self.cli('fallback', 'demo-1', code=2)
+        self.assertIn('skipping unlisted fallback anthropic/', error)
+        self.assertEqual(error.count('docket question new --ticket demo-1'), 1)
+        self.assertFalse(any(c[:2] in (['hc', 'send'], ['hc', 'run'], ['docket', 'question']) for c in self.calls))
+        self.assertIn('429 Too Many Requests', self.loop.read_text())
+
+    def test_fallback_refuses_quotes_stale_evidence_holds_and_missing_current_model(self):
+        self.limited_build()
+        for screen in ('Example: Error: 429 Too Many Requests\nCurrent model: a/b',
+                       'Error: 429 Too Many Requests\nLaunch model: a/b',
+                       'For example:\nError: 429 Too Many Requests\nCurrent model: a/b',
+                       'Error: 429 Too Many Requests\nCurrent model: a/b\nNew successful turn',
+                       'Error: 429 Too Many Requests\nCurrent model: a/b\nBifrost · pinned (example)',
+                       'Error: 429 Too Many Requests\nError: connection lost\nCurrent model: a/b',
+                       'Error: 429 Too Many Requests\nI fixed it.\nCurrent model: a/b',
+                       '> Error: rate limit exceeded\nCurrent model: a/b',
+                       'Error: 401 authentication failure\nCurrent model: a/b'):
+            self.env.update(SCREEN=screen)
+            self.cli('fallback', 'demo-1', code=2)
+        self.env.update(SCREEN='Error: rate limit exceeded\nCurrent model: a/b', HOLDS='{"demo-1":{"waits_on":"owner"}}')
+        self.assertIn('held', self.cli('fallback', 'demo-1', code=2))
+        self.assertFalse(any(c[:2] == ['hc', 'send'] for c in self.calls))
+        self.assertFalse((self.root/'dispatch/limited.json').exists())
+
+    def test_fallback_requires_exact_model_after_pin_and_never_replays_attempt(self):
+        self.limited_build()
+        self.env['AFTER_PIN'] = 'Current model: anthropic/claude-opus-5-5-other\nBifrost · pinned'
+        self.assertIn('unconfirmed', self.cli('fallback', 'demo-1', code=2))
+        self.assertIn('already attempted', self.cli('fallback', 'demo-1', code=2))
+        self.assertEqual([c[3] for c in self.calls if c[:2] == ['hc', 'send']],
+                         ['/model anthropic/claude-opus-5-5', '/bifrost pin'])
+
+    def test_fallback_second_limit_stops_and_stays_stopped_on_repeat_wake(self):
+        self.limited_build()
+        self.cli('fallback', 'demo-1')
+        self.env['GET'] = json.dumps(dict(json.loads(self.env['GET']), turn=5))
+        (self.repo/'screen').write_text('Error: Extra usage is disabled\nCurrent model: anthropic/claude-opus-5-5')
+        self.log.write_text('')
+        self.assertEqual(self.cli('fallback', 'demo-1', code=2).count('docket question new'), 1)
+        self.assertNotIn('docket question new', self.cli('fallback', 'demo-1', code=2))
+        self.assertFalse(any(c[:2] == ['hc', 'send'] for c in self.calls))
+        self.assertEqual(self.loop.read_text().count('Extra usage is disabled'), 1)
+
+    def test_fallback_unconfirmed_target_never_gets_pin_or_continuation(self):
+        self.limited_build()
+        self.env['AFTER_MODEL'] = '/model anthropic/claude-opus-5-5\nCurrent model: wrong/claude-opus-5-5'
+        self.assertIn('unconfirmed', self.cli('fallback', 'demo-1', code=2))
+        self.assertEqual([c[3] for c in self.calls if c[:2] == ['hc', 'send']], ['/model anthropic/claude-opus-5-5'])
 
     def test_go_with_issue_chat(self):
         self.env['ISSUE_CHAT'] = '1'

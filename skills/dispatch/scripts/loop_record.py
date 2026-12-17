@@ -60,7 +60,7 @@ def reviewed(text, report):
 def apply_restarts(result, text):
     # Docket rejects duplicate Model, Launch and Terminal fields. The model
     # carries into later rounds; only the active attempt owns a terminal.
-    models = re.findall(r'^- Restart model: (.+)$', text, re.M)
+    models = re.findall(r'^- (?:Restart|Fallback) model: (.+)$', text, re.M)
     if models:
         result['Model'] = models[-1]
     current = text.rpartition('\n- Round HEAD: ')[2]
