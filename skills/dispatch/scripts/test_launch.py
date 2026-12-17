@@ -1300,6 +1300,6 @@ else:
         for item in ('hc send t75', 'hc kill', 'guard refuses', 'docket hold', '<<FILL: Goal>>',
                      str(self.repo), str(self.tree), str(self.docs / 'report.md'), self.git('rev-parse', 'HEAD')):
             self.assertIn(item, text)
-        for item in ('openai-codex/gpt-6.3-astra', 'demo-build', 'feat/demo-1-launch', str(self.brief),
+        for item in ('google-ai-ultra/gemini-4-neon', 'demo-build', 'feat/demo-1-launch', str(self.brief),
                      'Fix rounds: 0', self.git('rev-parse', 'HEAD')):
             self.assertIn(item, self.loop.read_text())
