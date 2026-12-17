@@ -2,7 +2,7 @@
 id: sk-dt7
 title: "Start a missing chat beside a far coordinator without a window"
 type: chore
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-16
-closed: null
-close_reason: null
+closed: 2026-12-16
+close_reason: "PR 144 merged: coordinator-start --pair --headless --json --expect ADDRESS starts only a missing chat beside the expected live repo coordinator, no focus, one JSON object; matches the docket-qe3 launcher contract. 416 tests pass. Not verified from a real far window."
 ---
 
 ## For you

@@ -52,7 +52,28 @@ name = Path(sys.argv[0]).name
 args = sys.argv[1:]
 with open(os.environ['LOG'], 'a') as log:
     print(json.dumps([name, *args]), file=log)
-if name == 'pi' and args[0] == '--list-models':
+if os.getenv('CHECK_LOCK') and (args[0] in ('capacity', 'ready', 'run', '--list-models')
+                                or args[:2] in (['get','t75'], ['ls','--all'])):
+    import fcntl
+    with open('.git/dispatch-ask.lock', 'a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            pass
+        else:
+            sys.exit('not locked')
+if name == 'hc' and args == ['get',os.environ['HC_TERMINAL_ID'],'--json']:
+    print(json.dumps(dict(labels=json.loads(os.getenv('OWN', '{"role":"coordinator"}')))))
+elif name == 'hc' and args == ['get','t3','--json']:
+    print(json.dumps(dict(labels=dict(role='coordinator',scope=os.environ['PEER']))))
+elif name == 'hc' and args == ['ls','--label','role=coordinator','--json']:
+    print(json.dumps(dict(terminals=[dict(address='t3',state='live',cwd=os.getcwd())] if os.getenv('PEER') else [])))
+elif name == 'docket' and args == ['ls','--json']:
+    print(json.dumps([dict(id='demo-a',type='epic',parent=None), dict(id='demo-b',type='epic',parent=None),
+                      dict(id='demo-nested',type='epic',parent='demo-a'),
+                      dict(id='demo-1',type='task',parent=os.getenv('PARENT','demo-nested')),
+                      dict(id='demo-2',type='task',parent='demo-b')]))
+elif name == 'pi' and args[0] == '--list-models':
     print(os.getenv('MODELS', f'provider model context\\n{args[1]} example 128K'))
 elif name == 'docket' and args == ['branch', '--json']:
     if 'BRANCHES' not in os.environ:
@@ -105,8 +126,16 @@ elif name == 'docket' and args[0] == 'show' and args[2:] == ['--json']:
                           go=None, blocked_by=['demo-2'])))
 elif name == 'docket' and args == ['capacity', '--json']:
     print(os.getenv('CAPACITY', '{"running":0,"next":["demo-1"]}'))
+elif name == 'docket' and args[:3] == ['ready', '--go', '--scope']:
+    assert args[4:] == ['--json']
+    parent = os.getenv('PARENT', 'demo-nested')
+    root = 'demo-a' if parent == 'demo-nested' else parent
+    include = root != os.getenv('PEER') if args[3] == 'repo' else root == args[3]
+    print(json.dumps([dict(id='demo-1',parent=parent,pickup='unclaimed')] if include else []))
 elif name == 'docket' and args == ['ready', '--go', '--json']:
     print(os.getenv('READY', '[{"id":"demo-1","pickup":"unclaimed"}]'))
+elif name == 'docket' and args == ['stalled', '--scope', 'demo-a', '--json']:
+    print(json.dumps(dict(tickets=[dict(id='demo-1', accounted=dict(kind='unclaimed'))], skipped=[])))
 elif name == 'docket' and args == ['stalled', '--json']:
     print(os.getenv('STALLED', '{"tickets":[],"skipped":[]}'))
 elif name == 'docket' and args[0] == 'update':
@@ -619,11 +648,59 @@ else:
                                         dict(id='demo-3', pickup='unclaimed'),
                                         dict(id='demo-5', pickup='unclaimed')])
         self.cli('start', 'demo-1')
-        self.assertEqual([c for c in self.calls if c[:2] in (['hc', 'get'], ['docket', 'update'])], [
+        self.assertEqual([c for c in self.calls if c[:3] == ['hc', 'get', 't9'] or c[:2] == ['docket', 'update']], [
             ['hc', 'get', 't9', '--json'],
             ['docket', 'update', 'demo-1', '--status', 'in_progress'],
             ['docket', 'update', 'demo-3', '--status', 'in_progress'],
         ])
+
+    def test_scope_rejects_stray_before_creating_build(self):
+        self.env['OWN'] = json.dumps(dict(role='coordinator', scope='demo-a'))
+        self.assertIn('demo-2', self.prepare('--also', 'demo-2', code=2))
+        self.env['PARENT'] = 'demo-b'
+        self.assertIn('demo-1', self.prepare(code=2))
+        self.assertFalse(self.tree.exists())
+
+    def test_scope_registration(self):
+        self.env['OWN'] = json.dumps(dict(role='coordinator', scope='demo-a'))
+        self.prepare()
+        self.fill()
+        self.env.update(CHECK_LOCK='1', PARENT='demo-b')
+        self.unchanged('start', 'demo-1')
+        self.env.update(PARENT='demo-nested', CAPACITY='{"running":1,"next":[],"status":"limit reached"}')
+        self.unchanged('start', 'limit reached')
+        self.assertFalse(any(c[:2] == ['hc','run'] for c in self.calls))
+        del self.env['CAPACITY']
+        self.cli('start', 'demo-1')
+        self.assertIn(['docket','ready','--go','--scope','demo-a','--json'], self.calls)
+        run, = [c for c in self.calls if c[:2] == ['hc','run']]
+        self.assertIn('scope=demo-a', run)
+        self.assertIn('ticket=demo-1', run)
+
+    def test_scope_loss_does_not_widen_prepared_build(self):
+        self.env['OWN'] = json.dumps(dict(role='coordinator', scope='demo-a'))
+        self.prepare()
+        self.fill()
+        del self.env['OWN']
+        self.unchanged('start', 'scope changed')
+
+    def test_repo_scope_changes_after_prepare(self):
+        self.prepare('--also', 'demo-2')
+        self.fill()
+        self.env['PEER'] = 'demo-b'
+        self.unchanged('start', 'demo-2')
+        self.env['PEER'] = 'demo-a'
+        self.unchanged('start', 'demo-1')
+        self.assertFalse(any(c[:2] == ['hc','run'] for c in self.calls))
+
+    def test_repo_scope_launch_for_uncovered_initiative(self):
+        self.env['PEER'] = 'demo-b'
+        self.prepare()
+        self.fill()
+        self.cli('start', 'demo-1')
+        self.assertIn(['docket','ready','--go','--scope','repo','--json'], self.calls)
+        run, = [c for c in self.calls if c[:2] == ['hc','run']]
+        self.assertFalse(any(arg.startswith('scope=') for arg in run))
 
     def test_two_ticket_start(self):
         self.prepare('--also', 'demo-2', '--model', 'provider/test')
@@ -1000,6 +1077,20 @@ else:
         self.assertIn('- Restart terminal: t10', text)
         self.assertIn('status=working', text[len(before):])
 
+    def test_restart_scoped_build(self):
+        self.env['OWN'] = json.dumps(dict(role='coordinator', scope='demo-a'))
+        self.failed_start()
+        self.env['CHECK_LOCK'] = '1'
+        self.assertEqual(self.cli('restart', 'demo-1', '--model', 'second/model'), 't10')
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        labels = [run[i+1] for i, arg in enumerate(run) if arg == '--label']
+        self.assertIn('ticket=demo-1', labels)
+        self.assertIn('scope=demo-a', labels)
+        self.assertEqual(run[run.index('--model') + 1], 'second/model')
+        self.assertIn(['docket', 'stalled', '--scope', 'demo-a', '--json'], self.calls)
+        self.assertIn('- Coordinator scope: demo-a', self.loop.read_text())
+        self.assertIn('- Restart terminal: t10', self.loop.read_text())
+
     def test_restart_guards(self):
         self.prepare()
         self.fill()
@@ -1071,7 +1162,7 @@ else:
         self.fill()
         self.env['ADDRESS'] = ''
         self.cli('start', 'demo-1', code=1)
-        self.assertFalse(any(c[:2] == ['hc', 'get'] for c in self.calls))
+        self.assertFalse(any(c[:2] == ['hc', 'get'] and c[2] != 't75' for c in self.calls))
 
     def test_uncached_remote_default(self):
         self.git('remote', 'add', 'origin', 'https://github.com/example/example.git')

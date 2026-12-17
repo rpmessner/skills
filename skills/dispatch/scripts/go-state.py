@@ -30,6 +30,7 @@ from docket_query import config_path, query
 import house_toml
 import loop_record
 import instruct
+from launch import coordinator_scope, owned_ids, scope_flags
 
 
 # Legacy docket: stalled returned only tickets and skipped notes.
@@ -219,8 +220,13 @@ def emit(pending, work, outside, needs_design, attention, skipped, reports, stal
 
 def main():
     try:
+        own, peers = coordinator_scope()
+        flags = scope_flags(own, peers)
         pending = instruct.pending()
-        report = query('stalled')
+        if flags and pending:
+            owned = owned_ids(own, peers, ticket_rows('ls'), (row['ticket'] for row in pending))
+            pending = [row for row in pending if row['ticket'] in owned]
+        report = query('stalled', *flags)
         if report is None:
             raise ValueError('docket stalled unavailable')
         keys = ('go_outside_queue', 'needs_design', 'needs_attention', 'skipped_builds',
@@ -235,10 +241,13 @@ def main():
             return emit(pending, report['board'] == 'work', *(report[key] for key in keys))
 
         # Legacy docket: reconstruct the board from the original stalled rows.
-        tickets = ticket_rows("ls")
+        all_tickets = tickets = ticket_rows("ls")
+        if flags:
+            owned = owned_ids(own, peers, tickets, (row['id'] for row in tickets))
+            tickets = [row for row in tickets if row['id'] in owned]
         queued = {}
         needs_design = []
-        for row in ticket_rows("ready", "--go"):
+        for row in ticket_rows("ready", "--go", *flags):
             key, pickup = row["id"], row["pickup"]
             if pickup not in PICKUPS:
                 raise ValueError(f"unknown pickup for {key}: {pickup}")
@@ -250,7 +259,7 @@ def main():
                 if why not in ("missing", "incomplete", "not_approved"):
                     raise ValueError(f"unknown needs_design why for {key}: {why}")
                 needs_design.append({"id": key, "why": why})
-        ready = {t["id"] for t in ticket_rows("ready")
+        ready = {t["id"] for t in ticket_rows("ready", *flags)
                  if t["status"] == "open" and t["type"] != "epic"}
         # Queue membership includes approvals inherited from a parent epic.
         attention, skipped, accounted = stopped_builds(report)
@@ -289,7 +298,9 @@ def main():
                 if is_open and 'ticket' in row:
                     excluded.add(row['ticket'])
         in_review = {key for key, state in accounted.items() if state['kind'] == 'in_review'}
-        waiting, stale = hold_state(tickets, asks, in_review)
+        waiting, stale = hold_state(all_tickets, asks, in_review)
+        if flags:
+            stale = [row for row in stale if row['id'] in owned]
         reports = unreported(tickets, excluded | waiting)
         finished = finished_epics(tickets)
         work = work or bool(finished)

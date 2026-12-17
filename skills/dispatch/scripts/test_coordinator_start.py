@@ -36,7 +36,10 @@ name = Path(sys.argv[0]).name
 args = sys.argv[1:]
 with open(os.environ['LOG'], 'a') as log:
     print(json.dumps([name, *args]), file=log)
-if name == 'docket' and args == ['coordinator', '--json']:
+if name == 'docket' and args[0] == 'show' and args[2:] == ['--json']:
+    print(json.dumps(dict(id=args[1], type='task' if args[1]=='demo-task' else 'epic',
+                          parent='demo-a' if args[1]=='demo-child' else None)))
+elif name == 'docket' and args == ['coordinator', '--json']:
     print(os.environ['DOCKET_REPLY'])
 elif name == 'hc' and args == ['ls', '--json']:
     print(os.environ['LIST'])
@@ -47,8 +50,8 @@ elif name == 'hc' and args[0] == 'get':
         row = records[args[1]]
     else:
         row = next(t for t in json.loads(os.environ['LIST'])['terminals'] if t['address'] == args[1])
-    if row['state'] == 'finished':
-        row['labels'].setdefault('role', row.get('role', 'coordinator'))
+    if row.get('role') != 'shell':
+        row.setdefault('labels', {}).setdefault('role', row.get('role', 'coordinator'))
     if row['state'] == 'live':
         row.update(json.loads(os.environ['VERIFY']))
     print(json.dumps(row))
@@ -474,9 +477,44 @@ else:
         live = dict(self.finished, state='live', address='t9')
         result = self.launch('--fresh', listing=json.dumps({'terminals': [self.finished, live]}))
         self.assertEqual(result.stdout, 'demo: already running at t9\n')
-        self.assertFalse(any(c[1] in ('get', 'read', 'run') for c in self.calls))
+        self.assertEqual([c for c in self.calls if c[1] in ('get', 'read', 'run')],
+                         [['hc', 'get', 't9', '--json']])
         self.assert_refused([self.finished])
         self.assertFalse(any('--all' in c or c[1] in ('get', 'read') for c in self.calls))
+
+    def test_scope_launch_and_recovery(self):
+        repo = self.live('coordinator', 't1')
+        ended = dict(self.finished, labels=dict(session=SESSION, scope='demo-a'))
+        args = ('--scope', 'demo-a', '--headless', '--json')
+        out, run = self.after(repo, ended, args=(*args, '--resume-from', 't4'))
+        self.assertEqual(json.loads(out), {'address': 't9'})
+        self.assertIn('scope=demo-a', run)
+        self.assertIn('role=coordinator', run)
+        self.assertIn('--resume', run)
+        self.assertIn('--scope demo-a', run[-1])
+        _, run = self.after(ended)
+        self.assertNotIn('--resume', run)
+        self.after(self.finished, args=('--scope', 'demo-a', '--focus'))
+        self.assertTrue(any('tab.rename' in c and 'coordinator demo-a' in c for c in self.calls))
+
+    def test_scope_lookup(self):
+        scoped = self.live('coordinator', 't2')
+        scoped['labels']['scope'] = 'demo-a'
+        repo = self.live('coordinator', 't1')
+        listing = json.dumps({'terminals': [repo, scoped]})
+        for args, address in [((), 't1'), (('--scope', 'demo-a'), 't2')]:
+            result = self.launch(*args, '--headless', '--json', listing=listing)
+            self.assertEqual(json.loads(result.stdout), {'address': address})
+            result = self.launch(*args, '--focus', '--expect', 't2', listing=listing)
+            self.assertEqual(result.returncode == 0, address == 't2')
+        duplicate = json.dumps({'terminals': [scoped, dict(scoped, address='t3')]})
+        self.assertIn('duplicate', self.launch('--scope', 'demo-a', listing=duplicate).stderr)
+
+    def test_scope_requires_top_level_epic_and_single_role(self):
+        for args in [('demo-child',), ('demo-task',), ('demo/a',), ('',),
+                     ('demo-a', '--pair'), ('demo-a', '--global')]:
+            self.assertNotEqual(self.launch('--scope', *args).returncode, 0)
+            self.assertFalse(any('run' in c for c in self.calls))
 
     def test_global_start(self):
         out, run = self.after(args=['--global', '--focus'])
