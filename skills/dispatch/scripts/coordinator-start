@@ -148,8 +148,10 @@ def existing(repo, role, expected, headless, scope=None):
             raise ValueError('incomplete hc terminal record')
         if cwd.resolve() == repo:
             if role == 'coordinator':
-                row = verified_terminal(terminal['address'], repo, role)
-                if not matches_scope(row['labels'], scope):
+                # Read labels only to sort by scope; the callers verify the terminal
+                # (pair_space, focus) with their own refusal messages.
+                row = json.loads(subprocess.check_output(['hc', 'get', terminal['address'], '--json']))
+                if not matches_scope(row.get('labels') or {}, scope):
                     continue
             if live:
                 raise ValueError(f"duplicate live {role} in {repo}: {live}, {terminal['address']}")
