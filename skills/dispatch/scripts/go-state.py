@@ -117,8 +117,7 @@ def hold_state(tickets, asks, in_review=frozenset()):
 
 
 def unreported(tickets, excluded):
-    # The loop names the current round's file but records no acknowledgement.
-    # An open PR proves publication; until then a report may surface again.
+    # emit filters reviews for both this legacy path and docket's board.
     terminals = None
     reports = []
     for ticket in tickets:
@@ -209,8 +208,16 @@ def publishing(ticket):
     return False
 
 
+def reviewed(ticket):
+    loop = Path.cwd() / 'builds' / ticket / 'loop.md'
+    if not loop.is_file() or loop.resolve() != loop:
+        return False
+    text = loop.read_text()
+    return loop_record.reviewed(text, loop_record.current_report(text))
+
+
 def emit(pending, work, outside, needs_design, attention, skipped, reports, stale, finished):
-    reports = [row for row in reports if not publishing(row['id'])]
+    reports = [row for row in reports if not publishing(row['id']) and not reviewed(row['id'])]
     print(json.dumps({"pending_instructions": pending, "go_outside_queue": outside, "board": "work" if work else "empty",
                       **({'needs_design': needs_design} if needs_design else {}),
                       "needs_attention": attention, **({'skipped': skipped} if skipped else {}),

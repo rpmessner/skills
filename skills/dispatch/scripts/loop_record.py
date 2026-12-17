@@ -48,6 +48,15 @@ def fields(text):
     return apply_restarts(dict(re.findall(r'^- ([\w ]+): (.+)$', text, re.M)), text)
 
 
+def current_report(text):
+    return os.path.expanduser(fields(text).get('Report', ''))
+
+
+def reviewed(text, report):
+    # Docket keeps repeated Reviewed lines in unknown, including earlier rounds.
+    return any(path == str(report) for path in re.findall(r'^- Reviewed: (.+) at \S+$', text, re.M))
+
+
 def apply_restarts(result, text):
     # Docket rejects duplicate Model, Launch and Terminal fields. The model
     # carries into later rounds; only the active attempt owns a terminal.
