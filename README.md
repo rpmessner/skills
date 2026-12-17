@@ -156,6 +156,15 @@ Look for `0 errors` within the token budget. The checker compares the catalog wi
 
 Review new skills and missing paths too. Record decisions in tickets and give each `[[drop]]` a reason. Advance a source's pin only after you decide every change from that source. An early bump hides pending changes from the next report.
 
+## Chat and coordinator
+
+Each repo runs two sessions in its Herdr space. `coordinator-start --pair <repo>` starts or focuses both; add `--chat-agent pi` to run chat on Pi.
+
+- **Chat** (tab `chat`) is where Ryan talks. It answers from the records: tickets, questions, pull requests and build reports. It files work he asks for in his own words, and passes instructions such as "stop that build" to the coordinator. It never launches, steers or merges.
+- **Coordinator** (tab `coordinator`) runs the loop: it launches builds, reviews reports, publishes, merges approved PRs and retires builds. A build's question reaches docket's Questions screen through the coordinator whether or not chat is open.
+
+Either session can be closed and started again without losing work, because instructions and asks live in docket. `coordinator-start <repo> --issue <ticket>` opens a chat about one ticket; it ends when the ticket closes. [The trial](skills/dispatch/trial.md) records what has been checked and what is still unproven.
+
 ## Find a build
 
 On a far machine, `coordinator-start --headless --json [--fresh | --resume-from ADDRESS] REPO` (or `--global` instead of `REPO`) returns the live terminal’s address without opening or focusing Herdr.
