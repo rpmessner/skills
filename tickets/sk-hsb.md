@@ -2,7 +2,7 @@
 id: sk-hsb
 title: "Switch the Pi build model in one place"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-17
-closed: null
-close_reason: null
+closed: 2026-12-17
+close_reason: "PR #163 merged; launch.py model show/set sets the host default for new builds (untracked state file, falls back to brief-template line 1); launch.py model show prints Default: google-ai-ultra/gemini-4-neon in the main checkout."
 ---
 
 ## For you
