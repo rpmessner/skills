@@ -61,6 +61,20 @@ def focus(address):
         time.sleep(0.1)
 
 
+def plain_shell(terminal):
+    if terminal['app'] is not None:
+        return False
+    address = terminal['terminal']
+    try:
+        row = json.loads(subprocess.check_output(
+            ['hc', 'get', address, '--json'], stderr=subprocess.PIPE, timeout=2))
+        labels = row['labels']
+        return (row['address'] == address and row['state'] == 'live'
+                and isinstance(labels, dict) and 'role' not in labels and 'ticket' not in labels)
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
+        return False  # An unverified neighbor could be another agent.
+
+
 def rename_tabs(space, pending):
     # A newly started coordinator may not yet be visible even after chat has focus.
     deadline = time.monotonic() + 2
@@ -73,12 +87,16 @@ def rename_tabs(space, pending):
                     continue
                 for tab in group['tabs']:
                     terminals = tab['terminals']
-                    if len(terminals) != 1:
-                        for terminal in terminals:
-                            pending.pop(terminal['terminal'], None)
+                    targets = pending.keys() & {t['terminal'] for t in terminals}
+                    if len(targets) != 1:
+                        for address in targets:
+                            pending.pop(address)
                         continue
-                    name = pending.pop(terminals[0]['terminal'], None)
-                    if name and tab.get('id') and tab.get('name') != name:
+                    address = targets.pop()
+                    name = pending.pop(address)
+                    if not tab.get('id') or tab.get('name') == name:
+                        continue
+                    if all(plain_shell(t) for t in terminals if t['terminal'] != address):
                         subprocess.run(['herdr-app', 'do', 'tab.rename', '--id', tab['id'],
                                         '--name', name], capture_output=True, timeout=2)
             if not pending or time.monotonic() >= deadline:

@@ -95,8 +95,9 @@ elif name == 'herdr-app' and args == ['ls']:
         space = t.get('labels', {}).get('herdr.space')
         if space and t['state'] == 'live':
             tab = {'id': 'tab-' + t['address'], 'terminals': [{'terminal': t['address']}]}
-            if os.environ['APP'] == 'split' and t['role'] == 'coordinator':
-                tab['terminals'].append({'terminal': 't99'})
+            if os.environ['APP'].startswith('split') and t['role'] == 'owner-chat':
+                app = 'pi' if os.environ['APP'] == 'split-agent' else None
+                tab['terminals'].insert(0, {'terminal': 't99', 'app': app})
             layout['spaces'].append({'id': space, 'name': space, 'tabs': [tab]})
     print(json.dumps(layout))
 elif name == 'herdr-app' and args[:2] == ['do', 'tab.rename']:
@@ -193,8 +194,23 @@ else:
             self.assertEqual(result.returncode, 1, result.stderr)
             self.assertFalse(any('run' in c or 'do' in c for c in self.calls))
 
-    def test_pair_tab_names_best_effort_and_only_private_tabs(self):
-        for app, names in [('split', ['chat']), ('reject-rename', ['coordinator', 'chat']), ('off', [])]:
+    def test_pair_names_chat_beside_plain_shell(self):
+        shell = dict(address='t99', state='live', role='shell', labels={'where': 'demo / 2'})
+        result = self.launch('--pair', app='split', listing=json.dumps({'terminals': [shell]}))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(['herdr-app', 'do', 'tab.rename', '--id', 'tab-t10', '--name', 'chat'], self.calls)
+
+    def test_pair_skips_chat_beside_agent_or_unknown_terminal(self):
+        for app, labels in [('split-agent', {}), ('split', {'role': 'build'}),
+                            ('split', {'ticket': 'sk-1'}), ('split', None)]:
+            with self.subTest(app=app, labels=labels):
+                rows = [] if labels is None else [dict(address='t99', state='live', role='other', labels=labels)]
+                result = self.launch('--pair', app=app, listing=json.dumps({'terminals': rows}))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual([c[-1] for c in self.calls if 'tab.rename' in c], ['coordinator'])
+
+    def test_pair_tab_names_best_effort(self):
+        for app, names in [('reject-rename', ['coordinator', 'chat']), ('off', [])]:
             result = self.launch('--pair', app=app)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual([c[-1] for c in self.calls if 'tab.rename' in c], names)
