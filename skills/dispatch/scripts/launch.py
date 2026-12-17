@@ -21,6 +21,7 @@ import ask
 import loop_record
 import instruct
 import docket_query
+import model_fallback as fallback
 
 
 SYNC = runpy.run_path(str(Path(__file__).resolve().with_name('sync-main.py')))
@@ -359,7 +360,9 @@ def model_path():
     return Path(state) / 'dispatch' / 'model'
 
 
-def default_model(header):
+def default_model(header=None):
+    if header is None:
+        header = TEMPLATE.read_text().splitlines()[0]
     try:
         model = model_path().read_text().strip()
     except FileNotFoundError:
@@ -429,6 +432,14 @@ def check_provider(model):
         raise ValueError(f'pi lists no models for {provider}; choose another model')
 
 
+def launch_model(ticket, header=None):
+    preferred = default_model(header)
+    marks = fallback.limits()
+    if preferred not in marks:
+        return preferred
+    return fallback.choose(ticket, fallback.catalog(), marks)
+
+
 def prepare(args, project):
     repo = Path.cwd()
     if not re.fullmatch(r'[a-z0-9]+(-[a-z0-9]+)*', args.name):
@@ -463,7 +474,7 @@ def prepare(args, project):
         if brief.exists():
             raise ValueError(f'existing build documents in {loop.parent}; inspect before preparing')
     header, template = TEMPLATE.read_text().split('\n\n', 1)
-    model = args.model or default_model(header)
+    model = args.model or (None if args.self else launch_model(args.ticket, header))
     coordinator = os.environ['HC_TERMINAL_ID']
     if any('\n' in str(v) or '\r' in str(v) for v in (tree, repo, model, coordinator, *tickets)):
         raise ValueError('multiline loop field')
@@ -490,6 +501,8 @@ def prepare(args, project):
                                worktree=tree, branch=args.branch, repo=repo, report=report,
                                base=base, name=args.name, model=model)
         fields.update({'Model': model, 'Brief': brief, 'Report': report, 'Fix rounds': 0})
+        if not args.model:
+            fields['Model policy'] = 'default'
     loop.parent.mkdir(parents=True, exist_ok=True)
     with loop.open('r+' if previous is not None else 'x') as record:
         fcntl.flock(record, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -570,6 +583,8 @@ def replace_design(record, text, old, lines):
 LIFECYCLE = {
     ('prepared', 'fill'): ('prepared', 'fill'),
     ('prepared', 'start'): ('launched', 'launch'),
+    ('launched', 'fallback'): ('launched', 'switch'),
+    ('round launched', 'fallback'): ('round launched', 'switch'),
     ('launched', 'restart'): ('checking restart', 'check terminal'),
     ('round launched', 'restart'): ('checking restart', 'check terminal'),
     ('checking restart', 'gone'): ('launched', 'restart'),
@@ -905,6 +920,8 @@ def start(ticket, *, restart=False, model=None, checked_model=None):
         if loop_record.fields(loop_text).get('Coordinator scope') != own:
             raise ValueError(f'{ticket}: coordinator scope changed since prepare')
         selected = model or fields['Model']
+        if not restart and not resuming and loop_record.fields(loop_text).get('Model policy') == 'default':
+            selected = launch_model(ticket)  # A limit may have changed since prepare.
         if selected != checked_model:
             check_provider(selected)
         capacity = json.loads(output('docket', 'capacity', '--json'))
@@ -984,6 +1001,8 @@ def start(ticket, *, restart=False, model=None, checked_model=None):
                     design_error('round must match loop.md')
                 replace_design(record, loop_text, old or ['no line recorded'], design)
         else:
+            if selected != fields['Model']:
+                rewrite(record, loop_text.replace(f'- Model: {fields["Model"]}\n', f'- Model: {selected}\n', 1))
             for line in design:
                 note(record, 'Design', line)
         if SPECIFIED in design:
@@ -1041,6 +1060,86 @@ def start(ticket, *, restart=False, model=None, checked_model=None):
             return launch_error(record, exc)
 
 
+def switch(ticket):
+    with ask.git_lock(), instruct.checkout_lock(), prepared(ticket, 'fallback') as build:
+        record, fields, _, text, _ = build
+        tickets = fields['Tickets'].split()
+        check_scope(tickets)
+        address = fields['Terminal'].split()[0]
+        if not re.fullmatch(r't[0-9a-z]+', address):
+            raise ValueError('invalid recorded terminal')
+
+        def guard():
+            row = json.loads(output('hc', 'get', address, '--json'))
+            status = row.get('status') or {}
+            labels = row.get('labels') or {}
+            if (row.get('state') != 'live' or status.get('app') != 'pi'
+                    or status.get('state') not in ('error', 'idle', 'done')
+                    or labels.get('ticket') != ticket or row.get('name') != fields['Build name']
+                    or Path(row.get('cwd', '')).resolve() != Path(fields['Worktree'])
+                    or os.path.lexists(fields['Report'])):
+                raise ValueError(f'inspect stopped build: hc get {address}')
+            holds = json.loads(output('docket', 'hold', '--list', '--json'))
+            if not isinstance(holds, dict) or any(
+                    t in holds and (t == ticket or not isinstance(holds[t], dict) or holds[t].get('waits_on') != ticket)
+                    for t in tickets):
+                raise ValueError(f'{ticket}: held or unreadable holds')
+            if json.loads(output('docket', 'capacity', '--json')).get('status') == 'parked':
+                raise ValueError('project is parked')
+            instruct.check_stops(tickets)
+            if type(row.get('turn')) is not int or row['turn'] < 0:
+                raise ValueError('invalid Pi turn')
+            return row['turn']
+
+        def wait_screen(check):
+            deadline = time.monotonic() + float(os.getenv('DISPATCH_SWITCH_WAIT', '5'))
+            while True:
+                try:
+                    current, status, _ = fallback.screen(address, listed)
+                    if check(current, status):
+                        return current, status
+                except ValueError:
+                    pass
+                if time.monotonic() >= deadline:
+                    return None, None
+                time.sleep(min(0.25, max(0, deadline - time.monotonic())))
+
+        turn = guard()
+        event = f'{address} turn {turn}'
+        if f'- Fallback attempt: {event}\n' in text:
+            raise ValueError('fallback already attempted; inspect terminal before retrying')
+        listed = fallback.catalog()
+        old, bifrost, body = fallback.screen(address, listed)
+        error = fallback.refusal(body)
+        if guard() != turn:
+            raise ValueError('build turn changed; inspect before recording a limit')
+        marks = fallback.update(old, error)
+        if not text.endswith('\n'):
+            record.write('\n')
+        note(record, 'Usage limit', f'{ticket} {address} {old}: {error}')
+        note(record, 'Fallback attempt', event)
+        target = fallback.choose(ticket, listed, marks, old)
+
+        def send(command):
+            if guard() != turn:
+                raise ValueError('build turn changed; inspect before continuing')
+            output('hc', 'send', address, command)
+
+        send('/model ' + target)
+        current, status = wait_screen(lambda m, _: m == target)
+        if current != target:
+            raise ValueError(f'unconfirmed model switch to {target}; inspect {address}')
+        note(record, 'Fallback', f'{ticket} {address} {old} -> {target}: {error}')
+        note(record, 'Fallback model', target)
+        if bifrost or status:
+            send('/bifrost pin')
+            current, status = wait_screen(lambda m, s: m == target and 'Bifrost · pinned' in s)
+            if current != target or 'Bifrost · pinned' not in status:
+                raise ValueError(f'unconfirmed pinned model; inspect {address}')
+        send('Continue the interrupted build from where you stopped. Follow the same brief.')
+        print(f'{ticket} {address}: {old} -> {target}; continuation sent')
+
+
 def launch_error(record, exc):
     note(record, 'Check launch', exc)
     print(f'launch: {exc}; inspect {record.name}, do not relaunch', file=sys.stderr)
@@ -1075,7 +1174,9 @@ def main():
     restart_cmd.add_argument('--model')
     round_cmd = commands.add_parser('round', help='prepare a fix round, or fill and start it with --from')
     round_cmd.add_argument('--from', dest='source', type=Path, help='findings under ## This round; other fills optional')
-    for command in (fill_cmd, design_cmd, start_cmd, restart_cmd, round_cmd):
+    fallback_cmd = commands.add_parser('fallback', help='switch a stopped Pi build on provider limit evidence')
+    commands.add_parser('reset-limit', help='clear a reported usage reset').add_argument('model')
+    for command in (fill_cmd, design_cmd, start_cmd, restart_cmd, round_cmd, fallback_cmd):
         command.add_argument('ticket')
     args = parser.parse_args()
     if args.command == 'model':
@@ -1096,6 +1197,10 @@ def main():
                 raise ValueError(f'{exc}; retry launch.py fill {args.ticket} --from <file> '
                                  f'then launch.py start {args.ticket}') from exc
             return start(args.ticket, checked_model=checked_model)
+    elif args.command == 'fallback':
+        return switch(args.ticket)
+    elif args.command == 'reset-limit':
+        fallback.update(args.model)
     elif args.command == 'restart':
         return start(args.ticket, restart=True, model=args.model)
     elif args.command == 'round':

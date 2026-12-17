@@ -2,7 +2,7 @@
 id: sk-rwl
 title: "Launch builds in a linked code repo (docket code_repo)"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-17
-closed: null
-close_reason: null
+closed: 2026-12-17
+close_reason: "PR #158 merged after docket-uh3 (docket PR 329); verified against real docket branch --json in a scratch linked project: launch/closeout use code_repo and work_branch, unlinked repos unchanged."
 ---
 
 ## For you
@@ -39,3 +39,5 @@ No
 ## Notes
 Depends on docket-uh3 (docket repo; not a local dep).
 - 2026-12-17 docket: Backlog: Created without an approved epic
+- 2026-12-17 user: PR 158 approved at its current head; merge waits for docket-uh3 to merge (still in_progress, no PR yet). t1fx asked to say when it merges.
+- 2026-12-17 user: Verified after docket-uh3 merged (docket PR 329, 8019243): scratch linked project (docket.toml code_repo='../code', work_branch='develop') -> real docket branch --json {work_branch: develop, default_branch: main, code_repo: <abs path>}; sk-rwl sync-main.project() returns (<code checkout>, ('main','develop')); in this unlinked repo it returns (None, ('main','main')). PR 158 approved at 9f343b6, mergeable.

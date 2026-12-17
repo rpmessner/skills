@@ -71,6 +71,17 @@ class LoopRecordTest(unittest.TestCase):
                 self.assertEqual(fields['Terminal'], 't12')
                 self.assertEqual(fields['Model'], 'second/model')
 
+    def test_fallback_model_overlays_recorded_model(self):
+        text = ('- Model: first/model\n- Launch: attempted\n- Terminal: t9\n'
+                '- Fallback model: second/model\n')
+        data = dict(ticket='demo-1', tickets=['demo-1'], design=[], state='launched',
+                    terminal='t9', model='first/model')
+        with patch.object(loop_record, 'query', return_value=data):
+            for read in (loop_record.fields, lambda t: loop_record.read('demo-1', t)):
+                self.assertEqual(read(text)['Model'], 'second/model')
+                later = text + '- Restart model: third/model\n'
+                self.assertEqual(read(later)['Model'], 'third/model')
+
     def test_switch_and_fallback_models_and_coordinator_overlay(self):
         text = (
             '- Model: first/model\n- Coordinator: t1\n- Launch: attempted\n- Terminal: t9\n'
