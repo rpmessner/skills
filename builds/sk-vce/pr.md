@@ -42,7 +42,7 @@ Nothing interactive to try directly; this is a coordinator CLI and dispatch-doc 
 
 - Host-local state lives in separate untracked files (`${XDG_STATE_HOME:-~/.local/state}/dispatch/fallback` and `limited.json`), avoiding conflict with `sk-hsb`'s default-model file. `launch.py:default_model()` is isolated as one 2-line function for rewiring at merge.
 - No test terminals were started; no real state directory, `~/.pi`, or docket records were modified.
-- Merged with main after PR #160 (Neon default): models.md keeps the fallback-list rules plus the Neon default on hosts without Anthropic; from Neon the default list moves to Astra first. PR for sk-hsb (`launch.py model set`) adds its own `default_model()`; whichever of the two merges second reconciles that function.
+- Merged with main after PR #160 (Neon default): models.md keeps the fallback-list rules plus the Neon default on hosts without Anthropic; from Neon the default list moves to Astra first. Merged with PR #163 (sk-hsb) too: one model path for new builds — explicit `--model` wins; else the host default (`launch.py model set` file, else brief-template line 1); if that is marked limited, the first listed unlimited fallback. sk-hsb's `model show|set` tests and this PR's fallback tests run together (fix rounds 1 and 2).
 - Not verified live: a real provider 429 and `/bifrost pin` against a running Pi session (fake harnesses only). The detector matches Pi's real on-screen form `Error: Codex error: The usage limit has been reached`.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)

@@ -8,8 +8,8 @@
 - Coordinator: t2j7
 - Model: google-ai-ultra/gemini-4-neon
 - Brief: ~/dev/utils/skills/builds/sk-vce/brief.md
-- Report: ~/dev/utils/skills/builds/sk-vce/report.md
-- Fix rounds: 0
+- Report: ~/dev/utils/skills/builds/sk-vce/report-r3.md
+- Fix rounds: 2
 - Design: None: nothing a user sees changes.
 - Launch: attempted
 - Terminal: t2j3
@@ -18,3 +18,4 @@
 - Startup: state=live status=working turn=0
 - Recovery: Herdr restart ~2026-12-17T20:02Z ended pi (coordinator t75, model openai-codex/gpt-6.3-astra); uncommitted work kept, no report. Owner pick sk-q-cb6db1d3ab1464ff: pi --continue in t2j3 on google-ai-ultra/gemini-4-neon, coordinator t2j7.
 - Reviewed: ~/dev/utils/skills/builds/sk-vce/report.md at 2026-12-17T20:45:55Z
+- Reviewed: ~/dev/utils/skills/builds/sk-vce/report-r3.md at 2026-12-17T21:18:15Z
