@@ -89,11 +89,11 @@ def checkout_base(*, dry_run=False):
     return default, work, target
 
 
-FOLDERS = ('tickets', 'questions', 'steps', 'builds')
+FOLDERS = ('tickets', 'questions', 'steps', 'builds', 'docs/specs')
 
 
 def managed(path):
-    if len(path.parts) < 2 or path.parts[0] not in FOLDERS:
+    if not any(Path(folder) in path.parents for folder in FOLDERS):
         return False
     if path.parts[0] == 'builds':
         if path.parts[2:3] == ('evidence',):

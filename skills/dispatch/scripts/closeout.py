@@ -491,6 +491,41 @@ def pending_tickets(a):
         return paths
 
 
+def carry_specs(a, files, body):
+    for name in re.findall(r'(?<![\w./-])docs/specs/[a-zA-Z0-9][\w-]*\.md(?![\w/-]|\.\w)', body):
+        spec = Path(name)
+        for path in (spec, spec.with_suffix('.design.md')):
+            if path in files or not safe_path(Path.cwd(), path).is_file():
+                continue
+            if not git('.', 'ls-tree', a.target, '--', path):
+                print(f'Carrying spec: {path}', flush=True)
+                files.add(path)
+
+
+def carry_ancestors(a, files):
+    pending = [path for path in files if path.parent == Path('tickets')]
+    seen = set()
+    while pending:
+        path = pending.pop()
+        if path in seen:
+            continue
+        seen.add(path)
+        header, separator, body = path.read_text().partition('\n---')
+        if not separator or not header.startswith('---\n'):
+            continue
+        carry_specs(a, files, body)
+        parent = re.search(r'^parent: ([a-zA-Z0-9][\w.-]*)$', header, re.M)
+        if not parent or parent[1] == 'null':
+            continue
+        ancestor = Path('tickets') / f'{parent[1]}.md'
+        if not safe_path(Path.cwd(), ancestor).is_file():
+            continue
+        pending.append(ancestor)
+        if ancestor not in files and not git('.', 'ls-tree', a.target, '--', ancestor):
+            print(f'Carrying parent ticket: {ancestor.stem}', flush=True)
+            files.add(ancestor)
+
+
 def build_records(a):
     files = set(a.files)
     for ticket_id in a.tickets:
@@ -509,6 +544,7 @@ def build_records(a):
     for path in closed:
         print(f'Carrying closed ticket: {path.stem}', flush=True)
         files.add(path)
+    carry_ancestors(a, files)
     return sorted(files)
 
 
@@ -524,7 +560,8 @@ def documents(a):
     if a.marked and a.capture_head != a.head:
         diff = subprocess.run(['git', 'diff', '--quiet', '--ignore-submodules=none', a.capture_head,
                                a.head, '--', '.', ':(exclude)builds',
-                               *(f':(exclude,literal){p}' for p in a.files if p.parent == Path('tickets'))], cwd=a.tree)
+                               *(f':(exclude,literal){p}' for p in a.files
+                                 if p.parent in (Path('tickets'), Path('docs/specs')))], cwd=a.tree)
         require(diff.returncode == 0,
                 f'recapture the final comparison and put "Captured: {a.target} {a.head}" in Evidence')
         a.pending.write_text(f'{a.target} {a.head} {a.capture_head}\n')
@@ -1215,7 +1252,7 @@ def remove_branch(a):
         run('git', 'branch', '-d', a.branch)
 
 
-FOLDERS = SYNC['FOLDERS']
+FOLDERS = {Path(folder).parts[0]: folder for folder in SYNC['FOLDERS']}
 
 
 def records_branch(a):
@@ -1250,10 +1287,11 @@ def records_branch(a):
 
 def check_records(a):
     checkout(a)
-    folders = [folder for folder in FOLDERS if not a.folder or folder in a.folder]
+    names = [name for name in FOLDERS if not a.folder or name in a.folder]
+    folders = [FOLDERS[name] for name in names]
     require(not git('.', 'ls-files', '--unmerged', '-z', '--', *folders), 'unmerged records')
     a.files, _ = SYNC['local_records'](a.target, folders=folders)
-    a.counts = '\n'.join(f'- {folder}: {sum(f.parts[0] == folder for f in a.files)}' for folder in folders)
+    a.counts = '\n'.join(f'- {folder}: {sum(f.parts[0] == folder for f in a.files)}' for folder in names)
     if not a.list:
         require(a.files, 'nothing to publish')
         a.branch = records_branch(a)
@@ -1326,7 +1364,7 @@ def check_install(a):
     a.destination = declaration['target']
     a.result = safe_path(Path.cwd(), a.pr.parent/'install.json')
     run('git', 'merge-base', '--is-ancestor', a.head, 'refs/remotes/origin/' + a.default)
-    run('git', 'diff', '--quiet', a.head, '--', '.', *(f':(exclude){d}' for d in FOLDERS))
+    run('git', 'diff', '--quiet', a.head, '--', '.', *(f':(exclude){d}' for d in FOLDERS.values()))
     require(git('.', 'rev-parse', 'HEAD') == a.head, 'checkout changed before install')
 
 
