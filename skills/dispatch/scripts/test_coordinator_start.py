@@ -1,3 +1,4 @@
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -45,6 +46,10 @@ elif name == 'docket' and args == ['coordinator', '--json']:
 elif name == 'hc' and args == ['ls', '--json']:
     print(os.environ['LIST'])
 elif name == 'hc' and args[0] == 'get':
+    if os.getenv('BLOCK_GET'):
+        import signal
+        signal.alarm(12)
+        signal.pause()
     launched = Path(os.environ['LOG']).with_name('launched')
     records = json.loads(launched.read_text()) if launched.exists() else {}
     if args[1] in records:
@@ -78,7 +83,7 @@ elif name == 'hc' and args[0] == 'ls' and '--label' in args:
     print(json.dumps(listing))
 elif name == 'hc' and args[0] == 'run':
     if os.environ['RUN_ERROR']:
-        sys.exit('launch failed')
+        sys.exit('launch failed' if os.environ['RUN_ERROR'] == '1' else os.environ['RUN_ERROR'])
     labels = dict(args[i+1].split('=', 1) for i, arg in enumerate(args) if arg == '--label')
     launched = Path(os.environ['LOG']).with_name('launched')
     records = json.loads(launched.read_text()) if launched.exists() else {}
@@ -141,7 +146,8 @@ else:
         if concurrent:
             other = subprocess.Popen(cmd, cwd=self.repo, env=env, stdout=subprocess.PIPE,
                                      stderr=subprocess.PIPE, text=True)
-        result = subprocess.run(cmd, cwd=self.repo, env=env, capture_output=True, text=True)
+        result = subprocess.run(cmd, cwd=self.repo, env=env, capture_output=True, text=True,
+                                timeout=10 if '--issue' in args else None)
         if concurrent:
             out, err = other.communicate(timeout=10)
             self.assertEqual(other.returncode, 0, err)
@@ -195,17 +201,80 @@ else:
         _, run = self.after(remote, scoped, args=('--issue', 'demo-task', '--focus'))
         self.assertIn('herdr.space=demo', run)
 
-    def test_issue_headless_failure_does_not_print_prompt(self):
-        result = self.launch('--issue', 'demo-task', '--headless', '--json', run_error='1')
+    def test_issue_docket_wire_contract(self):
+        args = (str(self.repo), '--issue', 'demo-task', '--headless', '--json')
+        result = self.launch(*args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, '')
+        self.assertEqual(result.stdout.rstrip(), '{"chat":{"address":"t9","role":"issue-chat","ticket":"demo-task"}}')
+        self.assertLessEqual(len(result.stdout.encode()), 4096)
+        row = json.loads((self.root / 'launched').read_text())['t9']
+        self.assertEqual((row['state'], row['cwd']), ('live', str(self.repo)))
+        self.assertEqual(row['labels']['role'], 'issue-chat')
+        self.assertEqual(row['labels']['ticket'], 'demo-task')
+        self.assertEqual(row['labels']['herdr.space'], 'demo')
+        self.assertNotIn('scratch', row['labels'])
+        runs = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertEqual(len(runs), 1)
+        self.assertIn('--bg', runs[0])
+        self.assertEqual(self.calls[-1], ['hc', 'get', 't9', '--json'])
+        self.assertFalse(any(c[1] in ('send', 'interrupt', 'wait', 'read') for c in self.calls))
+
+    def test_issue_rejects_oversized_reply(self):
+        result = self.launch('--issue', 'demo-' + 'x' * 4096, '--headless', '--json')
         self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, '')
+        self.assertIn('reply too large', result.stderr)
+        self.assertLessEqual(len(result.stderr.encode()), 4096)
+
+    def test_issue_rejects_unverified_launch(self):
+        labels = {'role': 'issue-chat', 'ticket': 'demo-task', 'herdr.space': 'demo'}
+        for change in [dict(state='finished'), dict(cwd=str(self.root)), dict(address='far/t9'),
+                       dict(labels=dict(labels, scratch='1')), dict(labels=dict(labels, ticket='other')),
+                       dict(labels=dict(labels, role='owner-chat')), dict(labels=dict(labels, **{'herdr.space': ''}))]:
+            with self.subTest(change=change):
+                result = self.launch('--issue', 'demo-task', '--headless', '--json', verify=change)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, '')
+
+    def test_issue_deadline_includes_lock(self):
+        lock = os.open(self.repo, os.O_RDONLY)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            result = self.launch('--issue', 'demo-task', '--headless', '--json')
+        finally:
+            os.close(lock)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, '')
+        self.assertIn('timed out', result.stderr)
+        self.assertEqual(len(result.stderr.splitlines()), 1)
+        self.assertFalse(any('run' in c for c in self.calls))
+
+    def test_issue_deadline_after_run_reports_address(self):
+        from unittest.mock import patch
+        with patch.dict(os.environ, BLOCK_GET='1'):
+            result = self.launch('--issue', 'demo-task', '--headless', '--json')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, '')
+        self.assertIn('timed out', result.stderr)
+        self.assertIn('t9', result.stderr)
+        self.assertEqual(len(result.stderr.splitlines()), 1)
+        row = json.loads((self.root / 'launched').read_text())['t9']
+        self.assertEqual((row['role'], row['labels']['ticket']), ('issue-chat', 'demo-task'))
+
+    def test_issue_headless_failure_does_not_print_prompt(self):
+        result = self.launch('--issue', 'demo-task', '--headless', '--json', run_error='launch failed ' + 'x' * 6000)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertLessEqual(len(result.stderr.encode()), 4096)
         self.assertEqual(result.stdout, '')
         self.assertIn('launch failed', result.stderr)
         self.assertNotIn('issue-chat.md', result.stderr)
 
     def test_issue_refusals(self):
         for flags in [('--pair',), ('--global',), ('--scope', 'demo-a'), ('--expect', 't1', '--focus'),
+                      ('--agent', 'pi'), ('--model', 'test'), ('--fresh',), ('--unsupported',),
                       ('--resume-from', 't1', '--headless', '--json')]:
-            self.assertNotEqual(self.launch('--issue', 'demo-task', *flags).returncode, 0)
+            self.assertEqual(self.launch('--issue', 'demo-task', *flags).returncode, 2)
             self.assertFalse(any('run' in c for c in self.calls))
         for key in ('demo-closed', 'demo-missing', 'bad id'):
             self.assertNotEqual(self.launch('--issue', key, '--headless', '--json').returncode, 0)

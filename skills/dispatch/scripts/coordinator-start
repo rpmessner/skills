@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -112,8 +113,8 @@ def rename_tabs(space, pending):
         return  # Naming is cosmetic; never fail a successful start or focus.
 
 
-def main_checkout(path):
-    worktrees = subprocess.check_output(['git', '-C', path, 'worktree', 'list', '--porcelain', '-z'])
+def main_checkout(path, *, stderr=None):
+    worktrees = subprocess.check_output(['git', '-C', path, 'worktree', 'list', '--porcelain', '-z'], stderr=stderr)
     first = os.fsdecode(worktrees).split('\0\0', 1)[0].split('\0')
     if 'bare' in first or not first[0].startswith('worktree '):
         raise ValueError('no main checkout')
@@ -124,10 +125,10 @@ def matches_scope(labels, scope):
     return 'scope' not in labels if scope is None else labels.get('scope') == scope
 
 
-def existing(repo, role, expected, headless, scope=None, *, ticket=None):
+def existing(repo, role, expected, headless, scope=None, *, ticket=None, stderr=None):
     history = ['--all'] if expected is None and ticket is None else []
     result = subprocess.check_output(['hc', 'ls', *history, '--label', f'role={role}', '--json'],
-                                     stderr=subprocess.PIPE if expected is not None else None)
+                                     stderr=subprocess.PIPE if expected is not None else stderr)
     terminals = json.loads(result)['terminals']
     if not isinstance(terminals, list):
         raise ValueError('invalid hc terminal list')
@@ -154,13 +155,13 @@ def existing(repo, role, expected, headless, scope=None, *, ticket=None):
             raise ValueError('incomplete hc terminal record')
         if cwd.resolve() == repo:
             if ticket is not None:
-                labels = verified_terminal(terminal['address'], repo, role)['labels']
+                labels = verified_terminal(terminal['address'], repo, role, stderr=stderr)['labels']
                 if labels['ticket'] != ticket:
                     continue
             if role == 'coordinator':
                 # Read labels only to sort by scope; the callers verify the terminal
                 # (pair_space, focus) with their own refusal messages.
-                row = json.loads(subprocess.check_output(['hc', 'get', terminal['address'], '--json']))
+                row = json.loads(subprocess.check_output(['hc', 'get', terminal['address'], '--json'], stderr=stderr))
                 if not matches_scope(row.get('labels') or {}, scope):
                     continue
             if live:
@@ -169,10 +170,10 @@ def existing(repo, role, expected, headless, scope=None, *, ticket=None):
     return live, finished
 
 
-def verified_terminal(address, repo, role, *, pinned=False):
+def verified_terminal(address, repo, role, *, pinned=False, stderr=None):
     if not re.fullmatch(r't[a-zA-Z0-9]+', address):
         raise ValueError('invalid local terminal address')
-    row = json.loads(subprocess.check_output(['hc', 'get', address, '--json']))
+    row = json.loads(subprocess.check_output(['hc', 'get', address, '--json'], stderr=stderr))
     cwd = Path(row.get('cwd') or '')
     if (row.get('address') != address or row.get('state') != 'live'
             or row.get('labels', {}).get('role') != role
@@ -362,6 +363,8 @@ def main():
     parser.add_argument('--json', action='store_true', help='return the verified headless address')
     args = parser.parse_args()
     if args.issue is not None:
+        if args.agent is not None or args.model is not None or args.fresh:
+            parser.error('--issue does not accept --agent, --model or --fresh; use --chat-agent and --chat-model')
         if (args.pair or args.global_role or args.scope is not None or args.expect is not None
                 or args.resume_from is not None):
             parser.error('--issue cannot be used with --pair, --global, --scope, --expect or --resume-from')
@@ -389,10 +392,36 @@ def main():
         parser.error('--expect requires --focus')
     if args.global_role and args.repo is not None:
         parser.error('--global cannot be used with a repo')
+    if args.issue and args.headless:
+        return headless_issue(args)
+    launch(args)
+
+
+def headless_issue(args):
+    # Docket gives the whole command ten seconds, including git, flock and hc.
+    def expired(signum, frame):
+        raise TimeoutError('issue chat timed out')
+
+    signal.signal(signal.SIGALRM, expired)
+    signal.alarm(9)
+    try:
+        reply = launch(args, stderr=subprocess.PIPE)
+    except (OSError, subprocess.CalledProcessError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        detail = str(exc)
+        if isinstance(exc, subprocess.CalledProcessError) and exc.stderr:
+            detail = exc.stderr.decode(errors='replace')
+        # At most four UTF-8 bytes per character; leave room for the prefix.
+        sys.exit('coordinator-start: ' + ' '.join(detail.splitlines())[:900])
+    finally:
+        signal.alarm(0)
+    print(reply)
+
+
+def launch(args, *, stderr=None):
     if args.global_role:
         repo, name, role = Path.home(), 'global', 'global-coordinator'
     else:
-        repo = main_checkout(args.repo if args.repo is not None else '.')
+        repo = main_checkout(args.repo if args.repo is not None else '.', stderr=stderr)
         name, role = repo.name, 'coordinator'
         if args.scope:
             epic = json.loads(subprocess.check_output(['docket', 'show', args.scope, '--json'], cwd=repo))
@@ -406,36 +435,42 @@ def main():
     try:
         fcntl.flock(lock, fcntl.LOCK_EX)
         if args.issue:
-            return ensure_issue(args, repo)
+            return ensure_issue(args, repo, stderr=stderr)
         ensure(args, repo, name, role)
     finally:
         os.close(lock)
 
 
-def ensure_issue(args, repo):
+def ensure_issue(args, repo, *, stderr):
     ticket, role = args.issue, 'issue-chat'
-    record = json.loads(subprocess.check_output(['docket', 'show', ticket, '--json'], cwd=repo))
+    record = json.loads(subprocess.check_output(['docket', 'show', ticket, '--json'], cwd=repo, stderr=stderr))
     if record['id'] != ticket or not record['status'] or record['status'] == 'closed':
         raise ValueError(f'{ticket} is not an active ticket in {repo}')
-    address, _ = existing(repo, role, None, args.headless, ticket=ticket)
+    address, _ = existing(repo, role, None, args.headless, ticket=ticket, stderr=stderr)
     space = None
     if not address:
-        coordinator, _ = existing(repo, 'coordinator', None, args.headless)
+        coordinator, _ = existing(repo, 'coordinator', None, args.headless, stderr=stderr)
         space = repo.name
         if coordinator:
-            labels = verified_terminal(coordinator, repo, 'coordinator', pinned=True)['labels']
+            labels = verified_terminal(coordinator, repo, 'coordinator', pinned=True, stderr=stderr)['labels']
             if 'ticket' in labels or 'scratch' in labels:
                 raise ValueError(f'cannot verify repo coordinator {coordinator}')
             space = labels.get('herdr.space') or repo.name
         address = start(repo, f'{repo.name}-chat-{ticket}', role, space, None,
                         args.chat_agent or 'claude', args.chat_model, args.headless, None, ticket=ticket)
-    labels = verified_terminal(address, repo, role)['labels']
-    if (labels.get('ticket') != ticket or 'scratch' in labels or 'scope' in labels
-            or not labels.get('herdr.space') or (space and labels['herdr.space'] != space)):
-        raise ValueError(f'cannot verify {address} as the chat for {ticket}')
-    if args.headless:
-        print(json.dumps({'chat': {'address': address, 'role': role, 'ticket': ticket}}, separators=(',', ':')))
-        return
+    try:
+        labels = verified_terminal(address, repo, role, stderr=stderr)['labels']
+        if (labels.get('ticket') != ticket or 'scratch' in labels or 'scope' in labels
+                or not labels.get('herdr.space') or (space and labels['herdr.space'] != space)):
+            raise ValueError(f'cannot verify {address} as the chat for {ticket}')
+        if args.headless:
+            chat = {'address': address, 'role': role, 'ticket': ticket}
+            reply = json.dumps({'chat': chat}, separators=(',', ':'))
+            if len(reply.encode()) + 1 > 4096:
+                raise ValueError(f'{address}: issue chat reply too large')
+            return reply
+    except TimeoutError as exc:
+        raise TimeoutError(f'{address}: {exc}') from exc
     if args.focus:
         focus(address)
     rename_tabs(labels['herdr.space'], {address: f'chat {ticket}'})
