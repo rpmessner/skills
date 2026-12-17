@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fast-forward the main checkout without displacing local coordinator records."""
 import argparse
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import filecmp
 import json
 import os
@@ -83,7 +83,20 @@ def in_checkout(code):
         os.chdir(previous)
 
 
-def checkout_base(names, *, dry_run=False):
+@contextmanager
+def locked_project(*, records=False, expected=None):
+    """Lock tickets first, then the linked checkout, without moving ticket operations."""
+    with ExitStack() as locks:
+        locks.enter_context(ask.git_lock())
+        current = project() if expected is None else expected
+        code, _ = current
+        if code and not records and code != Path.cwd():
+            with in_checkout(code):
+                locks.enter_context(ask.git_lock())
+        yield current
+
+
+def checkout_base(names, *, linked, dry_run=False):
     if any(os.environ.get(key) for key in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE')):
         raise Refused('explicit Git directory, worktree or index override')
     if line('rev-parse', '--show-toplevel') != str(Path.cwd()) or not Path('.git').is_dir():
@@ -98,6 +111,11 @@ def checkout_base(names, *, dry_run=False):
         raise Refused(f'expected default branch {branch}')
     if not dry_run:
         git('fetch', '-q', '--prune', 'origin')
+        if not linked and names:
+            # Unlinked docket reads work_branch from the freshly fetched default.
+            code, names = project()
+            if code:
+                raise Refused('code_repo changed during fetch; retry')
     default, work = names or (branch, branch)
     if default != branch:
         raise Refused('docket default branch differs from origin HEAD')
@@ -180,7 +198,7 @@ def fresh_receipt(path, target):
         return False
 
 
-def plan(target):
+def plan(target, manage_records):
     changes = git('diff', '--raw', '--no-abbrev', '--no-renames', '-z', 'HEAD', target).split(b'\0')
     staged = set(git('diff', '--cached', '--no-renames', '--name-only', '-z').split(b'\0'))
     dirty = set(git('diff', '--no-renames', '--name-only', '-z').split(b'\0'))
@@ -201,14 +219,14 @@ def plan(target):
             raise Refused(f'cannot safely update {path}')
         if raw not in dirty and not (status == b'A' and os.path.lexists(path)):
             continue
-        if not managed(path) or not path.is_file() or path.is_symlink() or not new.startswith(b'100'):
+        if not manage_records or not managed(path) or not path.is_file() or path.is_symlink() or not new.startswith(b'100'):
             raise Refused(f'local change blocks update: {path}')
         same = published_copy(path, path.read_bytes(), git('cat-file', 'blob', blob))
         records[path] = new + b' ' + blob + b'\t' + raw + b'\0'
         if same or not fresh_receipt(path, target):
             messages.append(('dropped ' if same else 'kept ') + str(path))
     for path in sorted(local.difference(records)):
-        if managed(path) and not fresh_receipt(path, target):
+        if manage_records and managed(path) and not fresh_receipt(path, target):
             messages.append(f'kept {path}')
     return records, paths, messages
 
@@ -274,13 +292,12 @@ def main():
     parser.add_argument('--dry-run', action='store_true')
     args = parser.parse_args()
     os.chdir(args.repo)
-    code, names = project()
-    with in_checkout(code), ask.git_lock():
+    with locked_project() as (code, names), in_checkout(code):
         sync_checkout(args, names, code)
 
 
 def sync_checkout(args, names, code):
-    default, branch, target = checkout_base(names, dry_run=args.dry_run)
+    default, branch, target = checkout_base(names, linked=bool(code), dry_run=args.dry_run)
     if branch != default:
         # Dropping a copy normally means advancing the index underneath it.
         # Leave both intact here; records excludes copies already on this tip.
@@ -299,7 +316,7 @@ def sync_checkout(args, names, code):
             os.environ['GIT_OBJECT_DIRECTORY'] = str(scratch)
             git('fetch', '-q', '--no-write-fetch-head', '--no-tags', '--refmap=',
                 '--no-auto-maintenance', '--no-recurse-submodules', 'origin', branch)
-        sync(target, args.dry_run, scratch)
+        sync(target, args.dry_run, scratch, manage_records=not code)
     except RecoveryFailed as error:
         sys.exit(f'rollback failed: {error}; backups retained in {scratch}')
     except BaseException:
@@ -372,14 +389,14 @@ def apply(records, paths, scratch, head, target):
         sys.exit(f'failed; restored checkout: {failure}')
 
 
-def sync(target, dry_run, scratch):
+def sync(target, dry_run, scratch, *, manage_records):
     head = line('rev-parse', 'HEAD')
     if head == target:
         print('already level', head)
         return
     if line('merge-base', head, target) != head:
         raise Refused('not a fast-forward')
-    records, paths, messages = plan(target)
+    records, paths, messages = plan(target, manage_records)
     if not dry_run:
         apply(records, paths, scratch, head, target)
     for message in messages:

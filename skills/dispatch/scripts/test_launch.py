@@ -1244,6 +1244,19 @@ else:
     def test_default_branch(self):
         self.assertIn('default', self.prepare(branch='main', code=2))
 
+    def test_linked_default_is_not_an_unrelated_head(self):
+        code = self.root/'code'
+        self.git('clone', '-q', self.repo, code)
+        self.git('switch', '-qc', 'other', cwd=code)
+        self.git('-c', 'user.name=Test', '-c', 'user.email=test@example.org',
+                 'commit', '-qm', 'unrelated', '--allow-empty', cwd=code)
+        self.env['BRANCHES'] = json.dumps(dict(code_repo=str(code), work_branch='main', default_branch='main'))
+        self.prepare()
+        self.assertEqual(self.git('rev-parse', 'HEAD', cwd=self.tree), self.git('rev-parse', 'main', cwd=code))
+        self.fill()
+        self.env['BRANCHES'] = json.dumps(dict(code_repo=str(self.repo), work_branch='main', default_branch='main'))
+        self.assertIn('code_repo', self.cli('start', 'demo-1', code=2))
+
     def test_linked_code_repo(self):
         code = self.root/'src'/'code'
         self.git('clone', '-q', self.repo, code)

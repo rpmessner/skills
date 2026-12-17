@@ -151,7 +151,9 @@ def check_branch(tree, branch, project):
             raise ValueError(f'default branch: {branch}')
         if branch == work:
             raise ValueError(f'work branch: {branch}')
-        return SYNC['remote_tip'](work, checkout) if work != default else 'HEAD'
+        if work != default:
+            return SYNC['remote_tip'](work, checkout)
+        return 'refs/heads/' + default if code else 'HEAD'
     default = subprocess.run(['git', '-C', tree, 'symbolic-ref', '-q', 'refs/remotes/origin/HEAD'],
                              capture_output=True, text=True, check=False)
     if default.returncode not in (0, 1):
@@ -368,11 +370,10 @@ def check_provider(model):
         raise ValueError(f'pi lists no models for {provider}; choose another model')
 
 
-def prepare(args):
+def prepare(args, project):
     repo = Path.cwd()
     if not re.fullmatch(r'[a-z0-9]+(-[a-z0-9]+)*', args.name):
         raise ValueError('expected a kebab-case build name')
-    project = SYNC['project']()
     checkout = project[0] or repo
     target = args.worktree or checkout.parent / args.name
     if target.is_symlink():
@@ -659,6 +660,9 @@ def prepared(ticket, event):
 def prepare_round(ticket, source=None):
     with prepared(ticket, 'round') as (record, fields, previous, text, _):
         own, _ = check_scope(fields['Tickets'].split())
+        project = SYNC['project']()
+        if project[0]:
+            check_branch(Path(fields['Worktree']), fields['Branch'], project)
         head = round_tree(fields)
         brief = document(ticket, 'brief')
         report = document(ticket, 'report')
@@ -1018,8 +1022,8 @@ def main():
     if args.command in ('prepare', 'go'):
         if args.command == 'go' and not args.self and not args.source:
             go.error('--from is required for a build')
-        with ask.git_lock():
-            checked_model = prepare(args)
+        with SYNC['locked_project']() as project:
+            checked_model = prepare(args, project)
         if args.command == 'go' and not args.self:
             try:
                 fill(args.ticket, args.source)

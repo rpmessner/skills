@@ -72,26 +72,22 @@ def run(*args, cwd=None):
 @contextmanager
 def git_phase(a):
     global CODE
-    with ExitStack() as locks:
-        locks.enter_context(ask.git_lock())
-        if not hasattr(a, 'project'):
-            a.project = SYNC['project']()
-            CODE = None if a.command == 'records' else a.project[0]
-        if CODE and CODE != Path.cwd():
-            with SYNC['in_checkout'](CODE):
-                locks.enter_context(ask.git_lock())
+    records = a.command == 'records'
+    with SYNC['locked_project'](records=records, expected=getattr(a, 'project', None)) as project:
+        a.project = project
+        CODE = None if records else project[0]
         yield
 
 
 def checkout_base(a, *, refresh=False):
     project = SYNC['project']() if refresh else a.project
-    require(project == a.project, 'docket branch or code_repo changed; retry')
+    require(project[0] == a.project[0], 'code_repo changed; retry')
     code, names = project
     # Records belong to the ticket remote, never the linked work branch.
     if code and a.command == 'records':
         names = None
     with SYNC['in_checkout'](CODE):
-        return SYNC['checkout_base'](names, dry_run=a.command == 'records' and a.list)
+        return SYNC['checkout_base'](names, linked=bool(code), dry_run=a.command == 'records' and a.list)
 
 
 def checkout(a):
