@@ -61,6 +61,51 @@ def focus(address):
         time.sleep(0.1)
 
 
+def plain_shell(terminal):
+    if terminal['app'] is not None:
+        return False
+    address = terminal['terminal']
+    try:
+        row = json.loads(subprocess.check_output(
+            ['hc', 'get', address, '--json'], stderr=subprocess.PIPE, timeout=2))
+        labels = row['labels']
+        return (row['address'] == address and row['state'] == 'live'
+                and isinstance(labels, dict) and 'role' not in labels and 'ticket' not in labels)
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
+        return False  # An unverified neighbor could be another agent.
+
+
+def rename_tabs(space, pending):
+    # A newly started coordinator may not yet be visible even after chat has focus.
+    deadline = time.monotonic() + 2
+    try:
+        while pending:
+            layout = json.loads(subprocess.check_output(
+                ['herdr-app', 'ls'], stderr=subprocess.PIPE, timeout=2))
+            for group in layout['spaces']:
+                if group['id'] != space:
+                    continue
+                for tab in group['tabs']:
+                    terminals = tab['terminals']
+                    targets = pending.keys() & {t['terminal'] for t in terminals}
+                    if len(targets) != 1:
+                        for address in targets:
+                            pending.pop(address)
+                        continue
+                    address = targets.pop()
+                    name = pending.pop(address)
+                    if not tab.get('id') or tab.get('name') == name:
+                        continue
+                    if all(plain_shell(t) for t in terminals if t['terminal'] != address):
+                        subprocess.run(['herdr-app', 'do', 'tab.rename', '--id', tab['id'],
+                                        '--name', name], capture_output=True, timeout=2)
+            if not pending or time.monotonic() >= deadline:
+                return
+            time.sleep(0.1)
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError):
+        return  # Naming is cosmetic; never fail a successful start or focus.
+
+
 def main_checkout(path):
     worktrees = subprocess.check_output(['git', '-C', path, 'worktree', 'list', '--porcelain', '-z'])
     first = os.fsdecode(worktrees).split('\0\0', 1)[0].split('\0')
@@ -220,7 +265,7 @@ def recovery(repo, name, role, finished, fresh, agent, *, headless=False):
     return session, last['address'], agent or 'claude'
 
 
-def start(repo, name, role, space, session, agent, model):
+def start(repo, name, role, space, session, agent, model, headless):
     prompt = {
         'global-coordinator': GLOBAL_RESUME_PROMPT if session else GLOBAL_PROMPT,
         'coordinator': RESUME_PROMPT if session else REPO_PROMPT,
@@ -252,7 +297,7 @@ def start(repo, name, role, space, session, agent, model):
         'hc', 'run', '--bg', '--outlive-parent', '--json', '--name', name,
         '--cwd', str(repo), '--label', f'role={role}',
         *(['--label', f'herdr.space={space}'] if space is not None else []),
-        *labels, '--', *command], stderr=subprocess.PIPE if space is None else None)
+        *labels, '--', *command], stderr=subprocess.PIPE if headless else None)
     return json.loads(result)['address']
 
 
@@ -280,8 +325,8 @@ def main():
         parser.error('chat options require --pair')
     if args.global_role and (args.agent or args.model):
         parser.error('agent options require a repo')
-    if args.pair and (args.global_role or args.headless or args.expect is not None):
-        parser.error('--pair cannot be used with --global, --headless or --expect')
+    if args.pair and args.global_role:
+        parser.error('--pair cannot be used with --global')
     if args.headless != args.json:
         parser.error('--headless and --json must be used together')
     if args.headless and (args.focus or args.expect is not None):
@@ -297,7 +342,7 @@ def main():
     else:
         repo = main_checkout(args.repo if args.repo is not None else '.')
         name, role = repo.name, 'coordinator'
-    if args.global_role or args.expect is not None:
+    if args.global_role or (args.expect is not None and not args.pair):
         return ensure(args, repo, name, role)
     # Serialize lookup through launch with single-role and headless callers too.
     lock = os.open(repo, os.O_RDONLY)
@@ -309,28 +354,14 @@ def main():
 
 
 def ensure(args, repo, name, role):
-    address, finished = existing(repo, role, args.expect, args.headless)
-    if args.headless:
-        if address is not None and args.resume_from is not None:
-            raise ValueError(f'cannot resume {args.resume_from}: {name} already running at {address}')
-        if address is None:
-            session, previous, agent = recovery(repo, name, role, finished, args.fresh,
-                                                args.agent, headless=True)
-            if args.resume_from is not None and (previous != args.resume_from or not session):
-                raise ValueError(f'{args.resume_from} is not the resumable coordinator for {name}')
-            try:
-                address = start(repo, name, role, None, session, agent, args.model)
-            except subprocess.CalledProcessError as exc:
-                # The default exception includes the entire coordinator prompt.
-                detail = ' '.join(exc.stderr.decode(errors='replace').splitlines())
-                raise ValueError(f'hc run failed: {detail or exc.returncode}') from exc
-        verified_terminal(address, repo, role)
-        print(json.dumps({'address': address}, separators=(',', ':')))
-        return
+    # Pairing must detect duplicates even when the caller pinned an address.
+    address, finished = existing(repo, role, None if args.pair else args.expect, args.headless)
+    if address is not None and args.resume_from is not None:
+        raise ValueError(f'cannot resume {args.resume_from}: {name} already running at {address}')
 
-    if args.expect is not None:
-        if address is None:
-            raise ValueError(f'{args.expect} is not a live coordinator for {name}')
+    if args.expect is not None and address != args.expect:
+        raise ValueError(f'{args.expect} is not a live coordinator for {name}')
+    if args.expect is not None and not args.pair:
         try:
             focus(address)
         except ValueError as exc:
@@ -338,42 +369,69 @@ def ensure(args, repo, name, role):
         print(f'{name}: focused {address}')
         return
 
-    try:
-        layout = subprocess.check_output(['herdr-app', 'ls'], stderr=subprocess.PIPE)
-    except (OSError, subprocess.CalledProcessError):
-        layout = None
+    layout = None
+    if not args.headless:
+        try:
+            layout = subprocess.check_output(['herdr-app', 'ls'], stderr=subprocess.PIPE)
+        except (OSError, subprocess.CalledProcessError):
+            pass
 
     should_focus = args.pair or args.focus or address is not None
     focus_role = 'owner-chat' if args.pair else role
     names = {role: name, 'owner-chat': name + '-chat'}
     live, history = {role: address}, {role: finished}
     starts = () if address else (role,)
-    space = name if args.global_role else None
+    space = name if args.global_role and not args.headless else None
     if args.pair:
-        live['owner-chat'], history['owner-chat'] = existing(repo, 'owner-chat', None, False)
+        live['owner-chat'], history['owner-chat'] = existing(repo, 'owner-chat', None, args.headless)
         space, starts = pair_plan({kind: pair_space(addr, repo, kind)
                                    for kind, addr in live.items() if addr})
     for kind, addr in live.items():
-        if addr:
+        if addr and not args.headless:
             print(f'{names[kind]}: already running at {addr}')
-    if starts and not space:
+    if starts and not space and (args.pair or not args.headless):
         space = launch_space(repo, layout)
     for kind in starts:
         agent, model = ((args.chat_agent, args.chat_model) if kind == 'owner-chat'
                         else (args.agent, args.model))
-        session, previous, agent = recovery(repo, names[kind], kind, history[kind], args.fresh, agent)
-        addr = start(repo, names[kind], kind, space, session, agent, model)
+        session, previous, agent = recovery(repo, names[kind], kind, history[kind], args.fresh,
+                                            agent, headless=args.headless)
+        if kind == role and args.resume_from is not None and (previous != args.resume_from or not session):
+            raise ValueError(f'{args.resume_from} is not the resumable coordinator for {name}')
+        try:
+            addr = start(repo, names[kind], kind, space, session, agent, model, args.headless)
+        except subprocess.CalledProcessError as exc:
+            if not args.headless:
+                raise
+            # The default exception includes the entire prompt.
+            detail = ' '.join(exc.stderr.decode(errors='replace').splitlines())
+            raise ValueError(f'hc run failed: {detail or exc.returncode}') from exc
         if args.pair and pair_space(addr, repo, kind) != space:
             raise ValueError(f'{addr} started in the wrong space')
         live[kind] = addr
-        action = f'resumed {previous}' if session else 'started'
-        print(f'{names[kind]}: {action} at {addr}')
+        if not args.headless:
+            action = f'resumed {previous}' if session else 'started'
+            print(f'{names[kind]}: {action} at {addr}')
+
+    if args.headless:
+        if args.pair:
+            reply = {'coordinator': {'address': live[role], 'role': role},
+                     'chat': {'address': live['owner-chat'], 'role': 'owner-chat'}}
+        else:
+            verified_terminal(live[role], repo, role)
+            reply = {'address': live[role]}
+        print(json.dumps(reply, separators=(',', ':')))
+        return
 
     if layout is None:
         print('herdr-app unavailable; running in the background', file=sys.stderr)
         return
     if should_focus:
         focus(live[focus_role])
+    if args.pair:
+        rename_tabs(space, {live[role]: 'coordinator', live['owner-chat']: 'chat'})
+    elif starts and not args.global_role:
+        rename_tabs(space, {live[role]: 'coordinator'})
 
 
 if __name__ == '__main__':

@@ -2,7 +2,7 @@
 id: sk-lu6
 title: "Owner steps and questions name a terminal address instead of the space and tab"
 type: chore
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-16
-closed: null
-close_reason: null
+closed: 2026-12-16
+close_reason: "PR 139 merged: the tickets skill says to name the Herdr space and tab in owner asks, never the terminal address. Reps 0/5 to 5/5. Filed by the owner chat session during the trial day."
 ---
 
 ## For you
