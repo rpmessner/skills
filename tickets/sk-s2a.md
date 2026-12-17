@@ -2,7 +2,7 @@
 id: sk-s2a
 title: "Issue chat: a chat session about one ticket, started from the window"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-16
-closed: null
-close_reason: null
+closed: 2026-12-17
+close_reason: "Merged in PR 151 (owner merged 2026-12-17T15:11:49Z at head 9910229, merge 5a0d6ba): issue chat via coordinator-start --issue"
 ---
 
 ## For you
@@ -43,3 +43,6 @@ No
 ## Notes
 - 2026-12-16 docket: Backlog: Created without an approved epic
 - 2026-12-16 user: Docket side: docket-tn7 (building) makes Terminal::build exclude role=issue-chat like scratch=1 (capacity, stale claims, ready pickup, stalled board). Do not merge sk-s2a for use before docket-tn7 is merged and installed; the docket coordinator will tell us.
+- 2026-12-17 user: [instruction da69f01e446e] Owner merged PR #151 manually: merged 2026-12-17T15:11:49Z at head 9910229, merge commit 5a0d6ba (GitHub REST). Cancel the 15:28 UTC merge attempt. Do the sk-s2a close-out (verify, retire t2dn, close) and tell t1fx that sk-s2a has merged, as docket-tn7 asked.
+- 2026-12-17 user: [instruction da69f01e446e acting] 15:28 merge check stopped; merge verified by REST (merged, 5a0d6ba, head 9910229); t1fx told; retire queued after GitHub GraphQL reset 15:27 UTC
+- 2026-12-17 user: [instruction da69f01e446e done] PR 151 merge verified (5a0d6ba); t1fx told 15:13Z; retired: ticket closed, t2dn and its scratch terminals, worktree and branch removed
