@@ -460,19 +460,30 @@ def commit_files(a, subject, rollback=None):
     a.head = git(a.tree, 'rev-parse', 'HEAD')
 
 
-def lock_closed(stack):
+def lock_closed(stack, timeout=5):
     # checkout_base requires the main checkout. Keep this lock separate from
     # ask.checkout_lock so a gate never blocks a stop request.
     common = Path.cwd()/'.git'
-    stack.enter_context(ask.repo_lock('dispatch-closed.lock', 'closed tickets', 5))
+    stack.enter_context(ask.repo_lock('dispatch-closed.lock', 'closed tickets', timeout))
     return safe_path(common, 'dispatch-closed')
 
 
+def write_pending(pending, ids):
+    with tempfile.NamedTemporaryFile(dir=pending.parent, mode='w', delete=False) as tmp:
+        tmp.writelines(f'{ticket_id}\n' for ticket_id in ids)
+    os.replace(tmp.name, pending)
+
+
 def pending_tickets(a, phase):
-    with ExitStack() as stack:
-        pending = lock_closed(stack)
-        # A prior publisher needs Git again after its gate. Take the reservation first.
-        phase.enter_context(ask.git_lock())
+    phase.enter_context(ask.git_lock())
+    with ExitStack() as reservation, ExitStack() as queue:
+        try:
+            # Only publishers compete for the reservation. Retire can append during gates.
+            reservation.enter_context(ask.repo_lock('dispatch-closed-publish.lock', 'closed tickets', 0))
+            pending = lock_closed(queue, timeout=0)
+        except TimeoutError:
+            print('Closed tickets: left for a later publish (another publish holds the list)', flush=True)
+            return []
         if not pending.exists():
             return []
         paths = []
@@ -487,14 +498,12 @@ def pending_tickets(a, phase):
                 if SYNC['published_copy'](path, src.read_bytes(), SYNC['git']('show', f'{a.target}:{path}')):
                     continue
             paths.append(path)
-        if len(paths) != len(ids):
-            with tempfile.NamedTemporaryFile(dir=pending.parent, mode='w', delete=False) as tmp:
-                tmp.writelines(f'{path.stem}\n' for path in paths)
-            os.replace(tmp.name, pending)
-        if paths:
-            # Reserve the list through the branch push, including gates.
-            a.closed_lock = a.locks.enter_context(stack.pop_all())
-            a.closed_list = pending
+        carried = [path.stem for path in paths]
+        if carried != ids:
+            write_pending(pending, carried)
+        if carried:
+            a.closed_lock = a.locks.enter_context(reservation.pop_all())
+            a.closed_ids = carried
         return paths
 
 
@@ -717,8 +726,13 @@ def push(a):
         for image in files:
             verify_picture(pin, tip, image)
     submit(a, 'git', 'push', '-u', 'origin', f'{a.branch}:{a.branch}', cwd=a.tree)
-    if hasattr(a, 'closed_list'):
-        a.closed_list.write_text('')
+    if hasattr(a, 'closed_ids'):
+        with ExitStack() as queue:
+            pending = lock_closed(queue)
+            ids = pending.read_text().splitlines()
+            count = len(a.closed_ids)
+            require(ids[:count] == a.closed_ids, 'reserved closed tickets changed during publish')
+            write_pending(pending, ids[count:])
         a.closed_lock.close()
 
 
