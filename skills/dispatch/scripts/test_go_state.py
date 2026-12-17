@@ -197,6 +197,28 @@ else: sys.exit(2)
         self.assertEqual(result.returncode, 4, result.stderr)
         self.assertEqual(out['stale_holds'], [])
 
+    def test_old_stop_hold_waits_for_resume_on_both_boards(self):
+        old = (datetime.now(timezone.utc) - timedelta(minutes=90)).isoformat()
+        stop = '- 2026-01-01 user: [instruction abc stop round 1 terminal t2] stop\n'
+        done = stop + '- 2026-01-01 user: [instruction abc done] held\n'
+        resumed = (done + '- 2026-01-01 user: [instruction def] resume a-1\n'
+                   '- 2026-01-01 user: [instruction def done] confirmed\n')
+        reason = '''Stopped on the owner's instruction abc; to continue, say "resume a-1" in chat'''
+        for body, text, stale in [(stop, reason, False), (done, reason, False),
+                                  (done, 'split scope', True), (resumed, reason, True)]:
+            row = dict(ticket('a-1', 'in_progress'), body=body)
+            hold = dict(at=old, waits_on='rescope', reason=text)
+            board = dict(board='empty', stale_holds=[dict(id='a-1', reason=text, age_minutes=90)],
+                         finished_epics=[], go_outside_queue=[], needs_design=[], needs_attention=[],
+                         skipped_builds=[], unreported=[dict(id='a-1')])
+            for current in (None, board):
+                with self.subTest(body=body, reason=text, legacy=current is None):
+                    result, out = self.run_script([row], holds={'a-1': hold}, board=current,
+                                                  builds=[('a-1', 'done', True)])
+                    self.assertIsNotNone(out, result.stderr)
+                    self.assertEqual(bool(out['stale_holds']), stale)
+                    self.assertEqual(bool(out['unreported']), stale)
+
     def test_old_holds_without_owner_or_unfinished_ticket_are_stale(self):
         now = datetime.now(timezone.utc)
         old = (now - timedelta(minutes=90, seconds=10)).isoformat().replace('+00:00', 'Z')

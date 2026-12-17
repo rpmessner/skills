@@ -69,19 +69,21 @@ def notes(ticket):
     return result
 
 
-def inbox(key=None):
+def instruction_groups(key=None):
     for ticket in docket('ls'):
         if key is None and ticket['status'] == 'closed':
             continue
         if key and key not in ticket['body']:
             continue
-        for item in notes(ticket).values():
-            if item.id == key or (key is None and item.status != 'done'):
-                yield item
+        yield list(notes(ticket).values())
 
 
-def pending():
-    return [dict(id=i.id, ticket=i.ticket, kind=i.kind) for i in inbox()]
+def instruction_state():
+    pending, stops = [], set()
+    for items in instruction_groups():
+        pending.extend(dict(id=i.id, ticket=i.ticket, kind=i.kind) for i in items if i.status != 'done')
+        stops.update((i.ticket, stop_reason(i)) for i in binding_stops(items))
+    return pending, stops
 
 
 def show(ticket):
@@ -91,17 +93,28 @@ def show(ticket):
     return row
 
 
+def stop_reason(item):
+    return (f"Stopped on the owner's instruction {item.id}; "
+            f'to continue, say "resume {item.ticket}" in chat')
+
+
+def binding_stops(items):
+    # Per dispatch, only an explicit resume may be completed after a stop.
+    for index, item in enumerate(items):
+        if item.kind != 'stop':
+            continue
+        if item.status == 'done' and any(later.kind == 'ordinary' and later.status == 'done'
+                                         and later.order > item.order for later in items[index+1:]):
+            continue
+        yield item
+
+
 def check_stops(tickets):
     """Called inside checkout_lock just before submission, never around a gate."""
     for ticket in tickets:
         state = State('dispatch', 'Acting')
         items = list(notes(show(ticket)).values())
-        for index, item in enumerate(items):
-            if item.kind != 'stop':
-                continue
-            if item.status == 'done' and any(later.kind == 'ordinary' and later.status == 'done'
-                                            and later.order > item.order for later in items[index+1:]):
-                continue
+        for item in binding_stops(items):
             state, _ = step(state, 'stop')
             break
         _, effects = step(state, 'submit')
@@ -184,9 +197,23 @@ def record(item, status, evidence):
     return saved
 
 
+def release_resumed(instructions, saved):
+    stops = list(binding_stops(list(instructions.values())))
+    instructions[saved.id] = saved
+    if not stops or any(binding_stops(list(instructions.values()))):
+        return
+    holds = docket('hold', '--list')
+    if not isinstance(holds, dict):
+        raise ValueError('invalid docket hold list')
+    hold = holds.get(saved.ticket)
+    if hold and hold['waits_on'] == 'rescope' and any(hold['reason'] == stop_reason(s) for s in stops):
+        command('docket', 'release', saved.ticket)
+
+
 def outcome(args):
     with checkout_lock():
-        item = notes(show(args.ticket))[args.id]
+        instructions = notes(show(args.ticket))
+        item = instructions[args.id]
         status, evidence = args.status, one_line(args.evidence)
         state = item.state()
         if item.address and status != 'seen' and state.phase != 'Paused':
@@ -212,7 +239,9 @@ def outcome(args):
             valid = 'evidence' in effects
         if not valid:
             raise ValueError(f'illegal transition {item.status} -> {status}')
-        record(item, status, evidence)
+        saved = record(item, status, evidence)
+        if status == 'done' and item.kind == 'ordinary':
+            release_resumed(instructions, saved)
         print(status, item.id)
 
 
@@ -249,8 +278,7 @@ def stop(args):
             observed += f" state={row['state']} status={status}"
             if row['address'] != item.address:
                 raise ValueError('wrong address after interrupt')
-            command('docket', 'hold', item.ticket, '--reason',
-                    f"Stopped on the owner's instruction {item.id}", '--waits-on', 'owner')
+            command('docket', 'hold', item.ticket, '--reason', stop_reason(item))
             observed += ' held'
             if row['state'] != 'finished' and status not in ('idle', 'done'):
                 raise ValueError('stop not confirmed')
@@ -282,14 +310,14 @@ def main():
     args = parser.parse_args()
     try:
         if args.command == 'pending':
-            rows = pending()
+            rows, _ = instruction_state()
             if args.json:
                 print(json.dumps(rows))
             else:
                 for row in rows:
                     print(row['ticket'], row['id'], row['kind'])
         elif args.command == 'status':
-            item, = inbox(args.id)
+            item, = (i for group in instruction_groups(args.id) for i in group if i.id == args.id)
             print(item.status, item.id, item.ticket, item.evidence or item.address or '')
         else:
             {'new': new, 'outcome': outcome, 'stop': stop}[args.command](args)
