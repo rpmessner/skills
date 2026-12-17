@@ -39,7 +39,7 @@ class LaunchTest(unittest.TestCase):
         self.log.touch()
         self.env = dict(os.environ, PATH=f'{self.root}:{os.environ["PATH"]}',
                         HOME=temp.name, XDG_CONFIG_HOME=temp.name, XDG_DATA_HOME=temp.name,
-                        LOG=str(self.log), HC_TERMINAL_ID='t75')
+                        XDG_STATE_HOME=str(self.root/'state'), LOG=str(self.log), HC_TERMINAL_ID='t75')
         self.git('init', '-q', '-b', 'main', self.repo, cwd=self.root)
         self.git('-c', 'user.name=Test', '-c', 'user.email=test@example.org',
                  'commit', '-qm', 'base', '--allow-empty')
@@ -64,6 +64,11 @@ if os.getenv('CHECK_LOCK') and (args[0] in ('capacity', 'ready', 'run', '--list-
             sys.exit('not locked')
 if name == 'hc' and args == ['get',os.environ['HC_TERMINAL_ID'],'--json']:
     print(json.dumps(dict(labels=json.loads(os.getenv('OWN', '{"role":"coordinator"}')))))
+elif name == 'hc' and args[0] == 'get' and 'DETAILS' in os.environ:
+    details = json.loads(os.environ['DETAILS'])
+    if args[1] not in details:
+        sys.exit(3)
+    print(json.dumps(details[args[1]]))
 elif name == 'hc' and args == ['get','t3','--json']:
     print(json.dumps(dict(labels=dict(role='coordinator',scope=os.environ['PEER']))))
 elif name == 'hc' and args == ['ls','--label','role=coordinator','--json']:
@@ -74,7 +79,7 @@ elif name == 'docket' and args == ['ls','--json']:
                       dict(id='demo-1',type='task',parent=os.getenv('PARENT','demo-nested')),
                       dict(id='demo-2',type='task',parent='demo-b')]))
 elif name == 'pi' and args[0] == '--list-models':
-    print(os.getenv('MODELS', f'provider model context\\n{args[1]} example 128K'))
+    print(os.getenv('MODELS', f'provider model context\\n{args[-1]} example 128K'))
 elif name == 'docket' and args == ['branch', '--json']:
     if 'BRANCHES' not in os.environ:
         print("error: unknown command 'branch'. Did you mean 'docket graph'?", file=sys.stderr)
@@ -544,24 +549,69 @@ else:
 
     def go(self, *args, code=0):
         return self.cli('go', 'demo-1', '--name', 'demo-build', '--branch', 'feat/demo-1-launch',
-                        '--model', 'test-model', *args, code=code)
+                        *args, code=code)
 
     def test_go_with_issue_chat(self):
         self.env['ISSUE_CHAT'] = '1'
-        self.assert_go_launches()
+        self.assert_go_launches('test-model', '--model', 'test-model')
 
     def test_go(self):
-        self.assert_go_launches()
+        house = (SCRIPT.parents[1]/'brief-template.md').read_text().splitlines()[0].split(': ')[1]
+        self.assert_go_launches(house)
 
-    def assert_go_launches(self):
+    def test_set_model_for_next_build(self):
+        self.env['MODELS'] = 'provider model context\nfirst example 128K\nsecond other 64K'
+        self.cli('model', 'set', 'first/example')
+        self.assertIn(['pi', '--list-models'], self.calls)
+        self.assert_go_launches('first/example')
+
+    def test_model_refusal_preserves_default_and_pin_wins(self):
+        self.env['MODELS'] = 'provider model context\nfirst example 128K\nsecond other 64K'
+        self.cli('model', 'set', 'first/example')
+        error = self.cli('model', 'set', 'first/other', code=2)
+        self.assertIn('first/example', error)
+        self.assertIn('second/other', error)
+        self.env['MODELS'] = 'No models available.'
+        self.cli('model', 'set', 'No/models', code=2)
+        self.assertIn('Default: first/example', self.cli('model', 'show'))
+        self.assert_go_launches('test-model', '--model', 'test-model')
+
+    def test_model_show_live_builds(self):
+        def build(ticket, model, **labels):
+            return dict(state='live', labels=dict(ticket=ticket, **labels),
+                        argv=['env', 'DEVSERVE_OWNER=test', 'pi', '--model', model, 'Read brief'])
+        details = {'t1': build('a-1', 'first/one'), 't2': build('b-2', 'second/two'),
+                   't4': build('c-3', 'ignore/chat', role='issue-chat'),
+                   't5': build('d-4', 'ignore/test', scratch='1'),
+                   't6': dict(state='live', labels={}, argv=['bash'])}
+        self.env['DETAILS'] = json.dumps(details)
+        self.env['TERMINALS'] = json.dumps([dict(address=a, state='live') for a in details]
+                                           + [dict(address='t7', state='finished'),
+                                              dict(address='t8', state='live')])
+        shown = self.cli('model', 'show')
+        self.assertEqual(shown, self.cli('model'))
+        house = (SCRIPT.parents[1]/'brief-template.md').read_text().splitlines()[0].split(': ')[1]
+        self.assertIn(f'Default: {house}', shown)
+        self.assertIn('a-1 t1 first/one', shown)
+        self.assertIn('b-2 t2 second/two', shown)
+        self.assertNotIn('ignore/', shown)
+
+    def test_invalid_state_model_rejected(self):
+        state = self.root / 'state' / 'dispatch' / 'model'
+        state.parent.mkdir(parents=True)
+        state.write_text('not a model\n')
+        self.assertIn('invalid model', self.cli('model', 'show', code=2))
+
+    def assert_go_launches(self, expected='test-model', *pin):
         template = (SCRIPT.parents[1]/'brief-template.md').read_text()
         source = self.root/'fills.md'
         source.write_text(''.join(f'## {name}\n{NONE if name == "Design" else name}\n'
                                   for name in re.findall(r'<<FILL: (.*?)>>', template)))
-        self.assertEqual(self.go('--from', source).splitlines()[-1], 't9')
+        self.assertEqual(self.go(*pin, '--from', source).splitlines()[-1], 't9')
+        self.assertIn(f'- Model: {expected}\n', self.loop.read_text())
         self.assertNotIn('<<FILL:', self.brief.read_text())
         run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
-        self.assertEqual(run[-3:], ['--model', 'test-model', f'Read {self.brief} and do what it says.'])
+        self.assertEqual(run[-3:], ['--model', expected, f'Read {self.brief} and do what it says.'])
 
     def test_go_checks_provider_before_prepare(self):
         for listing in ('', 'No models matching "missing"', 'provider model\nother missing-model'):
