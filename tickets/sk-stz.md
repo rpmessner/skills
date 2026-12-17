@@ -2,7 +2,7 @@
 id: sk-stz
 title: "coordinator-start treats a labeled bare shell as a live coordinator"
 type: bug
-status: in_progress
+status: closed
 priority: 1
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-17
-closed: null
-close_reason: null
+closed: 2026-12-17
+close_reason: "PR #162 merged at 9cf0251; coordinator-start treats coordinator and owner-chat tabs left as bare shells as stale, closes idle ones and resumes their session."
 ---
 
 ## For you
