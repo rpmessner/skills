@@ -186,21 +186,22 @@ def existing(repo, role, expected, headless, scope=None, *, ticket=None, stderr=
     return live, finished, stale
 
 
-def retire(stale, role, name, *, headless, stderr=None):
+def retire(stale, name, *, headless, stderr=None):
     """Free the role from shells left by a restart; return the session to resume, if any."""
-    session = None
+    # Check every stale shell before closing any. The shell keeps the role's terminal name,
+    # and hc cannot rename it; end it only when nothing but its own shell runs there.
     for row in stale:
-        # The shell keeps the role's terminal name, and hc cannot rename it. End it only
-        # when nothing but its own shell runs there.
-        if (row.get('foreground') or {}).get('argv') != row.get('argv'):
+        argv = row.get('argv')
+        if not argv or (row.get('foreground') or {}).get('argv') != argv:
             raise ValueError(f"{row['address']} has no agent but is in use; close it, then start again")
+    session = None
+    for row in sorted(stale, key=lambda r: r.get('created_ms') or 0):
         subprocess.check_output(['hc', 'label', row['address'], 'role='], stderr=stderr)
         subprocess.check_output(['hc', 'kill', row['address']], stderr=stderr)
         label = (row.get('labels') or {}).get('session')
         if label and re.fullmatch(SESSION, label):
             session = (label, row['address'], row['labels'].get('session-agent', 'claude'))
         if not headless:
-            kind = 'chat' if role.endswith('chat') else 'coordinator'
             print(f"{name}: {row['address']} has no agent; closed it", file=sys.stderr)
     return session
 
@@ -484,7 +485,7 @@ def ensure_issue(args, repo, *, stderr):
     address, _, stale = existing(repo, role, None, args.headless, ticket=ticket, stderr=stderr)
     space = None
     if not address:
-        retire(stale, role, f'chat {ticket}', headless=args.headless, stderr=stderr)
+        retire(stale, f'chat {ticket}', headless=args.headless, stderr=stderr)
         coordinator, _, _ = existing(repo, 'coordinator', None, args.headless, stderr=stderr)
         space = repo.name
         if coordinator:
@@ -556,7 +557,7 @@ def ensure(args, repo, name, role):
     for kind in starts:
         agent, model = ((args.chat_agent, args.chat_model) if kind == 'owner-chat'
                         else (args.agent, args.model))
-        restored = retire(shells[kind], kind, names[kind], headless=args.headless)
+        restored = retire(shells[kind], names[kind], headless=args.headless)
         if restored and not args.fresh and agent in (None, restored[2]):
             # A shell left by a restart is newer than any finished record. Docket reads
             # only "started at" on one line, so the resume shows on stderr.
