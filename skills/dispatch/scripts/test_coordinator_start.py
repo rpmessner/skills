@@ -59,8 +59,12 @@ elif name == 'hc' and args[0] == 'get':
     if row.get('role') != 'shell':
         row.setdefault('labels', {}).setdefault('role', row.get('role', 'coordinator'))
     if row['state'] == 'live':
+        row.setdefault('status', {'app': 'claude-code', 'state': 'idle'})
+        row.setdefault('foreground', {'name': 'claude'})
         row.update(json.loads(os.environ['VERIFY']))
     print(json.dumps(row))
+elif name == 'hc' and args[0] in ('label', 'kill'):
+    print('{}')
 elif name == 'hc' and args[0] == 'read':
     row = next(t for t in json.loads(os.environ['LIST'])['terminals'] if t['address'] == args[1])
     print(json.dumps({'complete': True, 'text': row['screen']}))
@@ -626,6 +630,160 @@ else:
             self.assertNotIn('--session-id', run)
             self.assertFalse(any(arg.startswith('session=') for arg in run))
             self.assertTrue(any(c[:2] == ['hc', 'exec'] for c in self.calls))
+
+    def test_shell_left_by_restart_is_replaced_and_resumed(self):
+        # hc reopens kept terminals as plain shells that keep their labels.
+        zsh = dict(argv=['/usr/bin/zsh'], foreground={'name': 'zsh', 'argv': ['/usr/bin/zsh']})
+        for shell in [dict(zsh, status=None),
+                      dict(zsh, status={'app': 'claude-code', 'state': 'idle'})]:
+            with self.subTest(shell=shell):
+                stale = dict(self.finished, state='live', finished_ms=None, **shell)
+                listing = json.dumps({'terminals': [stale]})
+                refused = self.launch('--focus', '--expect', 't4', listing=listing)
+                self.assertNotEqual(refused.returncode, 0)
+                self.assertFalse(any(c[:2] == ['hc', 'label'] for c in self.calls))
+                result = self.launch('--focus', listing=listing)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, 'demo: started at t9\n')
+                self.assertIn('t4 has no agent', result.stderr)
+                runs = [i for i, c in enumerate(self.calls) if c[:2] == ['hc', 'run']]
+                self.assertEqual(len(runs), 1)
+                before = self.calls[:runs[0]]
+                self.assertLess(before.index(['hc', 'label', 't4', 'role=']),
+                                before.index(['hc', 'kill', 't4']))
+                self.assert_resume(self.calls[runs[0]])
+                self.assertIn(['herdr-app', 'do', 'agent.focus', '--terminal', 't9'], self.calls)
+                _, run = self.after(stale, args=['--fresh'])
+                self.assertNotIn('--resume', run)
+                self.assertIn(['hc', 'label', 't4', 'role='], self.calls)
+
+    def test_busy_shell_is_never_closed(self):
+        busy = dict(self.finished, state='live', status=None, argv=['/usr/bin/zsh'],
+                    foreground={'name': 'nvim', 'argv': ['nvim']})
+        result = self.launch(listing=json.dumps({'terminals': [busy]}))
+        self.assertIn('t4 has no agent but is in use', result.stderr)
+        self.assertFalse(any(c[1] in ('run', 'label', 'kill') for c in self.calls))
+
+    def test_blocked_agent_is_still_live(self):
+        busy = dict(self.finished, state='live', status={'app': 'claude-code', 'state': 'blocked'})
+        result = self.launch(listing=json.dumps({'terminals': [busy]}))
+        self.assertEqual(result.stdout, 'demo: already running at t4\n')
+        self.assertFalse(any(c[1] in ('run', 'label') for c in self.calls))
+
+    def test_pair_owner_chat_bare_shell_is_replaced_and_resumed(self):
+        zsh = dict(argv=['/usr/bin/zsh'], foreground={'name': 'zsh', 'argv': ['/usr/bin/zsh']})
+        coord = self.live('coordinator', 't1')
+        for shell in [dict(zsh, status=None),
+                      dict(zsh, status={'app': 'claude-code', 'state': 'idle'})]:
+            with self.subTest(shell=shell):
+                stale_chat = dict(
+                    self.finished, address='t2fx', state='live', finished_ms=None,
+                    role='owner-chat',
+                    labels={'role': 'owner-chat', 'session': SESSION, 'herdr.space': 'custom'},
+                    **shell,
+                )
+                listing = json.dumps({'terminals': [coord, stale_chat]})
+                result = self.launch('--pair', listing=listing)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, 'demo: already running at t1\ndemo-chat: started at t9\n')
+                self.assertIn('t2fx has no agent', result.stderr)
+                self.assertIn("resuming t2fx's session", result.stderr)
+                runs = [i for i, c in enumerate(self.calls) if c[:2] == ['hc', 'run']]
+                self.assertEqual(len(runs), 1)
+                before = self.calls[:runs[0]]
+                self.assertLess(before.index(['hc', 'label', 't2fx', 'role=']),
+                                before.index(['hc', 'kill', 't2fx']))
+                run = self.calls[runs[0]]
+                self.assertIn('role=owner-chat', run)
+                self.assertIn('herdr.space=custom', run)
+                self.assertEqual(run[run.index('--') + 1:-1], ['claude', '--resume', SESSION])
+                self.assertIn(['herdr-app', 'do', 'agent.focus', '--terminal', 't9'], self.calls)
+
+                # Headless --pair (docket pair button) replaces the bare shell cleanly.
+                headless = self.launch('--pair', '--headless', '--json', listing=listing)
+                self.assertEqual(headless.returncode, 0, headless.stderr)
+                self.assertEqual(headless.stderr, '')
+                self.assertEqual(
+                    json.loads(headless.stdout),
+                    {'coordinator': {'address': 't1', 'role': 'coordinator'},
+                     'chat': {'address': 't9', 'role': 'owner-chat'}},
+                )
+
+                # --fresh still retires the bare shell and starts a new chat without --resume.
+                _, fresh_run = self.after(coord, stale_chat, args=('--pair', '--fresh'))
+                self.assertNotIn('--resume', fresh_run)
+                self.assertIn(['hc', 'label', 't2fx', 'role='], self.calls)
+                self.assertIn(['hc', 'kill', 't2fx'], self.calls)
+
+    def test_pair_owner_chat_bare_shell_without_valid_session_starts_fresh(self):
+        zsh = dict(argv=['/usr/bin/zsh'], foreground={'name': 'zsh', 'argv': ['/usr/bin/zsh']}, status=None)
+        coord = self.live('coordinator', 't1')
+        for labels in [{'role': 'owner-chat', 'herdr.space': 'custom'},
+                       {'role': 'owner-chat', 'session': 'not-a-uuid', 'herdr.space': 'custom'}]:
+            with self.subTest(labels=labels):
+                stale_chat = dict(self.finished, address='t2fx', state='live', finished_ms=None,
+                                  role='owner-chat', labels=labels, **zsh)
+                _, run = self.after(coord, stale_chat, args=('--pair',))
+                self.assertIn('role=owner-chat', run)
+                self.assertNotIn('--resume', run)
+                self.assertIn('--session-id', run)
+                self.assertIn(['hc', 'label', 't2fx', 'role='], self.calls)
+                self.assertIn(['hc', 'kill', 't2fx'], self.calls)
+
+    def test_pair_owner_chat_live_agent_stays_already_running(self):
+        rows = [self.live('coordinator', 't1'), self.live('owner-chat', 't2fx')]
+        result = self.launch('--pair', listing=json.dumps({'terminals': rows}))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, 'demo: already running at t1\ndemo-chat: already running at t2fx\n')
+        self.assertFalse(any(c[1] in ('run', 'label', 'kill') for c in self.calls))
+        self.assertIn(['herdr-app', 'do', 'agent.focus', '--terminal', 't2fx'], self.calls)
+
+    def test_pair_both_bare_shells_are_replaced_and_resumed(self):
+        zsh = dict(argv=['/usr/bin/zsh'], foreground={'name': 'zsh', 'argv': ['/usr/bin/zsh']}, status=None)
+        chat_session = 'e1829b60-7203-4980-ade7-9f4ad162850a'
+        stale_coord = dict(self.finished, address='t4', state='live', finished_ms=None,
+                           role='coordinator', labels={'role': 'coordinator', 'session': SESSION}, **zsh)
+        stale_chat = dict(self.finished, address='t2fx', state='live', finished_ms=None,
+                          role='owner-chat',
+                          labels={'role': 'owner-chat', 'session': chat_session, 'session-agent': 'pi'},
+                          **zsh)
+        result = self.launch('--pair', listing=json.dumps({'terminals': [stale_coord, stale_chat]}))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, 'demo: started at t9\ndemo-chat: started at t10\n')
+        runs = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertEqual(len(runs), 2)
+        self.assertEqual(runs[0][runs[0].index('--') + 1:-1], ['claude', '--resume', SESSION])
+        self.assertEqual(runs[1][runs[1].index('--') + 1:-1], ['pi', '--session-id', chat_session])
+        self.assertIn(['hc', 'label', 't4', 'role='], self.calls)
+        self.assertIn(['hc', 'kill', 't4'], self.calls)
+        self.assertIn(['hc', 'label', 't2fx', 'role='], self.calls)
+        self.assertIn(['hc', 'kill', 't2fx'], self.calls)
+
+    def test_pair_owner_chat_busy_or_unverified_shell_is_never_closed(self):
+        coord = self.live('coordinator', 't1')
+        cases = [
+            dict(argv=['/usr/bin/zsh'], foreground={'name': 'nvim', 'argv': ['nvim']}),
+            dict(argv=None, foreground=None),
+        ]
+        for shell in cases:
+            with self.subTest(shell=shell):
+                busy = dict(self.finished, address='t2fx', state='live', finished_ms=None,
+                            role='owner-chat', status=None,
+                            labels={'role': 'owner-chat', 'session': SESSION}, **shell)
+                result = self.launch('--pair', listing=json.dumps({'terminals': [coord, busy]}))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('t2fx has no agent but is in use', result.stderr)
+                self.assertFalse(any(c[1] in ('run', 'label', 'kill') for c in self.calls))
+
+    def test_retire_refuses_all_when_any_stale_shell_is_busy(self):
+        idle = dict(self.finished, address='t4', state='live', finished_ms=None, status=None,
+                    argv=['/usr/bin/zsh'], foreground={'name': 'zsh', 'argv': ['/usr/bin/zsh']})
+        busy = dict(self.finished, address='t5', state='live', finished_ms=None, status=None,
+                    argv=['/usr/bin/zsh'], foreground={'name': 'nvim', 'argv': ['nvim']})
+        result = self.launch(listing=json.dumps({'terminals': [idle, busy]}))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('t5 has no agent but is in use', result.stderr)
+        self.assertFalse(any(c[1] in ('run', 'label', 'kill') for c in self.calls))
 
     def test_live_wins_and_expect_never_consults_history(self):
         live = dict(self.finished, state='live', address='t9')

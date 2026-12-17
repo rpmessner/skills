@@ -349,6 +349,67 @@ def quoted_brief(text, tickets, design, approved):
                   text, flags=re.M | re.S)
 
 
+def model_path():
+    state = os.environ.get('XDG_STATE_HOME') or Path.home() / '.local/state'
+    return Path(state) / 'dispatch' / 'model'
+
+
+def default_model(header=None):
+    if header is None:
+        header = TEMPLATE.read_text().splitlines()[0]
+    try:
+        model = model_path().read_text().strip()
+    except FileNotFoundError:
+        return header.split(': ', 1)[1]
+    if not re.fullmatch(r'[\w][\w.-]*/\S+', model):
+        raise ValueError(f'invalid model in {model_path()}; run launch.py model set provider/model')
+    return model
+
+
+def show_models():
+    header = TEMPLATE.read_text().splitlines()[0]
+    print(f'Default: {default_model(header)}')
+    print('Live builds (ticket terminal launch-model):')
+    for row in json.loads(output('hc', 'ls', '--json', timeout=10))['terminals']:
+        if row['state'] != 'live':
+            continue
+        address = row['address']
+        try:
+            terminal = json.loads(output('hc', 'get', address, '--json', stderr=subprocess.PIPE, timeout=10))
+        except subprocess.CalledProcessError as exc:
+            if exc.returncode == 3:
+                continue
+            raise
+        labels = terminal.get('labels') or {}
+        if (terminal['state'] != 'live' or not labels.get('ticket')
+                or labels.get('role') == 'issue-chat' or labels.get('scratch') == '1'):
+            continue
+        # Dispatch starts env DEVSERVE_OWNER=... pi --model MODEL BRIEF.
+        argv = terminal.get('argv') or []
+        if 'pi' in argv:
+            args = argv[argv.index('pi') + 1:]
+            if len(args) >= 2 and args[0] == '--model':
+                print(labels['ticket'], address, args[1])
+
+
+def set_model(model):
+    listing = output('pi', '--list-models', stderr=subprocess.PIPE, timeout=15)
+    rows = [line.split() for line in listing.splitlines()]
+    header = next((i for i, row in enumerate(rows) if row[:2] == ['provider', 'model']), None)
+    available = sorted(f'{row[0]}/{row[1]}' for row in rows[header + 1:] if len(row) >= 2) if header is not None else []
+    if not available:
+        raise ValueError('pi --list-models returned no model table; default unchanged')
+    if model not in available:
+        raise ValueError(f'pi does not list {model}; available: {", ".join(available)}')
+    path = model_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=path.parent) as temp:
+        replacement = Path(temp) / path.name
+        replacement.write_text(model + '\n')
+        replacement.replace(path)
+    print(f'Default: {model}')
+
+
 def check_provider(model):
     provider, separator, _ = model.partition('/')
     if not separator:  # pi also accepts unqualified model names
@@ -365,12 +426,8 @@ def check_provider(model):
         raise ValueError(f'pi lists no models for {provider}; choose another model')
 
 
-def default_model():
-    return TEMPLATE.read_text().splitlines()[0].split(': ', 1)[1]
-
-
-def launch_model(ticket):
-    preferred = default_model()
+def launch_model(ticket, header=None):
+    preferred = default_model(header)
     marks = fallback.limits()
     if preferred not in marks:
         return preferred
@@ -409,8 +466,8 @@ def prepare(args):
         brief = document(args.ticket, 'brief')
         if brief.exists():
             raise ValueError(f'existing build documents in {loop.parent}; inspect before preparing')
-    _, template = TEMPLATE.read_text().split('\n\n', 1)
-    model = args.model or (None if args.self else launch_model(args.ticket))
+    header, template = TEMPLATE.read_text().split('\n\n', 1)
+    model = args.model or (None if args.self else launch_model(args.ticket, header))
     coordinator = os.environ['HC_TERMINAL_ID']
     if any('\n' in str(v) or '\r' in str(v) for v in (tree, repo, model, coordinator, *tickets)):
         raise ValueError('multiline loop field')
@@ -1082,6 +1139,10 @@ def launch_error(record, exc):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
+    model = commands.add_parser('model', help='manage the host default for new builds')
+    actions = model.add_subparsers(dest='action')
+    actions.add_parser('show', help='show default and live build launch models')
+    actions.add_parser('set', help='set the host default for new builds').add_argument('model', metavar='provider/model')
     prep = argparse.ArgumentParser(add_help=False)
     prep.add_argument('ticket')
     prep.add_argument('--name', required=True)
@@ -1108,6 +1169,8 @@ def main():
     for command in (fill_cmd, design_cmd, start_cmd, restart_cmd, round_cmd, fallback_cmd):
         command.add_argument('ticket')
     args = parser.parse_args()
+    if args.command == 'model':
+        return set_model(args.model) if args.action == 'set' else show_models()
     if Path.cwd() != main_checkout(Path.cwd()):
         raise ValueError('run from the ticket repo main checkout')
     if not os.environ.get('HC_TERMINAL_ID'):

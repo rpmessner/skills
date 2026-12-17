@@ -6,7 +6,7 @@ From the coordinator’s Herdr terminal in the main checkout, launch sequentiall
 
 ```bash
 # New build: --branch names the feature branch (e.g. fix/x-1-demo), never the base
-python3 "$D/launch.py" go <ticket> --name <build> --branch <branch> --model <model> --from <fills file>
+python3 "$D/launch.py" go <ticket> --name <build> --branch <branch> [--model <model>] --from <fills file>
 # Fix round on a parked build
 python3 "$D/launch.py" round <ticket> --from <findings file>
 ```
@@ -15,7 +15,7 @@ Run `python3 "$D/ready-repos.py"` to list main-checkout frontiers. Report incomp
 
 New builds start from the repo’s base (`docket branch`: the work branch, else the default branch). For a separate work branch, fetch origin before preparing. Neither branch can be a build branch.
 
-Pick a unique short kebab-case name. The new sibling worktree takes that name; Herdr uses the folder as the visible space title. For `--worktree <path>` (even in another repo), confirm sole ownership and supply its actual branch. Choose an available, authenticated model (`pi --list-models`) per [Billing and fallback](models.md#billing-and-fallback); omitting `--model` uses the default model or, if marked limited, the first unlimited entry on the fallback list. Use `--also` for tickets carried by this build.
+Pick a unique short kebab-case name. The new sibling worktree takes that name; Herdr uses the folder as the visible space title. For `--worktree <path>` (even in another repo), confirm sole ownership and supply its actual branch. Omit `--model` to use the host default (`python3 "$D/launch.py" model show`), or the first unlimited fallback if marked limited, per [Billing and fallback](models.md#billing-and-fallback). Use `--also` for tickets carried by this build.
 
 For your own change, replace `--from <fills file>` with `--self` with repeated `--design 'TICKET QUESTION PROPOSAL OPTION'` or `--design none` using the Design rule below. Work in the printed worktree. Only a design round needs a self report (path in `loop.md`). Use the same review, gates and close-out. After retirement, a new build replaces `loop.md`. Rewrite `pr.md` for the new change; git keeps the history. Docket assigns the next brief and report paths separately.
 

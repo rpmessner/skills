@@ -15,7 +15,7 @@ Set `D=~/dev/utils/skills/skills/dispatch/scripts`. `coordinator-start [repo-pat
 
 Never push a default branch. **Never file a question to merge or approve a PR**, including `--pull` or a URL as evidence. Only docket’s Approve authorizes the current PR head. Never merge without the pinned command printed by `closeout.py approved`.
 
-- Before discovery or launch (`[docket] ready: <ids>`), read `launch.md`. For a build, use `launch.py go <ticket> --name <build> --branch <branch> --model <model> --from <fills-file>` instead of separate prepare, fill and start commands. Use those steps for recovery only; inspect an attempted launch before retrying.
+- Before discovery or launch (`[docket] ready: <ids>`), read `launch.md`. For a build, use `launch.py go <ticket> --name <build> --branch <branch> [--model <model>] --from <fills-file>` instead of separate prepare, fill and start commands. Use those steps for recovery only; inspect an attempted launch before retrying.
 - Before acting on `[<ticket> report] <path>`, close-out, PR approval or merge, read `closeout.md`.
 - Before model selection, switching, failure handling or a fix round, read `models.md`.
 - On coordinator restart or a build stopped without a report, read `recovery.md` before acting.
@@ -53,7 +53,7 @@ This is the coordinator's state machine. `closed` includes cleanup, not just a p
 - Decision: `docket question new --ticket <id> --kind choice` (yes/no: `--kind confirm`) with `--title`, `--ask`, choice options and `--recommendation`.
 - Only Ryan can try or run, or he takes over: `docket step create '<instruction>' --ticket <id> --then 'Resume <id>: <next action>'`. When he takes over, first read [go-queue.md → Hold](go-queue.md#hold) for the run sheet fields.
 - PR: neither. Use Pull requests (Close out step 6).
-- An open pull request, question or step is already the ask. Never add a second ask or an owner hold beside it.
+- An open pull request, question or step is already the ask; to add a different ask, withdraw the open question or step and file one ask covering both. Never add a second ask or an owner hold beside it.
 - Never set Go, change build limits or answer for Ryan.
 
 Raise **needs coordinator** to Ryan in the same turn per **Owner asks**; the app's badge alone is insufficient. Forward his answer with `hc send <address> "<answer>"`. Use that same channel for review findings and new instructions. Do not force a send through a permission dialog: read it and obtain the decision first.

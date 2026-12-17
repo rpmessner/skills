@@ -9,7 +9,6 @@ import tempfile
 import unittest
 
 SCRIPT = Path(__file__).resolve().with_name('launch.py')
-DEFAULT_MODEL = (SCRIPT.parents[1] / 'brief-template.md').read_text().splitlines()[0].split(': ', 1)[1]
 
 
 NONE = 'None: nothing a user sees changes.'
@@ -39,8 +38,9 @@ class LaunchTest(unittest.TestCase):
         self.log = self.root / 'calls'
         self.log.touch()
         self.env = dict(os.environ, PATH=f'{self.root}:{os.environ["PATH"]}',
-                        HOME=temp.name, XDG_CONFIG_HOME=temp.name, XDG_DATA_HOME=temp.name, XDG_STATE_HOME=temp.name,
-                        DISPATCH_SWITCH_WAIT='0', LOG=str(self.log), HC_TERMINAL_ID='t75')
+                        HOME=temp.name, XDG_CONFIG_HOME=temp.name, XDG_DATA_HOME=temp.name,
+                        XDG_STATE_HOME=str(self.root/'state'), DISPATCH_SWITCH_WAIT='0',
+                        LOG=str(self.log), HC_TERMINAL_ID='t75')
         self.git('init', '-q', '-b', 'main', self.repo, cwd=self.root)
         self.git('-c', 'user.name=Test', '-c', 'user.email=test@example.org',
                  'commit', '-qm', 'base', '--allow-empty')
@@ -65,6 +65,11 @@ if os.getenv('CHECK_LOCK') and (args[0] in ('capacity', 'ready', 'run', '--list-
             sys.exit('not locked')
 if name == 'hc' and args == ['get',os.environ['HC_TERMINAL_ID'],'--json']:
     print(json.dumps(dict(labels=json.loads(os.getenv('OWN', '{"role":"coordinator"}')))))
+elif name == 'hc' and args[0] == 'get' and 'DETAILS' in os.environ:
+    details = json.loads(os.environ['DETAILS'])
+    if args[1] not in details:
+        sys.exit(3)
+    print(json.dumps(details[args[1]]))
 elif name == 'hc' and args == ['get','t3','--json']:
     print(json.dumps(dict(labels=dict(role='coordinator',scope=os.environ['PEER']))))
 elif name == 'hc' and args == ['ls','--label','role=coordinator','--json']:
@@ -555,7 +560,7 @@ else:
 
     def go(self, *args, code=0):
         return self.cli('go', 'demo-1', '--name', 'demo-build', '--branch', 'feat/demo-1-launch',
-                        '--model', 'test-model', *args, code=code)
+                        *args, code=code)
 
     def limited_build(self):
         self.prepare('--model', 'launch/only')
@@ -583,17 +588,18 @@ else:
 
     def test_fallback_new_build_uses_first_listed_unlimited_then_reset_restores_default(self):
         self.limited_build()
-        directory = self.root/'dispatch'
-        directory.mkdir()
-        (directory/'fallback').write_text(f'absent/model\n{DEFAULT_MODEL}\nother/custom\nanthropic/claude-opus-5-5\n')
-        provider, _, model_id = DEFAULT_MODEL.partition('/')
-        self.env.update(MODELS=f'{self.env["MODELS"]}\n{provider} {model_id} 128K\nother custom 128K',
-                        SCREEN=f"Error: OpenAI API returned 429: You've hit your usage limit. Try again in 20 minutes.\nCurrent model: {DEFAULT_MODEL}",
+        directory = self.root/'state'/'dispatch'
+        directory.mkdir(parents=True)
+        self.env['MODELS'] = f'{self.env["MODELS"]}\nhost default 128K\nother custom 128K'
+        self.cli('model', 'set', 'host/default')
+        self.log.write_text('')
+        (directory/'fallback').write_text('absent/model\nhost/default\nother/custom\nanthropic/claude-opus-5-5\n')
+        self.env.update(SCREEN="Error: OpenAI API returned 429: You've hit your usage limit. Try again in 20 minutes.\nCurrent model: host/default",
                         AFTER_MODEL='Current model: other/custom')
         self.cli('fallback', 'demo-1')
         self.assertEqual([c[3] for c in self.calls if c[:2] == ['hc', 'send']][0], '/model other/custom')
         self.assertNotIn(['hc', 'send', 't9', '/bifrost pin'], self.calls)
-        self.assertIsNotNone(json.loads((directory/'limited.json').read_text())[DEFAULT_MODEL]['until'])
+        self.assertIsNotNone(json.loads((directory/'limited.json').read_text())['host/default']['until'])
         self.env.update(ADDRESS='t10', GET='{"state":"live","status":{"state":"working"},"turn":1}',
                         READY='[{"id":"demo-2","pickup":"unclaimed"}]', CAPACITY='{"running":0,"next":["demo-2"]}')
         self.cli('prepare', 'demo-2', '--name', 'next', '--branch', 'feat/next')
@@ -601,17 +607,18 @@ else:
         self.fill()
         self.cli('start', 'demo-2')
         self.assertEqual([c for c in self.calls if c[:2] == ['hc', 'run']][-1][-2], 'other/custom')
-        self.cli('reset-limit', DEFAULT_MODEL)
+        self.cli('reset-limit', 'host/default')
         self.cli('prepare', 'demo-3', '--name', 'reset', '--branch', 'feat/reset')
-        self.assertIn(f'- Model: {DEFAULT_MODEL}', (self.repo/'builds/demo-3/loop.md').read_text())
+        self.assertIn('- Model: host/default', (self.repo/'builds/demo-3/loop.md').read_text())
 
     def test_fallback_expiry_and_explicit_pin(self):
-        state = self.root/'dispatch'
-        state.mkdir()
-        (state/'limited.json').write_text(json.dumps({DEFAULT_MODEL: {'until': '2000-01-01T00:00:00.905031462Z'},
+        default = self.cli('model', 'show').splitlines()[0].split(': ', 1)[1]
+        state = self.root/'state'/'dispatch'
+        state.mkdir(parents=True)
+        (state/'limited.json').write_text(json.dumps({default: {'until': '2000-01-01T00:00:00.905031462Z'},
                                                       'other/custom': {'until': None}}))
         self.prepare()
-        self.assertIn(f'- Model: {DEFAULT_MODEL}', self.loop.read_text())
+        self.assertIn(f'- Model: {default}', self.loop.read_text())
         self.cli('prepare', 'demo-2', '--name', 'next', '--branch', 'feat/next', '--model', 'other/custom')
         self.assertIn('- Model: other/custom', (self.repo/'builds/demo-2/loop.md').read_text())
 
@@ -640,7 +647,7 @@ else:
         self.env.update(SCREEN='Error: rate limit exceeded\nCurrent model: a/b', HOLDS='{"demo-1":{"waits_on":"owner"}}')
         self.assertIn('held', self.cli('fallback', 'demo-1', code=2))
         self.assertFalse(any(c[:2] == ['hc', 'send'] for c in self.calls))
-        self.assertFalse((self.root/'dispatch/limited.json').exists())
+        self.assertFalse((self.root/'state/dispatch/limited.json').exists())
 
     def test_fallback_requires_exact_model_after_pin_and_never_replays_attempt(self):
         self.limited_build()
@@ -669,20 +676,65 @@ else:
 
     def test_go_with_issue_chat(self):
         self.env['ISSUE_CHAT'] = '1'
-        self.assert_go_launches()
+        self.assert_go_launches('test-model', '--model', 'test-model')
 
     def test_go(self):
-        self.assert_go_launches()
+        house = (SCRIPT.parents[1]/'brief-template.md').read_text().splitlines()[0].split(': ')[1]
+        self.assert_go_launches(house)
 
-    def assert_go_launches(self):
+    def test_set_model_for_next_build(self):
+        self.env['MODELS'] = 'provider model context\nfirst example 128K\nsecond other 64K'
+        self.cli('model', 'set', 'first/example')
+        self.assertIn(['pi', '--list-models'], self.calls)
+        self.assert_go_launches('first/example')
+
+    def test_model_refusal_preserves_default_and_pin_wins(self):
+        self.env['MODELS'] = 'provider model context\nfirst example 128K\nsecond other 64K'
+        self.cli('model', 'set', 'first/example')
+        error = self.cli('model', 'set', 'first/other', code=2)
+        self.assertIn('first/example', error)
+        self.assertIn('second/other', error)
+        self.env['MODELS'] = 'No models available.'
+        self.cli('model', 'set', 'No/models', code=2)
+        self.assertIn('Default: first/example', self.cli('model', 'show'))
+        self.assert_go_launches('test-model', '--model', 'test-model')
+
+    def test_model_show_live_builds(self):
+        def build(ticket, model, **labels):
+            return dict(state='live', labels=dict(ticket=ticket, **labels),
+                        argv=['env', 'DEVSERVE_OWNER=test', 'pi', '--model', model, 'Read brief'])
+        details = {'t1': build('a-1', 'first/one'), 't2': build('b-2', 'second/two'),
+                   't4': build('c-3', 'ignore/chat', role='issue-chat'),
+                   't5': build('d-4', 'ignore/test', scratch='1'),
+                   't6': dict(state='live', labels={}, argv=['bash'])}
+        self.env['DETAILS'] = json.dumps(details)
+        self.env['TERMINALS'] = json.dumps([dict(address=a, state='live') for a in details]
+                                           + [dict(address='t7', state='finished'),
+                                              dict(address='t8', state='live')])
+        shown = self.cli('model', 'show')
+        self.assertEqual(shown, self.cli('model'))
+        house = (SCRIPT.parents[1]/'brief-template.md').read_text().splitlines()[0].split(': ')[1]
+        self.assertIn(f'Default: {house}', shown)
+        self.assertIn('a-1 t1 first/one', shown)
+        self.assertIn('b-2 t2 second/two', shown)
+        self.assertNotIn('ignore/', shown)
+
+    def test_invalid_state_model_rejected(self):
+        state = self.root / 'state' / 'dispatch' / 'model'
+        state.parent.mkdir(parents=True)
+        state.write_text('not a model\n')
+        self.assertIn('invalid model', self.cli('model', 'show', code=2))
+
+    def assert_go_launches(self, expected='test-model', *pin):
         template = (SCRIPT.parents[1]/'brief-template.md').read_text()
         source = self.root/'fills.md'
         source.write_text(''.join(f'## {name}\n{NONE if name == "Design" else name}\n'
                                   for name in re.findall(r'<<FILL: (.*?)>>', template)))
-        self.assertEqual(self.go('--from', source).splitlines()[-1], 't9')
+        self.assertEqual(self.go(*pin, '--from', source).splitlines()[-1], 't9')
+        self.assertIn(f'- Model: {expected}\n', self.loop.read_text())
         self.assertNotIn('<<FILL:', self.brief.read_text())
         run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
-        self.assertEqual(run[-3:], ['--model', 'test-model', f'Read {self.brief} and do what it says.'])
+        self.assertEqual(run[-3:], ['--model', expected, f'Read {self.brief} and do what it says.'])
 
     def test_go_checks_provider_before_prepare(self):
         for listing in ('', 'No models matching "missing"', 'provider model\nother missing-model'):

@@ -124,6 +124,34 @@ def pending(ticket, waits, replace_owner):
     return []
 
 
+def record_kind(record):
+    if 'state' in record:
+        return 'step'
+    if 'status' in record:
+        return 'question'
+    return 'pull'
+
+
+def norm(value):
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    return text or None
+
+
+def same_ask(kind, incoming, record):
+    if record_kind(record) != kind:
+        return False
+    if kind == 'step':
+        wanted = norm(incoming['instruction'])
+        return wanted is not None and norm(record.get('instruction')) == wanted
+    for key in ('kind', 'title', 'ask'):
+        wanted = norm(incoming[key])
+        if wanted is None or norm(record.get(key)) != wanted:
+            return False
+    return True
+
+
 def file_or_reuse(ticket, create, *, matches=None, preflight=False, replace_owner=False):
     """Retire preflights every target, then repeats the check at write time."""
     with checkout_lock():
@@ -134,7 +162,8 @@ def file_or_reuse(ticket, create, *, matches=None, preflight=False, replace_owne
         records = pending(ticket, waits, replace_owner)
         match = next((r for r in records if matches is None or matches(r)), None)
         if records and match is None:
-            raise Conflict(f"{ticket}: reuse or finish {records[0]['id']} first")
+            conflict_id = record_id(records[0])
+            raise Conflict(f'{ticket}: reuse or finish {conflict_id} first', record=records[0])
         existing = record_id(match) if match is not None else None
         if preflight:
             return
@@ -146,7 +175,11 @@ def file_or_reuse(ticket, create, *, matches=None, preflight=False, replace_owne
 
 
 class Conflict(ValueError):
-    """Retire needs a specific ask but another one is pending."""
+    """Retire or CLI needs a specific ask but another one is pending."""
+
+    def __init__(self, message, *, record=None):
+        super().__init__(message)
+        self.record = record
 
 
 def require_step_machine(has_command, machine):
@@ -175,14 +208,49 @@ def main():
             require_step_machine(step.copy is not None or step.run is not None, step.machine)
         except ValueError as exc:
             parser.error(str(exc))
+        incoming = dict(instruction=a.args[0])
         create = ['step', 'create', a.args[0], '--ticket', a.ticket, *a.args[1:]]
     else:
+        options = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+        options.add_argument('--kind')
+        options.add_argument('--title')
+        options.add_argument('--ask')
+        question, _ = options.parse_known_args(a.args)
+        incoming = dict(kind=question.kind, title=question.title, ask=question.ask)
         create = ['question', 'new', '--ticket', a.ticket, *a.args]
+
+    matched_kind = None
+
+    def matches(record):
+        nonlocal matched_kind
+        kind = record_kind(record)
+        if kind == 'pull':
+            matched_kind = 'pull'
+            return True
+        if same_ask(a.kind, incoming, record):
+            matched_kind = kind
+            return True
+        return False
+
     try:
-        print(*file_or_reuse(a.ticket, create))
+        status, ask_id = file_or_reuse(a.ticket, create, matches=matches)
+    except Conflict as exc:
+        open_id = record_id(exc.record)
+        open_kind = record_kind(exc.record)
+        print(
+            f'refused: {a.ticket} already has open {open_kind} {open_id}; '
+            f'withdraw it with `docket {open_kind} withdraw {open_id}`, '
+            'then file one ask that covers both',
+            file=sys.stderr,
+        )
+        return 2
     except (OSError, subprocess.SubprocessError, KeyError, TypeError, ValueError) as exc:
         print(f'refused: {exc}', file=sys.stderr)
         return 1
+    if status == 'reused' and matched_kind == 'pull':
+        print(f'reused {ask_id} (new ask not filed; open pull request is the ask)')
+    else:
+        print(status, ask_id)
     return 0
 
 
