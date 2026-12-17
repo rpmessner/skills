@@ -154,7 +154,10 @@ else:
             self.assertEqual(out, result.stdout)
         self.calls = [json.loads(line) for line in self.log.read_text().splitlines()]
         if '--headless' in args:
-            self.assertFalse(any(c[0] == 'herdr-app' for c in self.calls))
+            for call in self.calls:
+                if call[0] == 'herdr-app':
+                    self.assertIn('--pair', args)
+                    self.assertIn(call[1:3], [['ls'], ['do', 'tab.rename']])
         if '--expect' in args and '--pair' not in args:
             self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
         return result
@@ -407,12 +410,25 @@ else:
         result = self.launch(*args)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, expected)
+        self.assertCountEqual([c for c in self.calls if 'tab.rename' in c], [
+            ['herdr-app', 'do', 'tab.rename', '--id', 'tab-t9', '--name', 'coordinator'],
+            ['herdr-app', 'do', 'tab.rename', '--id', 'tab-t10', '--name', 'chat'],
+        ])
         rows = json.loads((self.root / 'launched').read_text())
         self.assertEqual([r['labels']['herdr.space'] for r in rows.values()], ['demo', 'demo'])
         result = self.launch(*args, listing=json.dumps({'terminals': list(rows.values())}))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, expected)
         self.assertFalse(any('run' in c for c in self.calls))
+        self.assertFalse(any(c[0] == 'herdr-app' for c in self.calls))
+
+    def test_pair_headless_naming_failure_is_silent(self):
+        for app in ('off', 'reject-rename'):
+            with self.subTest(app=app):
+                result = self.launch('--pair', '--headless', '--json', app=app)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stderr, '')
+                self.assertEqual(json.loads(result.stdout)['chat']['address'], 't10')
 
     def test_pair_headless_expected_coordinator_starts_then_reuses_chat(self):
         args = (str(self.repo), '--pair', '--headless', '--json', '--expect', 't4')
@@ -421,6 +437,9 @@ else:
         coordinator = self.live('coordinator', 't4')
         stdout, run = self.after(coordinator, args=args)
         self.assertEqual(stdout, expected)
+        self.assertEqual([c for c in self.calls if 'tab.rename' in c], [
+            ['herdr-app', 'do', 'tab.rename', '--id', 'tab-t9', '--name', 'chat'],
+        ])
         self.assertIn('role=owner-chat', run)
         self.assertIn('herdr.space=custom', run)
         rows = [coordinator, self.live('owner-chat', 't9')]
