@@ -654,6 +654,22 @@ else:
             ['docket', 'update', 'demo-3', '--status', 'in_progress'],
         ])
 
+    def test_main_checkout_busy_before_prepare_and_start(self):
+        import fcntl
+        lock = os.open(self.repo/'.git/objects', os.O_RDONLY)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.assertIn('checkout lock busy', self.prepare(code=2))
+            self.assertFalse(self.tree.exists())
+            fcntl.flock(lock, fcntl.LOCK_UN)
+            self.prepare()
+            self.fill()
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.assertIn('checkout lock busy', self.cli('start', 'demo-1', code=2))
+            self.assertFalse(any(call[:2] == ['hc','run'] for call in self.calls))
+        finally:
+            os.close(lock)
+
     def test_scope_rejects_stray_before_creating_build(self):
         self.env['OWN'] = json.dumps(dict(role='coordinator', scope='demo-a'))
         self.assertIn('demo-2', self.prepare('--also', 'demo-2', code=2))

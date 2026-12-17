@@ -11,6 +11,9 @@ import subprocess
 import sys
 import tempfile
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ask
+
 
 class Refused(ValueError):
     pass
@@ -249,6 +252,11 @@ def main():
     parser.add_argument('--dry-run', action='store_true')
     args = parser.parse_args()
     os.chdir(args.repo)
+    with ask.git_lock():
+        sync_checkout(args)
+
+
+def sync_checkout(args):
     default, branch, target = checkout_base(dry_run=args.dry_run)
     if branch != default:
         # Dropping a copy normally means advancing the index underneath it.
