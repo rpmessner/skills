@@ -53,7 +53,7 @@ This is the coordinator's state machine. `closed` includes cleanup, not just a p
 - Decision: `docket question new --ticket <id> --kind choice` (yes/no: `--kind confirm`) with `--title`, `--ask`, choice options and `--recommendation`.
 - Only Ryan can try or run, or he takes over: `docket step create '<instruction>' --ticket <id> --then 'Resume <id>: <next action>'`. When he takes over, first read [go-queue.md → Hold](go-queue.md#hold) for the run sheet fields.
 - PR: neither. Use Pull requests (Close out step 6).
-- An open pull request, question or step is already the ask. Never add a second ask or an owner hold beside it.
+- An open pull request, question or step is already the ask; to add a different ask, withdraw the open question or step and file one ask covering both. Never add a second ask or an owner hold beside it.
 - Never set Go, change build limits or answer for Ryan.
 
 Raise **needs coordinator** to Ryan in the same turn per **Owner asks**; the app's badge alone is insufficient. Forward his answer with `hc send <address> "<answer>"`. Use that same channel for review findings and new instructions. Do not force a send through a permission dialog: read it and obtain the decision first.
