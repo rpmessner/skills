@@ -19,7 +19,7 @@ def ticket(ticket_id, status, go=None, kind='task', blocked_by=()):
 class GoStateTest(unittest.TestCase):
     def run_script(self, tickets, queued=(), running=(), ready=(), pickup=None, builds=(),
                    published=(), holds=None, other=(), stalled=(), skipped=(), questions=(), steps=(),
-                   why=None, board=None, labels=None, peer=None, scope=None):
+                   why=None, board=None, labels=None, peer=None, scope=None, reviewed=()):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         subprocess.run(['git', 'init', '-q', temp.name], check=True)
@@ -37,6 +37,10 @@ class GoStateTest(unittest.TestCase):
             (folder / 'loop.md').write_text(
                 f'- Branch: fix/{key}\n- Terminal: {address}\n- Report: {folder}/report-r2.md\n')
             (folder / ('report-r2.md' if current else 'report.md')).touch()
+            with (folder / 'loop.md').open('a') as loop:
+                for ticket_id, name in reviewed:
+                    if ticket_id == key:
+                        loop.write(f'- Reviewed: {folder}/{name} at 2026-12-17T01:00:00Z\n')
         if labels is not None:
             hc = root / 'hc'
             hc.write_text(f'''#!{sys.executable}
@@ -296,6 +300,14 @@ else: sys.exit(2)
         self.assertEqual(result.returncode, 4, result.stderr)
         self.assertEqual([r['id'] for r in out['unreported']], ['a-1'])
         self.assertTrue(out['unreported'][0]['report'].endswith('/a-1/report-r2.md'))
+
+    def test_legacy_board_skips_only_exact_current_review(self):
+        result, out = self.run_script(
+            [ticket(key, 'in_progress') for key in ('a-1', 'a-2')],
+            builds=[('a-1', 'done', True), ('a-2', 'idle', True)],
+            reviewed=[('a-1', 'report.md'), ('a-1', 'report-r2.md'), ('a-2', 'report-r2.md.old')])
+        self.assertEqual(result.returncode, 4, result.stderr)
+        self.assertEqual([row['id'] for row in out['unreported']], ['a-2'])
 
     def test_closed_children_do_not_hide_open_descendants(self):
         result, out = self.run_script([

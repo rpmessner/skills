@@ -402,6 +402,19 @@ def check_publish(a):
                     and f'Captured: {a.target} {prior[2]}' in body):
                 a.capture_head = prior[2]
         check_captures(a, approvals)
+    if a.terminal:
+        with document(a.ticket, 'loop').open('r+') as record:
+            fcntl.flock(record, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            require(os.fstat(record.fileno()).st_nlink == 1, 'unsafe loop.md')
+            text = record.read()
+            report = Path.cwd() / a.report
+            require(loop_record.current_report(text) == str(report),
+                    'report changed during publish')
+            if not loop_record.reviewed(text, report):
+                if not text.endswith('\n'):
+                    record.write('\n')
+                stamp = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+                LAUNCH['note'](record, 'Reviewed', f'{report} at {stamp}')
 
 
 def merge(a):
