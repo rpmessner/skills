@@ -324,6 +324,22 @@ def quoted_brief(text, tickets, design, approved):
                   text, flags=re.M | re.S)
 
 
+def check_provider(model):
+    provider, separator, _ = model.partition('/')
+    if not separator:  # pi also accepts unqualified model names
+        return
+    if not re.fullmatch(r'[\w][\w.-]*', provider):
+        raise ValueError('invalid model provider')
+    try:
+        listing = output('pi', '--list-models', provider, stderr=subprocess.PIPE, timeout=15)
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(f'launch: cannot run pi --list-models: {exc}; skipping provider check', file=sys.stderr)
+        return
+    # pi fuzzy-matches across columns and prints a message on an empty result.
+    if not any(line.split()[:1] == [provider] for line in listing.splitlines()):
+        raise ValueError(f'pi lists no models for {provider}; choose another model')
+
+
 def prepare(args):
     repo = Path.cwd()
     if not re.fullmatch(r'[a-z0-9]+(-[a-z0-9]+)*', args.name):
@@ -361,6 +377,8 @@ def prepare(args):
     coordinator = os.environ['HC_TERMINAL_ID']
     if any('\n' in str(v) or '\r' in str(v) for v in (tree, repo, model, coordinator, *tickets)):
         raise ValueError('multiline loop field')
+    if args.command == 'go' and not args.self:
+        check_provider(model)
     if not args.worktree or not tree.exists():
         start_point = check_branch(repo, args.branch)
         if tree.exists() or tree.is_symlink():
@@ -402,6 +420,7 @@ def prepare(args):
     with brief.open('x') as file:
         file.write(text)
     print(brief)
+    return model
 
 
 def note(record, key, value):
@@ -461,6 +480,9 @@ def replace_design(record, text, old, lines):
 LIFECYCLE = {
     ('prepared', 'fill'): ('prepared', 'fill'),
     ('prepared', 'start'): ('launched', 'launch'),
+    ('launched', 'restart'): ('checking restart', 'check terminal'),
+    ('round launched', 'restart'): ('checking restart', 'check terminal'),
+    ('checking restart', 'gone'): ('launched', 'restart'),
     ('launched', 'round'): ('checking round', 'check terminal'),
     ('round launched', 'round'): ('checking round', 'check terminal'),
     ('checking round', 'live'): ('round prepared', 'write round'),
@@ -585,14 +607,16 @@ def prepared(ticket, event):
             terminal = fields.get('Terminal', '').split()
             if not terminal or not re.fullmatch(r't[0-9a-z]+', terminal[0]):
                 raise ValueError(f'no valid Terminal; inspect {loop}')
-            if DESIGN_ROUND in fields['Design']:
+            if event == 'round' and DESIGN_ROUND in fields['Design']:
                 raise ValueError(f'design round; inspect {loop}')
             _, live = available(fields['Build name'], tickets, Path(fields['Worktree']), previous=terminal[0])
+            if live and event == 'restart':
+                raise ValueError(f'recorded terminal {live} is still live')
             if live:
                 idle_turn(live)
             phase, effect = lifecycle_step(phase, 'live' if live else 'gone')
         if effect == 'refuse':
-            reason = 'no launched terminal' if event == 'round' else 'already attempted'
+            reason = 'no launched terminal' if event in ('round', 'restart') else 'already attempted'
             raise ValueError(f'{reason}; inspect {loop}')
         if effect != 'write round' and fields['Coordinator'] != os.environ['HC_TERMINAL_ID']:
             raise ValueError('ticket or coordinator mismatch')
@@ -750,8 +774,14 @@ def check_round_pickup(ticket, ready, shown, stalled, live):
         raise ValueError(f'{ticket}: inspect docket stalled ({kind})')
 
 
-def start(ticket):
-    with prepared(ticket, 'start') as (record, fields, brief, loop_text, effect), ExitStack() as registration:
+def start(ticket, *, restart=False, model=None, checked_model=None):
+    event = 'restart' if restart else 'start'
+    with ExitStack() as build, ExitStack() as registration:
+        # Restart checks the previous terminal inside prepared(). Keep that check
+        # under the registration lock, but only hold the loop during confirmation.
+        if restart:
+            registration.enter_context(instruct.checkout_lock())
+        record, fields, brief, loop_text, effect = build.enter_context(prepared(ticket, event))
         resuming = effect == 'resume'
         name = fields['Build name']
         tickets = fields['Tickets'].split()
@@ -761,16 +791,28 @@ def start(ticket):
             raise ValueError(f'fill all slots in {brief}')
         tree = Path(fields['Worktree'])
         check_branch(tree, fields['Branch'])
-        head = round_tree(fields) if resuming else check_tree(tree, fields['Branch'])
+        head = round_tree(fields) if resuming or restart else check_tree(tree, fields['Branch'])
+        if restart:
+            if head != fields['Base SHA']:
+                raise ValueError('worktree HEAD differs from recorded base')
+            report = Path(fields['Report'])
+            if os.path.lexists(report):
+                raise ValueError(f'existing report: {report}')
+            if report != document(ticket, 'report'):
+                raise ValueError(f'unexpected report path: {report}')
+            if model is not None and not re.fullmatch(r'[\w.-]+/\S+', model):
+                raise ValueError('expected --model provider/model')
+        else:
+            registration.enter_context(instruct.checkout_lock())
         if head != fields.get('Round HEAD', fields['Base SHA']):
             raise ValueError('worktree HEAD changed since prepare')
-        # Serialize the last ownership and slot reads through terminal registration,
-        # not the subsequent wait for the agent to start working.
-        registration.enter_context(instruct.checkout_lock())
         own, flags = check_scope(tickets)
         # This dispatch-only field is not part of docket doc show's projection.
         if loop_record.fields(loop_text).get('Coordinator scope') != own:
             raise ValueError(f'{ticket}: coordinator scope changed since prepare')
+        selected = model or fields['Model']
+        if selected != checked_model:
+            check_provider(selected)
         capacity = json.loads(output('docket', 'capacity', '--json'))
         if isinstance(capacity, dict) and capacity.get('status') == 'parked':
             raise ValueError(f'{ticket}: this project is parked; only the owner brings it back')
@@ -810,7 +852,7 @@ def start(ticket):
                 raise ValueError(f'{ticket}: global limit unset; the owner must set the build limit')
             if capacity.get('status') == 'limit reached':
                 raise ValueError(f'{ticket}: limit reached; wait for a running build to finish')
-        if resuming:
+        if resuming or (restart and not proposal):
             if len(rows) > 1:
                 raise ValueError(f'{ticket}: ambiguous docket ready --go')
             shown = json.loads(output('docket', 'show', ticket, '--json')) if not rows else None
@@ -819,21 +861,24 @@ def start(ticket):
             check_round_pickup(ticket, rows[0] if rows else None, shown, accounted, live)
         elif not proposal and pickups != ['unclaimed']:
             raise ValueError(f'{ticket} not unclaimed in docket ready --go')
-        if not resuming:
+        if not resuming and not restart:
             available(name, tickets, tree)
         if not live and not proposal and not in_next:
             remaining = capacity.get('remaining')
-            if not (resuming and capacity.get('status') == 'available' and type(remaining) is int and remaining > 0):
+            if not ((resuming or restart) and capacity.get('status') == 'available' and type(remaining) is int and remaining > 0):
                 raise ValueError(f'{ticket} not in docket capacity next')
 
         prompt = f'Read {brief} and do what it says.'
         command = ['hc', 'run', '--bg', '--outlive-parent', '--json', '--name', name,
                    '--cwd', tree, '--label', f'ticket={ticket}', '--label', f'herdr.space={name}',
                    *(['--label', f'scope={own}'] if own else []),
-                   '--', 'env', f'DEVSERVE_OWNER={name}', 'pi', '--model', fields['Model'], prompt]
+                   '--', 'env', f'DEVSERVE_OWNER={name}', 'pi', '--model', selected, prompt]
         approved = check_approval(design, tickets, launching=not resuming, records=False)
         instruct.check_stops(tickets)  # Do not change Design on a refused start.
-        if resuming:
+        if restart:
+            if design != fields['Design']:
+                design_error('restart must match loop.md')
+        elif resuming:
             old = fields['Design']
             none = ([NO_DESIGN], [NO_DESIGN.rstrip('.')])
             if not old and design in none:
@@ -854,13 +899,22 @@ def start(ticket):
         if effect == 'send':
             output('hc', 'send', live, prompt)
         # A refused send is retryable; even a failed run can leave a live terminal.
-        note(record, 'Launch', 'attempted')
+        if restart:
+            stamp = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+            previous = fields['Terminal'].split()[0]
+            if not loop_text.endswith('\n'):
+                record.write('\n')
+            note(record, 'Restart', f'{stamp} previous terminal {previous}, reason startup failed')
+            if model is not None:
+                note(record, 'Restart model', model)
+        else:
+            note(record, 'Launch', 'attempted')
         deadline = time.monotonic() + 60
         try:
             address = live or json.loads(output(*command, timeout=60))['address']
             if not isinstance(address, str) or not address.strip():
                 raise ValueError('missing hc run address')
-            note(record, 'Terminal', address)
+            note(record, 'Restart terminal' if restart else 'Terminal', address)
         except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
             return launch_error(record, exc)
         registration.close()
@@ -919,9 +973,11 @@ def main():
     design_cmd = commands.add_parser('design', help='record an approved pick for a running build')
     design_cmd.add_argument('--design', action='append', required=True, help=f'repeat {DESIGN_FORM}')
     start_cmd = commands.add_parser('start', help='start or retry a filled brief after a refused start')
+    restart_cmd = commands.add_parser('restart', help='retry an untouched build after startup failed')
+    restart_cmd.add_argument('--model')
     round_cmd = commands.add_parser('round', help='prepare a fix round, or fill and start it with --from')
     round_cmd.add_argument('--from', dest='source', type=Path, help='findings under ## This round; other fills optional')
-    for command in (fill_cmd, design_cmd, start_cmd, round_cmd):
+    for command in (fill_cmd, design_cmd, start_cmd, restart_cmd, round_cmd):
         command.add_argument('ticket')
     args = parser.parse_args()
     if Path.cwd() != main_checkout(Path.cwd()):
@@ -931,14 +987,16 @@ def main():
     if args.command in ('prepare', 'go'):
         if args.command == 'go' and not args.self and not args.source:
             go.error('--from is required for a build')
-        prepare(args)
+        checked_model = prepare(args)
         if args.command == 'go' and not args.self:
             try:
                 fill(args.ticket, args.source)
             except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
                 raise ValueError(f'{exc}; retry launch.py fill {args.ticket} --from <file> '
                                  f'then launch.py start {args.ticket}') from exc
-            return start(args.ticket)
+            return start(args.ticket, checked_model=checked_model)
+    elif args.command == 'restart':
+        return start(args.ticket, restart=True, model=args.model)
     elif args.command == 'round':
         prepare_round(args.ticket, args.source)
         if args.source:

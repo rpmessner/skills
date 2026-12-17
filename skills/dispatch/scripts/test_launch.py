@@ -2,6 +2,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -51,7 +52,8 @@ name = Path(sys.argv[0]).name
 args = sys.argv[1:]
 with open(os.environ['LOG'], 'a') as log:
     print(json.dumps([name, *args]), file=log)
-if os.getenv('CHECK_LOCK') and (args[0] in ('capacity', 'ready', 'run') or args[:2] == ['get','t75']):
+if os.getenv('CHECK_LOCK') and (args[0] in ('capacity', 'ready', 'run', '--list-models')
+                                or args[:2] in (['get','t75'], ['ls','--all'])):
     import fcntl
     with open('.git/dispatch-ask.lock', 'a') as lock:
         try:
@@ -71,6 +73,8 @@ elif name == 'docket' and args == ['ls','--json']:
                       dict(id='demo-nested',type='epic',parent='demo-a'),
                       dict(id='demo-1',type='task',parent=os.getenv('PARENT','demo-nested')),
                       dict(id='demo-2',type='task',parent='demo-b')]))
+elif name == 'pi' and args[0] == '--list-models':
+    print(os.getenv('MODELS', f'provider model context\\n{args[1]} example 128K'))
 elif name == 'docket' and args == ['branch', '--json']:
     if 'BRANCHES' not in os.environ:
         print("error: unknown command 'branch'. Did you mean 'docket graph'?", file=sys.stderr)
@@ -130,6 +134,8 @@ elif name == 'docket' and args[:3] == ['ready', '--go', '--scope']:
     print(json.dumps([dict(id='demo-1',parent=parent,pickup='unclaimed')] if include else []))
 elif name == 'docket' and args == ['ready', '--go', '--json']:
     print(os.getenv('READY', '[{"id":"demo-1","pickup":"unclaimed"}]'))
+elif name == 'docket' and args == ['stalled', '--scope', 'demo-a', '--json']:
+    print(json.dumps(dict(tickets=[dict(id='demo-1', accounted=dict(kind='unclaimed'))], skipped=[])))
 elif name == 'docket' and args == ['stalled', '--json']:
     print(os.getenv('STALLED', '{"tickets":[],"skipped":[]}'))
 elif name == 'docket' and args[0] == 'update':
@@ -546,6 +552,42 @@ else:
         self.assertNotIn('<<FILL:', self.brief.read_text())
         run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
         self.assertEqual(run[-3:], ['--model', 'test-model', f'Read {self.brief} and do what it says.'])
+
+    def test_go_checks_provider_before_prepare(self):
+        for listing in ('', 'No models matching "missing"', 'provider model\nother missing-model'):
+            self.env['MODELS'] = listing
+            error = self.go('--model', 'missing/model', '--from', self.root/'fills.md', code=2)
+            self.assertIn('missing', error)
+            self.assertIn('choose another model', error)
+            self.assertIn(['pi', '--list-models', 'missing'], self.calls)
+            self.assertFalse(self.tree.exists() or self.loop.exists())
+            self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
+
+    def test_start_and_restart_check_provider(self):
+        self.prepare('--model', 'first/model')
+        self.fill()
+        self.env['MODELS'] = ''
+        self.unchanged('start', 'choose another model')
+        del self.env['MODELS']
+        self.cli('start', 'demo-1')
+        self.env['MODELS'] = 'first model'
+        before = self.loop.read_text()
+        error = self.cli('restart', 'demo-1', '--model', 'second/model', code=2)
+        self.assertIn('second', error)
+        self.assertEqual(before, self.loop.read_text())
+        self.assertEqual(sum(c[:2] == ['hc', 'run'] for c in self.calls), 1)
+
+    def test_unrunnable_pi_warns_without_blocking(self):
+        self.prepare()
+        self.fill()
+        (self.root/'pi').unlink()
+        (self.root/'git').symlink_to(shutil.which('git'))
+        self.env['PATH'] = str(self.root)
+        result = subprocess.run([sys.executable, SCRIPT, 'start', 'demo-1'], env=self.env,
+                                cwd=self.repo, capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('cannot run pi', result.stderr)
+        self.assertEqual(result.stdout.strip(), 't9')
 
     def test_go_stops_at_fill(self):
         source = self.root/'fills.md'
@@ -1003,6 +1045,80 @@ else:
         self.assertFalse(any(c[:2] == ['docket', 'update'] for c in self.calls))
         self.cli('start', 'demo-1', code=2)
         self.assertEqual(sum(c[:2] == ['hc', 'run'] for c in self.calls), 1)
+
+    def failed_start(self):
+        self.prepare('--model', 'first/model')
+        self.fill()
+        self.env['GET'] = '{"state":"live","turn":0,"status":{"state":"idle"}}'
+        self.cli('start', 'demo-1', code=1)
+        self.assertIn('status=idle turn=0', self.loop.read_text())
+        del self.env['GET']
+        self.env.update(ADDRESS='t10', BRIEF_SUFFIX='-r2')
+        self.log.write_text('')
+
+    def test_restart_after_idle_start(self):
+        self.failed_start()
+        self.unchanged('start', 'already attempted')
+        findings = self.root/'findings.md'
+        findings.write_text('## This round\nRetry')
+        self.assertIn('mismatched round paths', self.cli('round', 'demo-1', '--from', findings, code=2))
+        before = self.loop.read_text()
+        (self.tree/'.pi').mkdir()
+        (self.tree/'.pi/session').touch()
+        self.assertEqual(self.cli('restart', 'demo-1', '--model', 'second/model'), 't10')
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertEqual(run[-3:], ['--model', 'second/model', f'Read {self.brief} and do what it says.'])
+        text = self.loop.read_text()
+        self.assertTrue(text.startswith(before))
+        self.assertIn('- Model: first/model', before)
+        self.assertIn('- Terminal: t9', before)
+        self.assertRegex(text, r'- Restart: \S+ previous terminal t9, reason startup failed')
+        self.assertIn('- Restart model: second/model', text)
+        self.assertIn('- Restart terminal: t10', text)
+        self.assertIn('status=working', text[len(before):])
+
+    def test_restart_scoped_build(self):
+        self.env['OWN'] = json.dumps(dict(role='coordinator', scope='demo-a'))
+        self.failed_start()
+        self.env['CHECK_LOCK'] = '1'
+        self.assertEqual(self.cli('restart', 'demo-1', '--model', 'second/model'), 't10')
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        labels = [run[i+1] for i, arg in enumerate(run) if arg == '--label']
+        self.assertIn('ticket=demo-1', labels)
+        self.assertIn('scope=demo-a', labels)
+        self.assertEqual(run[run.index('--model') + 1], 'second/model')
+        self.assertIn(['docket', 'stalled', '--scope', 'demo-a', '--json'], self.calls)
+        self.assertIn('- Coordinator scope: demo-a', self.loop.read_text())
+        self.assertIn('- Restart terminal: t10', self.loop.read_text())
+
+    def test_restart_guards(self):
+        self.prepare()
+        self.fill()
+        self.unchanged('restart', 'no launched terminal')
+        self.cli('start', 'demo-1')
+        self.log.write_text('')
+        row = dict(address='t9', name='demo-build', state='live', cwd=str(self.tree))
+        self.env.update(LIVE='idle', TERMINALS=json.dumps([row]))
+        self.unchanged('restart', 'still live')
+        del self.env['LIVE'], self.env['TERMINALS']
+        report = self.docs/'report.md'
+        report.touch()
+        self.unchanged('restart', 'existing report')
+        report.unlink()
+        (self.tree/'work').touch()
+        self.unchanged('restart', 'dirty worktree')
+        (self.tree/'work').unlink()
+        self.git('-c', 'user.name=Test', '-c', 'user.email=test@example.org',
+                 'commit', '-qm', 'work', '--allow-empty', cwd=self.tree)
+        self.unchanged('restart', 'base')
+        self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
+
+    def test_restart_finished_stale_claim(self):
+        self.failed_start()
+        self.env.update(TERMINALS='[{"address":"t9","state":"finished","name":"demo-build"}]',
+                        READY=json.dumps([CLAIM]), CAPACITY='{"running":0,"next":[],"remaining":1,"status":"available"}')
+        self.assertEqual(self.cli('restart', 'demo-1'), 't10')
+        self.assertNotIn('Restart model:', self.loop.read_text())
 
     def test_idle_does_not_confirm(self):
         self.prepare()
