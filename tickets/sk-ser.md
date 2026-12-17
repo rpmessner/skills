@@ -2,7 +2,7 @@
 id: sk-ser
 title: "Retire accepts a local merge that adds nothing after publish"
 type: chore
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-16
-closed: null
-close_reason: null
+closed: 2026-12-16
+close_reason: "PR 141 merged: retire accepts local merges after publish whose other parents are in the base and whose tree matches the base or the pull request merge, naming each; publish warns that later commits are not in the pull request. 396 tests pass."
 ---
 
 ## For you

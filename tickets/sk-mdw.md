@@ -2,7 +2,7 @@
 id: sk-mdw
 title: "Focusing a repo from docket starts both sessions and opens chat"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-16
-closed: null
-close_reason: null
+closed: 2026-12-16
+close_reason: "PR 140 merged: coordinator-start --pair works headless (two-role JSON) and with --focus --expect (starts missing chat, focuses chat); tabs renamed coordinator and chat, also beside a plain shell. Tried for real on the skills space. 396 tests pass."
 ---
 
 ## For you
