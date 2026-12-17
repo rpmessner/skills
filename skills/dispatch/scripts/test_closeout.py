@@ -1585,7 +1585,44 @@ No'''
             notes.write('- 2026-01-02 user: [instruction abc done] idle\n'
                         '- 2026-01-02 user: [instruction def done] resumed\n')
 
+    def test_review_survives_failed_push_until_next_round(self):
+        self.use_real_documents()
+        Path(self.prepare()).write_text(NONVISUAL)
+        self.launch('start', 'x-1')
+        self.report.write_text('verified')
+        loop = self.docs/'loop.md'
+
+        def unreported(report):
+            board = dict(board='empty', stale_holds=[], finished_epics=[], go_outside_queue=[],
+                         needs_design=[], needs_attention=[], skipped_builds=[],
+                         unreported=[{'id': 'x-1', 'report': str(report)}])
+            env = dict(self.env, BOARD_TEST='1', STALLED=json.dumps(board))
+            env.pop('HC_TERMINAL_ID')
+            result = subprocess.run([sys.executable, SCRIPT.with_name('go-state.py')], cwd=self.repo,
+                                    env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 4, result.stderr)
+            return json.loads(result.stdout)['unreported']
+
+        self.cli(*PUBLISH, code=2)  # Missing gate: not accepted yet.
+        self.assertTrue(unreported(self.report))
+        hook = self.remote/'hooks/pre-receive'
+        hook.write_text('#!/bin/sh\nexit 1\n')
+        hook.chmod(0o755)
+        for _ in range(2):
+            self.assertIn('failed at push', self.publish(code=1))
+            self.assertEqual(unreported(self.report), [])
+        self.assertEqual(loop.read_text().count('- Reviewed: '), 1)
+        self.assertIn(f'- Reviewed: {self.report} at ', loop.read_text())
+
+        self.terms.write_text('[]')
+        Path(self.launch('round', 'x-1')).write_text(NONVISUAL)
+        self.launch('start', 'x-1')
+        report = self.docs/'report-r2.md'
+        report.write_text('corrected')
+        self.assertTrue(unreported(report))
+
     def test_running_publish_is_not_unreported(self):
+        self.prepare('--self')  # No report acknowledgement: isolate the live publish lock.
         board = dict(board='empty', stale_holds=[], finished_epics=[], go_outside_queue=[], needs_design=[],
                      needs_attention=[], skipped_builds=[], unreported=[{'id': 'x-1'}, {'id': 'x-2'}])
         self.env.pop('HC_TERMINAL_ID', None)
