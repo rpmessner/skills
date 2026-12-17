@@ -2,7 +2,7 @@
 id: sk-aic
 title: "ask.py silently reuses a ticket's open question for a different ask"
 type: chore
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-17
-closed: null
-close_reason: null
+closed: 2026-12-17
+close_reason: "PR #161 merged at 256a44c; ask.py refuses a different open question or step (exit 2, names the open record and the withdraw-then-combine path); reuse unchanged for the same ask and open pull requests."
 ---
 
 ## For you
