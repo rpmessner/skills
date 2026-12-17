@@ -1788,6 +1788,19 @@ No'''
         self.cli(*PUBLISH, '--gate', command)
         self.assertEqual((self.root/'runs').read_text().splitlines(), [start])
 
+    def test_document_retry_keeps_pass_after_clean_merge(self):
+        command = 'echo ran >> "$HOME/runs"'
+        self.cli('gate', 'x-1', '--gate', command)
+        self.work_branch()
+        hook = self.repo/'.git/hooks/pre-commit'
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text('#!/bin/sh\nexit 1\n')
+        hook.chmod(0o755)
+        self.assertIn('failed at documents', self.cli(*PUBLISH, '--gate', command, code=1))
+        hook.unlink()
+        self.cli(*PUBLISH, '--gate', command)
+        self.assertEqual((self.root/'runs').read_text().splitlines(), ['ran'])
+
     def test_documents_commit_with_unexpected_code_needs_fresh_pass(self):
         command = 'git rev-parse HEAD >> "$HOME/runs"'
         start = self.git(self.tree, 'rev-parse', 'HEAD')

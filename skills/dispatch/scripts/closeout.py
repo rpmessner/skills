@@ -63,7 +63,8 @@ def run(*args, cwd=None):
 def checkout(a):
     if a.ticket is not None:
         require(re.fullmatch(r'[a-zA-Z0-9][\w.-]*', a.ticket), 'invalid ticket')
-    a.default, a.base, a.target = SYNC['checkout_base'](dry_run=a.command == 'gate' or (a.command == 'records' and a.list))
+    dry_run = a.command == 'gate' or (a.command == 'records' and a.list)
+    a.default, a.base, a.target = SYNC['checkout_base'](dry_run=dry_run)
     a.separate = a.base != a.default
     a.protected = a.target if a.separate else 'HEAD'
     if a.command in ('publish', 'records') and not a.separate:
@@ -439,8 +440,11 @@ def merge(a):
     run('git', 'merge', '--no-ff', '-m', subject, a.target, cwd=a.tree)
     clean(a)
     a.merged = git(a.tree, 'rev-parse', 'HEAD')
-    if a.merged != a.head and git(a.tree, 'show', '-s', '--format=%P', a.merged) != f'{a.head} {a.target}':
+    if a.receipt and a.merged != a.head and git(a.tree, 'show', '-s', '--format=%P', a.merged) != f'{a.head} {a.target}':
         a.receipt = None
+    if a.receipt:
+        # A retry after a rejected documents commit starts at the clean merge.
+        carry_pass(a, a.merged)
 
 
 def check_copied_documents(a):
@@ -584,6 +588,8 @@ def build_records(a, closed):
         folder = Path('builds') / ticket_id
         for path in safe_path(Path.cwd(), folder).rglob('*'):
             relative = path.relative_to(Path.cwd())
+            if relative == a.pr.parent/'gates.json':
+                continue  # The live receipt follows the commit; never commit it into itself.
             if SYNC['managed'](relative) and (path.is_symlink() or not path.is_dir()):
                 require(safe_path(Path.cwd(), relative).is_file(), f'not a record file: {path}')
                 files.add(relative)
@@ -665,15 +671,20 @@ def save_record(path, record):
     os.replace(tmp.name, path)
 
 
-def gates(a):
+def carry_pass(a, tip):
+    tested = a.receipt.get('tested', a.receipt['tip'])
     record = safe_path(Path.cwd(), a.pr.parent/'gates.json')
+    save_record(record, dict(a.receipt, tested=tested, base=a.target, tip=tip))
+
+
+def gates(a):
     if a.receipt:
         clean(a)
         require(git(a.tree, 'rev-parse', 'HEAD') == a.head, 'commit changed before reuse')
         if a.command == 'publish':
-            tested = a.receipt.get('tested', a.receipt['tip'])
-            save_record(record, dict(a.receipt, tested=tested, base=a.target, tip=a.head))
+            carry_pass(a, a.head)
         return
+    record = safe_path(Path.cwd(), a.pr.parent/'gates.json')
     record.unlink(missing_ok=True)  # A failed rerun must not leave a green receipt.
     results = run_gates(a, a.tree, a.branch, a.head)
     save_record(record, dict(base=a.target, tip=a.head, gates=results))
