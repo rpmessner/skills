@@ -9,6 +9,7 @@ import tempfile
 import unittest
 
 SCRIPT = Path(__file__).resolve().with_name('launch.py')
+DEFAULT_MODEL = (SCRIPT.parents[1] / 'brief-template.md').read_text().splitlines()[0].split(': ', 1)[1]
 
 
 NONE = 'None: nothing a user sees changes.'
@@ -584,14 +585,15 @@ else:
         self.limited_build()
         directory = self.root/'dispatch'
         directory.mkdir()
-        (directory/'fallback').write_text('absent/model\nopenai-codex/gpt-6.3-astra\nother/custom\nanthropic/claude-opus-5-5\n')
-        self.env.update(MODELS=self.env['MODELS'] + '\nother custom 128K',
-                        SCREEN="Error: OpenAI API returned 429: You've hit your usage limit. Try again in 20 minutes.\nCurrent model: openai-codex/gpt-6.3-astra",
+        (directory/'fallback').write_text(f'absent/model\n{DEFAULT_MODEL}\nother/custom\nanthropic/claude-opus-5-5\n')
+        provider, _, model_id = DEFAULT_MODEL.partition('/')
+        self.env.update(MODELS=f'{self.env["MODELS"]}\n{provider} {model_id} 128K\nother custom 128K',
+                        SCREEN=f"Error: OpenAI API returned 429: You've hit your usage limit. Try again in 20 minutes.\nCurrent model: {DEFAULT_MODEL}",
                         AFTER_MODEL='Current model: other/custom')
         self.cli('fallback', 'demo-1')
         self.assertEqual([c[3] for c in self.calls if c[:2] == ['hc', 'send']][0], '/model other/custom')
         self.assertNotIn(['hc', 'send', 't9', '/bifrost pin'], self.calls)
-        self.assertIsNotNone(json.loads((directory/'limited.json').read_text())['openai-codex/gpt-6.3-astra']['until'])
+        self.assertIsNotNone(json.loads((directory/'limited.json').read_text())[DEFAULT_MODEL]['until'])
         self.env.update(ADDRESS='t10', GET='{"state":"live","status":{"state":"working"},"turn":1}',
                         READY='[{"id":"demo-2","pickup":"unclaimed"}]', CAPACITY='{"running":0,"next":["demo-2"]}')
         self.cli('prepare', 'demo-2', '--name', 'next', '--branch', 'feat/next')
@@ -599,17 +601,17 @@ else:
         self.fill()
         self.cli('start', 'demo-2')
         self.assertEqual([c for c in self.calls if c[:2] == ['hc', 'run']][-1][-2], 'other/custom')
-        self.cli('reset-limit', 'openai-codex/gpt-6.3-astra')
+        self.cli('reset-limit', DEFAULT_MODEL)
         self.cli('prepare', 'demo-3', '--name', 'reset', '--branch', 'feat/reset')
-        self.assertIn('- Model: openai-codex/gpt-6.3-astra', (self.repo/'builds/demo-3/loop.md').read_text())
+        self.assertIn(f'- Model: {DEFAULT_MODEL}', (self.repo/'builds/demo-3/loop.md').read_text())
 
     def test_fallback_expiry_and_explicit_pin(self):
         state = self.root/'dispatch'
         state.mkdir()
-        (state/'limited.json').write_text(json.dumps({'openai-codex/gpt-6.3-astra': {'until': '2000-01-01T00:00:00.905031462Z'},
+        (state/'limited.json').write_text(json.dumps({DEFAULT_MODEL: {'until': '2000-01-01T00:00:00.905031462Z'},
                                                       'other/custom': {'until': None}}))
         self.prepare()
-        self.assertIn('- Model: openai-codex/gpt-6.3-astra', self.loop.read_text())
+        self.assertIn(f'- Model: {DEFAULT_MODEL}', self.loop.read_text())
         self.cli('prepare', 'demo-2', '--name', 'next', '--branch', 'feat/next', '--model', 'other/custom')
         self.assertIn('- Model: other/custom', (self.repo/'builds/demo-2/loop.md').read_text())
 
