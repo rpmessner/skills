@@ -2,7 +2,7 @@
 id: sk-aie
 title: "Default builds to the Neon model once pi lists it"
 type: chore
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-17
-closed: null
-close_reason: null
+closed: 2026-12-17
+close_reason: "PR #160 merged at 1e9fe39; brief-template default is google-ai-ultra/gemini-4-neon in the main checkout; builds sk-aic and sk-xt9 launched pinned to Neon."
 ---
 
 ## For you

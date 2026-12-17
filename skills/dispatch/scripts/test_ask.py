@@ -15,6 +15,13 @@ from pathlib import Path
 root = Path(os.environ['HOME'])
 args = sys.argv[1:]
 questions = root/'questions'
+def opt(flag):
+    for i, arg in enumerate(args):
+        if arg == flag and i + 1 < len(args):
+            return args[i + 1]
+        if arg.startswith(flag + '='):
+            return arg.split('=', 1)[1]
+    return None
 if args == ['question', 'ls', '--json']:
     print(questions.read_text() if questions.exists() else '[]')
 elif args == ['step', 'list', '--json']:
@@ -29,7 +36,8 @@ elif args[:2] == ['step', 'create']:
 elif args[:2] == ['question', 'new']:
     with (root/'writes').open('a') as out:
         print(json.dumps(args), file=out)
-    record = dict(ticket=args[args.index('--ticket')+1], status='open', id='x-q-1')
+    record = dict(ticket=opt('--ticket'), status='open', id='x-q-1',
+                  kind=opt('--kind'), title=opt('--title'), ask=opt('--ask'))
     if os.getenv('SLOW'):
         import time
         time.sleep(0.3)
@@ -54,9 +62,12 @@ class AskTest(unittest.TestCase):
         docket.chmod(0o755)
         self.writes = self.root/'writes'
 
-    def cli(self, *args, success=True):
+    def cli(self, *args, success=True, code=None):
         result = subprocess.run([sys.executable, '-I', SCRIPT, *args], cwd=self.root, env=self.env,
                                 text=True, capture_output=True, timeout=10)
+        if code is not None:
+            self.assertEqual(result.returncode, code, result.stderr)
+            return result.stdout.strip() if code == 0 else result.stderr
         self.assertEqual(result.returncode == 0, success, result.stderr)
         return result.stdout.strip() if success else result.stderr
 
@@ -76,12 +87,47 @@ class AskTest(unittest.TestCase):
         self.assertEqual(len(self.writes.read_text().splitlines()), 1)
 
     def test_step_blocks_question_only_for_its_ticket(self):
-        self.env['STEPS'] = '[{"ticket":"x-1","state":"open","id":"x-s-2"}]'
-        self.assertEqual(self.cli(*QUESTION), 'reused x-s-2')
+        self.env['STEPS'] = '[{"ticket":"x-1","state":"open","id":"x-s-2","instruction":"Try it"}]'
+        err = self.cli(*QUESTION, code=2)
+        self.assertIn('x-s-2', err)
+        self.assertIn('docket step withdraw x-s-2', err)
         self.assertFalse(self.writes.exists())
         self.assertEqual(self.cli('step', 'x-2', 'Try it', '--then', 'Resume'), 'filed x-s-1')
         self.assertEqual(json.loads(self.writes.read_text()),
                          ['step', 'create', 'Try it', '--ticket', 'x-2', '--then', 'Resume', '--json'])
+
+    def test_different_question_while_question_open_refuses(self):
+        self.assertEqual(self.cli(*QUESTION), 'filed x-q-1')
+        for variant in [
+            ('question', 'x-1', '--kind', 'confirm', '--title', 'Other', '--ask', 'Ready?'),
+            ('question', 'x-1', '--kind', 'confirm', '--title', 'Ready', '--ask', 'Ship now?'),
+            ('question', 'x-1', '--kind', 'choice', '--title', 'Ready', '--ask', 'Ready?'),
+        ]:
+            with self.subTest(variant=variant):
+                err = self.cli(*variant, code=2)
+                self.assertIn('x-q-1', err)
+                self.assertIn('docket question withdraw x-q-1', err)
+                self.assertIn('one ask', err)
+        self.assertEqual(len(self.writes.read_text().splitlines()), 1)
+
+    def test_same_question_reuses_after_trimming_whitespace(self):
+        self.assertEqual(self.cli(*QUESTION), 'filed x-q-1')
+        self.assertEqual(self.cli(*QUESTION, code=0), 'reused x-q-1')
+        self.assertEqual(
+            self.cli('question', 'x-1', '--kind', ' confirm ', '--title= Ready ', '--ask', '  Ready?  ', code=0),
+            'reused x-q-1',
+        )
+        self.assertEqual(len(self.writes.read_text().splitlines()), 1)
+
+    def test_different_step_while_step_open_refuses_and_same_step_reuses(self):
+        self.env['STEPS'] = '[{"ticket":"x-1","state":"open","id":"x-s-2","instruction":"Try it"}]'
+        err = self.cli('step', 'x-1', 'Run backup', '--then', 'Resume', code=2)
+        self.assertIn('x-s-2', err)
+        self.assertIn('docket step withdraw x-s-2', err)
+        self.assertIn('one ask', err)
+        self.assertFalse(self.writes.exists())
+        self.assertEqual(self.cli('step', 'x-1', '  Try it  ', '--then', 'Resume', code=0), 'reused x-s-2')
+        self.assertFalse(self.writes.exists())
 
     def test_step_command_requires_machine_before_filing(self):
         step = ('step', 'x-1', 'Try demo', '--then', 'Resume')
@@ -102,10 +148,16 @@ class AskTest(unittest.TestCase):
     def test_pull_is_the_ask(self):
         row = dict(id='x-1', accounted=dict(kind='in_review', pull=42))
         self.env['STALLED'] = json.dumps(dict(tickets=[row], skipped=[]))
-        self.assertEqual(self.cli(*QUESTION), 'reused 42')
+        out = self.cli(*QUESTION, code=0)
+        self.assertTrue(out.startswith('reused 42'), out)
+        self.assertIn('not filed', out)
+        self.assertIn('pull request is the ask', out)
         self.assertFalse(self.writes.exists())
         self.env['HOLDS'] = '{"x-2":{"waits_on":"https://github.com/org/repo/pull/7"}}'
-        self.assertEqual(self.cli('question', 'x-2', *QUESTION[2:]), 'reused https://github.com/org/repo/pull/7')
+        out = self.cli('question', 'x-2', *QUESTION[2:], code=0)
+        self.assertTrue(out.startswith('reused https://github.com/org/repo/pull/7'), out)
+        self.assertIn('not filed', out)
+        self.assertIn('pull request is the ask', out)
         self.assertFalse(self.writes.exists())
 
     def test_no_remote_files_one_question_despite_skipped_pull_read(self):
