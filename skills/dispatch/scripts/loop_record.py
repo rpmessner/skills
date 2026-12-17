@@ -41,8 +41,24 @@ def read_record(ticket, text):
             result[label] = value
     if data.get('fix_rounds') is not None:
         result['Fix rounds'] = str(data['fix_rounds'])
-    return result
+    return apply_restarts(result, text)
 
 
 def fields(text):
-    return dict(re.findall(r'^- ([\w ]+): (.+)$', text, re.M))
+    return apply_restarts(dict(re.findall(r'^- ([\w ]+): (.+)$', text, re.M)), text)
+
+
+def apply_restarts(result, text):
+    # Docket rejects duplicate Model, Launch and Terminal fields. The model
+    # carries into later rounds; only the active attempt owns a terminal.
+    models = re.findall(r'^- Restart model: (.+)$', text, re.M)
+    if models:
+        result['Model'] = models[-1]
+    current = text.rpartition('\n- Round HEAD: ')[2]
+    _, restart, attempt = current.rpartition('\n- Restart: ')
+    if restart:
+        result.pop('Terminal', None)  # hc run may fail before returning an address
+        terminal = re.search(r'^- Restart terminal: (.+)$', attempt, re.M)
+        if terminal:
+            result['Terminal'] = terminal[1]
+    return result
