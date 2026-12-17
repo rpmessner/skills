@@ -152,8 +152,11 @@ class Instructions(unittest.TestCase):
         submission(True)
         self.cli('stop', 'x-1', key)
         submission(True)
-        self.assertEqual(json.loads(self.holds.read_text()), {'x-1': dict(
-            waits_on='rescope', reason=f'''Stopped on the owner's instruction {key}; to continue, say "resume x-1" in chat''')})
+        holds = json.loads(self.holds.read_text())
+        self.assertEqual(holds['x-1']['waits_on'], f'instruction:{key}')
+        self.assertIn('say "resume x-1" in chat', holds['x-1']['reason'])
+        holds['x-1']['reason'] = 'Edited for clarity'
+        self.holds.write_text(json.dumps(holds))
         resume = self.cli('new', 'x-1', '--text', 'resume x-1').split()[1]
         self.cli('outcome', 'x-1', resume, 'acting', '--evidence', 'resuming')
         submission(True)
@@ -165,7 +168,9 @@ class Instructions(unittest.TestCase):
         self.build()
         key = self.new('--stop').split()[1]
         self.cli('stop', 'x-1', key)
-        replacement = self.holds.read_text().replace(key, 'another')
+        holds = json.loads(self.holds.read_text())
+        holds['x-1']['waits_on'] = 'instruction:012345abcdef'
+        replacement = json.dumps(holds)
         self.holds.write_text(replacement)
         resume = self.cli('new', 'x-1', '--text', 'resume x-1').split()[1]
         for status in ('acting', 'done'):
