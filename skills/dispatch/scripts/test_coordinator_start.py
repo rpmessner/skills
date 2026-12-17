@@ -242,6 +242,14 @@ else:
         self.assertIn('dispatch/chat.md', run[-1])
         self.assertNotIn('dispatch/recovery.md', run[-1])
 
+    def test_owner_chat_reports_failed_reads_as_unknown(self):
+        chat = (SCRIPT.parent.parent / 'chat.md').read_text()
+        rule = next(line for line in chat.splitlines() if line.startswith('- **Answer from records.**'))
+        self.assertIn('fails or says unavailable', rule)
+        self.assertIn('unknown', rule)
+        self.assertIn('which read failed and why', rule)
+        self.assertIn('never report it as a no', rule)
+
     def test_pair_refuses_changed_role_in_finished_record(self):
         chat = dict(self.finished, role='owner-chat', labels={'role': 'coordinator', 'session': SESSION})
         rows = [self.live('coordinator', 't1'), chat]
