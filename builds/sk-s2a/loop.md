@@ -19,3 +19,4 @@
 - Launch: attempted
 - Terminal: t2dn
 - Startup: state=live status=working turn=1
+- Reviewed: ~/dev/utils/skills/builds/sk-s2a/report-r2.md at 2026-12-17T14:48:11Z
