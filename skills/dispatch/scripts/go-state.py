@@ -64,12 +64,21 @@ def hold_time(stamp):
     return datetime.fromisoformat(stamp)
 
 
-def hold_state(tickets, asks, in_review=frozenset()):
+def active_holds():
     holds = read(['docket', 'hold', '--list', '--json'])
     if not isinstance(holds, dict):
         raise ValueError('invalid docket hold list')
+    return holds
+
+
+def stop_holds(holds, stops):
+    return {key for key, hold in holds.items() if hold['waits_on'] == 'rescope'
+            and (key, hold['reason']) in stops}
+
+
+def hold_state(tickets, asks, in_review, holds, stopped):
     now = datetime.now(timezone.utc)
-    waiting = set()
+    waiting = set(stopped)
     dependencies = {}
     for key, hold in holds.items():
         target = hold['waits_on']
@@ -231,7 +240,7 @@ def main():
     try:
         own, peers = coordinator_scope()
         flags = scope_flags(own, peers)
-        pending = instruct.pending()
+        pending, stops = instruct.instruction_state()
         if flags and pending:
             owned = owned_ids(own, peers, ticket_rows('ls'), (row['ticket'] for row in pending))
             pending = [row for row in pending if row['ticket'] in owned]
@@ -247,6 +256,12 @@ def main():
                     not isinstance(report[k], list) or any(not isinstance(row, dict) or not row.get('id')
                                                           for row in report[k]) for k in keys):
                 raise ValueError('invalid docket stalled board')
+            if stops:
+                stopped = stop_holds(active_holds(), stops)
+                for key in ('needs_attention', 'unreported', 'go_outside_queue'):
+                    report[key] = [row for row in report[key] if row['id'] not in stopped]
+                report['stale_holds'] = [row for row in report['stale_holds']
+                                         if (row['id'], row['reason']) not in stops or row.get('other_open_ask')]
             return emit(pending, report['board'] == 'work', *(report[key] for key in keys))
 
         # Legacy docket: reconstruct the board from the original stalled rows.
@@ -271,7 +286,10 @@ def main():
         ready = {t["id"] for t in ticket_rows("ready", *flags)
                  if t["status"] == "open" and t["type"] != "epic"}
         # Queue membership includes approvals inherited from a parent epic.
+        holds = active_holds()
+        stopped = stop_holds(holds, stops)
         attention, skipped, accounted = stopped_builds(report)
+        attention = [row for row in attention if row['id'] not in stopped]
         work = (bool(needs_design or attention or skipped) or "unclaimed" in queued.values()
                 or not ready.issubset(queued))
         outside = []
@@ -279,7 +297,7 @@ def main():
             if ticket["status"] not in ("open", "deferred") or ticket["type"] == "epic":
                 continue
             # docket ls exposes both legacy ticket marks and Git common-dir marks.
-            if ticket.get("go") and ticket["id"] not in queued:
+            if ticket.get("go") and ticket["id"] not in queued and ticket['id'] not in stopped:
                 state = accounted.get(ticket["id"], {})
                 if ticket["status"] == "open" and state.get("kind") in ("blocked_by", "waiting_for_undo"):
                     continue
@@ -307,7 +325,7 @@ def main():
                 if is_open and 'ticket' in row:
                     excluded.add(row['ticket'])
         in_review = {key for key, state in accounted.items() if state['kind'] == 'in_review'}
-        waiting, stale = hold_state(all_tickets, asks, in_review)
+        waiting, stale = hold_state(all_tickets, asks, in_review, holds, stopped)
         if flags:
             stale = [row for row in stale if row['id'] in owned]
         reports = unreported(tickets, excluded | waiting)

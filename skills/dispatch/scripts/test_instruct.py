@@ -23,7 +23,12 @@ if Path(sys.argv[0]).name == 'docket':
     elif a[0] == 'show': print(json.dumps(ticket))
     elif a[0] == 'ls': print(json.dumps([ticket]))
     elif a[:3] == ['doc','path','loop']: print(root/'builds/x-1/loop.md')
-    elif a[0] != 'hold': sys.exit(2)
+    elif a[:2] == ['hold', '--list']: print((root/'holds').read_text())
+    elif a[0] == 'hold':
+        target = a[a.index('--waits-on')+1] if '--waits-on' in a else 'rescope'
+        (root/'holds').write_text(json.dumps({a[1]: dict(waits_on=target, reason=a[a.index('--reason')+1])}))
+    elif a[0] == 'release': (root/'holds').write_text('{}')
+    else: sys.exit(2)
 else:
     coord = dict(address='t1', state='live', cwd=str(root), labels=dict(role='coordinator'))
     build = dict(address='t2', state='live', cwd=str(root/os.getenv('TREE','work')),
@@ -55,6 +60,8 @@ class Instructions(unittest.TestCase):
             path.write_text(f'#!{sys.executable}\n'+FAKE)
             path.chmod(0o755)
         (self.root/'work').mkdir()
+        self.holds = self.root/'holds'
+        self.holds.write_text('{}')
         self.notes = self.root/'notes'
         self.notes.write_text('## Notes\n')
         self.calls = self.root/'calls'
@@ -128,6 +135,43 @@ class Instructions(unittest.TestCase):
         attempt = calls.index(f'docket note x-1 [instruction {key} acting]')
         self.assertLess(calls.index('docket show x-1', attempt), calls.index('hc interrupt'))
         self.assertIn('done',self.cli('status',key))
+
+    def test_stop_holds_without_owner_step_until_resume(self):
+        self.build()
+        key = self.new('--stop').split()[1]
+
+        def submission(blocked):
+            result = subprocess.run([sys.executable, '-c', 'import instruct; instruct.check_stops(["x-1"])'],
+                                    cwd=self.root, env=dict(self.env, PYTHONPATH=str(SCRIPT.parent)),
+                                    capture_output=True, text=True, timeout=10)
+            if blocked:
+                self.assertIn(f'stop {key} blocks submission', result.stderr)
+            else:
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+        submission(True)
+        self.cli('stop', 'x-1', key)
+        submission(True)
+        self.assertEqual(json.loads(self.holds.read_text()), {'x-1': dict(
+            waits_on='rescope', reason=f'''Stopped on the owner's instruction {key}; to continue, say "resume x-1" in chat''')})
+        resume = self.cli('new', 'x-1', '--text', 'resume x-1').split()[1]
+        self.cli('outcome', 'x-1', resume, 'acting', '--evidence', 'resuming')
+        submission(True)
+        self.cli('outcome', 'x-1', resume, 'done', '--evidence', 'confirmed')
+        submission(False)
+        self.assertEqual(json.loads(self.holds.read_text()), {})
+
+    def test_resume_leaves_replacement_hold(self):
+        self.build()
+        key = self.new('--stop').split()[1]
+        self.cli('stop', 'x-1', key)
+        replacement = self.holds.read_text().replace(key, 'another')
+        self.holds.write_text(replacement)
+        resume = self.cli('new', 'x-1', '--text', 'resume x-1').split()[1]
+        for status in ('acting', 'done'):
+            self.cli('outcome', 'x-1', resume, status, '--evidence', 'confirmed')
+        self.assertEqual(self.holds.read_text(), replacement)
+        self.assertNotIn('docket release', self.calls.read_text())
 
     def test_no_interrupt_without_attempt_readback(self):
         self.build()
