@@ -258,6 +258,7 @@ else:
         third = (self.docs/'brief-r3.md').read_text()
         self.assertIn('## Goal\nNew goal', third)
         self.assertIn('## Done when\nGreen', third)
+        self.assertEqual(third.count('closeout.py gate demo-1 --gate'), 1)
         self.assertNotIn('Fix the gate.', third)
         self.assertEqual(third.split('## Skills')[1].split('## Done when')[0],
                          before.split('## Skills')[1].split('## Done when')[0])
@@ -1322,6 +1323,9 @@ else:
         text = self.brief.read_text()
         self.assertIn('## Design\n<<FILL: Design>>\n\n## Done when', text)
         self.assertIn('beyond the Design section, stop', text)
+        done = text.split('## Done when')[1].split('## Report back')[0]
+        self.assertIn(f'cd "{self.repo}"', done)
+        self.assertIn('closeout.py gate demo-1 --gate', done)
         for item in ('hc send t75', 'hc kill', 'guard refuses', 'docket hold', '<<FILL: Goal>>',
                      str(self.repo), str(self.tree), str(self.docs / 'report.md'), self.git('rev-parse', 'HEAD')):
             self.assertIn(item, text)

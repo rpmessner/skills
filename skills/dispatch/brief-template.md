@@ -5,7 +5,7 @@ Default model: openai-codex/gpt-6.3-astra
 ## Standing rules
 - You are a build session. Your coordinator is the Claude Code session in Herdr terminal {coordinator}. Read `hc --skill` before driving terminals.
 - Work only in {worktree} on {branch}. One writer per worktree. Start no child agents unless this brief explicitly authorizes them. Authorized without asking: the fresh test sessions this brief requires, as read-only interactive pi (`hc run --bg`, `--tools read --no-mcp --no-skills --no-context-files --no-session`) labelled `scratch=1` and `ticket={ticket}`, at most five at a time. No other child sessions.
-- Run one heavy command at a time (full suites, compiles, bundlers) under `nice -n 19`. Cap parallel jobs at about a quarter of the machine’s cores using the stack’s settings (e.g. `CARGO_BUILD_JOBS`, `RUST_TEST_THREADS`, `mix test --max-cases`, `-j`). Run focused tests while working, then only the gates named under Done when for paths you touched. Builds never run the Python 3.9 check. Publish runs every gate.
+- Run one heavy command at a time (full suites, compiles, bundlers) under `nice -n 19`. Cap parallel jobs at about a quarter of the machine’s cores using the stack’s settings (e.g. `CARGO_BUILD_JOBS`, `RUST_TEST_THREADS`, `mix test --max-cases`, `-j`). Run focused tests while working. Use the Done when command for the final gates.
 - Never push, open a PR or merge. Commit policy: granular commits authorized here. The coordinator owns publication.
 - Use only the ticket repo's offline ticket and document commands: `docket`, run in the main checkout {repo} (see the `tickets` skill's Ticket tool rule). Never run a tracker's service verbs or start its units. Never run `docket question`, `docket hold`, `docket release` or `docket go` on the real repo from a build. Use a scratch repo for probes.
 - Never run `hc` with `XDG_RUNTIME_DIR` changed.
@@ -33,7 +33,7 @@ The coordinator creates new tickets in the main checkout and closes them after v
 ## Skills
 <<FILL: TDD seams and other skills>>
 - `verify-before-claiming` before writing the report.
-- `code-review` on your diff against {base}: Standards then Spec (the tickets above), plus Risk for persistence, wire formats, public APIs, shared config or concurrency. Run axes in this session, without subagents. Fix Critical and Important findings, then re-run the gate.
+- `code-review` on your diff against {base}: Standards then Spec (the tickets above), plus Risk for persistence, wire formats, public APIs, shared config or concurrency. Run axes in this session, without subagents. Fix Critical and Important findings before the final gate.
 
 ## Decisions already made
 <<FILL: Decisions already made>>
@@ -54,6 +54,7 @@ Send material blockers to the coordinator with `hc send`. Work until every done 
 
 ## Done when
 <<FILL: Done when>>
+- After the final commit, record the listed gates for the paths you touched: `(cd "{repo}" && python3 ~/dev/utils/skills/skills/dispatch/scripts/closeout.py gate {ticket} --gate '<command>')`. Repeat `--gate` in order, one per command, no secrets. It runs in {worktree}. Report the exact command list and passing HEAD. If a gate fails, fix it and repeat at the new HEAD.
 
 ## Report back
 Write one file at the standing-rules report path:
