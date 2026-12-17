@@ -63,7 +63,8 @@ def run(*args, cwd=None):
 def checkout(a):
     if a.ticket is not None:
         require(re.fullmatch(r'[a-zA-Z0-9][\w.-]*', a.ticket), 'invalid ticket')
-    a.default, a.base, a.target = SYNC['checkout_base'](dry_run=a.command == 'records' and a.list)
+    dry_run = a.command == 'gate' or (a.command == 'records' and a.list)
+    a.default, a.base, a.target = SYNC['checkout_base'](dry_run=dry_run)
     a.separate = a.base != a.default
     a.protected = a.target if a.separate else 'HEAD'
     if a.command in ('publish', 'records') and not a.separate:
@@ -362,7 +363,7 @@ def check_captures(a, approvals):
             f'recapture the final comparison and put "Captured: {a.target} {a.head}" in Evidence')
 
 
-def check_publish(a):
+def lock_build(a):
     build(a)
     for ticket_id in sorted(set(a.tickets)):
         path = safe_path(Path.cwd(), Path('.git') / f'dispatch-publish-{ticket_id}.lock')
@@ -371,9 +372,24 @@ def check_publish(a):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as error:
             raise ValueError(f'publish already running for {ticket_id}') from error
+
+
+def check_gate(a):
+    lock_build(a)
     instruct.check_stops(a.tickets)
     require(a.gate and all(g.strip() for g in a.gate), 'provide at least one --gate')
     clean(a)
+    a.head = git(a.tree, 'rev-parse', 'HEAD')
+    try:
+        record = gate_record(a, a.head)
+    except ValueError:
+        # A stale or invalid receipt is a cache miss, never approval evidence.
+        record = None
+    a.receipt = record if record and [g['command'] for g in record['gates']] == a.gate else None
+
+
+def check_publish(a):
+    check_gate(a)
     a.deletions = set()
     a.files = [a.report] if a.terminal else []
     a.files.append(a.pr)
@@ -393,7 +409,7 @@ def check_publish(a):
     if a.marked:
         # Commit the template; only the posted body names the resulting head.
         a.template = body
-        a.head = a.capture_head = git(a.tree, 'rev-parse', 'HEAD')
+        a.capture_head = a.head
         # Retry a failed gate, push or gh call only at the exact tip publish left.
         if a.pending.exists():
             prior = a.pending.read_text().split()
@@ -419,8 +435,16 @@ def check_publish(a):
 
 def merge(a):
     subject = f'chore({a.ticket}): merge {a.base} into {a.branch}'
+    # Invalidate before attempting the merge, including on interruption.
+    safe_path(Path.cwd(), a.pr.parent/'gates.json').unlink(missing_ok=True)
     run('git', 'merge', '--no-ff', '-m', subject, a.target, cwd=a.tree)
     clean(a)
+    a.merged = git(a.tree, 'rev-parse', 'HEAD')
+    if a.receipt and a.merged != a.head and git(a.tree, 'show', '-s', '--format=%P', a.merged) != f'{a.head} {a.target}':
+        a.receipt = None
+    if a.receipt:
+        # A retry after a rejected documents commit starts at the clean merge.
+        carry_pass(a, a.merged)
 
 
 def check_copied_documents(a):
@@ -564,6 +588,8 @@ def build_records(a, closed):
         folder = Path('builds') / ticket_id
         for path in safe_path(Path.cwd(), folder).rglob('*'):
             relative = path.relative_to(Path.cwd())
+            if relative == a.pr.parent/'gates.json':
+                continue  # The live receipt follows the commit; never commit it into itself.
             if SYNC['managed'](relative) and (path.is_symlink() or not path.is_dir()):
                 require(safe_path(Path.cwd(), relative).is_file(), f'not a record file: {path}')
                 files.add(relative)
@@ -591,6 +617,11 @@ def write_documents(a, closed):
         a.pending.touch()
     with ExitStack() as rollback:
         commit_files(a, f'docs({a.ticket}): publish change documents', rollback)
+    if a.receipt and a.head != a.merged:
+        changed = git(a.tree, 'diff', '--name-only', '--no-renames', '-z', a.merged, a.head)
+        if (git(a.tree, 'show', '-s', '--format=%P', a.head) != a.merged
+                or not set(filter(None, changed.split('\0'))) <= set(map(str, a.files))):
+            a.receipt = None
     if a.marked and a.capture_head != a.head:
         diff = subprocess.run(['git', 'diff', '--quiet', '--ignore-submodules=none', a.capture_head,
                                a.head, '--', '.', ':(exclude)builds',
@@ -640,7 +671,19 @@ def save_record(path, record):
     os.replace(tmp.name, path)
 
 
+def carry_pass(a, tip):
+    tested = a.receipt.get('tested', a.receipt['tip'])
+    record = safe_path(Path.cwd(), a.pr.parent/'gates.json')
+    save_record(record, dict(a.receipt, tested=tested, base=a.target, tip=tip))
+
+
 def gates(a):
+    if a.receipt:
+        clean(a)
+        require(git(a.tree, 'rev-parse', 'HEAD') == a.head, 'commit changed before reuse')
+        if a.command == 'publish':
+            carry_pass(a, a.head)
+        return
     record = safe_path(Path.cwd(), a.pr.parent/'gates.json')
     record.unlink(missing_ok=True)  # A failed rerun must not leave a green receipt.
     results = run_gates(a, a.tree, a.branch, a.head)
@@ -839,9 +882,6 @@ def require_gates(a, listed_head):
     record = gate_record(a, listed_head)
     command = f'closeout.py regate {a.ticket}'
     require(record, f"missing gates; run {command} --gate '<command>' for all checks")
-    # GitHub's baseRefOid is the base at the last head push, not the branch tip.
-    if a.command != 'queue':
-        require(record.get('base') == a.target, f'base moved; run {command}')
     return [gate['command'] for gate in record['gates']]
 
 
@@ -1531,7 +1571,7 @@ def install(a):
 
 
 def check_regate(a):
-    build(a)
+    lock_build(a)
     pr = build_pull(a)
     require(pr['state'] == 'OPEN' and pr['isCrossRepository'] is False, 'need an open same-repo PR')
     a.head = pr['headRefOid']
@@ -1683,6 +1723,7 @@ PLANS = {
     'hand-over': (hand_over,),
     'queue': (queue,),
     'install': (check_install, install),
+    'gate': (check_gate, gates),
     'regate': (check_regate, regate),
     'publish': (check_publish, merge, documents, gates, push, pull_request),
     'records': (check_records, records_tree, records_commit, push, pull_request, remove_tree),
@@ -1713,6 +1754,9 @@ def main():
     publish.add_argument('ticket')
     publish.add_argument('--title', required=True)
     publish.add_argument('--gate', action='append')
+    gate = commands.add_parser('gate')
+    gate.add_argument('ticket')
+    gate.add_argument('--gate', action='append', required=True)
     trial = commands.add_parser('regate')
     trial.add_argument('ticket')
     trial.add_argument('--gate', action='append')
