@@ -37,7 +37,8 @@ args = sys.argv[1:]
 with open(os.environ['LOG'], 'a') as log:
     print(json.dumps([name, *args]), file=log)
 if name == 'docket' and args[0] == 'show' and args[2:] == ['--json']:
-    print(json.dumps(dict(id=args[1], type='task' if args[1]=='demo-task' else 'epic',
+    if args[1] == 'demo-missing': sys.exit('unknown ticket')
+    print(json.dumps(dict(id=args[1], status='closed' if args[1]=='demo-closed' else 'open', type='task' if args[1]=='demo-task' else 'epic',
                           parent='demo-a' if args[1]=='demo-child' else None)))
 elif name == 'docket' and args == ['coordinator', '--json']:
     print(os.environ['DOCKET_REPLY'])
@@ -67,6 +68,9 @@ elif name == 'hc' and args[0] == 'ls' and '--label' in args:
     if os.environ['LIST'] == 'error':
         sys.exit('hc unavailable')
     listing = json.loads(os.environ['LIST'])
+    launched = Path(os.environ['LOG']).with_name('launched')
+    if launched.exists():
+        listing['terminals'].extend(json.loads(launched.read_text()).values())
     listing['terminals'] = [t for t in listing['terminals']
                             if not isinstance(t, dict) or t.get('role', 'coordinator') == role]
     if '--all' not in args:
@@ -118,7 +122,7 @@ else:
             stub.chmod(0o755)
 
     def launch(self, *args, listing='{"terminals":[]}', app='on', caller=None,
-               help_text='  --session-id <uuid>', verify=None, run_error=''):
+               help_text='  --session-id <uuid>', verify=None, run_error='', concurrent=False):
         (self.root / 'launched').unlink(missing_ok=True)
         spaces = [
             {'id': 'sp1', 'name': 'demo', 'tabs': [{'terminals': [{'terminal': 't1'}]}]},
@@ -133,8 +137,15 @@ else:
         if caller:
             env['HC_TERMINAL_ID'] = caller
         self.log.write_text('')
-        result = subprocess.run([sys.executable, SCRIPT, *args], cwd=self.repo,
-                                env=env, capture_output=True, text=True)
+        cmd = [sys.executable, SCRIPT, *args]
+        if concurrent:
+            other = subprocess.Popen(cmd, cwd=self.repo, env=env, stdout=subprocess.PIPE,
+                                     stderr=subprocess.PIPE, text=True)
+        result = subprocess.run(cmd, cwd=self.repo, env=env, capture_output=True, text=True)
+        if concurrent:
+            out, err = other.communicate(timeout=10)
+            self.assertEqual(other.returncode, 0, err)
+            self.assertEqual(out, result.stdout)
         self.calls = [json.loads(line) for line in self.log.read_text().splitlines()]
         if '--headless' in args:
             self.assertFalse(any(c[0] == 'herdr-app' for c in self.calls))
@@ -152,6 +163,53 @@ else:
         self.assertEqual(run[run.index('--') + 1:-1], ['claude', '--resume', SESSION])
         self.assertRegex(run[-1], r'closed.*resumed.*new terminal.*\$HC_TERMINAL_ID.*dispatch/recovery\.md'
                          r'.*docket ready --go --json.*go-state\.py.*find your builds.*each live build.*new address')
+
+    def test_issue_start_and_reuse(self):
+        coord = self.live('coordinator', 't4')
+        other = self.live('issue-chat', 't5')
+        other['labels']['ticket'] = 'demo-other'
+        args = ('--issue', 'demo-task', '--headless', '--json', '--chat-agent', 'pi', '--chat-model', 'm')
+        out, run = self.after(coord, other, args=args, concurrent=True)
+        self.assertEqual(json.loads(out), {'chat': dict(address='t9', role='issue-chat', ticket='demo-task')})
+        self.assertIn('herdr.space=custom', run)
+        self.assertIn('ticket=demo-task', run)
+        self.assertIn('role=issue-chat', run)
+        self.assertEqual(run[run.index('--')+1:][:3], ['pi', '--model', 'm'])
+        for word in ('demo-task', 'issue-chat.md', 'docket', 'notes', 'questions', 'steps', 'pull requests', 'build documents'):
+            self.assertIn(word, run[-1])
+        self.assertNotIn('demo-other', run[-1])
+        listing = json.dumps({'terminals': list(json.loads((self.root/'launched').read_text()).values())})
+        self.assertEqual(self.launch(*args, listing=listing).stdout, out)
+        self.assertFalse(any('run' in c for c in self.calls))
+        result = self.launch('--issue', 'demo-task', '--focus', listing=listing)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(any('run' in c for c in self.calls))
+        self.assertIn(['herdr-app', 'do', 'agent.focus', '--terminal', 't9'], self.calls)
+        self.assertIn(['herdr-app', 'do', 'tab.rename', '--id', 'tab-t9', '--name', 'chat demo-task'], self.calls)
+
+    def test_issue_local_repo_only(self):
+        remote = self.live('issue-chat', 'far/t1')
+        remote['labels']['ticket'] = 'demo-task'
+        scoped = self.live('coordinator', 't2')
+        scoped['labels']['scope'] = 'demo-epic'
+        _, run = self.after(remote, scoped, args=('--issue', 'demo-task', '--focus'))
+        self.assertIn('herdr.space=demo', run)
+
+    def test_issue_headless_failure_does_not_print_prompt(self):
+        result = self.launch('--issue', 'demo-task', '--headless', '--json', run_error='1')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, '')
+        self.assertIn('launch failed', result.stderr)
+        self.assertNotIn('issue-chat.md', result.stderr)
+
+    def test_issue_refusals(self):
+        for flags in [('--pair',), ('--global',), ('--scope', 'demo-a'), ('--expect', 't1', '--focus'),
+                      ('--resume-from', 't1', '--headless', '--json')]:
+            self.assertNotEqual(self.launch('--issue', 'demo-task', *flags).returncode, 0)
+            self.assertFalse(any('run' in c for c in self.calls))
+        for key in ('demo-closed', 'demo-missing', 'bad id'):
+            self.assertNotEqual(self.launch('--issue', key, '--headless', '--json').returncode, 0)
+            self.assertFalse(any('run' in c for c in self.calls))
 
     def test_pair_starts_together_then_focuses_only_chat(self):
         result = self.launch('--pair', caller='t3')

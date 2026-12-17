@@ -29,6 +29,12 @@ CHAT_PROMPT = (
     'save a note for the coordinator and say "recorded" only after verifying it.'
 )
 
+ISSUE_PROMPT = (
+    'You are issue-chat for {ticket} only. Follow ~/dev/utils/skills/skills/dispatch/issue-chat.md. '
+    'Use docket commands to read {ticket}, its notes, linked questions, steps, pull requests and '
+    'build documents. Cite those records. Never launch or steer builds.'
+)
+
 GLOBAL_PROMPT = (
     'You are the global coordinator. Read and follow ~/dev/utils/skills/skills/dispatch/global.md '
     'instead of repo dispatch. Wait for notices.'
@@ -118,8 +124,8 @@ def matches_scope(labels, scope):
     return 'scope' not in labels if scope is None else labels.get('scope') == scope
 
 
-def existing(repo, role, expected, headless, scope=None):
-    history = ['--all'] if expected is None else []
+def existing(repo, role, expected, headless, scope=None, *, ticket=None):
+    history = ['--all'] if expected is None and ticket is None else []
     result = subprocess.check_output(['hc', 'ls', *history, '--label', f'role={role}', '--json'],
                                      stderr=subprocess.PIPE if expected is not None else None)
     terminals = json.loads(result)['terminals']
@@ -147,6 +153,10 @@ def existing(repo, role, expected, headless, scope=None):
         if not cwd.is_absolute():
             raise ValueError('incomplete hc terminal record')
         if cwd.resolve() == repo:
+            if ticket is not None:
+                labels = verified_terminal(terminal['address'], repo, role)['labels']
+                if labels['ticket'] != ticket:
+                    continue
             if role == 'coordinator':
                 # Read labels only to sort by scope; the callers verify the terminal
                 # (pair_space, focus) with their own refusal messages.
@@ -279,11 +289,12 @@ def recovery(repo, name, role, finished, fresh, agent, *, headless=False, scope=
     return session, last['address'], agent or 'claude'
 
 
-def start(repo, name, role, space, session, agent, model, headless, scope):
+def start(repo, name, role, space, session, agent, model, headless, scope, *, ticket=None):
     prompt = {
         'global-coordinator': GLOBAL_RESUME_PROMPT if session else GLOBAL_PROMPT,
         'coordinator': RESUME_PROMPT if session else REPO_PROMPT,
         'owner-chat': CHAT_PROMPT,
+        'issue-chat': ISSUE_PROMPT.format(ticket=ticket),
     }[role]
     command = [agent]
     if model:
@@ -304,6 +315,8 @@ def start(repo, name, role, space, session, agent, model, headless, scope):
         else:
             session = None
     labels = ['--label', f'session={session}'] if session else []
+    if ticket:
+        labels.extend(['--label', f'ticket={ticket}'])
     if scope:
         labels.extend(['--label', f'scope={scope}'])
         prompt = (f'You coordinate only initiative {scope}. Leave merges to the repo coordinator. '
@@ -311,17 +324,25 @@ def start(repo, name, role, space, session, agent, model, headless, scope):
     command.append(prompt)
     if agent == 'pi':
         labels.extend(['--label', 'session-agent=pi'])
-    result = subprocess.check_output([
-        'hc', 'run', '--bg', '--outlive-parent', '--json', '--name', name,
-        '--cwd', str(repo), '--label', f'role={role}',
-        *(['--label', f'herdr.space={space}'] if space is not None else []),
-        *labels, '--', *command], stderr=subprocess.PIPE if headless else None)
+    try:
+        result = subprocess.check_output([
+            'hc', 'run', '--bg', '--outlive-parent', '--json', '--name', name,
+            '--cwd', str(repo), '--label', f'role={role}',
+            *(['--label', f'herdr.space={space}'] if space is not None else []),
+            *labels, '--', *command], stderr=subprocess.PIPE if headless else None)
+    except subprocess.CalledProcessError as exc:
+        if not headless:
+            raise
+        # The default exception includes the entire prompt.
+        detail = ' '.join(exc.stderr.decode(errors='replace').splitlines())
+        raise ValueError(f'hc run failed: {detail or exc.returncode}') from exc
     return json.loads(result)['address']
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('repo', nargs='?')
+    parser.add_argument('--issue', metavar='TICKET', help='start or reuse a chat about one ticket')
     parser.add_argument('--scope', metavar='EPIC', help='coordinate one top-level epic')
     parser.add_argument('--global', dest='global_role', action='store_true',
                         help='use the global coordinator instead of a repo')
@@ -340,13 +361,19 @@ def main():
     parser.add_argument('--headless', action='store_true', help='use hc without the Herdr window')
     parser.add_argument('--json', action='store_true', help='return the verified headless address')
     args = parser.parse_args()
+    if args.issue is not None:
+        if (args.pair or args.global_role or args.scope is not None or args.expect is not None
+                or args.resume_from is not None):
+            parser.error('--issue cannot be used with --pair, --global, --scope, --expect or --resume-from')
+        if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', args.issue):
+            parser.error('invalid ticket')
     if args.scope is not None:
         if args.pair or args.global_role:
             parser.error('--scope cannot be used with --pair or --global')
         if not re.fullmatch(r'[A-Za-z0-9.-]+', args.scope):
             parser.error('invalid scope')
-    if not args.pair and (args.chat_agent or args.chat_model):
-        parser.error('chat options require --pair')
+    if not (args.pair or args.issue) and (args.chat_agent or args.chat_model):
+        parser.error('chat options require --pair or --issue')
     if args.global_role and (args.agent or args.model):
         parser.error('agent options require a repo')
     if args.pair and args.global_role:
@@ -378,9 +405,41 @@ def main():
     lock = os.open(repo, os.O_RDONLY)
     try:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        if args.issue:
+            return ensure_issue(args, repo)
         ensure(args, repo, name, role)
     finally:
         os.close(lock)
+
+
+def ensure_issue(args, repo):
+    ticket, role = args.issue, 'issue-chat'
+    record = json.loads(subprocess.check_output(['docket', 'show', ticket, '--json'], cwd=repo))
+    if record['id'] != ticket or not record['status'] or record['status'] == 'closed':
+        raise ValueError(f'{ticket} is not an active ticket in {repo}')
+    address, _ = existing(repo, role, None, args.headless, ticket=ticket)
+    space = None
+    if not address:
+        coordinator, _ = existing(repo, 'coordinator', None, args.headless)
+        space = repo.name
+        if coordinator:
+            labels = verified_terminal(coordinator, repo, 'coordinator', pinned=True)['labels']
+            if 'ticket' in labels or 'scratch' in labels:
+                raise ValueError(f'cannot verify repo coordinator {coordinator}')
+            space = labels.get('herdr.space') or repo.name
+        address = start(repo, f'{repo.name}-chat-{ticket}', role, space, None,
+                        args.chat_agent or 'claude', args.chat_model, args.headless, None, ticket=ticket)
+    labels = verified_terminal(address, repo, role)['labels']
+    if (labels.get('ticket') != ticket or 'scratch' in labels or 'scope' in labels
+            or not labels.get('herdr.space') or (space and labels['herdr.space'] != space)):
+        raise ValueError(f'cannot verify {address} as the chat for {ticket}')
+    if args.headless:
+        print(json.dumps({'chat': {'address': address, 'role': role, 'ticket': ticket}}, separators=(',', ':')))
+        return
+    if args.focus:
+        focus(address)
+    rename_tabs(labels['herdr.space'], {address: f'chat {ticket}'})
+    print(f'chat {ticket}: {address}')
 
 
 def ensure(args, repo, name, role):
@@ -429,14 +488,7 @@ def ensure(args, repo, name, role):
                                             agent, headless=args.headless, scope=args.scope)
         if kind == role and args.resume_from is not None and (previous != args.resume_from or not session):
             raise ValueError(f'{args.resume_from} is not the resumable coordinator for {name}')
-        try:
-            addr = start(repo, names[kind], kind, space, session, agent, model, args.headless, args.scope)
-        except subprocess.CalledProcessError as exc:
-            if not args.headless:
-                raise
-            # The default exception includes the entire prompt.
-            detail = ' '.join(exc.stderr.decode(errors='replace').splitlines())
-            raise ValueError(f'hc run failed: {detail or exc.returncode}') from exc
+        addr = start(repo, names[kind], kind, space, session, agent, model, args.headless, args.scope)
         if args.pair and pair_space(addr, repo, kind) != space:
             raise ValueError(f'{addr} started in the wrong space')
         live[kind] = addr
