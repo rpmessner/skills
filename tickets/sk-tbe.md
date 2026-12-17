@@ -2,7 +2,7 @@
 id: sk-tbe
 title: "Reviewed reports keep blocking turn end until the pull request opens"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["lesson"]
 created: 2026-12-17
-closed: null
-close_reason: null
+closed: 2026-12-17
+close_reason: "Merged in PR 150: publish records the reviewed report in the loop, so the turn-end hook stops listing reviewed builds"
 ---
 
 ## For you
