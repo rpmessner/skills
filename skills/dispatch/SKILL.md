@@ -24,7 +24,7 @@ Never push a default branch. **Never file a question to merge or approve a PR**,
 
 **Small**: one area, under about 100 changed lines outside tests, no change to how a shared script behaves for other repos. Batching: `tickets`.
 
-Name gates by path in every brief’s **Done when**; only the coordinator marks a brief `Small` there. After review, copy a small build’s report to `pr.md`, strip `## Review notes` and edit.
+List exact gate commands by path in every brief’s **Done when**. The builder records them with `closeout.py gate`; pass the same commands in order to `publish`. Only the coordinator marks a brief `Small` there. After review, copy a small build’s report to `pr.md`, strip `## Review notes` and edit.
 
 ## Observe and steer
 
@@ -68,7 +68,7 @@ Raise **needs coordinator** to Ryan in the same turn per **Owner asks**; the app
 4. **Wake-ups:** `turn_ended`, `build_blocked`, `build_error` (stopped). Handle `unreported` (reports), `needs_attention` (terminal), `skipped` (PR check) and `finished_epics` (close-out) this turn. Never launch a second build.
 5. Check `board`: handle `work`; for `empty` follow **Next Go** even with hidden marks. End each wake by rechecking labels and `docket ready --go --json` for every direct or epic Go ID.
 
-**Run in parallel.** Launch all buildable Go tickets within capacity, even on shared files. Name running siblings in each brief. At close-out merge main into the branch; fix small conflicts and rerun the gate, send larger ones back as a build round. Combine branches into one PR only when they cannot merge separately. A ticket's `blocked_by` still holds.
+**Run in parallel.** Launch all buildable Go tickets within capacity, even on shared files. Name running siblings in each brief. Let `publish` merge the base. Fix small conflicts and republish to gate the resolution; send larger ones back as a build round. Combine branches into one PR only when they cannot merge separately. A ticket's `blocked_by` still holds.
 
 | Line | Read and act |
 | --- | --- |

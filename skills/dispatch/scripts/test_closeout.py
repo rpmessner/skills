@@ -1773,6 +1773,50 @@ No'''
         self.assertEqual(self.status.read_text(), 'in_progress')
         self.assertNotIn('gh pr merge', self.calls.read_text())
 
+    def test_build_pass_survives_clean_base_merge_and_documents(self):
+        command = 'git rev-parse HEAD >> "$HOME/runs"'
+        start = self.git(self.tree, 'rev-parse', 'HEAD')
+        self.cli('gate', 'x-1', '--gate', command)
+        self.cli('gate', 'x-1', '--gate', command)
+        base = self.work_branch()
+        self.cli(*PUBLISH, '--gate', command)
+        tip = self.git(self.remote, 'rev-parse', 'feat/demo')
+        self.assertEqual(self.git(self.tree, 'rev-parse', 'HEAD^^2'), base)
+        record = json.loads((self.docs/'gates.json').read_text())
+        self.assertEqual(record['tip'], tip)
+        self.assertEqual(record['tested'], start)
+        self.cli(*PUBLISH, '--gate', command)
+        self.assertEqual((self.root/'runs').read_text().splitlines(), [start])
+
+    def test_documents_commit_with_unexpected_code_needs_fresh_pass(self):
+        command = 'git rev-parse HEAD >> "$HOME/runs"'
+        start = self.git(self.tree, 'rev-parse', 'HEAD')
+        self.cli('gate', 'x-1', '--gate', command)
+        hook = self.repo/'.git/hooks/pre-commit'
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text('#!/bin/sh\necho unexpected >> code\ngit add code\n')
+        hook.chmod(0o755)
+        self.cli(*PUBLISH, '--gate', command)
+        tip = self.git(self.remote, 'rev-parse', 'feat/demo')
+        self.assertEqual((self.root/'runs').read_text().splitlines(), [start, tip])
+
+    def test_publish_runs_on_missing_changed_head_or_changed_commands(self):
+        command = 'echo ran >> "$HOME/runs"'
+        self.cli(*PUBLISH, '--gate', command)
+        self.git(self.tree, 'commit', '-qm', 'changed', '--allow-empty')
+        self.cli(*PUBLISH, '--gate', command)
+        self.cli(*PUBLISH, '--gate', 'true', '--gate', command)
+        self.cli(*PUBLISH, '--gate', command, '--gate', 'true')
+        self.assertEqual((self.root/'runs').read_text().splitlines(), ['ran'] * 4)
+
+    def test_failed_build_gate_retries_at_publish(self):
+        command = 'echo ran >> "$HOME/runs"; test -f "$HOME/ready"'
+        self.cli('gate', 'x-1', '--gate', command, code=1)
+        self.assertFalse((self.docs/'gates.json').exists())
+        (self.root/'ready').touch()
+        self.cli(*PUBLISH, '--gate', command)
+        self.assertEqual((self.root/'runs').read_text().splitlines(), ['ran'] * 2)
+
     def test_gate_record(self):
         base = self.work_branch()
         self.cli(*PUBLISH, '--gate', 'echo $HOME', '--gate', 'true')
@@ -1841,8 +1885,10 @@ fi
 
     def test_regate_preserves_approval(self):
         self.advance_base()
-        self.assertIn('closeout.py regate x-1', self.cli('approved', 'x-1', code=2))
-        self.cli('regate', 'x-1')
+        (self.root/'gated').unlink()
+        self.assertIn(f'--match-head-commit {self.tip}', self.cli('approved', 'x-1'))
+        self.assertFalse((self.root/'gated').exists())
+        self.cli('regate', 'x-1')  # Explicit retry after an external merge failure.
         record = json.loads(self.receipt.read_text())
         self.assertEqual(record['base'], self.base)
         self.assertEqual(record['tip'], self.tip)
@@ -1904,8 +1950,7 @@ fi
         self.env['VIEW'] = json.dumps(self.view)
         good = self.receipt.read_text()
         self.receipt.write_text(json.dumps(dict(json.loads(good), base='b'*40)))
-        self.assertIn('closeout.py regate x-1', self.cli('approved', 'x-1', code=2))
-        self.receipt.write_text(good)
+        self.assertIn('gh pr merge', self.cli('approved', 'x-1'))
         self.receipt.write_text(json.dumps(dict(base=self.view['baseRefOid'], tip='b'*40, gates=[
             dict(command='true', exit=0, time='2026-12-15T12:00:00+00:00')])))
         self.assertIn('publish again', self.cli('approved', 'x-1', code=2))
@@ -2537,9 +2582,16 @@ fi
             (repo/'code').write_text(value)
             self.git(repo, 'commit', '-qam', value)
         self.git(self.repo, 'push', '-q', 'origin', 'main')
-        self.assertIn('failed at merge', self.publish(1))
+        command = 'echo ran >> "$HOME/runs"'
+        self.cli('gate', 'x-1', '--gate', command)
+        self.assertIn('failed at merge', self.cli(*PUBLISH, '--gate', command, code=1))
+        self.assertFalse((self.docs/'gates.json').exists())
         self.assertIn('UU code', self.git(self.tree, 'status', '--porcelain'))
         self.assertNotIn('feat/demo', self.git(self.remote, 'branch'))
+        (self.tree/'code').write_text('resolved')
+        self.git(self.tree, 'commit', '-qam', 'resolved')
+        self.cli(*PUBLISH, '--gate', command)
+        self.assertEqual((self.root/'runs').read_text().splitlines(), ['ran'] * 2)
 
     def test_sync_failure_keeps_ticket_and_terminal(self):
         (self.tree/'code').write_text('remote')
