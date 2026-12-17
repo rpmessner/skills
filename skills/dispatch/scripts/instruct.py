@@ -78,12 +78,11 @@ def instruction_groups(key=None):
         yield list(notes(ticket).values())
 
 
-def instruction_state():
-    pending, stops = [], set()
+def pending_instructions():
+    pending = []
     for items in instruction_groups():
         pending.extend(dict(id=i.id, ticket=i.ticket, kind=i.kind) for i in items if i.status != 'done')
-        stops.update((i.ticket, stop_reason(i)) for i in binding_stops(items))
-    return pending, stops
+    return pending
 
 
 def show(ticket):
@@ -206,7 +205,7 @@ def release_resumed(instructions, saved):
     if not isinstance(holds, dict):
         raise ValueError('invalid docket hold list')
     hold = holds.get(saved.ticket)
-    if hold and hold['waits_on'] == 'rescope' and any(hold['reason'] == stop_reason(s) for s in stops):
+    if hold and any(hold['waits_on'] == f'instruction:{s.id}' for s in stops):
         command('docket', 'release', saved.ticket)
 
 
@@ -278,7 +277,8 @@ def stop(args):
             observed += f" state={row['state']} status={status}"
             if row['address'] != item.address:
                 raise ValueError('wrong address after interrupt')
-            command('docket', 'hold', item.ticket, '--reason', stop_reason(item))
+            command('docket', 'hold', item.ticket, '--waits-on', f'instruction:{item.id}',
+                    '--reason', stop_reason(item))
             observed += ' held'
             if row['state'] != 'finished' and status not in ('idle', 'done'):
                 raise ValueError('stop not confirmed')
@@ -310,7 +310,7 @@ def main():
     args = parser.parse_args()
     try:
         if args.command == 'pending':
-            rows, _ = instruction_state()
+            rows = pending_instructions()
             if args.json:
                 print(json.dumps(rows))
             else:
