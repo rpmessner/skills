@@ -120,6 +120,114 @@ class LoopRecordTest(unittest.TestCase):
                 self.assertEqual(parsed['Terminal'], 't11')
 
 
+FULL_FLOW = [('start', 'select'), ('select', 'prepare'), ('prepare', 'build'), ('build', 'review'),
+             ('review', 'publish'), ('publish', 'merge-approval'), ('merge-approval', 'integrate'),
+             ('integrate', 'close-out')]
+OFF_SKIP = [('start', 'select'), ('select', 'build'), ('build', 'review'), ('review', 'publish'),
+            ('publish', 'merge-approval'), ('merge-approval', 'integrate'), ('integrate', 'close-out')]
+
+
+def _steps(pairs, off=()):
+    return [(frm, to, 'off-graph' if (frm, to) in off else 'allowed') for frm, to in pairs]
+
+
+def _stage_line(minute, index, frm, to, graph='allowed'):
+    entry = dict(at=f'2026-12-18T10:{minute:02d}:{index:02d}Z', kind='stage', to=to, graph=graph,
+                 reason='r', evidence='e', foreman='t88')
+    entry['from'] = frm
+    return loop_record.STAGE_LOG_PREFIX + json.dumps(entry) + '\n'
+
+
+def _write_build(root, name, minute, steps, extra=''):
+    lines = [f'# Loop: {name}\n', f'\n- Tickets: {name}\n']
+    lines += [_stage_line(minute, i, *step) for i, step in enumerate(steps)]
+    path = Path(root) / 'builds' / name / 'loop.md'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(''.join(lines) + extra)
+    return path
+
+
+class StageGraphTest(unittest.TestCase):
+    def test_transitions_come_from_factory_file(self):
+        graph = loop_record.stage_graph()
+        allowed = [('start', 'select'), ('select', 'prepare'), ('prepare', 'design'), ('review', 'correct'),
+                   ('correct', 'review'), ('try-it', 'publish'), ('close-out', 'end'), ('design', 'design')]
+        for frm, to in allowed:
+            with self.subTest(frm=frm, to=to):
+                self.assertEqual(loop_record.classify(graph, frm, to), 'allowed')
+        for frm, to in [('select', 'build'), ('correct', 'publish'), ('close-out', 'select')]:
+            with self.subTest(frm=frm, to=to):
+                self.assertEqual(loop_record.classify(graph, frm, to), 'off-graph')
+
+    def test_abandon_reaches_end_from_any_stage(self):
+        graph = loop_record.stage_graph()
+        for frm in ('select', 'review', 'integrate'):
+            self.assertEqual(loop_record.classify(graph, frm, 'end'), 'allowed')
+        self.assertEqual(loop_record.classify(graph, 'start', 'end'), 'off-graph')
+
+    def test_events_come_from_factory_file(self):
+        self.assertEqual(loop_record.stage_graph().events,
+                         ('fallback', 'recovery', 'hold', 'needs-coordinator'))
+
+    def test_refuses_an_invalid_factory(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        copy = Path(temp.name) / 'factory'
+        shutil.copytree(loop_record.FACTORY_DIR, copy)
+        (copy / 'factory.yaml').write_text((copy / 'factory.yaml').read_text() + 'bogus: 1\n')
+        with self.assertRaises(ValueError):
+            loop_record.stage_graph(copy)
+
+
+class StageLogTallyTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+
+    def tally(self):
+        return loop_record.tally(sorted((self.root / 'builds').glob('*/loop.md')))
+
+    def test_counts_whole_flow_off_graph_steps_and_last_five(self):
+        _write_build(self.root, 'b1', 1, _steps(FULL_FLOW))
+        _write_build(self.root, 'b2', 2, _steps(OFF_SKIP, off={('select', 'build')}))
+        _write_build(self.root, 'b3', 3, _steps(FULL_FLOW[:4]))
+        _write_build(self.root, 'b4', 4, _steps(FULL_FLOW))
+        _write_build(self.root, 'b5', 5, _steps(FULL_FLOW), extra=(
+            loop_record.STAGE_LOG_PREFIX + json.dumps(dict(at='2026-12-18T10:05:20Z', kind='event', event='hold',
+                                                           stage='close-out', reason='r', evidence='e',
+                                                           foreman='t88')) + '\n'))
+        _write_build(self.root, 'b6', 6, [
+            ('start', 'select', 'allowed'), ('select', 'build', 'off-graph'), ('build', 'publish', 'off-graph'),
+            ('publish', 'merge-approval', 'allowed'), ('merge-approval', 'integrate', 'allowed'),
+            ('integrate', 'close-out', 'allowed')])
+        _write_build(self.root, 'b7', 7, _steps(FULL_FLOW))
+        _write_build(self.root, 'b8', 8, _steps(FULL_FLOW))
+        _write_build(self.root, 'b9', 9, _steps(FULL_FLOW))
+        (self.root / 'builds' / 'no-stages').mkdir()
+        (self.root / 'builds' / 'no-stages' / 'loop.md').write_text('# Loop: no-stages\n')
+        self.assertEqual(self.tally(), {
+            'builds': 9, 'whole_flow': 8, 'off_graph_steps': 3, 'off_graph_builds': 2,
+            'last5': {'builds': 5, 'clean': False},
+        })
+
+    def test_last_five_clean_ignores_older_off_graph_builds(self):
+        _write_build(self.root, 'a0', 0, _steps(OFF_SKIP, off={('select', 'build')}))
+        for minute in range(1, 6):
+            _write_build(self.root, f'a{minute}', minute, _steps(FULL_FLOW))
+        self.assertEqual(self.tally(), {
+            'builds': 6, 'whole_flow': 6, 'off_graph_steps': 1, 'off_graph_builds': 1,
+            'last5': {'builds': 5, 'clean': True},
+        })
+
+    def test_partial_builds_are_not_whole_flow(self):
+        _write_build(self.root, 'p1', 1, _steps(FULL_FLOW[:4]))
+        self.assertEqual(self.tally(), {
+            'builds': 1, 'whole_flow': 0, 'off_graph_steps': 0, 'off_graph_builds': 0,
+            'last5': {'builds': 1, 'clean': False},
+        })
+
+
 class LoopRecordCliTest(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -134,7 +242,9 @@ class LoopRecordCliTest(unittest.TestCase):
             os.environ,
             PATH=f'{self.root}:{os.environ["PATH"]}',
             LOG=str(self.log),
+            STAGE_FILE=str(self.root / 'docket-stage'),
         )
+        self.stage_file = self.root / 'docket-stage'
         subprocess.run(['git', 'init', '-q', '-b', 'main', str(self.repo)], check=True)
         subprocess.run(
             ['git', '-C', str(self.repo), '-c', 'user.name=Test', '-c', 'user.email=test@example.org',
@@ -197,6 +307,18 @@ elif name == 'hc' and args[:1] == ['get'] and args[-1:] == ['--json']:
         print(f'not found: {addr}', file=sys.stderr)
         sys.exit(1)
     print(json.dumps(terminals[addr]))
+elif name == 'docket' and args[:1] == ['stage']:
+    if os.getenv('DOCKET_STAGE_FAIL'):
+        print('docket stage refused', file=sys.stderr)
+        sys.exit(2)
+    Path(os.environ['STAGE_FILE']).write_text(args[2])
+    print('{}')
+elif name == 'docket' and args[:1] == ['show'] and args[-1:] == ['--json']:
+    stage_path = Path(os.environ['STAGE_FILE'])
+    data = {'id': args[1]}
+    if stage_path.exists():
+        data['stage'] = stage_path.read_text()
+    print(json.dumps(data))
 else:
     print(f'unexpected call: {name} {args}', file=sys.stderr)
     sys.exit(3)
@@ -387,6 +509,127 @@ else:
         self.assertIn('- Previous terminal: t88\n- Terminal: t99\n', text)
         self.assertEqual(loop_record.fields(text)['Terminal'], 't99')
         self.assertEqual(loop_record.fields(text)['Previous terminal'], 't88')
+
+    def stage_cmd(self, to='prepare', ticket='demo-1', foreman='t88', code=0, env=None,
+                  reason='why', evidence='proof'):
+        return self.cli('stage', ticket, '--to', to, '--reason', reason, '--evidence', evidence,
+                        '--foreman', foreman, code=code, env=env)
+
+    def event_cmd(self, name, code=0, env=None, reason='why', evidence='proof', foreman='t88'):
+        return self.cli('event', 'demo-1', '--event', name, '--reason', reason, '--evidence', evidence,
+                        '--foreman', foreman, code=code, env=env)
+
+    def logged(self):
+        return loop_record.parse_stage_log(self.loop.read_text())
+
+    def docket_stage(self):
+        return self.stage_file.read_text() if self.stage_file.exists() else None
+
+    def test_allowed_stage_change_appends_entry_and_sets_docket_stage(self):
+        self.stage_cmd('select', reason='ticket claimed', evidence='docket show demo-1')
+        self.stage_cmd('prepare', reason='brief written', evidence='builds/demo-1/brief.md')
+        text = self.loop.read_text()
+        self.assertTrue(text.startswith(BASE_LOOP))
+        entries = self.logged()
+        self.assertEqual([(e['from'], e['to'], e['graph']) for e in entries],
+                         [('start', 'select', 'allowed'), ('select', 'prepare', 'allowed')])
+        self.assertEqual(entries[1]['reason'], 'brief written')
+        self.assertEqual(entries[1]['evidence'], 'builds/demo-1/brief.md')
+        self.assertEqual(entries[1]['foreman'], 't88')
+        self.assertRegex(entries[1]['at'], r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$')
+        self.assertEqual(self.docket_stage(), 'prepare')
+
+    def test_off_graph_change_is_still_recorded_with_reason(self):
+        self.stage_cmd('select')
+        self.stage_cmd('build', reason='prepare skipped by hand')
+        entry = self.logged()[-1]
+        self.assertEqual((entry['from'], entry['to'], entry['graph']), ('select', 'build', 'off-graph'))
+        self.assertEqual(entry['reason'], 'prepare skipped by hand')
+        self.assertEqual(self.docket_stage(), 'build')
+
+    def test_every_event_is_logged_and_leaves_stage_unchanged(self):
+        self.stage_cmd('select')
+        for name in ('fallback', 'recovery', 'hold', 'needs-coordinator'):
+            with self.subTest(event=name):
+                self.event_cmd(name, reason='quota out', evidence='hc get t88')
+                entries = self.logged()
+                self.assertEqual(entries[-1]['kind'], 'event')
+                self.assertEqual((entries[-1]['event'], entries[-1]['stage'], entries[-1]['reason']),
+                                 (name, 'select', 'quota out'))
+                self.assertEqual(self.docket_stage(), 'select')
+        self.assertEqual([e['kind'] for e in self.logged()], ['stage'] + ['event'] * 4)
+        self.assertEqual(loop_record.current_stage(self.logged()), 'select')
+
+    def test_unknown_event_is_refused_without_writing(self):
+        err = self.event_cmd('coffee-break', code=2)
+        self.assertIn('unknown event', err)
+        self.assertEqual(self.loop.read_text(), BASE_LOOP)
+
+    def test_earlier_entries_are_never_rewritten(self):
+        snapshots = [self.loop.read_text()]
+        self.stage_cmd('select')
+        snapshots.append(self.loop.read_text())
+        self.stage_cmd('build', reason='off graph')
+        snapshots.append(self.loop.read_text())
+        self.event_cmd('hold')
+        snapshots.append(self.loop.read_text())
+        self.stage_cmd('end', reason='owner abandoned')
+        snapshots.append(self.loop.read_text())
+        for before, after in zip(snapshots, snapshots[1:]):
+            self.assertTrue(after.startswith(before))
+        self.assertEqual(len(self.logged()), 4)
+
+    def test_docket_stage_matches_last_logged_stage(self):
+        self.stage_cmd('select')
+        self.stage_cmd('build')
+        self.event_cmd('hold')
+        self.assertEqual(self.docket_stage(), loop_record.current_stage(self.logged()))
+        self.assertEqual(self.docket_stage(), 'build')
+
+    def test_stage_change_refused_when_docket_stage_disagrees(self):
+        self.stage_cmd('select')
+        self.stage_file.write_text('review')
+        err = self.stage_cmd('prepare', code=2)
+        self.assertIn('does not match', err)
+        self.assertEqual(self.logged()[-1]['to'], 'select')
+        self.assertEqual(self.docket_stage(), 'review')
+
+    def test_docket_failure_appends_nothing(self):
+        self.stage_cmd('select')
+        before = self.loop.read_text()
+        err = self.stage_cmd('prepare', code=2, env={'DOCKET_STAGE_FAIL': '1'})
+        self.assertIn('docket', err)
+        self.assertEqual(self.loop.read_text(), before)
+        self.assertEqual(self.docket_stage(), 'select')
+
+    def test_invalid_stage_inputs_are_refused_without_writing(self):
+        self.stage_cmd('select')
+        before = self.loop.read_text()
+        cases = [
+            (dict(to='coffee'), 'unknown stage'),
+            (dict(to='prepare', reason='   '), 'non-empty'),
+            (dict(to='prepare', evidence='a\nb'), 'single-line'),
+            (dict(to='prepare', foreman='dead'), 'live'),
+        ]
+        for kwargs, expected in cases:
+            with self.subTest(**kwargs):
+                err = self.stage_cmd(code=2, **kwargs)
+                self.assertIn(expected, err)
+                self.assertEqual(self.loop.read_text(), before)
+
+    def test_abandon_to_end_is_allowed(self):
+        self.stage_cmd('select')
+        self.stage_cmd('end', reason='owner abandoned')
+        entry = self.logged()[-1]
+        self.assertEqual((entry['from'], entry['to'], entry['graph']), ('select', 'end', 'allowed'))
+        self.assertEqual(self.docket_stage(), 'end')
+
+    def test_tally_command_reports_bar_progress(self):
+        _write_build(self.repo, 'demo-2', 1, _steps(FULL_FLOW))
+        out = self.cli('tally')
+        self.assertIn('whole flow (select through close-out): 1 of 10', out)
+        self.assertIn('off-graph steps: 0 in 0 builds', out)
+        self.assertIn('last 5 builds clean: no (1 of 5 available)', out)
 
     def test_terminal_update_rejects_wrong_label_cwd_or_state(self):
         terminals = {
