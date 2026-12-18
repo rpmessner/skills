@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import runpy
+import shlex
 import sqlite3
 import subprocess
 import sys
@@ -577,6 +578,94 @@ def restart_model(ticket, recorded):
     return chosen
 
 
+# Where each dispatch procedure moves a build in the factory (factory/factory.yaml):
+# (procedure, last logged stage) -> stages to log in order; '*' is any other stage.
+# Whether a step is allowed comes from the factory graph through loop_record, never from here.
+FACTORY_STEPS = {
+    ('prepare', '*'): ('select', 'prepare'),
+    ('prepare', 'design'): (),  # The real build or next mockup round after a design round.
+    ('launch', 'prepare'): ('build',),
+    ('launch', 'design'): ('build',),
+    ('launch design round', 'prepare'): ('design',),
+    ('launch design round', 'design'): ('design',),
+    # The coordinator reviews a report before it sends findings, so a round closes that review.
+    ('round', 'build'): ('review', 'correct'),
+    ('round', 'correct'): ('review', 'correct'),
+    ('round', 'review'): ('correct',),
+    ('round', 'try-it'): ('build',),
+    ('round', 'merge-approval'): ('review', 'build'),  # Sent back: the head changes.
+    ('publish', 'build'): ('review', 'publish'),
+    ('publish', 'correct'): ('review', 'publish'),
+    ('publish', 'review'): ('publish',),
+    ('publish', 'try-it'): ('publish',),
+    ('publish', 'merge-approval'): ('review', 'publish'),  # A republish changes the head.
+    ('publish visible', 'build'): ('review', 'try-it', 'publish'),
+    ('publish visible', 'correct'): ('review', 'try-it', 'publish'),
+    ('publish visible', 'review'): ('try-it', 'publish'),
+    ('publish visible', 'try-it'): ('publish',),
+    ('publish visible', 'merge-approval'): ('review', 'try-it', 'publish'),
+    ('published', 'publish'): ('merge-approval',),
+    ('approved', 'merge-approval'): ('integrate',),
+    ('merged', 'merge-approval'): ('integrate', 'close-out'),  # Merged through the queue or a hand-over.
+    ('merged', 'integrate'): ('close-out',),
+    ('retired', 'close-out'): ('end',),
+    ('abandoned', '*'): ('end',),
+    ('abandoned', 'end'): (),
+}
+
+
+def logged_stage(ticket):
+    """The build's last logged stage and whether it has a loop record."""
+    loop = document(ticket, 'loop')
+    try:
+        text = loop.read_text()
+    except FileNotFoundError:
+        return None, False
+    return loop_record.current_stage(loop_record.parse_stage_log(text)), True
+
+
+def _log_failed(ticket, args, exc):
+    command = ' '.join(shlex.quote(str(a)) for a in args)
+    print(f'stage log not written for {ticket}: {exc}; log it by hand: '
+          f'python3 "$D/loop_record.py" {command}', file=sys.stderr, flush=True)
+
+
+def factory_step(ticket, procedure, *, reason, evidence):
+    """Log the stage changes a procedure made. Phase 1 refuses nothing: a failure only warns."""
+    foreman = os.environ.get('HC_TERMINAL_ID', '')
+    try:
+        current, recorded = logged_stage(ticket)
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
+        print(f'stage log not read for {ticket}: {exc}', file=sys.stderr, flush=True)
+        return
+    if not recorded:
+        return
+    stages = FACTORY_STEPS.get((procedure, current), FACTORY_STEPS.get((procedure, '*'), ()))
+    for to in stages:
+        try:
+            entry = loop_record.record_stage(ticket, to, reason=reason, evidence=evidence, foreman=foreman)
+        except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
+            _log_failed(ticket, ['stage', ticket, '--to', to, '--reason', reason, '--evidence', evidence,
+                                 '--foreman', foreman or 'ADDR'], exc)
+            return
+        mark = ' (off-graph)' if entry['graph'] == 'off-graph' else ''
+        print(f"stage {ticket}: {entry['from']} -> {entry['to']}{mark}", file=sys.stderr, flush=True)
+
+
+def factory_event(ticket, event, *, reason, evidence):
+    """Log a fallback, recovery or hold inside the current stage, for a build with a loop record."""
+    foreman = os.environ.get('HC_TERMINAL_ID', '')
+    try:
+        if not logged_stage(ticket)[1]:
+            return
+        entry = loop_record.record_event(ticket, event, reason=reason, evidence=evidence, foreman=foreman)
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
+        _log_failed(ticket, ['event', ticket, '--event', event, '--reason', reason, '--evidence', evidence,
+                             '--foreman', foreman or 'ADDR'], exc)
+        return
+    print(f"event {ticket}: {event} at {entry['stage']}", file=sys.stderr, flush=True)
+
+
 def prepare(args, project):
     repo = Path.cwd()
     if not re.fullmatch(r'[a-z0-9]+(-[a-z0-9]+)*', args.name):
@@ -660,6 +749,10 @@ def prepare(args, project):
         if args.self:
             for line in design:
                 note(record, 'Design', line)
+        if previous is not None:
+            # The stage log is append-only across the ticket's builds; only the build fields restart.
+            record.write(''.join(line + '\n' for line in previous.splitlines()
+                                 if line.startswith(loop_record.STAGE_LOG_PREFIX)))
     if args.self:
         print(tree)
         return
@@ -939,6 +1032,7 @@ def prepare_round(ticket, source=None):
             file.write(body)
         rewrite(record, updated)
         print(brief)
+        return brief
 
 
 MARKER = re.compile(r'^<<FILL: (.+?)>>(\r?\n|\Z)', re.MULTILINE)
@@ -1307,6 +1401,13 @@ def start(ticket, *, restart=False, model=None, checked_model=None):
                 output('docket', 'hold', other, '--reason', f'Built in the same build as {ticket}',
                        '--waits-on', ticket)
                 note(record, 'Held', other)
+            build.close()  # The stage log takes the loop lock itself.
+            if restart:
+                factory_event(ticket, 'recovery', reason='startup failed; restarted the untouched build',
+                              evidence=f'launch.py restart: {previous} -> {address}')
+            if not resuming:
+                factory_step(ticket, 'launch design round' if design == [DESIGN_ROUND] else 'launch',
+                             reason=f'{harness} build started on {model_name}', evidence=f'terminal {address}')
             if claim_failed:
                 return 1
         except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
@@ -1473,13 +1574,14 @@ def resume(ticket):
                 raise ValueError('missing hc run address')
             loop_record.record_terminal(record, loop_text, previous, address)
         except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
-            return launch_error(record, exc)
+            return launch_error(record, exc), None
         registration.close()
         try:
             print(address, flush=True)
             confirm_resume(address, record, deadline)
         except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
-            return launch_error(record, exc)
+            return launch_error(record, exc), address
+    return None, address
 
 
 def switch(ticket):
@@ -1545,8 +1647,10 @@ def switch(ticket):
             note(record, 'Fallback attempt', event)
             harnesses = {fallback.parse(entry)[0] for entry in fallback.order() if fallback.valid(entry)} | {'pi'}
             target = fallback.choose(ticket, fallback.catalog(harnesses), marks, old)
-            raise ValueError(f'marked {old} limited; new launches will use {target}; '
-                             f'running agy build {address} cannot switch harnesses in place')
+            # The stage log takes the loop lock itself, so the refusal is raised after this returns.
+            return (f'{address} {old} marked limited: {error}',
+                    f'marked {old} limited; new launches will use {target}; '
+                    f'running agy build {address} cannot switch harnesses in place')
         listed = fallback.catalog()
         old, bifrost, body = fallback.screen(address, listed)
         status = json.loads(output('hc', 'get', address, '--json')).get('status') or {}
@@ -1578,6 +1682,7 @@ def switch(ticket):
                 raise ValueError(f'unconfirmed pinned model; inspect {address}')
         send('Continue the interrupted build from where you stopped. Follow the same brief.')
         print(f'{ticket} {address}: {old} -> {target}; continuation sent')
+        return f'{address} {old} -> {target}: {error}', None
 
 
 def hold_limit(ticket, model, *, reason=None, until=None):
@@ -1598,6 +1703,7 @@ def hold_limit(ticket, model, *, reason=None, until=None):
     if spec not in marks or until is not None:
         fallback.update(spec, note_text or f'Held {ticket} until {spec} resets', until=until)
     print(f'{ticket}: held on limit:{spec}')
+    return hold_reason
 
 
 def launch_error(record, exc):
@@ -1666,6 +1772,12 @@ def main():
             go.error('--from is required for a build')
         with SYNC['locked_project']() as project:
             checked_model = prepare(args, project)
+        factory_step(args.ticket, 'prepare', reason='Go ticket selected; worktree, branch and loop record prepared',
+                     evidence=f'launch.py {args.command} --name {args.name} --branch {args.branch}')
+        if args.self:
+            round_ = (args.design or [None])[0] in ('round', DESIGN_ROUND)
+            factory_step(args.ticket, 'launch design round' if round_ else 'launch',
+                         reason='the coordinator builds its own change', evidence=f'--self worktree {args.name}')
         if args.command == 'go' and args.self:
             # The coordinator is the writer; without a claim the ticket reads as unworked Go.
             ready = json.loads(output('docket', 'ready', '--go', '--json'))
@@ -1683,18 +1795,27 @@ def main():
     elif args.command == 'brief':
         return adopt(args.ticket, args.source, args.model)
     elif args.command == 'fallback':
-        return switch(args.ticket)
+        switched, message = switch(args.ticket)
+        factory_event(args.ticket, 'fallback', reason='provider usage limit', evidence=switched)
+        if message:
+            raise ValueError(message)
     elif args.command == 'hold-limit':
-        return hold_limit(args.ticket, args.model, reason=args.reason, until=args.until)
+        reason = hold_limit(args.ticket, args.model, reason=args.reason, until=args.until)
+        factory_event(args.ticket, 'hold', reason=reason, evidence='launch.py hold-limit')
     elif args.command == 'reset-limit':
         fallback.update(args.model)
     elif args.command == 'restart':
         return start(args.ticket, restart=True, model=args.model)
     elif args.command == 'resume':
-        return resume(args.ticket)
+        code, address = resume(args.ticket)
+        if address and not code:
+            factory_event(args.ticket, 'recovery', reason='reopened the finished build session',
+                          evidence=f'launch.py resume: {address}')
+        return code
     elif args.command == 'round':
         with ask.git_lock():
-            prepare_round(args.ticket, args.source)
+            brief = prepare_round(args.ticket, args.source)
+        factory_step(args.ticket, 'round', reason='review findings sent as a fix round', evidence=str(brief))
         if args.source:
             return start(args.ticket)
     elif args.command == 'fill':

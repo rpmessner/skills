@@ -2814,3 +2814,130 @@ else:
             '--model', 'openai-codex/gpt-6.3-astra', '--from', source, code=1,
         )
         self.assertFalse((self.root / 'state' / 'dispatch' / 'limited.json').exists())
+
+    # Factory stage log: launch.py writes the stage changes and events itself.
+
+    def logged(self):
+        prefix = '- Stage log: '
+        return [json.loads(line[len(prefix):]) for line in self.loop.read_text().splitlines()
+                if line.startswith(prefix)]
+
+    def stages(self):
+        return [(e['from'], e['to'], e['graph']) for e in self.logged() if e['kind'] == 'stage']
+
+    def events(self):
+        return [(e['event'], e['stage']) for e in self.logged() if e['kind'] == 'event']
+
+    def docket_stage(self, ticket='demo-1'):
+        path = self.root/'stages.json'
+        return json.loads(path.read_text()).get(ticket) if path.exists() else None
+
+    def retired_loop(self, *steps):
+        """A previous build of demo-1, retired: worktree and branch gone, its log kept."""
+        lines = ['# Loop: demo-1\n\n', '- Build name: old-build\n', '- Tickets: demo-1\n',
+                 f'- Worktree: {self.root}/old-build\n', '- Branch: feat/old\n', '- Base SHA: abc\n',
+                 '- Coordinator: t1\n', '- Terminal: t1\n']
+        for frm, to in steps:
+            entry = dict(at='2026-12-18T10:00:00Z', kind='stage', to=to, graph='allowed',
+                         reason='r', evidence='e', foreman='t1')
+            entry['from'] = frm
+            lines.append('- Stage log: ' + json.dumps(entry) + '\n')
+        self.docs.mkdir(parents=True)
+        self.loop.write_text(''.join(lines))
+        (self.root/'stages.json').write_text(json.dumps({'demo-1': steps[-1][1]}))
+        return ''.join(lines[8:])
+
+    def test_go_logs_select_prepare_build(self):
+        self.assert_go_launches('anthropic/claude-haiku-5-5')
+        self.assertEqual(self.stages(), [('start', 'select', 'allowed'), ('select', 'prepare', 'allowed'),
+                                         ('prepare', 'build', 'allowed')])
+        self.assertEqual({e['foreman'] for e in self.logged()}, {'t75'})
+        self.assertEqual(self.docket_stage(), 'build')
+
+    def test_design_round_start_logs_design(self):
+        self.env.update(MARKED='demo-1', READY=json.dumps([dict(id='demo-1', pickup='needs_design', why='missing')]),
+                        CAPACITY=json.dumps(dict(running=0, next=[], status='available', remaining=1)))
+        self.prepare()
+        self.fill('Design round: mockups only')
+        self.cli('start', 'demo-1')
+        self.assertEqual([s[1] for s in self.stages()], ['select', 'prepare', 'design'])
+        self.assertEqual(self.docket_stage(), 'design')
+
+    def test_go_self_logs_select_prepare_build(self):
+        self.go('--self', '--design', 'none')
+        self.assertEqual([s[:2] for s in self.stages()],
+                         [('start', 'select'), ('select', 'prepare'), ('prepare', 'build')])
+
+    def test_fix_round_logs_review_correct_then_correct_review(self):
+        self.live_build('idle')
+        source = self.root/'findings.md'
+        source.write_text('## This round\nFix the gate.')
+        self.cli('round', 'demo-1', '--from', source)
+        self.assertEqual([s[:2] for s in self.stages()[-2:]], [('build', 'review'), ('review', 'correct')])
+        (self.repo/'sent').unlink()
+        (self.docs/'report-r2.md').write_text('second report')
+        self.env.update(BRIEF_SUFFIX='-r3', REPORT_SUFFIX='-r3')
+        self.cli('round', 'demo-1', '--from', source)
+        self.assertEqual([s[:2] for s in self.stages()[-2:]], [('correct', 'review'), ('review', 'correct')])
+        self.assertTrue(all(s[2] == 'allowed' for s in self.stages()))
+        self.assertEqual(self.docket_stage(), 'correct')
+
+    def test_restart_logs_recovery_then_build(self):
+        self.failed_start()
+        self.assertEqual(self.stages()[-1][1], 'prepare')
+        self.cli('restart', 'demo-1', '--model', 'second/model')
+        self.assertEqual(self.events(), [('recovery', 'prepare')])
+        self.assertEqual(self.stages()[-1][:2], ('prepare', 'build'))
+
+    def test_resume_logs_recovery_without_changing_stage(self):
+        self.test_resume_pi_build_from_finished_screen()
+        self.assertEqual(self.events(), [('recovery', 'build')])
+        self.assertEqual(self.stages()[-1][1], 'build')
+        self.assertEqual(self.docket_stage(), 'build')
+
+    def test_fallback_logs_event_without_changing_stage(self):
+        self.limited_build()
+        self.cli('fallback', 'demo-1')
+        self.assertEqual(self.events(), [('fallback', 'build')])
+        self.assertEqual(self.docket_stage(), 'build')
+
+    def test_hold_limit_logs_hold_on_a_launched_build_only(self):
+        self.cli('hold-limit', 'demo-1', 'google-ai-ultra/gemini-4-neon')  # Never launched: nothing to log.
+        self.assertFalse(self.loop.exists())
+        self.limited_build()
+        self.cli('hold-limit', 'demo-1', 'google-ai-ultra/gemini-4-neon', '--reason', 'Ryan waits')
+        self.assertEqual(self.events(), [('hold', 'build')])
+        self.assertEqual(self.docket_stage(), 'build')
+
+    def test_stage_log_failure_warns_without_failing_the_launch(self):
+        self.env['STAGE_FAIL'] = '1'
+        source = self.root/'fills.md'
+        template = (SCRIPT.parents[1]/'brief-template.md').read_text()
+        source.write_text(''.join(f'## {name}\n{NONE if name == "Design" else name}\n'
+                                  for name in re.findall(r'<<FILL: (.*?)>>', template)))
+        result = subprocess.run([sys.executable, SCRIPT, 'go', 'demo-1', '--name', 'demo-build', '--branch',
+                                 'feat/demo-1-launch', '--from', source], env=self.env, cwd=self.repo,
+                                capture_output=True, text=True, timeout=20)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines()[-1], 't9')
+        self.assertIn('loop_record.py" stage demo-1 --to select', result.stderr)
+        self.assertEqual(self.stages(), [])
+
+    def test_prepare_after_a_finished_build_keeps_its_log_and_starts_from_start(self):
+        old = self.retired_loop(('start', 'select'), ('select', 'prepare'), ('prepare', 'build'),
+                                ('build', 'end'))
+        self.prepare()
+        text = self.loop.read_text()
+        self.assertIn(old, text)
+        self.assertIn('- Build name: demo-build\n', text)
+        self.assertNotIn('old-build', text.replace(old, ''))
+        self.assertEqual(self.stages()[-2:], [('start', 'select', 'allowed'), ('select', 'prepare', 'allowed')])
+
+    def test_real_build_after_a_design_round_logs_design_to_build(self):
+        self.retired_loop(('start', 'select'), ('select', 'prepare'), ('prepare', 'design'))
+        self.prepare()
+        self.assertEqual(self.stages()[-1][:2], ('prepare', 'design'))
+        self.fill()
+        self.cli('start', 'demo-1')
+        self.assertEqual(self.stages()[-1], ('design', 'build', 'allowed'))
+        self.assertEqual(self.docket_stage(), 'build')
