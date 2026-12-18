@@ -494,7 +494,16 @@ def check_copied_documents(a):
               'deferring to commit hook', file=sys.stderr)
         return
     copied = {str(path) for path in a.files}
-    failures = ['{file}: {reason}; {command}'.format(**error) for error in errors if error['file'] in copied]
+    failures = []
+    for error in errors:
+        if error['file'] not in copied:
+            continue
+        message = '{file}: {reason}; {command}'.format(**error)
+        path = Path(error['file'])
+        if (error['reason'] == 'not a document layout path'
+                and len(path.parts) == 3 and path.parts[0] == 'builds' and path.name == 'design-pack.md'):
+            message += f' (move it under {path.parent / "evidence"}/)'
+        failures.append(message)
     if failures:
         raise ValueError('\n'.join(failures))
 
