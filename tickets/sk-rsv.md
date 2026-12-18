@@ -2,7 +2,7 @@
 id: sk-rsv
 title: "Publish refuses when an unrelated ticket has an unsafe record path"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-16
-closed: null
-close_reason: null
+closed: 2026-12-16
+close_reason: "PR 134 merged: publish carries only its own ticket file and build records plus ticket ids retire queued in .git/dispatch-closed; records gains --list and --folder and scrubs the home folder. 375 tests pass. Reproduced and fixed the unrelated-symlink refusal reported by the docket coordinator."
 ---
 
 ## For you
