@@ -1,5 +1,7 @@
 import json
 from pathlib import Path
+import re
+import shutil
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -15,6 +17,19 @@ class ModelFallbackTest(unittest.TestCase):
         patcher = patch.object(fb, 'STATE', self.state)
         patcher.start()
         self.addCleanup(patcher.stop)
+        self.factory = Path(temp.name) / 'factory'
+        shutil.copytree(Path(__file__).resolve().parents[3] / 'factory', self.factory)
+        patcher = patch.object(fb, 'FACTORY_DIR', self.factory)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def set_fallback(self, *specs):
+        entries = ''.join(f"      - harness: {'agy' if s.startswith('agy:') else 'pi'}\n"
+                          f"        model: {s.removeprefix('agy:')}\n" for s in specs)
+        path = self.factory / 'factory.yaml'
+        text = re.sub(r'(?ms)^    fallback:\n.*?(?=^    complexSlice:)', lambda _: '    fallback:\n' + entries,
+                      path.read_text())
+        path.write_text(text)
 
     def test_parse_and_canonical_specs(self):
         self.assertEqual(fb.parse('google-ai-ultra/gemini-4-neon'), ('pi', 'google-ai-ultra/gemini-4-neon'))
@@ -45,11 +60,7 @@ class ModelFallbackTest(unittest.TestCase):
 
     def test_choose_falls_back_from_agy_neon_to_pi_and_filters_harness(self):
         self.state.mkdir(parents=True)
-        (self.state / 'fallback').write_text(
-            'agy:gemini-4-neon-medium\n'
-            'google-ai-ultra/gemini-4-neon\n'
-            'openai-codex/gpt-6.3-astra\n'
-        )
+        self.set_fallback('agy:gemini-4-neon-medium', 'google-ai-ultra/gemini-4-neon', 'openai-codex/gpt-6.3-astra')
         listed = {
             'agy:gemini-4-neon-medium',
             'google-ai-ultra/gemini-4-neon',
@@ -71,7 +82,7 @@ class ModelFallbackTest(unittest.TestCase):
 
     def test_choose_no_unlimited_fallback_scopes_hold_to_ticket(self):
         self.state.mkdir(parents=True)
-        (self.state / 'fallback').write_text('openai-codex/gpt-6.3-astra\n')
+        self.set_fallback('openai-codex/gpt-6.3-astra')
         listed = {'openai-codex/gpt-6.3-astra'}
         marks = fb.update('openai-codex/gpt-6.3-astra', 'Error: 429 rate limit exceeded')
         with self.assertRaises(ValueError) as ctx:
@@ -285,6 +296,32 @@ class ModelFallbackTest(unittest.TestCase):
         # Unreadable screen returns None.
         with patch.object(fb.subprocess, 'check_output', side_effect=fb.subprocess.CalledProcessError(3, 'hc')):
             self.assertIsNone(fb.startup_refusal('t9', {'state': 'idle'}))
+
+    def test_house_reads_builder_fallback_complex_and_stuck_rule_from_factory(self):
+        house = fb.house()
+        self.assertEqual(house['builder'], 'anthropic/claude-sonnet-5-5')
+        self.assertEqual(house['fallback'], ['anthropic/claude-sonnet-5-5', 'openai-codex/gpt-6.3-astra',
+                                             'anthropic/claude-opus-5-5'])
+        self.assertEqual(house['complex'], 'anthropic/claude-opus-5-5')
+        self.assertEqual(house['stuck_after'], 3)
+        self.assertEqual(fb.order(), house['fallback'])
+
+    def test_house_follows_an_edited_builder_and_refuses_a_broken_factory(self):
+        worker = self.factory / 'workers/builder/worker.md'
+        worker.write_text(worker.read_text().replace('model: anthropic/claude-sonnet-5-5',
+                                                     'model: openai-codex/gpt-6.1-sol'))
+        self.assertEqual(fb.house()['builder'], 'openai-codex/gpt-6.1-sol')
+        manifest = self.factory / 'factory.yaml'
+        manifest.write_text(re.sub(r'(?ms)^    complexSlice:\n.*?(?=^    stuckReview:)', '', manifest.read_text()))
+        with self.assertRaisesRegex(ValueError, 'complexSlice'):
+            fb.house()
+
+    def test_newest_fable_picks_highest_version_and_refuses_none(self):
+        self.assertEqual(fb.newest_fable(['anthropic/claude-fable-5', 'anthropic/claude-fable-5-2',
+                                          'anthropic/claude-fable-5-1', 'anthropic/claude-sonnet-5-5']),
+                         'anthropic/claude-fable-5-2')
+        with self.assertRaisesRegex(ValueError, 'no fable model'):
+            fb.newest_fable(['anthropic/claude-sonnet-5-5'])
 
 
 if __name__ == '__main__':
