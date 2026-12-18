@@ -594,6 +594,22 @@ else:
         self.assertEqual(self.logged()[-1]['to'], 'select')
         self.assertEqual(self.docket_stage(), 'review')
 
+    def test_retrying_a_half_written_change_finishes_it(self):
+        # docket stage succeeded, then the append failed: docket is one stage ahead of the log.
+        self.stage_cmd('select')
+        self.stage_file.write_text('prepare')
+        err = self.event_cmd('hold', code=2)
+        self.assertIn('stage demo-1 --to prepare', err)
+        self.log.write_text('')
+        self.stage_cmd('prepare', reason='retry')
+        entry = self.logged()[-1]
+        self.assertEqual((entry['from'], entry['to'], entry['graph']), ('select', 'prepare', 'allowed'))
+        self.assertEqual(self.docket_stage(), 'prepare')
+        calls = [json.loads(line) for line in self.log.read_text().splitlines()]
+        self.assertNotIn(['docket', 'stage', 'demo-1', 'prepare'], calls)
+        self.stage_cmd('build')
+        self.assertEqual(self.docket_stage(), 'build')
+
     def test_docket_failure_appends_nothing(self):
         self.stage_cmd('select')
         before = self.loop.read_text()

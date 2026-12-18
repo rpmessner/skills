@@ -358,7 +358,9 @@ def _docket_stage(ticket):
 
 def _append_entry(ticket, make_entry):
     """Append one stage log entry under the loop lock. A stage entry sets the docket stage first,
-    so a failed docket call leaves the record unchanged; the append only ever adds to the end."""
+    so a failed docket call leaves the record unchanged; the append only ever adds to the end.
+    If the append failed after docket's stage was set, docket is one stage ahead: retrying that
+    same change appends it without setting docket again, and anything else names the retry."""
     loop = Path(_docket('doc', 'path', 'loop', ticket).strip())
     if not loop.exists():
         raise ValueError(f'no build recorded for {ticket}')
@@ -371,10 +373,15 @@ def _append_entry(ticket, make_entry):
         entries = parse_stage_log(text)
         current = current_stage(entries)
         docket_stage = _docket_stage(ticket)
-        if entries and docket_stage != current:
-            raise ValueError(f'docket stage {docket_stage!r} does not match last logged stage {current!r}')
         entry = make_entry(current)
-        if entry['kind'] == 'stage':
+        half_written = entry['kind'] == 'stage' and docket_stage == entry['to']
+        if entries and docket_stage != current and not half_written:
+            hint = ''
+            if isinstance(docket_stage, str) and docket_stage:
+                hint = (f'; if a change to {docket_stage} was half written, finish it first: '
+                        f'loop_record.py stage {ticket} --to {docket_stage} --reason R --evidence E --foreman ADDR')
+            raise ValueError(f'docket stage {docket_stage!r} does not match last logged stage {current!r}{hint}')
+        if entry['kind'] == 'stage' and not (entries and half_written):
             _docket('stage', ticket, entry['to'])
         if text and not text.endswith('\n'):
             record.write('\n')
