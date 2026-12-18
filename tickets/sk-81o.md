@@ -2,7 +2,7 @@
 id: sk-81o
 title: "Record owner-only actions as docket steps, not chat text"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["lesson"]
 created: 2026-12-17
-closed: null
-close_reason: null
+closed: 2026-12-18
+close_reason: "Merged in PR 172: owner chat files owner-only actions as docket steps through ask.py."
 kind: internal
 ---
 
