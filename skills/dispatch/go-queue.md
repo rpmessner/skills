@@ -24,7 +24,7 @@ Leave capacity waits (`waiting_for_slot`) to docket; no hold or owner step. `glo
 
 ### Hold
 
-Hold for facts or tickets: `docket hold <id> --reason "<plain words>"`, not `docket stage`. Keeps Go; no owner flag. Recheck each wake; release ended holds (`docket release <id>`) before launch even if in `next`.
+Hold for facts or tickets: `docket hold <id> --reason "<plain words>"`, never `docket stage` (the stage log sets it). For a launched build also log the `hold` event (`SKILL.md` → **Factory**); `hold-limit` logs its own. Keeps Go; no owner flag. Recheck each wake; release ended holds (`docket release <id>`) before launch even if in `next`.
 
 - An open pull request, question or step on that ticket already counts as waiting on Ryan: never add another ask or an owner hold.
 - Model or harness question: hold only each ticket whose launch depends on the answer with `docket hold <id> --reason "<plain words>" --waits-on <question id>` (never `--waits-on owner` or an unlinked reason), so docket releases it when the question is answered. Never hold unrelated Go tickets or the whole queue; launch other approved work on the next available model per `launch_model()`.

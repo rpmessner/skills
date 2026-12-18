@@ -20,6 +20,17 @@ Never push a default branch. **Never file a question to merge or approve a PR**,
 - Before model selection, switching, failure handling or a fix round, read `models.md`.
 - On coordinator restart or a build stopped without a report, read `recovery.md` before acting.
 
+## Factory
+
+The flow is [factory/factory.yaml](../../factory/factory.yaml): its stages, their order, when each is entered and left, and its gates (Go, design question, Approve). Dispatch keeps only the procedures those stages name. A build's stage is the last `Stage log` line in its `loop.md` (docket's `stage` field matches). Follow that stage's `prompt` and the `when` of its next edges.
+
+`launch.py` and `closeout.py` log every stage change and event they cause through `loop_record.py`. Log by hand only what no script sees, from the main checkout:
+
+- `python3 "$D/loop_record.py" event <ticket> --event needs-coordinator|hold|recovery --reason '<why>' --evidence '<what shows it>' --foreman "$HC_TERMINAL_ID"` when you raise a stopped build, hold a launched ticket with `docket hold`, or record a coordinator switch.
+- `python3 "$D/loop_record.py" stage <ticket> --to <stage> …` (same flags) for a step you took without the scripts, or `--to end` when Ryan abandons the build.
+
+Never set `docket stage` yourself. A step the factory has no edge for is logged `off-graph`, not refused. If a script warns `stage log not written`, run the command it prints. `loop.md` never rides the build's pull request; it rides the records pull request (`closeout.md` step 9). `python3 "$D/loop_record.py" tally` reports phase-1 progress.
+
 ## Small changes
 
 **Small**: one area, under about 100 changed lines outside tests, no change to how a shared script behaves for other repos. Batching: `tickets`.
@@ -37,8 +48,8 @@ This is the coordinator's state machine. `closed` includes cleanup, not just a p
 | — | `hc run` returned with the brief as a pi argument | launching | Confirm native startup within 60 seconds. |
 | launching | Live and working or turn >= 1 within the startup window | working | Argument delivery confirmed; observe the build. |
 | launching | Exit or no native startup confirmation by the deadline | failed | Read the terminal to diagnose; never blindly resend. |
-| working | Blocked status or question received | needs coordinator | Read and raise to Ryan in this same turn. |
-| working | Done status, unless both a report message has arrived and the report file exists | needs coordinator | Read and raise in this same turn; request the missing report. |
+| working | Blocked status or question received | needs coordinator | Read and raise to Ryan in this same turn; log the `needs-coordinator` event (**Factory**). |
+| working | Done status, unless both a report message has arrived and the report file exists | needs coordinator | Read and raise in this same turn; request the missing report; log the `needs-coordinator` event. |
 | needs coordinator | Coordinator sends Ryan's answer | working | Confirm delivery, then wait for the next turn. |
 | working | Report message received and briefed report file exists | reported | Read the file; the message is only a prompt to read it. |
 | reported | Coordinator starts close-out | in review | Run the Close out checks. |
