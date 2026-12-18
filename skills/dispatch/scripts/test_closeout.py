@@ -1228,6 +1228,24 @@ No'''
         self.assertNotIn('NOTES.md', out)
         self.assertEqual(self.git(self.tree, 'status', '--short'), '')
 
+    def test_publish_accepts_design_pack_under_evidence(self):
+        self.use_real_documents_with_stray_notes()
+        evidence = self.docs / 'evidence'
+        evidence.mkdir()
+        pack = evidence / 'design-pack.md'
+        pack.write_text('# Design pack\n')
+        self.assertIn(URL, self.publish())
+        self.assertEqual(pack.read_text(), '# Design pack\n')
+        self.assertFalse((self.tree / 'builds/x-1/evidence').exists())
+
+    def test_publish_refuses_stray_design_pack_with_evidence_hint(self):
+        self.use_real_documents_with_stray_notes()
+        (self.docs / 'design-pack.md').write_text('# Design pack\n')
+        out = self.publish(1)
+        self.assertIn('builds/x-1/design-pack.md: not a document layout path', out)
+        self.assertIn('builds/x-1/evidence/', out)
+        self.assertEqual(self.git(self.tree, 'status', '--short'), '')
+
     def test_publish_after_parked_round(self):
         self.use_real_documents()
         Path(self.prepare()).write_text(NONVISUAL)
