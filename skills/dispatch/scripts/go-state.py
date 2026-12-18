@@ -4,7 +4,10 @@
 Run in a docket repo's main checkout. stdout is JSON:
   go_outside_queue  tickets carrying their own go mark that are open or deferred
                     but neither in `docket ready --go` nor running; excludes open
-                    tickets accounted blocked_by, includes stalled root and why when available
+                    tickets accounted blocked_by, includes stalled root and why when available;
+                    never wayfinder (`wayfinder:*` label) map tickets
+  map               Go'd wayfinder tickets and map epics, worked by their map session:
+                    never work, slot, outside queue or stalled
   unreported        stopped builds with a current report but no open PR
   stale_holds       duplicate asks, owner holds beside a pull in review, closed targets, cleared limit holds, or rescope holds over an hour old
   limit_holds       holds waiting on an active provider usage limit in limited.json, if any
@@ -40,7 +43,7 @@ from launch import coordinator_scope, owned_ids, scope_flags
 STOPPED = {'turn_ended', 'build_blocked', 'build_error'}
 # in_review: an open pull request with no build terminal; the pull request is the ask.
 PICKUPS = {'unclaimed', 'building', 'held', 'waiting_on_you', 'waiting_for_slot', 'needs_design', 'in_review',
-           'waiting_for_undo', *STOPPED}
+           'waiting_for_undo', 'map', *STOPPED}
 
 
 def read(command, cwd=None):
@@ -55,6 +58,13 @@ def ticket_rows(*args, cwd=None):
     if not isinstance(rows, list):
         raise ValueError(f"docket {' '.join(args)} did not return a ticket list")
     return rows
+
+
+def is_map(row):
+    labels = row.get('labels') or []
+    if not isinstance(labels, list) or any(not isinstance(label, str) for label in labels):
+        raise ValueError(f"invalid labels for {row.get('id')}")
+    return any(label.startswith('wayfinder:') for label in labels)
 
 
 def hold_time(stamp):
@@ -297,9 +307,10 @@ def board_limit_holds(report):
 
 
 def emit(pending, work, outside, needs_design, attention, skipped, reports, stale, finished,
-         limit_holds=(), ready_to_resume=()):
+         limit_holds=(), ready_to_resume=(), maps=()):
     reports = [row for row in reports if not publishing(row['id']) and not reviewed(row['id'])]
     print(json.dumps({"pending_instructions": pending, "go_outside_queue": outside, "board": "work" if work else "empty",
+                      **({'map': list(maps)} if maps else {}),
                       **({'needs_design': needs_design} if needs_design else {}),
                       "needs_attention": attention, **({'skipped': skipped} if skipped else {}),
                       "unreported": reports, "stale_holds": stale,
@@ -335,7 +346,8 @@ def main():
             work = report['board'] == 'work' or bool(ready_to_resume)
             return emit(pending, work, report['go_outside_queue'], report['needs_design'],
                         report['needs_attention'], report['skipped_builds'], reports, stale,
-                        report['finished_epics'], limit_holds=limit_holds, ready_to_resume=ready_to_resume)
+                        report['finished_epics'], limit_holds=limit_holds, ready_to_resume=ready_to_resume,
+                        maps=())
 
         # Legacy docket: reconstruct the board from the original stalled rows.
         all_tickets = tickets = ticket_rows("ls")
@@ -344,11 +356,18 @@ def main():
             tickets = [row for row in tickets if row['id'] in owned]
         queued = {}
         needs_design = []
+        maps = []
         for row in ticket_rows("ready", "--go", *flags):
             key, pickup = row["id"], row["pickup"]
+            # Until docket emits `map`, a wayfinder label on an unclaimed or slot-waiting row is the map session's.
+            if pickup in ("unclaimed", "waiting_for_slot") and is_map(row):
+                pickup = "map"
             if pickup not in PICKUPS:
                 raise ValueError(f"unknown pickup for {key}: {pickup}")
             queued[key] = pickup
+            if pickup == "map":
+                maps.append({"id": key, "title": row["title"]})
+                continue
             if pickup == "needs_design":
                 why = row.get("why")
                 if why == "pending":
@@ -365,7 +384,7 @@ def main():
                 or not ready.issubset(queued))
         outside = []
         for ticket in tickets:
-            if ticket["status"] not in ("open", "deferred") or ticket["type"] == "epic":
+            if ticket["status"] not in ("open", "deferred") or ticket["type"] == "epic" or is_map(ticket):
                 continue
             # docket ls exposes both legacy ticket marks and Git common-dir marks.
             if ticket.get("go") and ticket["id"] not in queued:
@@ -405,7 +424,7 @@ def main():
         finished = finished_epics(tickets)
         work = work or bool(finished or ready_to_resume)
         return emit(pending, work, outside, needs_design, attention, skipped, reports, stale, finished,
-                    limit_holds=limit_holds, ready_to_resume=ready_to_resume)
+                    limit_holds=limit_holds, ready_to_resume=ready_to_resume, maps=maps)
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
         print(f"go-state: {error}", file=sys.stderr)
         return 1

@@ -1,6 +1,7 @@
 """Host-local usage limits, harness/model specs and evidence from visible screens."""
 from datetime import datetime, timedelta, timezone
 import fcntl
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -12,7 +13,9 @@ import tempfile
 
 
 STATE = Path(os.getenv('XDG_STATE_HOME') or Path.home()/'.local/state') / 'dispatch'
-DEFAULT_ORDER = ['openai-codex/gpt-6.3-astra', 'anthropic/claude-opus-5-5']
+# The factory owns the builder model, fallback list, complex-slice and stuck-review rules.
+FACTORY_DIR = Path(__file__).resolve().parents[3] / 'factory'
+CHECK_FACTORY = Path(__file__).resolve().parents[3] / 'scripts' / 'check_factory.py'
 MODEL = r'[\w.-]+/[\w./:+-]+'
 AGY_MODEL = r'[\w][\w.-]*'
 HARNESSES = ('pi', 'agy')
@@ -96,18 +99,71 @@ def catalog(harnesses=None):
     return listed
 
 
+def house():
+    """Read the builder model and x-house model rules from the factory, refusing a broken factory."""
+    base = Path(os.getenv('DISPATCH_FACTORY_DIR') or FACTORY_DIR)
+    loader = importlib.util.spec_from_file_location('check_factory', CHECK_FACTORY)
+    checker = importlib.util.module_from_spec(loader)
+    loader.loader.exec_module(checker)
+    errors = checker.check_factory(str(base))
+    if errors:
+        raise ValueError(f'factory invalid: {errors[0]}')
+    worker = checker.parse_frontmatter((base/'workers/builder/worker.md').read_text())
+    manifest = checker.parse_yaml_mapping((base/'factory.yaml').read_text())
+    models = manifest.get('x-house', {}).get('models') if isinstance(manifest.get('x-house'), dict) else None
+    if not isinstance(models, dict):
+        raise ValueError('factory: missing x-house.models block in factory.yaml')
+
+    def spec(entry, label):
+        if not isinstance(entry, dict) or entry.get('harness') not in HARNESSES or not isinstance(entry.get('model'), str):
+            raise ValueError(f'factory: {label} needs harness and model')
+        value = format_spec(entry['harness'], entry['model'])
+        if not valid(value):
+            raise ValueError(f'factory: {label} has invalid model {value}')
+        return value
+
+    fallback = models.get('fallback')
+    if not isinstance(fallback, list) or not fallback:
+        raise ValueError('factory: x-house.models.fallback needs at least one entry')
+    stuck = models.get('stuckReview')
+    if not isinstance(stuck, dict) or type(stuck.get('afterFixRounds')) is not int or stuck['afterFixRounds'] < 1:
+        raise ValueError('factory: x-house.models.stuckReview.afterFixRounds must be a positive integer')
+    selector = re.fullmatch(r'newest (\S+) from pi --list-models (\S+)', str(stuck.get('selector', '')))
+    if not selector or selector[1] != selector[2] or stuck.get('harness') != 'pi':
+        raise ValueError('factory: stuckReview must be harness pi, selector "newest <query> from pi --list-models <query>"')
+    return dict(
+        builder=spec(dict(harness=(worker.get('harness') or {}).get('type'),
+                          model=(worker.get('harness') or {}).get('model')), 'builder worker harness'),
+        source=base/'workers/builder/worker.md',
+        fallback=list(dict.fromkeys(spec(entry, 'fallback entry') for entry in fallback)),
+        complex=spec(models.get('complexSlice'), 'x-house.models.complexSlice'),
+        stuck_after=stuck['afterFixRounds'],
+        fable_query=selector[1],
+    )
+
+
 def order():
-    try:
-        raw = (STATE/'fallback').read_text().splitlines()
-    except FileNotFoundError:
-        raw = DEFAULT_ORDER
-    entries = []
-    for line in raw:
-        item = line.strip()
-        if not item or item.startswith('#'):
-            continue
-        entries.append(canonical(item) if valid(item) else item)
-    return list(dict.fromkeys(entries))
+    return house()['fallback']
+
+
+def fable_models(query):
+    listing = subprocess.check_output(['pi', '--list-models', query], text=True, stderr=subprocess.PIPE, timeout=15)
+    rows = [line.split() for line in listing.splitlines()]
+    return [f'{row[0]}/{row[1]}' for row in rows
+            if len(row) >= 2 and row[:2] != ['provider', 'model'] and re.fullmatch(MODEL, f'{row[0]}/{row[1]}')]
+
+
+def newest_fable(names, query='fable'):
+    """Pick the highest version among listed models whose name contains the query."""
+    versions = {name: tuple(int(part) for part in re.findall(r'\d+', name.partition('/')[2]))
+                for name in names if query in name.partition('/')[2]}
+    if not versions:
+        raise ValueError(f'no {query} model listed; raise the stuck-review blocker')
+    best = max(versions.values())
+    top = sorted(name for name, version in versions.items() if version == best)
+    if len(top) != 1:
+        raise ValueError(f'ambiguous newest {query} model: {", ".join(top)}')
+    return top[0]
 
 
 def timestamp(value):

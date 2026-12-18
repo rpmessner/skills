@@ -1,4 +1,4 @@
-Default model: google-ai-ultra/gemini-4-neon
+Agy test-session model: google-ai-ultra/gemini-4-neon
 
 # Brief: {tickets}
 

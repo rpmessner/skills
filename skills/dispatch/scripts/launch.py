@@ -444,26 +444,15 @@ def quoted_brief(text, tickets, design, approved):
                   text, flags=re.M | re.S)
 
 
-def model_path():
-    state = os.environ.get('XDG_STATE_HOME') or Path.home() / '.local/state'
-    return Path(state) / 'dispatch' / 'model'
-
-
-def default_model(header=None):
-    if header is None:
-        header = TEMPLATE.read_text().splitlines()[0]
-    try:
-        model = model_path().read_text().strip()
-    except FileNotFoundError:
-        return header.split(': ', 1)[1]
-    if not fallback.valid(model):
-        raise ValueError(f'invalid model in {model_path()}; run launch.py model set provider/model or agy:model')
-    return fallback.canonical(model)
-
-
 def show_models():
-    header = TEMPLATE.read_text().splitlines()[0]
-    print(f'Default: {default_model(header)}')
+    house = fallback.house()
+    print(f'Default: {house["builder"]}')
+    print(f'Source: {house["source"]}')
+    print(f'Fallback: {", ".join(house["fallback"])}')
+    for name in ('model', 'fallback'):
+        stale = fallback.STATE / name
+        if stale.exists():
+            print(f'Ignored: {stale} (per-host default and fallback files are gone; delete it)')
     print('Live builds (ticket terminal launch-model):')
     for row in json.loads(output('hc', 'ls', '--json', timeout=10))['terminals']:
         if row['state'] != 'live':
@@ -493,33 +482,6 @@ def show_models():
                 if idx + 1 < len(args):
                     print(labels['ticket'], address, f'agy:{args[idx + 1]}')
 
-
-def set_model(model):
-    harness, name = fallback.parse(model)
-    if harness == 'agy':
-        listed = sorted(fallback.agy_models())
-        if not listed:
-            raise ValueError('agy models returned no models; default unchanged')
-        if name not in listed:
-            raise ValueError(f'agy does not list {name}; available: {", ".join(listed)}')
-        spec = f'agy:{name}'
-    else:
-        listing = output('pi', '--list-models', stderr=subprocess.PIPE, timeout=15)
-        rows = [line.split() for line in listing.splitlines()]
-        header = next((i for i, row in enumerate(rows) if row[:2] == ['provider', 'model']), None)
-        available = sorted(f'{row[0]}/{row[1]}' for row in rows[header + 1:] if len(row) >= 2) if header is not None else []
-        if not available:
-            raise ValueError('pi --list-models returned no model table; default unchanged')
-        if name not in available:
-            raise ValueError(f'pi does not list {name}; available: {", ".join(available)}')
-        spec = name
-    path = model_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=path.parent) as temp:
-        replacement = Path(temp) / path.name
-        replacement.write_text(spec + '\n')
-        replacement.replace(path)
-    print(f'Default: {spec}')
 
 
 AGY_HOOK_ENTRY_TIMEOUT = 30
@@ -596,13 +558,14 @@ def check_provider(model):
         raise ValueError(f'pi lists no models for {provider}; choose another model')
 
 
-def launch_model(ticket, header=None):
-    preferred = default_model(header)
+def launch_model(ticket, complex_slice=False):
+    house = fallback.house()
+    preferred = house['complex'] if complex_slice else house['builder']
     marks = fallback.limits()
     if preferred not in marks:
         return preferred
-    harnesses = {fallback.parse(entry)[0] for entry in fallback.order() if fallback.valid(entry)} or {'pi'}
-    return fallback.choose(ticket, fallback.catalog(harnesses), marks)
+    harnesses = {fallback.parse(entry)[0] for entry in [preferred, *house['fallback']] if fallback.valid(entry)}
+    return fallback.choose(ticket, fallback.catalog(harnesses), marks, preferred)
 
 
 def restart_model(ticket, recorded):
@@ -628,6 +591,8 @@ def prepare(args, project):
         raise ValueError('invalid ticket')
     if len(set(tickets)) != len(tickets):
         raise ValueError('duplicate ticket')
+    if args.complex and (args.model or args.self):
+        raise ValueError('--complex is a build choice: drop --model or --self')
     own, _ = check_scope(tickets)
     if args.self:
         if not args.design:
@@ -648,7 +613,7 @@ def prepare(args, project):
         if brief.exists():
             raise ValueError(f'existing build documents in {loop.parent}; inspect before preparing')
     header, template = TEMPLATE.read_text().split('\n\n', 1)
-    model = args.model or (None if args.self else launch_model(args.ticket, header))
+    model = args.model or (None if args.self else launch_model(args.ticket, complex_slice=args.complex))
     coordinator = os.environ['HC_TERMINAL_ID']
     if any('\n' in str(v) or '\r' in str(v) for v in (tree, repo, model, coordinator, *tickets)):
         raise ValueError('multiline loop field')
@@ -680,7 +645,7 @@ def prepare(args, project):
                                base=base, name=args.name, model=test_model)
         fields.update({'Harness': harness, 'Model': model_name, 'Brief': brief, 'Report': report, 'Fix rounds': 0})
         if not args.model:
-            fields['Model policy'] = 'default'
+            fields['Model policy'] = 'complex' if args.complex else 'default'
     loop.parent.mkdir(parents=True, exist_ok=True)
     with loop.open('r+' if previous is not None else 'x') as record:
         fcntl.flock(record, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -1190,9 +1155,16 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
         recorded_harness = fields.get('Harness', 'pi')
         recorded_spec = fallback.format_spec(recorded_harness, fields['Model'])
         selected = fallback.canonical(model) if model is not None and fallback.valid(model) else (model or recorded_spec)
-        if not restart and not resuming and loop_record.fields(loop_text).get('Model policy') == 'default':
-            selected = launch_model(ticket)  # A limit may have changed since prepare.
-        if restart and model is None:
+        policy = loop_record.fields(loop_text).get('Model policy')
+        if model is None and not resuming and policy in ('default', 'complex'):
+            selected = launch_model(ticket, complex_slice=policy == 'complex')  # A limit may have changed since prepare.
+        # Stuck review: once the fix rounds reach the factory's limit, each round runs on the newest Fable.
+        house = fallback.house()
+        stuck = resuming and model is None and int(fields['Fix rounds']) > house['stuck_after']
+        if stuck:
+            selected = fallback.newest_fable(fallback.fable_models(house['fable_query']), house['fable_query'])
+        # A build pinned by an explicit --model keeps its pin unless limited; then the factory picks.
+        if restart and model is None and policy not in ('default', 'complex'):
             chosen = restart_model(ticket, selected)
             if chosen != selected:
                 selected = model = chosen
@@ -1268,11 +1240,21 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
                    *(['--label', f'scope={own}'] if own else []),
                    '--', 'env', f'DEVSERVE_OWNER={name}', *run_cmd]
         approved = check_approval(design, tickets, launching=not resuming, records=False)
+        live_model = None
+        if effect == 'send' and stuck:
+            if recorded_harness != 'pi' or harness != 'pi':
+                raise ValueError(f'{ticket}: stuck round needs {selected}; a {recorded_harness} build cannot '
+                                 'switch harness in place; ask Ryan')
+            live_model = fallback.screen(live, fallback.catalog())[0]
         instruct.check_stops(tickets)  # Do not change Design on a refused start.
         if restart:
             if design != fields['Design']:
                 design_error('restart must match loop.md')
         elif resuming:
+            if selected != recorded_spec:
+                # A Switch model note is what loop_record reads back as the current model.
+                loop_text = record_model(record, loop_text, fields, harness, model_name,
+                                         extra=f'- Switch model: {selected}\n')
             old = fields['Design']
             none = ([NO_DESIGN], [NO_DESIGN.rstrip('.')])
             if not old and design in none:
@@ -1288,12 +1270,7 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
                 design_error('brief must match loop.md')
         else:
             if selected != recorded_spec:
-                updated = loop_text.replace(f'- Model: {fields["Model"]}\n', f'- Model: {model_name}\n', 1)
-                if f'- Harness: {recorded_harness}\n' in updated:
-                    updated = updated.replace(f'- Harness: {recorded_harness}\n', f'- Harness: {harness}\n', 1)
-                else:
-                    updated = updated.replace(f'- Model: {model_name}\n', f'- Harness: {harness}\n- Model: {model_name}\n', 1)
-                rewrite(record, updated)
+                loop_text = record_model(record, loop_text, fields, harness, model_name)
             for line in design:
                 note(record, 'Design', line)
         if SPECIFIED in design:
@@ -1303,6 +1280,8 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
         if round_guard is not None:
             round_guard['committed'] = True  # From here a refusal must persist for the retry.
         if effect == 'send':
+            if stuck and live_model != selected:
+                switch_live_model(live, selected)
             send_to_build(live, prompt, harness=harness)
         # A refused send is retryable; even a failed run can leave a live terminal.
         if restart:
@@ -1311,7 +1290,7 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
             if not loop_text.endswith('\n'):
                 record.write('\n')
             note(record, 'Restart', f'{stamp} previous terminal {previous}, reason startup failed')
-            if model is not None:
+            if model is not None or selected != recorded_spec:
                 if harness == 'agy' or harness != recorded_harness:
                     note(record, 'Restart harness', harness)
                 note(record, 'Restart model', model_name)
@@ -1353,6 +1332,43 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
                 return 1
         except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
             return launch_error(record, exc)
+
+
+def record_model(record, text, fields, harness, model_name, extra=''):
+    """Rewrite the loop's Harness and Model lines to a new launch pin; returns the new text."""
+    updated = text.replace(f'- Model: {fields["Model"]}\n', f'- Model: {model_name}\n', 1)
+    recorded = fields.get('Harness', 'pi')
+    if f'- Harness: {recorded}\n' in updated:
+        updated = updated.replace(f'- Harness: {recorded}\n', f'- Harness: {harness}\n', 1)
+    else:
+        updated = updated.replace(f'- Model: {model_name}\n', f'- Harness: {harness}\n- Model: {model_name}\n', 1)
+    updated += extra
+    rewrite(record, updated)
+    return updated
+
+
+def switch_live_model(address, target):
+    """Type /model (and /bifrost pin when installed) on a live Pi build; confirm each on screen before sending."""
+    listed = fallback.catalog()
+
+    def settled(check):
+        deadline = time.monotonic() + float(os.getenv('DISPATCH_SWITCH_WAIT', '5'))
+        while True:
+            try:
+                current, bifrost, _ = fallback.screen(address, listed)
+                if check(current, bifrost):
+                    return bifrost
+            except ValueError:
+                pass
+            if time.monotonic() >= deadline:
+                raise ValueError(f'unconfirmed model switch to {target}; inspect {address}')
+            time.sleep(min(0.25, max(0, deadline - time.monotonic())))
+
+    send_to_build(address, f'/model {target}', harness='pi')
+    bifrost = settled(lambda current, _: current == target)
+    if bifrost:
+        send_to_build(address, '/bifrost pin', harness='pi')
+        settled(lambda current, tokens: current == target and 'Bifrost · pinned' in tokens)
 
 
 def find_session_id(harness, previous, tree):
@@ -1617,7 +1633,8 @@ def main():
     model = commands.add_parser('model', help='manage the host default for new builds')
     actions = model.add_subparsers(dest='action')
     actions.add_parser('show', help='show default and live build launch models')
-    actions.add_parser('set', help='set the host default for new builds').add_argument('model', metavar='provider/model')
+    # Gone: the builder model lives in the factory. Kept only to explain where it went.
+    actions.add_parser('set', help=argparse.SUPPRESS).add_argument('model', nargs='?')
     prep = argparse.ArgumentParser(add_help=False)
     prep.add_argument('ticket')
     prep.add_argument('--name', required=True)
@@ -1625,6 +1642,8 @@ def main():
     prep.add_argument('--also', nargs='+', action='extend', default=[])
     prep.add_argument('--worktree', type=Path)
     prep.add_argument('--model')
+    prep.add_argument('--complex', action='store_true',
+                      help="really complex slice: start on the factory's complexSlice model")
     prep.add_argument('--self', action='store_true')
     prep.add_argument('--design', action='append', help=f'with --self: none, specified, round or repeat {DESIGN_FORM}')
     go = commands.add_parser('go', parents=[prep], help='prepare, fill and start (prepare only for --self)')
@@ -1655,7 +1674,10 @@ def main():
         command.add_argument('ticket')
     args = parser.parse_args()
     if args.command == 'model':
-        return set_model(args.model) if args.action == 'set' else show_models()
+        if args.action == 'set':
+            raise ValueError('model set is gone: change harness.model in factory/workers/builder/worker.md; '
+                             '--model overrides one launch')
+        return show_models()
     if Path.cwd() != main_checkout(Path.cwd()):
         raise ValueError('run from the ticket repo main checkout')
     if not os.environ.get('HC_TERMINAL_ID'):
