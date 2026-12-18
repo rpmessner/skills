@@ -2,7 +2,7 @@
 id: sk-9mt
 title: "Restart refuses after a second failed attempt; retire leaves earlier attempts"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["lesson"]
 created: 2026-12-18
-closed: null
-close_reason: null
+closed: 2026-12-18
+close_reason: "Merged in PR 185: restart skips finished earlier attempts of the same build (name, worktree, ticket label); retire removes them."
 kind: break_fix
 ---
 
