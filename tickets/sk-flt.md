@@ -2,7 +2,7 @@
 id: sk-flt
 title: "A harness question holds only the launches it decides"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["lesson"]
 created: 2026-12-18
-closed: null
-close_reason: null
+closed: 2026-12-18
+close_reason: "Merged in PR 181: model or harness questions hold only the tickets they decide, linked with --waits-on so docket releases them on answer."
 kind: break_fix
 ---
 
