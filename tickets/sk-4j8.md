@@ -2,7 +2,7 @@
 id: sk-4j8
 title: "Put a time limit on gate commands so a hung test cannot hold the gate lock"
 type: bug
-status: in_progress
+status: closed
 priority: 1
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["lesson"]
 created: 2026-12-18
-closed: null
-close_reason: null
+closed: 2026-12-18
+close_reason: "Merged in PR 176: closeout gates run with a 30-minute default limit (--gate-timeout) and kill their process group; launch.md puts timeout inside shared locks."
 kind: break_fix
 ---
 
