@@ -9,11 +9,13 @@ from contextlib import ExitStack, contextmanager
 import fcntl
 from datetime import datetime, timezone
 import json
+import math
 import os
 from pathlib import Path
 import re
 import runpy
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -34,6 +36,46 @@ document = LAUNCH['document']
 clean_runtime_dirs = LAUNCH['clean_runtime_dirs']
 FOOTER = '🤖 Generated with [Claude Code](https://claude.com/claude-code)'
 TRAILER = 'Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>'
+DEFAULT_GATE_TIMEOUT = 1800
+GATE_KILL_GRACE = 2
+
+
+def gate_timeout_seconds(value):
+    try:
+        seconds = float(value)
+    except ValueError as exc:
+        raise ValueError('must be a positive number of seconds') from exc
+    if not math.isfinite(seconds) or seconds <= 0:
+        raise ValueError('must be a positive number of seconds')
+    return seconds
+
+
+def format_timeout(seconds):
+    return f'{int(seconds)}s' if float(seconds).is_integer() else f'{seconds}s'
+
+
+def run_gate(command, cwd, timeout):
+    args = ('sh', '-ec', command)
+    with subprocess.Popen(args, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          start_new_session=True) as proc:
+        try:
+            stdout, stderr = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired as exc:
+            try:
+                os.killpg(proc.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+            try:
+                stdout, stderr = proc.communicate(timeout=GATE_KILL_GRACE)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                stdout, stderr = proc.communicate()
+            raise subprocess.TimeoutExpired(args, timeout, output=stdout, stderr=stderr) from exc
+    if proc.returncode:
+        raise subprocess.CalledProcessError(proc.returncode, args, stdout, stderr)
 
 
 def step(plan, index, succeeded):
@@ -688,13 +730,17 @@ def gate_log(a, command, error):
             break
         except FileExistsError:
             n += 1
+    if isinstance(error, subprocess.TimeoutExpired):
+        status = f'timeout after {format_timeout(error.timeout)}'
+    else:
+        status = str(error.returncode)
     with log:
         log.write(f'time: {datetime.now(timezone.utc).isoformat()}\ntip: {a.head}\n'
-                  f'exit: {error.returncode}\ncommand: {command}\n'.encode())
+                  f'exit: {status}\ncommand: {command}\n'.encode())
         log.write(b'\nstdout:\n')
-        log.write(error.stdout)
+        log.write(error.stdout or b'')
         log.write(b'\nstderr:\n')
-        log.write(error.stderr)
+        log.write(error.stderr or b'')
     return path
 
 
@@ -744,12 +790,14 @@ class GateFailure(ValueError):
 
 def run_gates(a, tree, branch, commit, *, commands=None):
     results = []
+    timeout = getattr(a, 'gate_timeout', DEFAULT_GATE_TIMEOUT)
     for command in (a.gate if commands is None else commands):
         try:
-            run('sh', '-ec', command, cwd=tree)
-        except subprocess.CalledProcessError as error:
+            run_gate(command, tree, timeout)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
             path = gate_log(a, command, error)
-            lines = os.fsdecode(error.stdout).splitlines() + os.fsdecode(error.stderr).splitlines()
+            lines = (os.fsdecode(error.stdout or b'').splitlines()
+                     + os.fsdecode(error.stderr or b'').splitlines())
             failures = [line for line in lines
                         if unittest_failure(line) or cargo_failure(line) or exunit_failure(line)]
             summary = '\n'.join(failures or lines[-20:])
@@ -1800,9 +1848,11 @@ def main():
     publish.add_argument('ticket')
     publish.add_argument('--title', required=True)
     publish.add_argument('--gate', action='append')
+    publish.add_argument('--gate-timeout', default=str(DEFAULT_GATE_TIMEOUT), metavar='SECONDS')
     gate = commands.add_parser('gate')
     gate.add_argument('ticket')
     gate.add_argument('--gate', action='append', required=True)
+    gate.add_argument('--gate-timeout', default=str(DEFAULT_GATE_TIMEOUT), metavar='SECONDS')
     trial = commands.add_parser('regate')
     trial.add_argument('ticket')
     trial.add_argument('--gate', action='append')
@@ -1843,6 +1893,11 @@ def main():
     records.add_argument('--list', action='store_true', help='show paths and counts without publishing')
     records.add_argument('--folder', action='append', choices=FOLDERS, help='limit to this folder (repeatable)')
     a = parser.parse_args()
+    if a.command in ('gate', 'publish'):
+        try:
+            a.gate_timeout = gate_timeout_seconds(a.gate_timeout)
+        except ValueError as exc:
+            parser.exit(2, f'refused: --gate-timeout {exc}\n')
     if a.command == 'records' and not a.list and not (a.ticket and a.title):
         records.error('--ticket and --title are required unless listing')
     if a.command == 'retire':
