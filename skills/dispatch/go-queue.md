@@ -28,6 +28,7 @@ Hold for facts or tickets: `docket hold <id> --reason "<plain words>"`, not `doc
 - Ryan will run the commands himself: give him one run sheet with `docket step create` on the ticket. Set `--machine` for another machine, `--report` for what to send back and `--note` for how to undo. Then repeat `--action '<what to do>' --run '<command to copy>' --expect '<expected result>'` once per command, in order.
 - Only a fact from Ryan, nothing for him to run and no open ask: `--waits-on owner`. The reason is Ryan’s action: write his instruction, not your note. For re-scope or other facts omit `--waits-on`.
 - Configured repo’s open ticket: `--waits-on <ticket-id>`. Check refusals; if closed, build. Settled closure ends waits. Two tickets, one build: label primary, hold other with `--waits-on <primary>`.
+- Waiting for a model usage limit to reset (after Ryan chooses to wait): run `python3 "$D/launch.py" hold-limit <id> <provider/model|agy:model> [--reason "<note>"] [--until <RFC3339>]` instead of `--waits-on owner` or a hand-written reason. While the model is marked in `limited.json`, `go-state.py` lists it under `limit_holds` (not stale or unreported). When the mark expires or clears via `launch.py reset-limit`, `go-state.py` lists it under `ready_to_resume` and `stale_holds`: run `docket release <id>` and resume.
 
 ### `needs_design` by `why`
 

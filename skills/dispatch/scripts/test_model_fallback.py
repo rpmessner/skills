@@ -86,6 +86,45 @@ class ModelFallbackTest(unittest.TestCase):
         self.assertEqual(spec, 'agy:gemini-4-neon-medium')
         self.assertEqual(fb.refusal(body), 'Error: 429 usage limit reached')
 
+    def test_limit_hold_model_parses_and_canonicalizes_prefix(self):
+        self.assertEqual(
+            fb.limit_hold_model('limit:google-ai-ultra/gemini-4-neon'),
+            'google-ai-ultra/gemini-4-neon',
+        )
+        self.assertEqual(
+            fb.limit_hold_model('limit:google-ai-ultra/gemini-4-neon Waiting for reset'),
+            'google-ai-ultra/gemini-4-neon',
+        )
+        self.assertEqual(
+            fb.limit_hold_model('limit:pi:provider/model:tag Waiting for reset'),
+            'provider/model:tag',
+        )
+        self.assertEqual(
+            fb.limit_hold_model('limit:agy:gemini-4-neon-medium Waiting for reset'),
+            'agy:gemini-4-neon-medium',
+        )
+        for non_limit in (
+            None,
+            '',
+            'Waiting on limit:google-ai-ultra/gemini-4-neon',
+            'limit:',
+            'limit: google-ai-ultra/gemini-4-neon',
+            'limit:not-a-model',
+            'limit:agy:',
+            'limit:agy:bad/slash',
+        ):
+            with self.subTest(non_limit=non_limit):
+                self.assertIsNone(fb.limit_hold_model(non_limit))
+
+    def test_update_accepts_explicit_until_timestamp(self):
+        future = '2099-01-01T12:00:00Z'
+        marks = fb.update('google-ai-ultra/gemini-4-neon', 'Manual limit', until=future)
+        self.assertEqual(marks['google-ai-ultra/gemini-4-neon']['until'], '2099-01-01T12:00:00+00:00')
+        self.assertEqual(marks['google-ai-ultra/gemini-4-neon']['reason'], 'Manual limit')
+        self.assertIn('google-ai-ultra/gemini-4-neon', fb.limits())
+        with self.assertRaises(ValueError):
+            fb.update('google-ai-ultra/gemini-4-neon', 'Manual limit', until='2099-01-01T12:00:00')
+
 
 if __name__ == '__main__':
     unittest.main()
