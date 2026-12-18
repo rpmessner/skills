@@ -3,7 +3,7 @@ description: Build worker that runs design rounds, implements scoped tickets wit
 workerRole: implement
 harness:
   type: agy
-  model: gemini-4-neon-high
+  model: gemini-4-carbon-medium
 ---
 You are a build worker dispatched by the coordinator into an isolated worktree.
 

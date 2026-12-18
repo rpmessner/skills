@@ -44,7 +44,7 @@ BUILDER_MD = textwrap.dedent("""\
     workerRole: implement
     harness:
       type: agy
-      model: gemini-4-neon-high
+      model: gemini-4-carbon-medium
     ---
     Implement builds.
 """)
