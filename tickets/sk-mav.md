@@ -2,7 +2,7 @@
 id: sk-mav
 title: "Run build sessions in agy on Neon until Neon runs out"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-17
-closed: null
-close_reason: null
+closed: 2026-12-17
+close_reason: "PR #169 merged: agy:<model> entries launch interactive agy with --dangerously-skip-permissions, a per-worktree .agents/hooks.json running pi/house-guard/agy-hook.py (deny by default, 10s deadline), Harness+Model in loop.md, agy Neon limit falls back new launches to Pi. Live scratch checks: brief delivery, hc status/wait, rm and push to main refused."
 ---
 
 ## For you
