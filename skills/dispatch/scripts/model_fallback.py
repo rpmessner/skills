@@ -128,6 +128,15 @@ def reset_time(error):
     if relative:
         unit = relative[2].lower().rstrip('s') + 's'
         return (datetime.now(timezone.utc) + timedelta(**{unit: int(relative[1])})).isoformat()
+    compact = re.search(r'(?i)(?:resets? in|try again in|retry after) ~?((?:\d+\s*[hms]\b\s*)+)', error)
+    if compact:
+        units = {'h': 'hours', 'm': 'minutes', 's': 'seconds'}
+        delta = {}
+        for value, unit in re.findall(r'(\d+)\s*([hms])\b', compact[1], re.I):
+            key = units[unit.lower()]
+            delta[key] = delta.get(key, 0) + int(value)
+        if delta:
+            return (datetime.now(timezone.utc) + timedelta(**delta)).isoformat()
 
 
 def limits():
@@ -194,7 +203,8 @@ FOOTER = re.compile(r'^(?:Current model: (\S+)|(?:.*\s{2,})?(?:\(([^() ]+)\) )?(
 AGY_FOOTER = re.compile(r'^(?:Current model: agy:(\S+)|(?:.*\s{2,})?(?:auto|plan|accept-edits|manual)\s+·\s+(.+?)\s+·\s+(none|low|medium|high|xhigh|max))$', re.I)
 LIMIT = re.compile(r"(?:HTTP(?:/\d[.\d]*)? )?429\b|(?:rate[ _-]?limit(?:ed|_error)?|too many requests)\b|"
                    r"(?:you(?:'ve| have)? (?:hit|reached|exceeded) (?:your |the |a )?)?(?:extra[ -])?usage[ _-]limit\b|"
-                   r"extra[ -]usage (?:is )?(?:disabled|exhausted|not enabled)", re.I)
+                   r"extra[ -]usage (?:is )?(?:disabled|exhausted|not enabled)|"
+                   r"(?:individual )?quota (?:reached|exceeded)\b", re.I)
 
 
 def screen(address, listed):
@@ -234,6 +244,46 @@ def screen(address, listed):
     return model, bifrost, body
 
 
+AGY_QUOTA = re.compile(r'\bindividual quota reached\b', re.I)
+AGY_QUOTA_OPTION = re.compile(
+    r'^(?:[>❯›▸●•*-]\s*|\d+[.)]\s*)?(?:upgrade|buy top-?up credits|top-?up credits|switch model|not now)(?:\b.*)?$',
+    re.I,
+)
+AGY_EMPTY_EDITOR = re.compile(
+    r'^[>❯›]\s*(?:(?:auto|plan|accept-edits|manual)\s+mode(?:\s*:.*)?|(?:ask|type|send|enter)\b.*)?$',
+    re.I,
+)
+
+
+def agy_editor_empty(view):
+    if not isinstance(view, str):
+        return False
+    lines = [line.strip() for line in view.splitlines() if line.strip()]
+    rules = [i for i, line in enumerate(lines) if line.startswith('────')]
+    if len(rules) < 2:
+        return False
+    editor = lines[rules[-2] + 1:rules[-1]]
+    if not editor:
+        return True
+    return len(editor) == 1 and bool(AGY_EMPTY_EDITOR.fullmatch(editor[0]))
+
+
+def agy_quota_menu(view):
+    if not isinstance(view, str):
+        return False
+    lines = [line.strip() for line in view.splitlines() if line.strip()]
+    if not lines:
+        return False
+    quota_at = [i for i, line in enumerate(lines) if AGY_QUOTA.search(line)]
+    if quota_at:
+        after = lines[quota_at[-1] + 1:]
+        if any(AGY_QUOTA_OPTION.fullmatch(line) for line in after) or not agy_editor_empty(view):
+            return True
+    tail = lines[-10:]
+    options = [line for line in tail if AGY_QUOTA_OPTION.fullmatch(line)]
+    return len(options) >= 2 and any(re.search(r'(?i)\b(?:upgrade|top-?up credits)\b', line) for line in options)
+
+
 def agy_screen(address, model_map):
     view = subprocess.check_output(['hc', 'read', '--lines', '0', address], text=True, timeout=10)
     lines = [line.strip() for line in view.splitlines() if line.strip()]
@@ -241,7 +291,9 @@ def agy_screen(address, model_map):
         raise ValueError('cannot verify current agy model; inspect terminal')
     rules = [i for i, line in enumerate(lines) if line.startswith('────')]
     if len(rules) >= 2:
-        body, footer = lines[:rules[-2]], lines[rules[-1]+1:]
+        editor = lines[rules[-2] + 1:rules[-1]]
+        body = lines[:rules[-2]] + (editor if agy_quota_menu(view) and not agy_editor_empty(view) else [])
+        footer = lines[rules[-1] + 1:]
     else:
         body, footer = lines[:-1], lines[-1:]
     match = AGY_FOOTER.fullmatch(footer[-1]) if footer else None
@@ -272,9 +324,11 @@ def refusal(body, native=None):
         return f'Error: {native.strip()}'
     if body and PI_HINT.fullmatch(body[-1]):
         body = body[:-1]
+    while body and AGY_QUOTA_OPTION.fullmatch(body[-1]):
+        body = body[:-1]
     if body and not (len(body) > 1 and re.search(r'(?i)\b(?:example|quote|sample|fixture)\b|```', body[-2])):
         error = body[-1]
         match = re.fullmatch(r'(?:Provider )?Error: (.+)', error, re.I)
-        if match and LIMIT.search(match[1]):
+        if (match and LIMIT.search(match[1])) or AGY_QUOTA.search(error):
             return error
     raise ValueError('no current provider limit error; inspect terminal')

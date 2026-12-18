@@ -162,6 +162,9 @@ elif name == 'hc' and args[0] == 'read':
         sys.exit(3)
 elif name == 'docket' and args[0] == 'hold':
     sys.exit(int(os.getenv('HOLD_ERROR','0')))
+elif name == 'hc' and args[0] == 'keys':
+    if 'AFTER_ESC' in os.environ and 'esc' in args[2:]:
+        Path('screen').write_text(os.environ['AFTER_ESC'])
 elif name == 'hc' and args[0] == 'send':
     if os.getenv('SEND_ERROR'):
         sys.exit(9)
@@ -1730,17 +1733,164 @@ else:
             READY='[{"id":"demo-1","pickup":"turn_ended"}]',
             STALLED='{"tickets":[{"id":"demo-1","accounted":{"kind":"turn_ended","terminal":"t9"}}]}',
             CAPACITY='{"running":1,"next":[],"remaining":0,"status":"limit reached"}',
+            SCREEN=(
+                'All done.\n'
+                '──────────\n'
+                '> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)\n'
+                '──────────\n'
+                '? for shortcuts                                  auto · Gemini 4 Neon · medium\n'
+            ),
         )
         self.cli('round', 'demo-1', '--from', findings)
         sends = [c for c in self.calls if c[:2] == ['hc', 'send']]
         self.assertEqual(len(sends), 1)
         self.assertEqual(sends[0][2], 't9')
         self.assertIn(str(self.docs/'brief-r2.md'), sends[0][3])
+        self.assertFalse(any(c[:2] == ['hc', 'keys'] for c in self.calls))
         self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
         self.assertTrue((self.tree / '.agents' / 'hooks.json').is_file())
         self.assertEqual(self.git('status', '--porcelain', cwd=self.tree), '')
         self.assertIn('- Fix rounds: 1\n', self.loop.read_text())
         self.assertIn('- Report: ' + str(self.docs/'report-r2.md'), self.loop.read_text())
+
+    def test_agy_round_closes_quota_menu_with_escape_before_send(self):
+        template = (SCRIPT.parents[1]/'brief-template.md').read_text()
+        source = self.root/'fills.md'
+        source.write_text(''.join(f'## {name}\n{NONE if name == "Design" else name}\n'
+                                  for name in re.findall(r'<<FILL: (.*?)>>', template)))
+        self.go('--model', 'agy:gemini-4-neon-medium', '--from', source)
+        self.git('-c', 'user.name=Test', '-c', 'user.email=test@example.org',
+                 'commit', '-qm', 'parked', '--allow-empty', cwd=self.tree)
+        (self.docs/'report.md').write_text('first report')
+        row = dict(address='t9', name='demo-build', state='live', cwd=str(self.tree))
+        findings = self.root/'findings.md'
+        findings.write_text('## This round\nFix the guard.\n')
+        self.log.write_text('')
+        self.env.update(
+            LIVE='done',
+            TERMINALS=json.dumps([row]),
+            GET=json.dumps(dict(state='live', status=dict(app='antigravity', state='done'), turn=3)),
+            READY='[{"id":"demo-1","pickup":"turn_ended"}]',
+            STALLED='{"tickets":[{"id":"demo-1","accounted":{"kind":"turn_ended","terminal":"t9"}}]}',
+            CAPACITY='{"running":1,"next":[],"remaining":0,"status":"limit reached"}',
+            DISPATCH_AGY_ESC_WAIT='0',
+            SCREEN=(
+                'Individual quota reached. Resets in 4 hours.\n'
+                '> Upgrade\n'
+                '  Buy top-up credits\n'
+                '  Switch model\n'
+                '  Not now\n'
+                '? for shortcuts                                  auto · Gemini 4 Neon · medium\n'
+            ),
+            AFTER_ESC=(
+                '──────────\n'
+                '> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)\n'
+                '──────────\n'
+                '? for shortcuts                                  auto · Gemini 4 Neon · medium\n'
+            ),
+        )
+        self.cli('round', 'demo-1', '--from', findings)
+        hc_calls = [c for c in self.calls if c[0] == 'hc' and c[1] in ('read', 'keys', 'send')]
+        self.assertIn(['hc', 'keys', 't9', 'esc'], hc_calls)
+        esc_idx = hc_calls.index(['hc', 'keys', 't9', 'esc'])
+        send_indices = [i for i, c in enumerate(hc_calls) if c[:2] == ['hc', 'send']]
+        self.assertEqual(len(send_indices), 1)
+        send_idx = send_indices[0]
+        self.assertLess(esc_idx, send_idx)
+        self.assertIn(['hc', 'read', '--lines', '0', 't9'], hc_calls[:esc_idx])
+        self.assertIn(['hc', 'read', '--lines', '0', 't9'], hc_calls[esc_idx + 1:send_idx])
+        self.assertIn(str(self.docs/'brief-r2.md'), hc_calls[send_idx][3])
+
+    def test_agy_round_refuses_when_quota_menu_stays_open_or_editor_not_empty(self):
+        template = (SCRIPT.parents[1]/'brief-template.md').read_text()
+        source = self.root/'fills.md'
+        source.write_text(''.join(f'## {name}\n{NONE if name == "Design" else name}\n'
+                                  for name in re.findall(r'<<FILL: (.*?)>>', template)))
+        self.go('--model', 'agy:gemini-4-neon-medium', '--from', source)
+        self.git('-c', 'user.name=Test', '-c', 'user.email=test@example.org',
+                 'commit', '-qm', 'parked', '--allow-empty', cwd=self.tree)
+        (self.docs/'report.md').write_text('first report')
+        row = dict(address='t9', name='demo-build', state='live', cwd=str(self.tree))
+        findings = self.root/'findings.md'
+        findings.write_text('## This round\nFix the guard.\n')
+        quota_screen = (
+            'Individual quota reached. Resets in 4 hours.\n'
+            '> Upgrade\n'
+            '  Buy top-up credits\n'
+            '  Switch model\n'
+            '  Not now\n'
+            '? for shortcuts                                  auto · Gemini 4 Neon · medium\n'
+        )
+        self.env.update(
+            LIVE='done',
+            TERMINALS=json.dumps([row]),
+            GET=json.dumps(dict(state='live', status=dict(app='antigravity', state='done'), turn=3)),
+            READY='[{"id":"demo-1","pickup":"turn_ended"}]',
+            STALLED='{"tickets":[{"id":"demo-1","accounted":{"kind":"turn_ended","terminal":"t9"}}]}',
+            CAPACITY='{"running":1,"next":[],"remaining":0,"status":"limit reached"}',
+            DISPATCH_AGY_ESC_WAIT='0',
+            SCREEN=quota_screen,
+        )
+        # Menu stays open after Escape -> refuses without sending.
+        self.log.write_text('')
+        err = self.cli('round', 'demo-1', '--from', findings, code=2)
+        self.assertIn('agy quota menu still open', err)
+        self.assertIn(['hc', 'keys', 't9', 'esc'], self.calls)
+        self.assertFalse(any(c[:2] == ['hc', 'send'] for c in self.calls))
+
+        # Menu closes after Escape, but editor is not empty -> refuses without sending.
+        self.log.write_text('')
+        self.env['AFTER_ESC'] = (
+            '──────────\n'
+            '> /upgrade\n'
+            '──────────\n'
+            '? for shortcuts                                  auto · Gemini 4 Neon · medium\n'
+        )
+        err = self.cli('start', 'demo-1', code=2)
+        self.assertIn('cannot verify empty agy editor', err)
+        self.assertIn(['hc', 'keys', 't9', 'esc'], self.calls)
+        self.assertFalse(any(c[:2] == ['hc', 'send'] for c in self.calls))
+
+        # No menu, but editor has draft text -> refuses without Escape or send.
+        (self.repo / 'screen').unlink(missing_ok=True)
+        self.env.pop('AFTER_ESC', None)
+        self.env['SCREEN'] = (
+            '──────────\n'
+            '> partial draft\n'
+            '──────────\n'
+            '? for shortcuts                                  auto · Gemini 4 Neon · medium\n'
+        )
+        self.log.write_text('')
+        err = self.cli('start', 'demo-1', code=2)
+        self.assertIn('cannot verify empty agy editor', err)
+        self.assertFalse(any(c[:2] in (['hc', 'keys'], ['hc', 'send']) for c in self.calls))
+
+    def test_agy_fallback_recognizes_quota_menu_in_blocked_state(self):
+        template = (SCRIPT.parents[1]/'brief-template.md').read_text()
+        source = self.root/'fills.md'
+        source.write_text(''.join(f'## {name}\n{NONE if name == "Design" else name}\n'
+                                  for name in re.findall(r'<<FILL: (.*?)>>', template)))
+        self.go('--model', 'agy:gemini-4-neon-medium', '--from', source)
+        self.log.write_text('')
+        self.env.update(
+            MODELS='openai-codex gpt-6.3-astra\nanthropic claude-opus-5-5',
+            GET=json.dumps(dict(state='live', status=dict(app='antigravity', state='blocked'), turn=2,
+                                labels=dict(ticket='demo-1'), cwd=str(self.tree), name='demo-build')),
+            SCREEN=(
+                'Individual quota reached. Resets in 4 hours.\n'
+                '> Upgrade\n'
+                '  Buy top-up credits\n'
+                '  Switch model\n'
+                '  Not now\n'
+                '? for shortcuts                                  auto · Gemini 4 Neon · medium\n'
+            ),
+        )
+        err = self.cli('fallback', 'demo-1', code=2)
+        self.assertIn('marked agy:gemini-4-neon-medium limited', err)
+        self.assertFalse(any(c[:2] == ['hc', 'send'] for c in self.calls))
+        marks = json.loads((self.root/'state/dispatch/limited.json').read_text())
+        self.assertIn('agy:gemini-4-neon-medium', marks)
+        self.assertIsNotNone(marks['agy:gemini-4-neon-medium']['until'])
 
     def test_agy_provider_check_refuses_unknown_model(self):
         template = (SCRIPT.parents[1]/'brief-template.md').read_text()
