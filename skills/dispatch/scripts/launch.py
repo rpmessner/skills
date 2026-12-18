@@ -388,24 +388,16 @@ def model_path():
     return Path(state) / 'dispatch' / 'model'
 
 
-def template_default_model(header=None):
+def default_model(header=None):
     if header is None:
         header = TEMPLATE.read_text().splitlines()[0]
-    return header.split(': ', 1)[1]
-
-
-def host_default_model():
     try:
         model = model_path().read_text().strip()
     except FileNotFoundError:
-        return None
+        return header.split(': ', 1)[1]
     if not fallback.valid(model):
         raise ValueError(f'invalid model in {model_path()}; run launch.py model set provider/model or agy:model')
     return fallback.canonical(model)
-
-
-def default_model(header=None):
-    return host_default_model() or template_default_model(header)
 
 
 def show_models():
@@ -544,49 +536,12 @@ def check_provider(model):
 
 
 def launch_model(ticket, header=None):
+    preferred = default_model(header)
     marks = fallback.limits()
-    repo_entries = fallback.repo_order()
-    host_default = host_default_model()
-    host_entries = fallback.host_order()
-    template_default = template_default_model(header)
-    loaded = set()
-    listed = set()
-
-    def catalog_for(entries):
-        harnesses = {fallback.parse(entry)[0] for entry in entries if fallback.valid(entry)} or {'pi'}
-        missing = harnesses - loaded
-        if missing:
-            listed.update(fallback.catalog(missing))
-            loaded.update(missing)
-        return listed
-
-    def pick_from(entries):
-        available_models = catalog_for(entries)
-        for entry in entries:
-            if not fallback.valid(entry) or entry not in available_models:
-                print(f'launch: skipping unlisted fallback {entry}', file=sys.stderr)
-            elif entry not in marks:
-                return entry
-        return None
-
-    if repo_entries:
-        chosen = pick_from(repo_entries)
-        if chosen is not None:
-            return chosen
-    if host_default is not None:
-        if host_default not in marks:
-            return host_default
-        chosen = pick_from(fallback.DEFAULT_ORDER if host_entries is None else host_entries)
-        if chosen is not None:
-            return chosen
-    elif host_entries:
-        chosen = pick_from(host_entries)
-        if chosen is not None:
-            return chosen
-    if template_default not in marks:
-        return template_default
-    all_entries = fallback.order()
-    return fallback.choose(ticket, catalog_for(all_entries), marks)
+    if preferred not in marks:
+        return preferred
+    harnesses = {fallback.parse(entry)[0] for entry in fallback.order() if fallback.valid(entry)} or {'pi'}
+    return fallback.choose(ticket, fallback.catalog(harnesses), marks)
 
 
 def prepare(args, project):

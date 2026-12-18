@@ -15,9 +15,6 @@ class ModelFallbackTest(unittest.TestCase):
         patcher = patch.object(fb, 'STATE', self.state)
         patcher.start()
         self.addCleanup(patcher.stop)
-        repo_patcher = patch.object(fb, 'REPO_MODELS', Path(temp.name) / 'missing-repo' / '.agents' / 'dispatch-models')
-        repo_patcher.start()
-        self.addCleanup(repo_patcher.stop)
 
     def test_parse_and_canonical_specs(self):
         self.assertEqual(fb.parse('google-ai-ultra/gemini-4-neon'), ('pi', 'google-ai-ultra/gemini-4-neon'))
@@ -223,51 +220,6 @@ class ModelFallbackTest(unittest.TestCase):
         self.assertIn('google-ai-ultra/gemini-4-neon', fb.limits())
         with self.assertRaises(ValueError):
             fb.update('google-ai-ultra/gemini-4-neon', 'Manual limit', until='2099-01-01T12:00:00')
-
-    def test_order_prepends_repo_list_ahead_of_host_list(self):
-        self.state.mkdir(parents=True)
-        (self.state / 'fallback').write_text(
-            '# host list\n'
-            'openai-codex/gpt-6.3-astra\n'
-            'anthropic/claude-opus-5-5\n'
-        )
-        repo = self.state.parent / 'repo'
-        (repo / '.agents').mkdir(parents=True)
-        (repo / '.agents' / 'dispatch-models').write_text(
-            '# repo preference\n'
-            'agy:gemini-4-neon-medium\n'
-            'pi:anthropic/claude-opus-5-5\n'
-            '\n'
-        )
-        with patch.object(fb, 'REPO_MODELS', Path('.agents') / 'dispatch-models'):
-            self.assertEqual(
-                fb.repo_order(repo),
-                ['agy:gemini-4-neon-medium', 'anthropic/claude-opus-5-5'],
-            )
-            self.assertEqual(
-                fb.host_order(),
-                ['openai-codex/gpt-6.3-astra', 'anthropic/claude-opus-5-5'],
-            )
-            self.assertEqual(
-                fb.order(repo),
-                ['agy:gemini-4-neon-medium', 'anthropic/claude-opus-5-5', 'openai-codex/gpt-6.3-astra'],
-            )
-            # Missing repo file returns empty list; order falls back to host list.
-            empty_repo = self.state.parent / 'empty-repo'
-            empty_repo.mkdir()
-            self.assertEqual(fb.repo_order(empty_repo), [])
-            self.assertEqual(
-                fb.order(empty_repo),
-                ['openai-codex/gpt-6.3-astra', 'anthropic/claude-opus-5-5'],
-            )
-            # Missing host fallback file returns None from host_order() and DEFAULT_ORDER from order().
-            (self.state / 'fallback').unlink()
-            self.assertIsNone(fb.host_order())
-            self.assertEqual(
-                fb.order(repo),
-                ['agy:gemini-4-neon-medium', 'anthropic/claude-opus-5-5', 'openai-codex/gpt-6.3-astra'],
-            )
-            self.assertEqual(fb.order(empty_repo), fb.DEFAULT_ORDER)
 
     def test_startup_refusal_reads_native_error_or_screen(self):
         # Native error status returns immediately without reading screen.

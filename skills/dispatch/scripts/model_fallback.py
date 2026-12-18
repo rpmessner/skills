@@ -12,7 +12,6 @@ import tempfile
 
 
 STATE = Path(os.getenv('XDG_STATE_HOME') or Path.home()/'.local/state') / 'dispatch'
-REPO_MODELS = Path('.agents') / 'dispatch-models'
 DEFAULT_ORDER = ['openai-codex/gpt-6.3-astra', 'anthropic/claude-opus-5-5']
 MODEL = r'[\w.-]+/[\w./:+-]+'
 AGY_MODEL = r'[\w][\w.-]*'
@@ -97,36 +96,18 @@ def catalog(harnesses=None):
     return listed
 
 
-def _parse_list(lines):
+def order():
+    try:
+        raw = (STATE/'fallback').read_text().splitlines()
+    except FileNotFoundError:
+        raw = DEFAULT_ORDER
     entries = []
-    for line in lines:
+    for line in raw:
         item = line.strip()
         if not item or item.startswith('#'):
             continue
         entries.append(canonical(item) if valid(item) else item)
     return list(dict.fromkeys(entries))
-
-
-def repo_order(repo=None):
-    base = Path.cwd() if repo is None else Path(repo)
-    try:
-        raw = (base / REPO_MODELS).read_text().splitlines()
-    except FileNotFoundError:
-        return []
-    return _parse_list(raw)
-
-
-def host_order():
-    try:
-        raw = (STATE / 'fallback').read_text().splitlines()
-    except FileNotFoundError:
-        return None
-    return _parse_list(raw)
-
-
-def order(repo=None):
-    host = host_order()
-    return list(dict.fromkeys(repo_order(repo) + (DEFAULT_ORDER if host is None else host)))
 
 
 def timestamp(value):
