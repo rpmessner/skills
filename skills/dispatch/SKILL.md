@@ -53,7 +53,7 @@ This is the coordinator's state machine. `closed` includes cleanup, not just a p
 - Decision: `python3 "$D/ask.py" question <id> --kind choice` (yes/no: `--kind confirm`) with `--title`, `--ask`, choice options and `--recommendation`.
 - Only Ryan can do, try or run, or he takes over: `python3 "$D/ask.py" step <id> '<instruction>' --then 'Resume <id>: <next action>'` (never chat text only). When he takes over, first read [go-queue.md → Hold](go-queue.md#hold) for the run sheet fields.
 - PR: neither. Use Pull requests (Close out step 6).
-- An open pull request, question or step is already the ask; to add a different ask, withdraw the open question or step and file one ask covering both. Never add a second ask or an owner hold beside it.
+- An open pull request, question or step is already the ask; to add a different ask, withdraw the open question or step and file one ask covering both. Never add a second ask or an owner hold beside it. A model or harness question holds only the ticket(s) it decides (`docket hold <id> --reason "<plain words>" --waits-on <question id>`); never hold unrelated Go tickets.
 - Never set Go, change build limits or answer for Ryan.
 
 Raise **needs coordinator** to Ryan in the same turn per **Owner asks**; the app's badge alone is insufficient. Forward his answer with `hc send <address> "<answer>"`. Use that same channel for review findings and new instructions. Do not force a send through a permission dialog: read it and obtain the decision first.
@@ -79,3 +79,4 @@ Raise **needs coordinator** to Ryan in the same turn per **Owner asks**; the app
 | `[docket question <id>] reopened` | Read `docket question show <id> --json`. If open, pause the dependent action, notify the affected build and wait for a new answer. |
 | `[docket] <repo> #<n> sent back: <reason> at <sha>` | Follow **Sent back** in `closeout.md`. |
 | `[docket] <repo> #<n> merged` | Verify the PR merged and inspect the checkout. Finish close-out checks and recheck **Go queue**, including **Next Go**. |
+| `[dispatch] recheck: <items>` | Apply **Go queue** (`go-state.py` and `docket ready --go --json`); release cleared holds and act on every `ready_to_resume`, `stale_holds`, and `unclaimed` ID. |

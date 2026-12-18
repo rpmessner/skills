@@ -52,9 +52,10 @@ Spec: <spec path> · Drawn at: <repo> <short sha> · Legend: green = added, ambe
 
 ## State
 <per touched machine, and per app flow with rules that a user moves through over several steps:
- "Now" stateDiagram-v2 from code; "Proposed" from the `statechart` skill (model-checked against the
- spec's rules), changes marked. Under each: events added/changed, guards, which code or user action
- fires each new event, and the rules checked (or each rule that breaks, with its path).
+ "Now" stateDiagram-v2 from code; "Proposed" checked directly by running `../statechart/scripts/statechart`
+ against the spec's rules (no owner `/statechart` step), changes marked. Under each: events added/changed,
+ guards, which code or user action fires each new event, the rules checked (or each rule that breaks, with
+ its path), and the scratch path and rerun command.
  If the machine guards something costly (money, metric numbers, permissions, data two jobs write),
  add "Formal check: recommended" and the property in one sentence; to-tickets turns it into a ticket.>
 
@@ -74,10 +75,14 @@ Spec: <spec path> · Drawn at: <repo> <short sha> · Legend: green = added, ambe
 1. Read the spec's Decisions (and its state table, if any). List the tables, machines and flows it
    touches. If a part passes its skip test (above), write that test under its heading now.
 2. Read the current schema and machines from the code; draw "Now". Then draw "Proposed" with the marks.
-   For each new or changed machine, and each stateful app flow, follow `../statechart/SKILL.md`: the
-   spec's state table and rules become the model, and its chart is the Proposed diagram. A rule that
-   breaks is a spec gap: fix the spec, or ask the user, before approval. A missing toolchain is not a
-   reason to draw by hand: ask the user in chat to install it (see `../statechart/SKILL.md`) and wait.
+   For each new or changed machine, and each stateful app flow, run `../statechart/scripts/statechart`
+   directly yourself using `../statechart/SKILL.md` for how to write the `.tla`, `.cfg`, and view and
+   read the report. Do not ask the owner to run `/statechart` or file an owner step for the model check:
+   `/statechart` is user-invoked only for standalone use, while `design-pack` runs the script directly
+   and puts its `chart.mmd`, rules checked, and any broken-rule paths in the pack for the owner to
+   review. A rule that breaks is a spec gap: fix the spec, or ask the user, before approval. If the
+   toolchain is missing (neither `mise` nor `JAVA` + `TLA2TOOLS` works), ask the user to install it
+   (see `../statechart/SKILL.md`) and wait rather than drawing by hand.
 3. Draw the flows. Every state event named in the spec appears in at least one flow; every new table
    is written or read in at least one flow. A gap here is usually a gap in the spec: fix the spec too.
 4. UI part: if the spec changes a page, build or link mockups (repo rules on mockups apply).

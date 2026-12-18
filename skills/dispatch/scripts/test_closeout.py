@@ -70,6 +70,20 @@ elif tool == 'gh':
     elif args == ['repo','view','--json','url','--jq','.url']:
         print(os.getenv('GH_TARGET', 'https://github.com/demo/alpha'))
     elif args[:2] == ['pr','list']:
+        if os.getenv('HOLD_ASK_LOCK'):
+            import subprocess
+            holder = subprocess.Popen(
+                [sys.executable, '-c',
+                 'import fcntl, os, sys, time; '
+                 'fd = os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT, 0o600); '
+                 'fcntl.flock(fd, fcntl.LOCK_EX); '
+                 'print("locked", flush=True); sys.stdout.close(); '
+                 'time.sleep(float(sys.argv[2]))',
+                 str(Path(os.getcwd())/'.git/dispatch-ask.lock'), os.environ['HOLD_ASK_LOCK']],
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                start_new_session=True, text=True)
+            assert holder.stdout.readline().strip() == 'locked'
+            holder.stdout.close()
         print(os.getenv('PRS','[]'))
     elif args[:2] in (['pr','create'], ['pr','edit']):
         (root/'body').write_bytes(Path(args[args.index('--body-file')+1]).read_bytes())
@@ -2585,6 +2599,37 @@ fi
         self.cli(*RETIRE)
         self.assertEqual(self.calls.read_text().count('docket close'), 1)
 
+    def test_retire_removes_earlier_attempts_only(self):
+        self.build_without_pr()
+        with (self.docs/'loop.md').open('a') as loop:
+            loop.write(
+                '- Restart: 2026-12-18T18:00:00Z previous terminal t1, reason startup failed\n'
+                '- Restart terminal: t2\n'
+                '- Restart: 2026-12-18T18:01:00Z previous terminal t2, reason startup failed\n'
+                '- Restart terminal: t3\n'
+            )
+        other_tree = str(self.root / 'other-build')
+        unrelated = [
+            dict(address='u1', name='build', state='finished', cwd=other_tree, labels={'ticket': 'x-1'}),
+            dict(address='u2', name='build', state='finished', cwd=str(self.tree), labels={'ticket': 'x-2'}),
+            dict(address='u3', name='other', state='finished', cwd=str(self.tree), labels={'ticket': 'x-1'}),
+            dict(address='u4', name='build', state='live', cwd=str(self.tree), labels={'ticket': 'x-1'}),
+        ]
+        self.terminals = [
+            dict(address='t1', name='build', state='finished', cwd=str(self.tree), labels={'ticket': 'x-1'}),
+            dict(address='t1c', parent='t1', state='finished'),
+            dict(address='t2', name='build', state='finished', cwd=str(self.tree), labels={'ticket': 'x-1'}),
+            dict(address='t3', name='build', state='live', cwd=str(self.tree), labels={'ticket': 'x-1'}),
+            *unrelated,
+        ]
+        self.terms.write_text(json.dumps(self.terminals))
+        out = self.cli(*RETIRE)
+        self.assertIn('remove_terminals t3: ok removed t1c t1 t2 t3', out.splitlines())
+        remaining = [row['address'] for row in json.loads(self.terms.read_text())]
+        self.assertEqual(remaining, ['u1', 'u2', 'u3', 'u4'])
+        calls = self.calls.read_text().splitlines()
+        self.assertEqual([line for line in calls if line.startswith('hc kill ')], ['hc kill t3'])
+
     def test_retry(self):
         self.env['FAIL_PREVIEW'] = '1'
         self.assertIn('remaining', self.cli(*RETIRE, code=1))
@@ -2808,3 +2853,35 @@ fi
             self.assertIn(text, body)
         self.assertTrue(body.rstrip().endswith(FOOTER))
         self.assertEqual(self.git(self.repo, 'worktree', 'list').count('\n'), 1)
+
+    def test_publish_waits_for_brief_ask_lock_at_pull_request(self):
+        self.env['HOLD_ASK_LOCK'] = '3'
+        out = self.publish()
+        self.assertIn('waiting for owner ask lock', out)
+        self.assertIn(URL, out)
+        self.assertIn('gh pr create', self.calls.read_text())
+
+    def test_publish_rerun_after_pull_request_lock_timeout_skips_unchanged_gates(self):
+        import fcntl
+        command = 'echo ran >> "$HOME/runs"'
+        self.env.update(HOLD_ASK_LOCK='0.6', DISPATCH_ASK_LOCK_TIMEOUT='0.2')
+        out = self.cli(*PUBLISH, '--gate', command, code=1)
+        self.assertIn('failed at pull_request', out)
+        self.assertIn('waiting for owner ask lock', out)
+        self.assertIn('owner ask lock busy after 0.2s; retry', out)
+        tip = self.git(self.tree, 'rev-parse', 'HEAD')
+        self.assertEqual(self.git(self.remote, 'rev-parse', 'feat/demo'), tip)
+        self.assertEqual((self.root/'runs').read_text().splitlines(), ['ran'])
+        del self.env['HOLD_ASK_LOCK']
+        del self.env['DISPATCH_ASK_LOCK_TIMEOUT']
+        with (self.repo/'.git/dispatch-ask.lock').open('a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        out = self.cli(*PUBLISH, '--gate', command)
+        self.assertIn(URL, out)
+        self.assertEqual(self.git(self.remote, 'rev-parse', 'feat/demo'), tip)
+        self.assertEqual((self.root/'runs').read_text().splitlines(), ['ran'])
+        self.cli(*PUBLISH, '--gate', command, '--gate', 'true')
+        self.assertEqual((self.root/'runs').read_text().splitlines(), ['ran'] * 2)
+        self.git(self.tree, 'commit', '-qm', 'next', '--allow-empty')
+        self.cli(*PUBLISH, '--gate', command, '--gate', 'true')
+        self.assertEqual((self.root/'runs').read_text().splitlines(), ['ran'] * 3)
