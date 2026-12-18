@@ -2179,3 +2179,198 @@ else:
         self.env['HOLD_ERROR'] = '2'
         self.cli('hold-limit', 'demo-1', 'google-ai-ultra/gemini-4-neon', code=2)
         self.assertFalse((self.root/'state/dispatch/limited.json').exists())
+
+    def test_repo_model_list_precedence_over_host_and_template_default(self):
+        house = (SCRIPT.parents[1] / 'brief-template.md').read_text().splitlines()[0].split(': ', 1)[1]
+        self.env['MODELS'] = (
+            'provider model context\n'
+            'repo first 128K\n'
+            'repo second 128K\n'
+            'host default 128K\n'
+            'host fallback 128K\n'
+            f'{house.replace("/", " ", 1)} 128K\n'
+        )
+        state = self.root / 'state' / 'dispatch'
+        state.mkdir(parents=True)
+        (state / 'model').write_text('host/default\n')
+        (state / 'fallback').write_text('host/fallback\n')
+        (self.repo / '.agents').mkdir()
+        (self.repo / '.agents' / 'dispatch-models').write_text('# repo preference\nabsent/model\nrepo/first\nrepo/second\n')
+
+        template = (SCRIPT.parents[1] / 'brief-template.md').read_text()
+        source = self.root / 'fills.md'
+        source.write_text(''.join(
+            f'## {name}\n{NONE if name == "Design" else name}\n'
+            for name in re.findall(r'<<FILL: (.*?)>>', template)
+        ))
+
+        def run_go(ticket, name, *extra):
+            self.log.write_text('')
+            self.env.update(
+                ADDRESS=f't1{name}',
+                READY=json.dumps([{'id': ticket, 'pickup': 'unclaimed'}]),
+                CAPACITY=json.dumps({'running': 0, 'next': [ticket]}),
+            )
+            self.cli('go', ticket, '--name', f'b-{name}', '--branch', f'feat/{name}', '--from', source, *extra)
+            run = [c for c in self.calls if c[:2] == ['hc', 'run']][-1]
+            return run[run.index('--model') + 1]
+
+        # 0. Repo list takes precedence over unmarked host default.
+        self.assertEqual(run_go('demo-0', '0'), 'repo/first')
+
+        # 1. Default marked limited + repo list -> picks first unlimited in repo list.
+        (state / 'limited.json').write_text(json.dumps({'host/default': {'until': None}}))
+        self.assertEqual(run_go('demo-1', '1'), 'repo/first')
+
+        # 2. First repo entry also limited -> picks second repo entry.
+        (state / 'limited.json').write_text(json.dumps({
+            'host/default': {'until': None},
+            'repo/first': {'until': None},
+        }))
+        self.assertEqual(run_go('demo-2', '2'), 'repo/second')
+
+        # 3. All repo entries limited, host default unmarked -> falls back to host default.
+        (state / 'limited.json').write_text(json.dumps({
+            'repo/first': {'until': None},
+            'repo/second': {'until': None},
+        }))
+        self.assertEqual(run_go('demo-3', '3'), 'host/default')
+
+        # 4. Repo entries and host default limited -> falls back to host list.
+        (state / 'limited.json').write_text(json.dumps({
+            'repo/first': {'until': None},
+            'repo/second': {'until': None},
+            'host/default': {'until': None},
+        }))
+        self.assertEqual(run_go('demo-4', '4'), 'host/fallback')
+
+        # 5. Repo list, host default, and host list all limited -> falls back to unmarked template default.
+        (state / 'limited.json').write_text(json.dumps({
+            'repo/first': {'until': None},
+            'repo/second': {'until': None},
+            'host/default': {'until': None},
+            'host/fallback': {'until': None},
+        }))
+        self.assertEqual(run_go('demo-5', '5'), house)
+
+        # 6. Explicit --model wins even when repo list has unlimited entries.
+        (state / 'limited.json').unlink()
+        self.assertEqual(run_go('demo-6', '6', '--model', 'host/fallback'), 'host/fallback')
+
+        # 7. Without repo list or host default, host fallback list beats template default.
+        (self.repo / '.agents' / 'dispatch-models').unlink()
+        (state / 'model').unlink()
+        self.assertEqual(run_go('demo-7', '7'), 'host/fallback')
+
+    def test_startup_first_turn_usage_limit_marks_model_without_retrying(self):
+        house = (SCRIPT.parents[1] / 'brief-template.md').read_text().splitlines()[0].split(': ', 1)[1]
+        self.env['MODELS'] = (
+            'provider model context\n'
+            f'{house.replace("/", " ", 1)} 128K\n'
+            'openai-codex gpt-6.3-astra 128K\n'
+            'anthropic claude-opus-5-5 128K\n'
+        )
+        template = (SCRIPT.parents[1] / 'brief-template.md').read_text()
+        source = self.root / 'fills.md'
+        source.write_text(''.join(
+            f'## {name}\n{NONE if name == "Design" else name}\n'
+            for name in re.findall(r'<<FILL: (.*?)>>', template)
+        ))
+
+        # 1. Native error status on first turn (even with turn=1) marks model and exits 1 without retry.
+        self.env['GET'] = json.dumps({
+            'state': 'live',
+            'turn': 1,
+            'status': {
+                'app': 'pi',
+                'state': 'error',
+                'msg': "429 You've reached your monthly Google AI Ultra allowance in third-party apps.",
+            },
+        })
+        err = self.cli('go', 'demo-1', '--name', 'b-limit', '--branch', 'feat/limit', '--from', source, code=1)
+        self.assertIn(house, err)
+        self.assertIn('429', err)
+        self.assertEqual(sum(c[:2] == ['hc', 'run'] for c in self.calls), 1)
+        self.assertFalse(any(c[:2] == ['docket', 'update'] for c in self.calls))
+        marks = json.loads((self.root / 'state' / 'dispatch' / 'limited.json').read_text())
+        self.assertIn(house, marks)
+        self.assertIn('monthly Google AI Ultra allowance', marks[house]['reason'])
+        self.assertIn('- Usage limit:', (self.repo / 'builds/demo-1/loop.md').read_text())
+
+        # Next launch skips the newly marked model.
+        self.log.write_text('')
+        self.env.update(
+            ADDRESS='t10',
+            GET='{"state":"live","status":{"state":"working"},"turn":1}',
+            READY='[{"id":"demo-2","pickup":"unclaimed"}]',
+            CAPACITY='{"running":0,"next":["demo-2"]}',
+        )
+        self.cli('go', 'demo-2', '--name', 'b-next', '--branch', 'feat/next', '--from', source)
+        run = [c for c in self.calls if c[:2] == ['hc', 'run']][-1]
+        self.assertEqual(run[run.index('--model') + 1], 'openai-codex/gpt-6.3-astra')
+
+    def test_startup_screen_refusal_and_non_limit_error(self):
+        template = (SCRIPT.parents[1] / 'brief-template.md').read_text()
+        source = self.root / 'fills.md'
+        source.write_text(''.join(
+            f'## {name}\n{NONE if name == "Design" else name}\n'
+            for name in re.findall(r'<<FILL: (.*?)>>', template)
+        ))
+
+        # 1. Agy quota menu in blocked state on first turn marks agy model with reset timestamp.
+        self.env.update(
+            ADDRESS='t9',
+            GET=json.dumps({'state': 'live', 'turn': 1, 'status': {'app': 'antigravity', 'state': 'blocked'}}),
+            SCREEN=(
+                'Individual quota reached. Resets in 4 hours.\n'
+                '> Upgrade\n'
+                '  Buy top-up credits\n'
+                '  Switch model\n'
+                '  Not now\n'
+                '? for shortcuts                                  auto · Gemini 4 Neon · medium\n'
+            ),
+        )
+        err = self.cli(
+            'go', 'demo-1', '--name', 'b-agy', '--branch', 'feat/agy',
+            '--model', 'agy:gemini-4-neon-medium', '--from', source, code=1,
+        )
+        self.assertIn('agy:gemini-4-neon-medium', err)
+        self.assertIn('Individual quota reached', err)
+        self.assertEqual(sum(c[:2] == ['hc', 'run'] for c in self.calls), 1)
+        marks = json.loads((self.root / 'state' / 'dispatch' / 'limited.json').read_text())
+        self.assertIn('agy:gemini-4-neon-medium', marks)
+        self.assertIsNotNone(marks['agy:gemini-4-neon-medium']['until'])
+
+        # 2. Pi screen refusal without native msg on first turn marks Pi model.
+        (self.root / 'state' / 'dispatch' / 'limited.json').unlink()
+        self.log.write_text('')
+        self.env.update(
+            ADDRESS='t9',
+            READY='[{"id":"demo-2","pickup":"unclaimed"}]',
+            CAPACITY='{"running":0,"next":["demo-2"]}',
+            GET=json.dumps({'state': 'live', 'turn': 0, 'status': {'app': 'pi', 'state': 'error'}}),
+            SCREEN='Error: 429 Too Many Requests\nCurrent model: openai-codex/gpt-6.3-astra\n',
+        )
+        err = self.cli(
+            'go', 'demo-2', '--name', 'b-pi-screen', '--branch', 'feat/pi-screen',
+            '--model', 'openai-codex/gpt-6.3-astra', '--from', source, code=1,
+        )
+        self.assertIn('openai-codex/gpt-6.3-astra', err)
+        marks = json.loads((self.root / 'state' / 'dispatch' / 'limited.json').read_text())
+        self.assertIn('openai-codex/gpt-6.3-astra', marks)
+
+        # 3. Non-limit error on startup does NOT mark limited.json.
+        (self.root / 'state' / 'dispatch' / 'limited.json').unlink()
+        self.log.write_text('')
+        self.env.update(
+            ADDRESS='t9',
+            READY='[{"id":"demo-3","pickup":"unclaimed"}]',
+            CAPACITY='{"running":0,"next":["demo-3"]}',
+            GET=json.dumps({'state': 'live', 'turn': 0, 'status': {'app': 'pi', 'state': 'error', 'msg': '401 unauthorized'}}),
+            SCREEN='Error: 401 unauthorized\nCurrent model: openai-codex/gpt-6.3-astra\n',
+        )
+        self.cli(
+            'go', 'demo-3', '--name', 'b-auth', '--branch', 'feat/auth',
+            '--model', 'openai-codex/gpt-6.3-astra', '--from', source, code=1,
+        )
+        self.assertFalse((self.root / 'state' / 'dispatch' / 'limited.json').exists())
