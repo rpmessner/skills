@@ -128,15 +128,24 @@ def reset_time(error):
     if relative:
         unit = relative[2].lower().rstrip('s') + 's'
         return (datetime.now(timezone.utc) + timedelta(**{unit: int(relative[1])})).isoformat()
-    compact = re.search(r'(?i)(?:resets? in|try again in|retry after) ~?((?:\d+\s*[hms]\b\s*)+)', error)
+    compact = re.search(r'(?i)(?:resets? in|try again in|retry after) ~?((?:\d+\s*[hms](?![a-z])\s*)+)', error)
     if compact:
         units = {'h': 'hours', 'm': 'minutes', 's': 'seconds'}
         delta = {}
-        for value, unit in re.findall(r'(\d+)\s*([hms])\b', compact[1], re.I):
+        for value, unit in re.findall(r'(\d+)\s*([hms])(?![a-z])', compact[1], re.I):
             key = units[unit.lower()]
             delta[key] = delta.get(key, 0) + int(value)
         if delta:
             return (datetime.now(timezone.utc) + timedelta(**delta)).isoformat()
+    clock = re.search(r'(?i)\bresets?(?: at)? (\d{1,2}):(\d\d) ?([ap])\.?m\b', error)
+    if clock and 1 <= int(clock[1]) <= 12 and int(clock[2]) < 60:
+        # A clock time without a date is the next one in the host's local zone.
+        hour = int(clock[1]) % 12 + (12 if clock[3].lower() == 'p' else 0)
+        now = datetime.now().astimezone()
+        reset = now.replace(hour=hour, minute=int(clock[2]), second=0, microsecond=0)
+        if reset <= now:
+            reset = (reset.replace(tzinfo=None) + timedelta(days=1)).astimezone()
+        return reset.isoformat()
 
 
 def limits():
@@ -245,9 +254,10 @@ def screen(address, listed):
     return model, bifrost, body
 
 
-AGY_QUOTA = re.compile(r'\bindividual quota reached\b', re.I)
+AGY_QUOTA = re.compile(r"\bindividual quota reached\b|\byou(?:'ve| have) reached your .{1,60}? quota limit\b", re.I)
 AGY_QUOTA_OPTION = re.compile(
-    r'^(?:[>❯›▸●•*-]\s*|\d+[.)]\s*)?(?:upgrade|buy top-?up credits|top-?up credits|switch model|not now)(?:\b.*)?$',
+    r'^(?:[>❯›▸●•*-]\s*|\d+[.)]\s*)?(?:upgrade|buy top-?up credits|top-?up credits|add ai credits|switch model|not now'
+    r'|wait until quota resets)(?:\b.*)?$|^keyboard:.*$',
     re.I,
 )
 AGY_EMPTY_EDITOR = re.compile(
