@@ -2,7 +2,7 @@
 id: sk-82s
 title: "launch.py resume: continue a build's own session in a new terminal and record it"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["lesson"]
 created: 2026-12-17
-closed: null
-close_reason: null
+closed: 2026-12-18
+close_reason: "Merged in PR 171 (launch.py resume, loop_record --terminal) and PR 174 (launch.md and recovery.md lines)."
 kind: feature
 ---
 
