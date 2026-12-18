@@ -2,7 +2,7 @@
 id: sk-xr6.4
 title: "Dispatch follows the factory; first end-to-end skills build"
 type: task
-status: open
+status: in_progress
 priority: 2
 parent: sk-xr6
 blocked_by: ["sk-xr6.2","sk-xr6.3"]
