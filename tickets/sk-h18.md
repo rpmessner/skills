@@ -2,7 +2,7 @@
 id: sk-h18
 title: "A hold that waits for a provider usage limit to reset"
 type: task
-status: in_progress
+status: closed
 priority: 3
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["lesson"]
 created: 2026-12-17
-closed: null
-close_reason: null
+closed: 2026-12-18
+close_reason: "Merged in PR 170: launch.py hold-limit holds a ticket until a limited model resets."
 kind: internal
 ---
 

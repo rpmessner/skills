@@ -134,6 +134,8 @@ the pack; the builder builds to that shape.
 
 ## 6. Hand back
 
+On docket, when a published ticket's next action is something only the owner can do (for example, running `/tight-spec` on a spec ticket), file a step on that ticket from the main checkout with `python3 ~/.agents/skills/dispatch/scripts/ask.py step <id> '<instruction>' --then '<next action>'` (per `tickets` → Owner asks) so it appears in docket's Your steps — never leave it as chat text only.
+
 Report the epic and ticket ids with titles and the frontier: files use
 `$TICKETS ready --json | jq --arg epic "$EPIC" '[.[] | select(.parent == $epic)]'`;
 Say what can start now and what could run in parallel.
