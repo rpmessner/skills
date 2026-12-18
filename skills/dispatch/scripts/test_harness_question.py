@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -162,11 +163,10 @@ print('openai-codex gpt-6.3-astra 272K')
         now = datetime.now(timezone.utc).isoformat()
         env = dict(self.env, HELD_AT=now, Q_STATUS='open')
 
-        # Host default is limited; fallback model is available for ticket B.
-        (self.state / 'model').write_text('google-ai-ultra/gemini-4-neon\n')
-        (self.state / 'fallback').write_text('openai-codex/gpt-6.3-astra\n')
+        # The factory's builder model is limited; the factory's next listed fallback is available for ticket B.
+        builder = re.search(r'(?m)^  model: (\S+)$', (LAUNCH.parents[3] / 'factory/workers/builder/worker.md').read_text())[1]
         (self.state / 'limited.json').write_text(json.dumps({
-            'google-ai-ultra/gemini-4-neon': {'reason': '429 rate limit', 'until': None},
+            builder: {'reason': '429 rate limit', 'until': None},
         }))
 
         # 1. While demo-1's harness question is open, go-state keeps demo-1 waiting
