@@ -1,0 +1,181 @@
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import textwrap
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / "scripts" / "check_factory.py"
+
+VALID_FACTORY = textwrap.dedent("""\
+    schemaVersion: "0.2.0"
+    name: demo
+    repositories:
+      - owner: acme
+        name: app
+    workerDefaults: {}
+    blueprint:
+      worker: coordinator
+      start:
+        to: select
+      stages:
+        select:
+          worker: coordinator
+          prompt: Pick work.
+          to: build
+        build:
+          worker: builder
+          prompt: Build work.
+          to: end
+""")
+
+COORDINATOR_MD = textwrap.dedent("""\
+    ---
+    workerRole: foreman
+    harness:
+      type: claude-code
+    ---
+    Coordinate builds.
+""")
+
+BUILDER_MD = textwrap.dedent("""\
+    ---
+    workerRole: implement
+    harness:
+      type: agy
+      model: gemini-4-carbon-medium
+    ---
+    Implement builds.
+""")
+
+
+class CheckFactoryCliTest(unittest.TestCase):
+    def run_cli(self, *args):
+        return subprocess.run(
+            [sys.executable, "-I", str(SCRIPT), *args],
+            capture_output=True,
+            text=True,
+        )
+
+    def make_factory(self, manifest=VALID_FACTORY, workers=None):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        (root / "factory.yaml").write_text(manifest, encoding="utf-8")
+        if workers is None:
+            workers = {"coordinator": COORDINATOR_MD, "builder": BUILDER_MD}
+        for name, content in workers.items():
+            wdir = root / "workers" / name
+            wdir.mkdir(parents=True)
+            (wdir / "worker.md").write_text(content, encoding="utf-8")
+        return root
+
+    def test_real_factory_passes(self):
+        result = self.run_cli(str(ROOT / "factory"))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("0 errors", result.stdout)
+        self.assertIn("11 stages", result.stdout)
+        self.assertIn("2 workers", result.stdout)
+
+    def test_unreachable_stage_fails(self):
+        orphan = textwrap.indent(textwrap.dedent("""\
+            orphan:
+              worker: coordinator
+              prompt: Never reached.
+              to: end
+        """), "    ")
+        root = self.make_factory(manifest=VALID_FACTORY + orphan)
+        result = self.run_cli(str(root))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("FAIL", result.stdout)
+        self.assertIn("orphan", result.stdout)
+        self.assertIn("unreachable", result.stdout.lower())
+
+    def test_missing_worker_fails(self):
+        broken = VALID_FACTORY.replace("worker: builder", "worker: ghost")
+        root = self.make_factory(manifest=broken)
+        result = self.run_cli(str(root))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("FAIL", result.stdout)
+        self.assertIn("ghost", result.stdout)
+        self.assertIn("worker", result.stdout.lower())
+
+    def test_unknown_key_without_x_prefix_fails(self):
+        broken = VALID_FACTORY + "customRule: true\n"
+        root = self.make_factory(manifest=broken)
+        result = self.run_cli(str(root))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("FAIL", result.stdout)
+        self.assertIn("customRule", result.stdout)
+        self.assertIn("x-", result.stdout)
+
+    def test_unknown_key_in_stage_and_worker_fails(self):
+        bad_stage = VALID_FACTORY.replace("prompt: Pick work.", "prompt: Pick work.\n      bogusKey: nope")
+        bad_worker = COORDINATOR_MD.replace("workerRole: foreman", "workerRole: foreman\nnotAllowed: 1")
+        root = self.make_factory(
+            manifest=bad_stage,
+            workers={"coordinator": bad_worker, "builder": BUILDER_MD},
+        )
+        result = self.run_cli(str(root))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("bogusKey", result.stdout)
+        self.assertIn("notAllowed", result.stdout)
+
+    def test_x_prefixed_extension_keys_pass(self):
+        extended = VALID_FACTORY + "x-extra:\n  note: allowed\n"
+        ext_worker = BUILDER_MD.replace("workerRole: implement", "workerRole: implement\nx-note: ok")
+        root = self.make_factory(
+            manifest=extended,
+            workers={"coordinator": COORDINATOR_MD, "builder": ext_worker},
+        )
+        result = self.run_cli(str(root))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("0 errors", result.stdout)
+
+    def test_stage_cannot_reach_end_fails(self):
+        broken = VALID_FACTORY.replace("to: end", "to: select")
+        root = self.make_factory(manifest=broken)
+        result = self.run_cli(str(root))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("cannot reach 'end'", result.stdout)
+
+    def test_missing_foreman_fails(self):
+        not_foreman = COORDINATOR_MD.replace("workerRole: foreman", "workerRole: custom")
+        root = self.make_factory(workers={"coordinator": not_foreman, "builder": BUILDER_MD})
+        result = self.run_cli(str(root))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("foreman", result.stdout)
+
+    def test_duplicate_yaml_key_fails(self):
+        broken = VALID_FACTORY + "name: duplicate\n"
+        root = self.make_factory(manifest=broken)
+        result = self.run_cli(str(root))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("duplicate key", result.stdout)
+
+    def test_missing_required_keys_fail(self):
+        broken = VALID_FACTORY.replace('schemaVersion: "0.2.0"\n', "")
+        root = self.make_factory(manifest=broken)
+        result = self.run_cli(str(root))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("schemaVersion", result.stdout)
+
+    def test_default_cli_argument_checks_repo_factory(self):
+        result = self.run_cli()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("11 stages, 2 workers, 0 errors", result.stdout)
+
+    def test_yaml_parser_matches_pyyaml_when_available(self):
+        try:
+            import yaml
+        except ImportError:
+            return
+        import runpy
+        mod = runpy.run_path(str(SCRIPT))
+        f_text = (ROOT / "factory" / "factory.yaml").read_text(encoding="utf-8")
+        self.assertEqual(mod["parse_yaml_mapping"](f_text), yaml.safe_load(f_text))
+        for worker in sorted((ROOT / "factory" / "workers").glob("*/worker.md")):
+            text = worker.read_text(encoding="utf-8")
+            fm_block = text.split("---\n", 2)[1]
+            self.assertEqual(mod["parse_frontmatter"](text), yaml.safe_load(fm_block))
