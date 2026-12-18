@@ -606,7 +606,7 @@ else:
                                             labels=dict(ticket='demo-1'), cwd=str(self.tree), name='demo-build')),
                         MODELS='provider model context\nopenai-codex gpt-6.3-astra 128K\nanthropic claude-opus-5-5 128K',
                         SCREEN='Error: 429 Too Many Requests\n───── /tmp ─\n─────\n49K (18.0%) • 55 tok/s    gpt-6.3-astra • medium\nBifrost · on',
-                        AFTER_MODEL='Current model: anthropic/claude-opus-5-5\nBifrost · on',
+                        AFTER_MODEL='───── /tmp ─\n─────\nCurrent model: anthropic/claude-opus-5-5\nBifrost · on',
                         AFTER_PIN='Current model: anthropic/claude-opus-5-5\njev: ok  Bifrost · pinned')
 
     def typed_commands(self):
@@ -662,7 +662,7 @@ else:
         self.cli('model', 'set', 'host/default')
         self.log.write_text('')
         (directory/'fallback').write_text('absent/model\nhost/default\nother/custom\nanthropic/claude-opus-5-5\n')
-        self.env.update(SCREEN="Error: OpenAI API returned 429: You've hit your usage limit. Try again in 20 minutes.\nCurrent model: host/default",
+        self.env.update(SCREEN="Error: OpenAI API returned 429: You've hit your usage limit. Try again in 20 minutes.\n───── /tmp ─\n─────\nCurrent model: host/default",
                         AFTER_MODEL='Current model: other/custom')
         self.cli('fallback', 'demo-1')
         self.assertEqual(self.typed_texts(), ['/model other/custom'])
@@ -742,6 +742,7 @@ else:
         self.limited_build()
         self.env['SCREEN'] = ('Error: Codex error: The usage limit has been reached\n'
                               'If this looks like a pi bug, use /bug to send a report to the developers.\n'
+                              '───── /tmp ─\n─────\n'
                               'Current model: openai-codex/gpt-6.3-astra')
         self.cli('fallback', 'demo-1')
         self.assertIn('Error: Codex error: The usage limit has been reached', self.loop.read_text())
@@ -781,6 +782,12 @@ else:
         self.assertIn('unconfirmed', self.cli('fallback', 'demo-1', code=2))
         self.assertEqual(self.typed_texts(), ['/model anthropic/claude-opus-5-5'])
         self.assertFalse(any(c[:2] == ['hc', 'send'] for c in self.calls))
+
+    def test_fallback_refuses_screen_without_editor_rules_and_types_nothing(self):
+        self.limited_build()
+        self.env['SCREEN'] = 'Error: 429 Too Many Requests\nCurrent model: openai-codex/gpt-6.3-astra'
+        self.assertIn('empty Pi editor', self.cli('fallback', 'demo-1', code=2))
+        self.assertFalse(any(c[:2] in (['hc', 'keys'], ['hc', 'send']) for c in self.calls))
 
     def test_fallback_refuses_non_empty_editor_and_types_nothing(self):
         self.limited_build()

@@ -253,7 +253,7 @@ def type_slash(address, command):
     view = output('hc', 'read', '--lines', '0', address, timeout=10)
     lines = [line.strip() for line in view.splitlines() if line.strip()]
     rules = [i for i, line in enumerate(lines) if line.startswith('────')]
-    if rules and (len(rules) < 2 or rules[-2] != rules[-1] - 1):
+    if len(rules) < 2 or rules[-2] != rules[-1] - 1:
         raise ValueError('cannot verify empty Pi editor')
     return output('hc', 'keys', address, '--', *keys, 'esc', 'enter', timeout=10)
 
