@@ -2,7 +2,7 @@
 id: sk-z5v
 title: "Wake the coordinator when a limit, hold or question it waits on clears"
 type: bug
-status: in_progress
+status: closed
 priority: 1
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["lesson"]
 created: 2026-12-18
-closed: null
-close_reason: null
+closed: 2026-12-18
+close_reason: "Merged in PR 180: recheck.py wakes a coordinator once when held or waiting Go work clears; running it as a service is dotfiles dot-n2g."
 kind: break_fix
 ---
 
