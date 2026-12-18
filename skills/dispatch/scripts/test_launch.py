@@ -1802,3 +1802,17 @@ else:
         run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
         self.assertIn('herdr.space=demo-build', self.run_labels(run))
         self.assertEqual(run[run.index('--cwd') + 1], str(self.tree))
+
+    def test_round_launch_sets_herdr_space_label_for_agy(self):
+        self.park('--model', 'agy:gemini-4-neon-medium')
+        (self.tree / '.agents' / 'hooks.json').unlink()
+        self.log.write_text('')
+        findings = self.root / 'findings.md'
+        findings.write_text('## This round\nFix the agy round.\n')
+        self.assertEqual(self.cli('round', 'demo-1', '--from', findings).splitlines()[-1], 't10')
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertIn('herdr.space=demo-build', self.run_labels(run))
+        self.assertEqual(run[run.index('--cwd') + 1], str(self.tree))
+        self.assertIn('agy', run)
+        self.assertTrue((self.tree / '.agents' / 'hooks.json').is_file())
+        self.assertEqual(self.git('status', '--porcelain', cwd=self.tree), '')
