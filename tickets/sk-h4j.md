@@ -2,7 +2,7 @@
 id: sk-h4j
 title: "launch.py fallback misses a wrapped or trailing-hint 429"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: sk-mav
 labels: ["lesson"]
 created: 2026-12-17
-closed: null
-close_reason: null
+closed: 2026-12-17
+close_reason: "PR #167 merged: launch.py fallback reads the limit from hc native error msg when the build is in error, and skips Pi /bug hint on the screen path; tests on the exact sk-mav 429 screen and the Codex form. Live check pending the next real Pi limit."
 kind: break_fix
 ---
 
