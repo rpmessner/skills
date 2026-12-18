@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import runpy
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -669,6 +670,9 @@ LIFECYCLE = {
     ('launched', 'restart'): ('checking restart', 'check terminal'),
     ('round launched', 'restart'): ('checking restart', 'check terminal'),
     ('checking restart', 'gone'): ('launched', 'restart'),
+    ('launched', 'resume'): ('checking resume', 'check terminal'),
+    ('round launched', 'resume'): ('checking resume', 'check terminal'),
+    ('checking resume', 'gone'): ('launched', 'resume'),
     ('launched', 'round'): ('checking round', 'check terminal'),
     ('round launched', 'round'): ('checking round', 'check terminal'),
     ('checking round', 'live'): ('round prepared', 'write round'),
@@ -796,13 +800,13 @@ def prepared(ticket, event):
             if event == 'round' and DESIGN_ROUND in fields['Design']:
                 raise ValueError(f'design round; inspect {loop}')
             _, live = available(fields['Build name'], tickets, Path(fields['Worktree']), previous=terminal[0])
-            if live and event == 'restart':
+            if live and event in ('restart', 'resume'):
                 raise ValueError(f'recorded terminal {live} is still live')
             if live:
                 idle_turn(live)
             phase, effect = lifecycle_step(phase, 'live' if live else 'gone')
         if effect == 'refuse':
-            reason = 'no launched terminal' if event in ('round', 'restart') else 'already attempted'
+            reason = 'no launched terminal' if event in ('round', 'restart', 'resume') else 'already attempted'
             raise ValueError(f'{reason}; inspect {loop}')
         if effect != 'write round' and fields['Coordinator'] != os.environ['HC_TERMINAL_ID']:
             raise ValueError('ticket or coordinator mismatch')
@@ -1161,6 +1165,138 @@ def start(ticket, *, restart=False, model=None, checked_model=None):
             return launch_error(record, exc)
 
 
+def find_session_id(harness, previous, tree):
+    pattern = (r'agy\s+--conversation(?:=|\s+)([A-Za-z0-9][A-Za-z0-9._-]*)'
+               if harness == 'agy'
+               else r'pi\s+--session(?:=|\s+)([A-Za-z0-9][A-Za-z0-9._-]*)')
+    try:
+        screen = output('hc', 'read', '--lines', '100', previous, stderr=subprocess.PIPE, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        screen = ''
+    matches = re.findall(pattern, screen)
+    if matches:
+        return matches[-1]
+    if harness == 'agy':
+        db = Path.home() / '.gemini' / 'antigravity-cli' / 'conversation_summaries.db'
+        if db.is_file():
+            target_uri = tree.resolve().as_uri()
+            conn = None
+            try:
+                conn = sqlite3.connect(f'file:{db}?mode=ro', uri=True)
+                rows = conn.execute(
+                    "SELECT conversation_id, workspace_uris FROM conversation_summaries "
+                    "WHERE parent_conversation_id = '' ORDER BY last_modified_time DESC"
+                ).fetchall()
+            except sqlite3.Error:
+                rows = []
+            finally:
+                if conn is not None:
+                    conn.close()
+            for conv_id, raw_uris in rows:
+                if not isinstance(conv_id, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]*', conv_id):
+                    continue
+                try:
+                    uris = json.loads(raw_uris)
+                except (TypeError, ValueError):
+                    continue
+                if isinstance(uris, list) and target_uri in uris:
+                    return conv_id
+    else:
+        base = Path(os.environ.get('PI_CODING_AGENT_SESSION_DIR')
+                    or (Path(os.environ.get('PI_CODING_AGENT_DIR') or Path.home() / '.pi' / 'agent') / 'sessions'))
+        encoded = '--' + str(tree.resolve()).lstrip('/').replace('/', '-') + '--'
+        sdir = base / encoded
+        if sdir.is_dir():
+            files = sorted(sdir.glob('*.jsonl'), key=lambda p: (p.stat().st_mtime, p.name), reverse=True)
+            for path in files:
+                try:
+                    with path.open() as handle:
+                        header = json.loads(handle.readline())
+                except (OSError, ValueError):
+                    continue
+                sid = header.get('id') if isinstance(header, dict) else None
+                cwd = header.get('cwd') if isinstance(header, dict) else None
+                if (isinstance(header, dict) and header.get('type') == 'session'
+                        and isinstance(sid, str) and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]*', sid)
+                        and isinstance(cwd, str) and Path(cwd).resolve() == tree.resolve()):
+                    return sid
+    raise ValueError(f'no {harness} session id found for {previous}')
+
+
+def confirm_resume(address, record, deadline):
+    last = None
+    while time.monotonic() < deadline:
+        row = json.loads(output('hc', 'get', address, '--json', timeout=deadline - time.monotonic()))
+        state, turn = row['state'], row.get('turn', 0)
+        status = (row.get('status') or {}).get('state')
+        evidence = f'state={state} status={status} turn={turn}'
+        if evidence != last:
+            note(record, 'Startup', evidence)
+            last = evidence
+        if state != 'live':
+            break
+        if status in ('idle', 'done', 'working'):
+            return
+        then = time.monotonic()
+        try:
+            output('hc', 'wait', address, '--timeout', '1', '--json', timeout=deadline - then)
+        except subprocess.TimeoutExpired:
+            break
+        time.sleep(max(0, min(then + 0.25, deadline) - time.monotonic()))
+    raise ValueError(f'startup unconfirmed for {address}: {last}')
+
+
+def resume(ticket):
+    with ExitStack() as build, ExitStack() as registration:
+        registration.enter_context(ask.git_lock())
+        registration.enter_context(instruct.checkout_lock())
+        record, fields, _, loop_text, _ = build.enter_context(prepared(ticket, 'resume'))
+        name = fields['Build name']
+        tickets = fields['Tickets'].split()
+        tree = Path(fields['Worktree'])
+        if not tree.is_dir() or tree.resolve() != tree:
+            raise ValueError(f'inspect missing or invalid worktree: {tree}')
+        check_branch(tree, fields['Branch'], SYNC['project']())
+        check_tree(tree, fields['Branch'])
+        own, _ = check_scope(tickets)
+        if loop_record.fields(loop_text).get('Coordinator scope') != own:
+            raise ValueError(f'{ticket}: coordinator scope changed since prepare')
+        capacity = json.loads(output('docket', 'capacity', '--json'))
+        if isinstance(capacity, dict) and capacity.get('status') == 'parked':
+            raise ValueError(f'{ticket}: this project is parked; only the owner brings it back')
+        instruct.check_stops(tickets)
+        previous = fields['Terminal'].split()[0]
+        harness = fields.get('Harness', 'pi')
+        model_name = fields['Model']
+        session_id = find_session_id(harness, previous, tree)
+        if harness == 'agy':
+            install_agy_guard(tree)
+            settings = json.dumps({'trustedWorkspaces': [str(tree)]}, separators=(',', ':'))
+            run_cmd = ['agy', '--settings', settings, '--model', model_name,
+                       '--conversation', session_id, '--dangerously-skip-permissions']
+        else:
+            run_cmd = ['pi', '--model', model_name, '--session', session_id]
+        command = ['hc', 'run', '--bg', '--outlive-parent', '--json', '--name', name,
+                   '--cwd', tree, '--label', f'ticket={ticket}', '--label', f'herdr.space={name}',
+                   *(['--label', f'scope={own}'] if own else []),
+                   '--', 'env', f'DEVSERVE_OWNER={name}', *run_cmd]
+        instruct.check_stops(tickets)
+        deadline = time.monotonic() + 60
+        try:
+            address = json.loads(output(*command, timeout=60))['address']
+            if not isinstance(address, str) or not address.strip():
+                raise ValueError('missing hc run address')
+            loop_record.record_terminal(record, loop_text, previous, address)
+        except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
+            return launch_error(record, exc)
+        registration.close()
+        try:
+            print(address, flush=True)
+            confirm_resume(address, record, deadline)
+        except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
+            return launch_error(record, exc)
+
+
 def switch(ticket):
     with ask.git_lock(), instruct.checkout_lock(), prepared(ticket, 'fallback') as build:
         record, fields, _, text, _ = build
@@ -1309,6 +1445,7 @@ def main():
     start_cmd = commands.add_parser('start', help='start or retry a filled brief after a refused start')
     restart_cmd = commands.add_parser('restart', help='retry an untouched build after startup failed')
     restart_cmd.add_argument('--model')
+    resume_cmd = commands.add_parser('resume', help='reopen a finished build session in a new terminal')
     round_cmd = commands.add_parser('round', help='prepare a fix round, or fill and start it with --from')
     round_cmd.add_argument('--from', dest='source', type=Path, help='findings under ## This round; other fills optional')
     fallback_cmd = commands.add_parser('fallback', help='switch a stopped Pi build on provider limit evidence')
@@ -1318,7 +1455,7 @@ def main():
     hold_limit_cmd.add_argument('--reason')
     hold_limit_cmd.add_argument('--until')
     commands.add_parser('reset-limit', help='clear a reported usage reset').add_argument('model')
-    for command in (fill_cmd, design_cmd, start_cmd, restart_cmd, round_cmd, fallback_cmd):
+    for command in (fill_cmd, design_cmd, start_cmd, restart_cmd, resume_cmd, round_cmd, fallback_cmd):
         command.add_argument('ticket')
     args = parser.parse_args()
     if args.command == 'model':
@@ -1354,6 +1491,8 @@ def main():
         fallback.update(args.model)
     elif args.command == 'restart':
         return start(args.ticket, restart=True, model=args.model)
+    elif args.command == 'resume':
+        return resume(args.ticket)
     elif args.command == 'round':
         with ask.git_lock():
             prepare_round(args.ticket, args.source)

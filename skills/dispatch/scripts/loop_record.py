@@ -87,10 +87,14 @@ def apply_restarts(result, text):
     current = text.rpartition('\n- Round HEAD: ')[2]
     _, restart, attempt = current.rpartition('\n- Restart: ')
     if restart:
-        result.pop('Terminal', None)  # hc run may fail before returning an address
-        terminal = re.search(r'^- Restart terminal: (.+)$', attempt, re.M)
+        terminal = re.search(r'^- Terminal: (.+)$', attempt, re.M)
         if terminal:
             result['Terminal'] = terminal[1]
+        else:
+            result.pop('Terminal', None)  # hc run may fail before returning an address
+            terminal = re.search(r'^- Restart terminal: (.+)$', attempt, re.M)
+            if terminal:
+                result['Terminal'] = terminal[1]
     return result
 
 
@@ -140,6 +144,51 @@ def check_coordinator(address):
         raise ValueError(f'{address} is not a live hc address')
 
 
+def check_terminal(address, ticket, worktree):
+    if not re.fullmatch(r't[0-9a-z]+', address):
+        raise ValueError('expected a live hc address for --terminal')
+    try:
+        info = json.loads(output('hc', 'get', address, '--json', stderr=subprocess.PIPE, timeout=10))
+    except (OSError, subprocess.SubprocessError, ValueError) as exc:
+        raise ValueError(f'terminal {address} is not a live hc address') from exc
+    if not isinstance(info, dict) or info.get('state') != 'live':
+        raise ValueError(f'terminal {address} is not live')
+    if info.get('address') != address:
+        raise ValueError(f'{address} is not a live hc address')
+    labels = info.get('labels') or {}
+    if not isinstance(labels, dict):
+        raise ValueError(f'invalid labels for terminal {address}')
+    if labels.get('role') == 'issue-chat':
+        raise ValueError(f'terminal {address} is an issue-chat, not a build')
+    if labels.get('scratch') == '1':
+        raise ValueError(f'terminal {address} is a scratch terminal')
+    if labels.get('ticket') != ticket:
+        raise ValueError(f'terminal {address} does not carry label ticket={ticket}')
+    cwd = info.get('cwd')
+    if not cwd or not worktree or Path(cwd).resolve() != Path(worktree).resolve():
+        raise ValueError(f'terminal {address} cwd does not match worktree {worktree}')
+
+
+def replace_terminal(text, old_terminal, new_terminal):
+    kept = re.sub(r'^- (?:Previous terminal|Terminal): .*\n?', '', text, flags=re.M)
+    if kept and not kept.endswith('\n'):
+        kept += '\n'
+    lines = []
+    if old_terminal and old_terminal != new_terminal:
+        lines.append(f'- Previous terminal: {old_terminal}\n')
+    lines.append(f'- Terminal: {new_terminal}\n')
+    return kept + ''.join(lines)
+
+
+def record_terminal(record, text, old_terminal, new_terminal):
+    updated = replace_terminal(text, old_terminal, new_terminal)
+    record.seek(0)
+    record.write(updated)
+    record.truncate()
+    record.flush()
+    return updated
+
+
 def check_recovery(text):
     if '\n' in text or '\r' in text:
         raise ValueError('recovery note must be single-line')
@@ -149,7 +198,7 @@ def check_recovery(text):
     return cleaned
 
 
-def update(ticket, *, model=None, coordinator=None, recovery=None):
+def update(ticket, *, model=None, coordinator=None, recovery=None, terminal=None):
     if not re.fullmatch(r'[a-zA-Z0-9][\w.-]*', ticket):
         raise ValueError('invalid ticket')
     model_change = None
@@ -161,8 +210,8 @@ def update(ticket, *, model=None, coordinator=None, recovery=None):
         additions.append(('Switch coordinator', coordinator))
     if recovery is not None:
         additions.append(('Recovery', check_recovery(recovery)))
-    if model_change is None and not additions:
-        raise ValueError('specify at least one of --model, --coordinator, or --recovery')
+    if model_change is None and not additions and terminal is None:
+        raise ValueError('specify at least one of --model, --coordinator, --terminal, or --recovery')
     loop = Path(output('docket', 'doc', 'path', 'loop', ticket, stderr=subprocess.PIPE, timeout=15))
     if not loop.exists():
         raise ValueError(f'no build recorded for {ticket}')
@@ -172,6 +221,10 @@ def update(ticket, *, model=None, coordinator=None, recovery=None):
         current = read(ticket, text)
         if os.fstat(record.fileno()).st_nlink != 1 or current.get('Tickets', '').split()[:1] != [ticket]:
             raise ValueError(f'inspect existing build: {loop}')
+        if terminal is not None:
+            if current.get('Author') == 'coordinator':
+                raise ValueError('coordinator change: cannot record a terminal')
+            check_terminal(terminal, ticket, current.get('Worktree'))
         writes = []
         if model_change is not None:
             harness, name = model_change
@@ -179,6 +232,18 @@ def update(ticket, *, model=None, coordinator=None, recovery=None):
                 writes.append(('Switch harness', harness))
             writes.append(('Switch model', name))
         writes.extend(additions)
+        if terminal is not None:
+            old_terminal = (current.get('Terminal') or '').split()
+            old_addr = old_terminal[0] if old_terminal else None
+            if old_addr == terminal:
+                old_addr = current.get('Previous terminal')
+            text = replace_terminal(text, old_addr, terminal)
+            extra = ''.join(f'- {key}: {value}\n' for key, value in writes)
+            record.seek(0)
+            record.write(text + extra)
+            record.truncate()
+            record.flush()
+            return
         if text and not text.endswith('\n'):
             record.write('\n')
         for key, value in writes:
@@ -189,16 +254,18 @@ def update(ticket, *, model=None, coordinator=None, recovery=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
-    upd = commands.add_parser('update', help='append a model switch, coordinator change or recovery note')
+    upd = commands.add_parser('update', help='append a model switch, coordinator change, terminal replacement or recovery note')
     upd.add_argument('ticket')
     upd.add_argument('--model', help='provider/model listed by pi --list-models, or agy:model listed by agy models')
     upd.add_argument('--coordinator', help='live hc address of the coordinator')
+    upd.add_argument('--terminal', help='live hc address of the build terminal')
     upd.add_argument('--recovery', help='single-line recovery or error note')
     args = parser.parse_args()
     if Path.cwd().resolve() != main_checkout(Path.cwd()):
         raise ValueError('run from the ticket repo main checkout')
     if args.command == 'update':
-        update(args.ticket, model=args.model, coordinator=args.coordinator, recovery=args.recovery)
+        update(args.ticket, model=args.model, coordinator=args.coordinator,
+               recovery=args.recovery, terminal=args.terminal)
 
 
 if __name__ == '__main__':
