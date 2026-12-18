@@ -18,6 +18,9 @@ SPECIFIED = 'Specified: the owner described the look'
 CLAIM = dict(id='demo-1', pickup='building', status='in_progress', stale_claim=True)
 HOLD = dict(reason='waiting for launcher', waits_on='sk-etu', by='t1fx')
 PROPOSAL = 'a' * 64
+FABLE_LISTING = ('provider model context\nanthropic claude-fable-5 1M\nanthropic claude-fable-5-1 1M\n'
+                 'anthropic claude-fable-5-2 1M\nanthropic claude-sonnet-5-5 1M\n'
+                 'openai-codex gpt-6.3-astra 128K\nanthropic claude-opus-5-5 1M')
 LINE = f'demo-1 demo-q-1 {PROPOSAL} Keep colour'
 IMAGE = f'https://github.com/test/demo/blob/{"b" * 40}/demo-1/badge/view.png?raw=true'
 QUESTION = dict(id='demo-q-1', ticket='demo-1', kind='design', status='answered',
@@ -71,6 +74,10 @@ class LaunchTest(unittest.TestCase):
                         HOME=temp.name, XDG_CONFIG_HOME=temp.name, XDG_DATA_HOME=temp.name,
                         XDG_STATE_HOME=str(self.root/'state'), DISPATCH_SWITCH_WAIT='0',
                         LOG=str(self.log), HC_TERMINAL_ID='t75')
+        # Each test edits its own copy of the factory; the real one is never touched.
+        self.factory = self.root / 'factory'
+        shutil.copytree(SCRIPT.parents[3] / 'factory', self.factory)
+        self.env['DISPATCH_FACTORY_DIR'] = str(self.factory)
         self.git('init', '-q', '-b', 'main', self.repo, cwd=self.root)
         self.git('-c', 'user.name=Test', '-c', 'user.email=test@example.org',
                  'commit', '-qm', 'base', '--allow-empty')
@@ -250,6 +257,22 @@ else:
 
     def git(self, *args, cwd=None):
         return subprocess.check_output(['git', *args], cwd=cwd or self.repo, text=True).strip()
+
+    def set_builder(self, harness, model):
+        path = self.factory / 'workers/builder/worker.md'
+        text = re.sub(r'(?m)^  type: .*$', f'  type: {harness}', path.read_text(), count=1)
+        path.write_text(re.sub(r'(?m)^  model: .*$', f'  model: {model}', text, count=1))
+
+    def set_fallback(self, *specs):
+        entries = ''.join(f"      - harness: {'agy' if s.startswith('agy:') else 'pi'}\n"
+                          f"        model: {s.removeprefix('agy:')}\n" for s in specs)
+        path = self.factory / 'factory.yaml'
+        text = re.sub(r'(?ms)^    fallback:\n.*?(?=^    complexSlice:)', lambda _: '    fallback:\n' + entries,
+                      path.read_text())
+        path.write_text(text)
+
+    def set_fix_rounds(self, count):
+        self.loop.write_text(re.sub(r'^- Fix rounds: \d+$', f'- Fix rounds: {count}', self.loop.read_text(), flags=re.M))
 
     def cli(self, *args, code=0, cwd=None):
         result = subprocess.run([sys.executable, SCRIPT, *args], env=self.env, cwd=cwd or self.repo,
@@ -689,9 +712,9 @@ else:
         directory = self.root/'state'/'dispatch'
         directory.mkdir(parents=True)
         self.env['MODELS'] = f'{self.env["MODELS"]}\nhost default 128K\nother custom 128K'
-        self.cli('model', 'set', 'host/default')
+        self.set_builder('pi', 'host/default')
+        self.set_fallback('host/default', 'other/custom', 'anthropic/claude-opus-5-5')
         self.log.write_text('')
-        (directory/'fallback').write_text('absent/model\nhost/default\nother/custom\nanthropic/claude-opus-5-5\n')
         self.env.update(SCREEN="Error: OpenAI API returned 429: You've hit your usage limit. Try again in 20 minutes.\n───── /tmp ─\n─────\nCurrent model: host/default",
                         AFTER_MODEL='Current model: other/custom')
         self.cli('fallback', 'demo-1')
@@ -864,7 +887,7 @@ else:
         state = self.root/'state'/'dispatch'
         state.mkdir(parents=True)
         self.env['MODELS'] = f'{self.env["MODELS"]}\nvendor model:v1 128K'
-        (state/'fallback').write_text('vendor/model:v1\n')
+        self.set_fallback('vendor/model:v1')
         self.assertIn('unsupported key', self.cli('fallback', 'demo-1', code=2))
         self.assertFalse(any(c[:2] in (['hc', 'keys'], ['hc', 'send']) for c in self.calls))
 
@@ -873,7 +896,7 @@ else:
         state = self.root/'state'/'dispatch'
         state.mkdir(parents=True)
         self.env['MODELS'] = f'{self.env["MODELS"]}\nVendor Model-A 128K'
-        (state/'fallback').write_text('Vendor/Model-A\n')
+        self.set_fallback('Vendor/Model-A')
         self.env.update(
             SCREEN='Error: 429 Too Many Requests\n───── /tmp ─\n─────\n49K (18.0%) • 55 tok/s    gpt-6.3-astra • medium',
             AFTER_MODEL='Current model: Vendor/Model-A',
@@ -891,25 +914,140 @@ else:
         self.assert_go_launches('test-model', '--model', 'test-model')
 
     def test_go(self):
-        house = (SCRIPT.parents[1]/'brief-template.md').read_text().splitlines()[0].split(': ')[1]
-        self.assert_go_launches(house)
+        self.assert_go_launches('anthropic/claude-haiku-5-5')
 
-    def test_set_model_for_next_build(self):
-        self.env['MODELS'] = 'provider model context\nfirst example 128K\nsecond other 64K'
-        self.cli('model', 'set', 'first/example')
-        self.assertIn(['pi', '--list-models'], self.calls)
-        self.assert_go_launches('first/example')
+    def test_builder_model_comes_from_worker_file_on_next_launch(self):
+        self.prepare()
+        self.assertIn('- Model: anthropic/claude-haiku-5-5\n', self.loop.read_text())
+        self.fill()
+        self.set_builder('pi', 'openai-codex/gpt-6.1-sol')
+        self.log.write_text('')
+        self.cli('start', 'demo-1')
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertEqual(run[run.index('--model') + 1], 'openai-codex/gpt-6.1-sol')
+        self.assertIn('- Model: openai-codex/gpt-6.1-sol\n', self.loop.read_text())
 
-    def test_model_refusal_preserves_default_and_pin_wins(self):
-        self.env['MODELS'] = 'provider model context\nfirst example 128K\nsecond other 64K'
-        self.cli('model', 'set', 'first/example')
-        error = self.cli('model', 'set', 'first/other', code=2)
-        self.assertIn('first/example', error)
-        self.assertIn('second/other', error)
-        self.env['MODELS'] = 'No models available.'
-        self.cli('model', 'set', 'No/models', code=2)
-        self.assertIn('Default: first/example', self.cli('model', 'show'))
-        self.assert_go_launches('test-model', '--model', 'test-model')
+    def test_model_flag_overrides_one_launch(self):
+        self.prepare('--model', 'provider/one-off')
+        self.fill()
+        self.cli('start', 'demo-1')
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertEqual(run[run.index('--model') + 1], 'provider/one-off')
+        self.cli('prepare', 'demo-2', '--name', 'next', '--branch', 'feat/next')
+        self.assertIn('- Model: anthropic/claude-haiku-5-5\n', (self.repo/'builds/demo-2/loop.md').read_text())
+
+    def test_model_set_is_gone_and_points_at_worker_file(self):
+        error = self.cli('model', 'set', 'first/example', code=2)
+        self.assertIn('factory/workers/builder/worker.md', error)
+        self.assertFalse((self.root/'state/dispatch/model').exists())
+
+    def test_old_host_default_and_fallback_files_are_ignored(self):
+        state = self.root/'state'/'dispatch'
+        state.mkdir(parents=True)
+        (state/'model').write_text('other/custom\n')
+        (state/'fallback').write_text('other/custom\n')
+        shown = self.cli('model', 'show')
+        self.assertIn('Default: anthropic/claude-haiku-5-5', shown)
+        self.assertIn(f'Ignored: {state/"model"}', shown)
+        self.assertIn(f'Ignored: {state/"fallback"}', shown)
+        self.prepare()
+        self.assertIn('- Model: anthropic/claude-haiku-5-5\n', self.loop.read_text())
+
+    def test_limited_builder_falls_back_through_factory_list_skipping_limited(self):
+        state = self.root/'state'/'dispatch'
+        state.mkdir(parents=True)
+        (state/'limited.json').write_text(json.dumps({
+            'anthropic/claude-haiku-5-5': {'reason': 'Error: 429', 'until': None},
+            'anthropic/claude-sonnet-5-5': {'reason': 'Error: 429', 'until': None},
+            'openai-codex/gpt-6.3-astra': {'reason': 'Error: 429', 'until': None}}))
+        self.env['MODELS'] = ('provider model context\nanthropic claude-haiku-5-5 1M\nanthropic claude-sonnet-5-5 1M\n'
+                              'openai-codex gpt-6.3-astra 128K\nanthropic claude-opus-5-5 1M')
+        self.prepare()
+        self.assertIn('- Model: anthropic/claude-opus-5-5\n', self.loop.read_text())
+
+    def test_limited_builder_without_listed_fallback_proposes_one_question(self):
+        state = self.root/'state'/'dispatch'
+        state.mkdir(parents=True)
+        (state/'limited.json').write_text(json.dumps({
+            'anthropic/claude-haiku-5-5': {'reason': 'Error: 429', 'until': None},
+            'anthropic/claude-sonnet-5-5': {'reason': 'Error: 429', 'until': None},
+            'openai-codex/gpt-6.3-astra': {'reason': 'Error: 429', 'until': None}}))
+        self.env['MODELS'] = ('provider model context\nanthropic claude-haiku-5-5 1M\nanthropic claude-sonnet-5-5 1M\n'
+                              'openai-codex gpt-6.3-astra 128K')
+        error = self.prepare(code=2)
+        self.assertIn('no unlimited fallback', error)
+        self.assertEqual(error.count('docket question new --ticket demo-1'), 1)
+        self.assertFalse(self.loop.exists())
+
+    def test_complex_slice_flag_starts_on_factory_opus(self):
+        self.prepare('--complex')
+        self.assertIn('- Model: anthropic/claude-opus-5-5\n', self.loop.read_text())
+        self.assertIn('- Model policy: complex\n', self.loop.read_text())
+        self.fill()
+        self.log.write_text('')
+        self.cli('start', 'demo-1')
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertEqual(run[run.index('--model') + 1], 'anthropic/claude-opus-5-5')
+
+    def test_complex_slice_refuses_explicit_model(self):
+        self.assertIn('--complex', self.prepare('--complex', '--model', 'provider/one-off', code=2))
+        self.assertFalse(self.loop.exists())
+
+    def test_stuck_review_round_launches_newest_fable(self):
+        self.park()
+        self.env['MODELS'] = FABLE_LISTING
+        self.set_fix_rounds(3)
+        source = self.root/'findings.md'
+        source.write_text('## This round\nFix again.')
+        self.log.write_text('')
+        self.assertEqual(self.cli('round', 'demo-1', '--from', source).splitlines()[-1], 't10')
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertEqual(run[run.index('--model') + 1], 'anthropic/claude-fable-5-2')
+        self.assertIn('- Switch model: anthropic/claude-fable-5-2\n', self.loop.read_text())
+        import loop_record
+        self.assertEqual(loop_record.fields(self.loop.read_text())['Model'], 'anthropic/claude-fable-5-2')
+
+    def test_stuck_round_switches_live_build_to_newest_fable_before_sending(self):
+        self.live_build('idle')
+        self.env.update(MODELS=FABLE_LISTING,
+                        SCREEN='───── /tmp ─\n─────\nCurrent model: anthropic/claude-sonnet-5-5',
+                        AFTER_MODEL='───── /tmp ─\n─────\nCurrent model: anthropic/claude-fable-5-2')
+        self.set_fix_rounds(3)
+        source = self.root/'findings.md'
+        source.write_text('## This round\nFix again.')
+        self.cli('round', 'demo-1', '--from', source)
+        self.assertEqual(self.typed_texts(), ['/model anthropic/claude-fable-5-2'])
+        self.assertIn(['hc', 'send', 't9', f'Read {self.docs/"brief-r2.md"} and do what it says.'], self.calls)
+        self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
+
+    def test_round_below_three_fix_rounds_keeps_the_live_model(self):
+        self.live_build('idle')
+        self.env.update(MODELS=FABLE_LISTING, SCREEN='───── /tmp ─\n─────\nCurrent model: anthropic/claude-sonnet-5-5')
+        self.set_fix_rounds(2)
+        source = self.root/'findings.md'
+        source.write_text('## This round\nFix again.')
+        self.cli('round', 'demo-1', '--from', source)
+        self.assertEqual(self.typed_texts(), [])
+        self.assertIn(['hc', 'send', 't9', f'Read {self.docs/"brief-r2.md"} and do what it says.'], self.calls)
+
+    def test_stuck_review_refuses_without_a_listed_fable(self):
+        self.park()
+        self.env['MODELS'] = 'provider model context\nanthropic claude-sonnet-5-5 1M'
+        self.set_fix_rounds(3)
+        source = self.root/'findings.md'
+        source.write_text('## This round\nFix again.')
+        self.log.write_text('')
+        error = self.cli('round', 'demo-1', '--from', source, code=2)
+        self.assertIn('no fable model', error)
+        self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
+
+    def test_restart_without_model_uses_factory_builder(self):
+        self.failed_start(prep=())
+        self.set_builder('pi', 'openai-codex/gpt-6.1-sol')
+        self.assertEqual(self.cli('restart', 'demo-1'), 't10')
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertEqual(run[run.index('--model') + 1], 'openai-codex/gpt-6.1-sol')
+        self.assertIn('- Restart model: openai-codex/gpt-6.1-sol\n', self.loop.read_text())
 
     def test_model_show_live_builds(self):
         def build(ticket, model, **labels):
@@ -925,17 +1063,10 @@ else:
                                               dict(address='t8', state='live')])
         shown = self.cli('model', 'show')
         self.assertEqual(shown, self.cli('model'))
-        house = (SCRIPT.parents[1]/'brief-template.md').read_text().splitlines()[0].split(': ')[1]
-        self.assertIn(f'Default: {house}', shown)
+        self.assertIn('Default: anthropic/claude-haiku-5-5', shown)
         self.assertIn('a-1 t1 first/one', shown)
         self.assertIn('b-2 t2 second/two', shown)
         self.assertNotIn('ignore/', shown)
-
-    def test_invalid_state_model_rejected(self):
-        state = self.root / 'state' / 'dispatch' / 'model'
-        state.parent.mkdir(parents=True)
-        state.write_text('not a model\n')
-        self.assertIn('invalid model', self.cli('model', 'show', code=2))
 
     def assert_go_launches(self, expected='test-model', *pin):
         template = (SCRIPT.parents[1]/'brief-template.md').read_text()
@@ -1539,8 +1670,8 @@ else:
         self.cli('start', 'demo-1', code=2)
         self.assertEqual(sum(c[:2] == ['hc', 'run'] for c in self.calls), 1)
 
-    def failed_start(self):
-        self.prepare('--model', 'first/model')
+    def failed_start(self, prep=('--model', 'first/model')):
+        self.prepare(*prep)
         self.fill()
         self.env['GET'] = '{"state":"live","turn":0,"status":{"state":"idle"}}'
         self.cli('start', 'demo-1', code=1)
@@ -1839,11 +1970,11 @@ else:
         self.assertIn(f'cd "{self.repo}"', done)
         self.assertIn('closeout.py gate demo-1 --gate', done)
         for item in ('hc send t75', 'hc kill', 'guard refuses', 'docket hold', '<<FILL: Goal>>',
-                     'pi --model google-ai-ultra/gemini-4-neon --tools read --no-mcp --no-skills --no-context-files --no-session',
+                     'pi --model anthropic/claude-haiku-5-5 --tools read --no-mcp --no-skills --no-context-files --no-session',
                      str(self.repo), str(self.tree), str(self.docs / 'report.md'), self.git('rev-parse', 'HEAD')):
             self.assertIn(item, text)
         self.assertNotIn('{model}', text)
-        for item in ('google-ai-ultra/gemini-4-neon', 'demo-build', 'feat/demo-1-launch', str(self.brief),
+        for item in ('anthropic/claude-haiku-5-5', 'demo-build', 'feat/demo-1-launch', str(self.brief),
                      'Fix rounds: 0', self.git('rev-parse', 'HEAD')):
             self.assertIn(item, self.loop.read_text())
 
@@ -1872,7 +2003,7 @@ else:
 
     def test_agy_launch_records_harness_and_falls_back_to_pi_on_neon_limit(self):
         self.env['MODELS'] = 'provider model context\ngoogle-ai-ultra gemini-4-neon 128K\nopenai-codex gpt-6.3-astra 128K'
-        self.cli('model', 'set', 'agy:gemini-4-neon-medium')
+        self.set_builder('agy', 'gemini-4-neon-medium')
         self.assertIn('Default: agy:gemini-4-neon-medium', self.cli('model', 'show'))
         self.log.write_text('')
 
@@ -2230,6 +2361,7 @@ else:
 
     def restart_limited(self, recorded='first/model', models=''):
         self.failed_start()
+        self.set_builder('pi', 'google-ai-ultra/gemini-4-neon')
         self.env['MODELS'] = f'first model 128K\nsecond model 128K\n{models}'
         state = self.root/'state/dispatch'
         state.mkdir(parents=True, exist_ok=True)
@@ -2259,7 +2391,7 @@ else:
         state = self.restart_limited('first/model', 'google-ai-ultra gemini-4-neon 128K\nsecond model 128K')
         (state/'limited.json').write_text(json.dumps({
             'first/model': dict(reason='x', until=None), 'google-ai-ultra/gemini-4-neon': dict(reason='x', until=None)}))
-        (state/'fallback').write_text('google-ai-ultra/gemini-4-neon\nsecond/model\n')
+        self.set_fallback('google-ai-ultra/gemini-4-neon', 'second/model')
         self.assertEqual(self.restart_model(), 'second/model')
         self.assertIn('- Restart model: second/model', self.loop.read_text())
 
@@ -2287,7 +2419,7 @@ else:
         self.limited_build()
         state = self.root/'state'/'dispatch'
         state.mkdir(parents=True)
-        (state/'fallback').write_text('agy:gemini-4-neon-medium\nanthropic/claude-opus-5-5\n')
+        self.set_fallback('agy:gemini-4-neon-medium', 'anthropic/claude-opus-5-5')
         self.cli('fallback', 'demo-1')
         self.assertEqual(self.typed_texts(), ['/model anthropic/claude-opus-5-5', '/bifrost pin'])
         self.assertFalse(any(c[3].startswith('/') for c in self.calls if c[:2] == ['hc', 'send']))
@@ -2563,7 +2695,7 @@ else:
         self.assertFalse((self.root/'state/dispatch/limited.json').exists())
 
     def test_startup_first_turn_usage_limit_marks_model_without_retrying(self):
-        house = (SCRIPT.parents[1] / 'brief-template.md').read_text().splitlines()[0].split(': ', 1)[1]
+        house = 'anthropic/claude-haiku-5-5'
         self.env['MODELS'] = (
             'provider model context\n'
             f'{house.replace("/", " ", 1)} 128K\n'

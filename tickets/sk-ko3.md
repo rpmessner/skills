@@ -2,7 +2,7 @@
 id: sk-ko3
 title: "Go queue treats wayfinder map tickets as the map session's, not builds"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["lesson"]
 created: 2026-12-18
-closed: null
-close_reason: null
+closed: 2026-12-18
+close_reason: "Merged in PR 194: go-state gives Go'd wayfinder:* tickets a map pickup (label fallback until docket-pvj), never work or stalled; go-queue says hold them on the map epic, never --waits-on owner."
 kind: break_fix
 ---
 

@@ -2,7 +2,7 @@
 id: sk-xr6.3
 title: "Builder model comes from the factory, not the host"
 type: task
-status: open
+status: in_progress
 priority: 2
 parent: sk-xr6
 blocked_by: ["sk-vat","sk-xr6.1"]
