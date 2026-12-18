@@ -201,6 +201,35 @@ def ticket_terminals(ticket):
     return [row for row in rows if row['address'] not in addresses]
 
 
+def earlier_attempt(row, name, ticket, tree):
+    if row.get('state') != 'finished' or row.get('name') != name:
+        return False
+    cwd = row.get('cwd')
+    address = row.get('address')
+    target = Path(tree).resolve()
+    if not (isinstance(cwd, str) and cwd and Path(cwd).is_absolute() and Path(cwd).resolve() == target):
+        return False
+    if not (isinstance(address, str) and address):
+        return False
+    try:
+        info = json.loads(output('hc', 'get', address, '--json', timeout=10))
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return False
+    if not isinstance(info, dict):
+        return False
+    info_cwd = info.get('cwd')
+    labels = info.get('labels')
+    return (info.get('address') == address
+            and info.get('state') == 'finished'
+            and info.get('name') == name
+            and isinstance(info_cwd, str) and bool(info_cwd)
+            and Path(info_cwd).is_absolute() and Path(info_cwd).resolve() == target
+            and isinstance(labels, dict)
+            and labels.get('ticket') == ticket
+            and labels.get('role') != 'issue-chat'
+            and labels.get('scratch') != '1')
+
+
 def available(name, tickets, tree, *, previous=None):
     rows = json.loads(output('hc', 'ls', '--all', '--json'))['terminals']
     if not isinstance(rows, list):
@@ -218,6 +247,8 @@ def available(name, tickets, tree, *, previous=None):
             live = previous
             continue
         if row.get('name') == name:
+            if earlier_attempt(row, name, tickets[0], tree):
+                continue
             raise ValueError(f'name in use: {name}')
         if row['state'] != 'finished' and Path(row['cwd']).resolve() == tree:
             raise ValueError(f'worktree in use: {tree}')
@@ -749,6 +780,7 @@ def lifecycle_step(phase, event):
 STARTUP = {
     ('pending', 'deadline'): ('unconfirmed', 'diagnose'),
     ('pending', 'not-live'): ('unconfirmed', 'diagnose'),
+    ('pending', 'error'): ('unconfirmed', 'diagnose'),
     ('pending', 'active'): ('confirmed', 'hold'),
     ('pending', 'idle'): ('pending', 'wait'),
 }
@@ -759,6 +791,8 @@ def step(phase, state, status, turn, expired):
         event = 'deadline'
     elif state != 'live':
         event = 'not-live'
+    elif status == 'error':
+        event = 'error'
     elif status == 'working' or turn >= 1:
         event = 'active'
     else:
@@ -766,17 +800,24 @@ def step(phase, state, status, turn, expired):
     return STARTUP[phase, event]
 
 
-def confirm(address, record, deadline, baseline=0):
+def confirm(address, record, deadline, baseline=0, *, ticket=None, model=None):
     phase = 'pending'
     last = None
+    last_status = None
+    limit_error = None
     while time.monotonic() < deadline:
         row = json.loads(output('hc', 'get', address, '--json', timeout=deadline - time.monotonic()))
         state, turn = row['state'], row.get('turn', 0)
-        status = (row.get('status') or {}).get('state')
+        last_status = row.get('status') or {}
+        status = last_status.get('state')
         evidence = f'state={state} status={status} turn={turn}'
         if evidence != last:
             note(record, 'Startup', evidence)
             last = evidence
+        if model is not None and status == 'blocked':
+            limit_error = fallback.startup_refusal(address, last_status)
+            if limit_error:
+                break
         phase, effect = step(phase, state, status, turn - baseline, time.monotonic() >= deadline)
         if effect == 'diagnose':
             break
@@ -789,6 +830,14 @@ def confirm(address, record, deadline, baseline=0):
         except subprocess.TimeoutExpired:
             break
         time.sleep(max(0, min(then + 0.25, deadline) - time.monotonic()))
+    if model is not None:
+        error = limit_error or fallback.startup_refusal(address, last_status)
+        if error:
+            if fallback.valid(model):
+                fallback.update(model, error)
+            if ticket:
+                note(record, 'Usage limit', f'{ticket} {address} {model}: {error}')
+            raise ValueError(f'usage limit on {model} at startup ({address}): {error}')
     raise ValueError(f'startup unconfirmed for {address}: {last}')
 
 
@@ -1194,7 +1243,7 @@ def start(ticket, *, restart=False, model=None, checked_model=None):
         registration.close()
         try:
             print(address, flush=True)
-            confirm(address, record, deadline, baseline)
+            confirm(address, record, deadline, baseline, ticket=ticket, model=None if live else selected)
             if live:
                 return  # The first launch already held sibling tickets.
             claim_failed = False
