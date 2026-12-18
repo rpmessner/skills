@@ -1533,7 +1533,24 @@ else:
         self.assertNotIn('--model first/model', second)
         self.assertNotIn('{model}', second)
 
+    def install_agy_guard(self, config=None):
+        hooks = self.root / '.gemini' / 'config' / 'hooks.json'
+        hooks.parent.mkdir(parents=True, exist_ok=True)
+        hook_cmd = str(SCRIPT.resolve().parents[3] / 'pi' / 'house-guard' / 'agy-hook.py')
+        if config is None:
+            config = {
+                'house-guard': {
+                    'PreToolUse': [{
+                        'matcher': '*',
+                        'hooks': [{'type': 'command', 'command': hook_cmd, 'timeout': 20}],
+                    }],
+                },
+            }
+        hooks.write_text(json.dumps(config))
+        return hooks
+
     def test_agy_launch_records_harness_and_falls_back_to_pi_on_neon_limit(self):
+        self.install_agy_guard()
         self.env['MODELS'] = 'provider model context\ngoogle-ai-ultra gemini-4-neon 128K\nopenai-codex gpt-6.3-astra 128K'
         self.cli('model', 'set', 'agy:gemini-4-neon-medium')
         self.assertIn('Default: agy:gemini-4-neon-medium', self.cli('model', 'show'))
@@ -1596,6 +1613,80 @@ else:
         third_loop = (self.repo/'builds/demo-3/loop.md').read_text()
         self.assertIn('- Harness: agy\n', third_loop)
         self.assertIn('- Model: gemini-4-neon-medium\n', third_loop)
+
+    def test_agy_launch_refused_without_guard_hook(self):
+        hook_cmd = str(SCRIPT.resolve().parents[3] / 'pi' / 'house-guard' / 'agy-hook.py')
+        template = (SCRIPT.parents[1]/'brief-template.md').read_text()
+        source = self.root/'fills.md'
+        source.write_text(''.join(f'## {name}\n{NONE if name == "Design" else name}\n'
+                                  for name in re.findall(r'<<FILL: (.*?)>>', template)))
+
+        # Missing hooks.json refuses go before creating worktree.
+        err = self.go('--model', 'agy:gemini-4-neon-medium', '--from', source, code=2)
+        self.assertIn('refusing unguarded agy launch', err)
+        self.assertIn('hooks.json', err)
+        self.assertIn(hook_cmd, err)
+        self.assertFalse(self.tree.exists() or self.loop.exists())
+
+        # Prepare + fill, then start refuses disabled, narrow-matcher, or wrong-path hooks.
+        self.prepare('--model', 'agy:gemini-4-neon-medium')
+        self.fill()
+        bad_configs = [
+            {'house-guard': {'enabled': False, 'PreToolUse': [{'matcher': '*', 'hooks': [{'command': hook_cmd}]}]}},
+            {'house-guard': {'PreToolUse': [{'matcher': 'run_command', 'hooks': [{'command': hook_cmd}]}]}},
+            {'house-guard': {'PreToolUse': [{'matcher': '*', 'hooks': [{'command': '/tmp/other-hook.py'}]}]}},
+        ]
+        for cfg in bad_configs:
+            self.install_agy_guard(cfg)
+            err = self.cli('start', 'demo-1', code=2)
+            self.assertIn('refusing unguarded agy launch', err)
+            self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
+
+        # Valid python3 invocation with matcher "*" allows start.
+        self.install_agy_guard({
+            'house-guard': {'PreToolUse': [{'matcher': '*', 'hooks': [{'command': f'python3 {hook_cmd}'}]}]},
+        })
+        self.cli('start', 'demo-1')
+        self.assertTrue(any(c[:2] == ['hc', 'run'] for c in self.calls))
+
+        # Restart into agy also refuses if hooks.json is removed.
+        (self.root / '.gemini' / 'config' / 'hooks.json').unlink()
+        self.log.write_text('')
+        err = self.cli('restart', 'demo-1', '--model', 'agy:gemini-4-neon-low', code=2)
+        self.assertIn('refusing unguarded agy launch', err)
+        self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
+
+    def test_agy_round_sends_to_done_build(self):
+        self.install_agy_guard()
+        template = (SCRIPT.parents[1]/'brief-template.md').read_text()
+        source = self.root/'fills.md'
+        source.write_text(''.join(f'## {name}\n{NONE if name == "Design" else name}\n'
+                                  for name in re.findall(r'<<FILL: (.*?)>>', template)))
+        self.go('--model', 'agy:gemini-4-neon-medium', '--from', source)
+        self.git('-c', 'user.name=Test', '-c', 'user.email=test@example.org',
+                 'commit', '-qm', 'parked', '--allow-empty', cwd=self.tree)
+        (self.docs/'report.md').write_text('first report')
+        row = dict(address='t9', name='demo-build', state='live', cwd=str(self.tree))
+        findings = self.root/'findings.md'
+        findings.write_text('## This round\nFix the guard.\n')
+        self.log.write_text('')
+        self.env.update(
+            LIVE='done',
+            TERMINALS=json.dumps([row]),
+            GET=json.dumps(dict(state='live', status=dict(app='antigravity', state='done'), turn=3)),
+            READY='[{"id":"demo-1","pickup":"turn_ended"}]',
+            STALLED='{"tickets":[{"id":"demo-1","accounted":{"kind":"turn_ended","terminal":"t9"}}]}',
+            CAPACITY='{"running":1,"next":[],"remaining":0,"status":"limit reached"}',
+        )
+        # First get returns done turn=3 (idle_turn), subsequent gets return working turn=3 (confirm).
+        self.cli('round', 'demo-1', '--from', findings)
+        sends = [c for c in self.calls if c[:2] == ['hc', 'send']]
+        self.assertEqual(len(sends), 1)
+        self.assertEqual(sends[0][2], 't9')
+        self.assertIn(str(self.docs/'brief-r2.md'), sends[0][3])
+        self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
+        self.assertIn('- Fix rounds: 1\n', self.loop.read_text())
+        self.assertIn('- Report: ' + str(self.docs/'report-r2.md'), self.loop.read_text())
 
     def test_agy_provider_check_refuses_unknown_model(self):
         template = (SCRIPT.parents[1]/'brief-template.md').read_text()

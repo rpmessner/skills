@@ -125,6 +125,40 @@ class AgyHookTest(unittest.TestCase):
         self.assertEqual(decision['decision'], 'deny')
         self.assertIn('docket question', decision['reason'])
 
+    def test_denies_unknown_and_unguarded_tools_by_default(self):
+        for name in ('run_workflow', 'invoke_subagent', 'swarm', 'mcp_custom_delete', 'unknown_tool'):
+            with self.subTest(tool=name):
+                decision = self.run_hook({
+                    'cwd': str(self.work),
+                    'toolCall': {'name': name, 'args': {}},
+                })
+                self.assertEqual(decision['decision'], 'deny')
+                self.assertIn('unguarded tool', decision['reason'])
+
+    def test_manage_task_allows_safe_actions_and_denies_send_input(self):
+        for action in ('list', 'status', 'kill'):
+            with self.subTest(action=action):
+                decision = self.run_hook({
+                    'cwd': str(self.work),
+                    'toolCall': {'name': 'manage_task', 'args': {'Action': action}},
+                })
+                self.assertEqual(decision, {'decision': 'allow'})
+        decision = self.run_hook({
+            'cwd': str(self.work),
+            'toolCall': {'name': 'manage_task', 'args': {'Action': 'send_input', 'Input': 'rm -rf /'}},
+        })
+        self.assertEqual(decision['decision'], 'deny')
+        self.assertIn('send_input', decision['reason'])
+
+    def test_allows_known_read_only_tools(self):
+        for name in ('read_file', 'search_web', 'update_steps', 'ask_question'):
+            with self.subTest(tool=name):
+                decision = self.run_hook({
+                    'cwd': str(self.work),
+                    'toolCall': {'name': name, 'args': {}},
+                })
+                self.assertEqual(decision, {'decision': 'allow'})
+
 
 if __name__ == '__main__':
     unittest.main()

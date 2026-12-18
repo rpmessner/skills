@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import runpy
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -26,6 +27,7 @@ import model_fallback as fallback
 
 SYNC = runpy.run_path(str(Path(__file__).resolve().with_name('sync-main.py')))
 TEMPLATE = Path(__file__).resolve().parents[1] / 'brief-template.md'
+AGY_HOOK = Path(__file__).resolve().parents[3] / 'pi' / 'house-guard' / 'agy-hook.py'
 
 
 def output(*args, **kwargs):
@@ -433,6 +435,79 @@ def set_model(model):
     print(f'Default: {spec}')
 
 
+def agy_hooks_path():
+    return Path.home() / '.gemini' / 'config' / 'hooks.json'
+
+
+def agy_guard_command_matches(command, hooks_dir, expected):
+    try:
+        tokens = shlex.split(command)
+    except ValueError:
+        return False
+    if not tokens:
+        return False
+    direct = True
+    idx = 0
+    if os.path.basename(tokens[0]) in ('python', 'python3'):
+        direct = False
+        idx = 1
+        while idx < len(tokens) and tokens[idx].startswith('-'):
+            idx += 1
+        if idx >= len(tokens):
+            return False
+    candidate = Path(tokens[idx]).expanduser()
+    if not candidate.is_absolute():
+        candidate = hooks_dir / candidate
+    try:
+        resolved = candidate.resolve(strict=True)
+    except OSError:
+        return False
+    if resolved != expected:
+        return False
+    return (not direct) or os.access(resolved, os.X_OK)
+
+
+def check_agy_guard():
+    if not AGY_HOOK.is_file():
+        raise ValueError(f'refusing unguarded agy launch: missing house-guard hook at {AGY_HOOK}')
+    expected = AGY_HOOK.resolve()
+    hooks_path = agy_hooks_path()
+    try:
+        config = json.loads(hooks_path.read_text())
+    except (OSError, ValueError):
+        config = None
+    if isinstance(config, dict):
+        for entry in config.values():
+            if not isinstance(entry, dict) or entry.get('enabled', True) is not True:
+                continue
+            pre = entry.get('PreToolUse')
+            if not isinstance(pre, list):
+                continue
+            for group in pre:
+                if not isinstance(group, dict) or group.get('matcher') not in ('*', ''):
+                    continue
+                handlers = group.get('hooks')
+                if not isinstance(handlers, list):
+                    continue
+                for handler in handlers:
+                    if (isinstance(handler, dict) and handler.get('type', 'command') == 'command'
+                            and isinstance(handler.get('command'), str)
+                            and agy_guard_command_matches(handler['command'], hooks_path.parent, expected)):
+                        return
+    install = json.dumps({
+        'house-guard': {
+            'PreToolUse': [{
+                'matcher': '*',
+                'hooks': [{'type': 'command', 'command': str(expected), 'timeout': 20}],
+            }],
+        },
+    })
+    raise ValueError(
+        f'refusing unguarded agy launch: {hooks_path} must enable a PreToolUse hook '
+        f'with matcher "*" running {expected}. Install {install} in {hooks_path}.'
+    )
+
+
 def check_provider(model):
     harness, name = fallback.parse(model)
     if harness == 'agy':
@@ -510,6 +585,8 @@ def prepare(args, project):
         raise ValueError('multiline loop field')
     if args.command == 'go' and not args.self:
         check_provider(model)
+        if fallback.parse(model)[0] == 'agy':
+            check_agy_guard()
     if not args.worktree or not tree.exists():
         start_point = check_branch(checkout, args.branch, project)
         if tree.exists() or tree.is_symlink():
@@ -961,6 +1038,8 @@ def start(ticket, *, restart=False, model=None, checked_model=None):
         if selected != checked_model:
             check_provider(selected)
         harness, model_name = fallback.parse(selected)
+        if harness == 'agy':
+            check_agy_guard()
         capacity = json.loads(output('docket', 'capacity', '--json'))
         if isinstance(capacity, dict) and capacity.get('status') == 'parked':
             raise ValueError(f'{ticket}: this project is parked; only the owner brings it back')

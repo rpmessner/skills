@@ -3,8 +3,9 @@
 
 Reads an agy PreToolUse JSON payload on stdin, runs the same checks as
 pi/house-guard/index.ts (check-file.py + docket-owner.py, block-dangerous-shell.sh,
-block-sensitive-commit.sh), and always exits 0 with a valid JSON decision on stdout
-so agy never fails open on a hook error.
+block-sensitive-commit.sh), allows only known read-only tools and checked
+command/file tools, denies every other tool by default, and always exits 0 with
+valid JSON on stdout so agy never fails open on a hook error.
 """
 import json
 import os
@@ -18,6 +19,10 @@ from urllib.parse import unquote, urlparse
 TIMEOUT = 15
 SHELL_HOOKS = ('block-dangerous-shell.sh', 'block-sensitive-commit.sh')
 UNICODE_SPACE = re.compile(r'[\u00A0\u2000-\u200A\u202F\u205F\u3000]')
+READ_ONLY_TOOLS = frozenset({'read_file', 'search_web', 'update_steps', 'ask_question'})
+WRITE_TOOLS = frozenset({'write_file', 'edit_file'})
+COMMAND_TOOLS = frozenset({'run_command'})
+SAFE_TASK_ACTIONS = frozenset({'list', 'status', 'kill'})
 
 
 def hooks_dir():
@@ -92,19 +97,29 @@ def evaluate(event, hdir=None):
     if not isinstance(tool_call, dict):
         return 'BLOCKED: house-guard missing toolCall in PreToolUse payload.'
     name = tool_call.get('name')
-    args = tool_call.get('args')
-    if name not in ('run_command', 'write_file', 'edit_file'):
+    if not isinstance(name, str) or not name:
+        return 'BLOCKED: house-guard missing tool name in PreToolUse payload.'
+    if name in READ_ONLY_TOOLS:
         return None
+    args = tool_call.get('args')
+    if name == 'manage_task':
+        action = args.get('Action') if isinstance(args, dict) else None
+        if action in SAFE_TASK_ACTIONS:
+            return None
+        return f'BLOCKED: house-guard refuses manage_task action {action!r}; only list/status/kill are allowed.'
+    if name not in COMMAND_TOOLS and name not in WRITE_TOOLS:
+        return (f'BLOCKED: house-guard refuses unguarded tool {name!r}; '
+                'only checked command/file tools and known read-only tools are allowed.')
     cwd = event.get('cwd')
     if not isinstance(cwd, str) or not cwd:
         return 'BLOCKED: house-guard missing cwd in PreToolUse payload.'
     if not isinstance(args, dict):
         return f'BLOCKED: house-guard missing args for {name}.'
     hdir = hooks_dir() if hdir is None else Path(hdir)
-    if name == 'run_command':
+    if name in COMMAND_TOOLS:
         command = args.get('CommandLine')
         if not isinstance(command, str):
-            return 'BLOCKED: house-guard missing CommandLine for run_command.'
+            return f'BLOCKED: house-guard missing CommandLine for {name}.'
         return check_command(command, cwd, hdir)
     raw_path = args.get('Path')
     if not isinstance(raw_path, str) or not raw_path:
