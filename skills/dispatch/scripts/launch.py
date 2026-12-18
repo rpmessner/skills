@@ -638,8 +638,8 @@ def factory_step(ticket, procedure, *, reason, evidence):
     except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
         print(f'stage log not read for {ticket}: {exc}', file=sys.stderr, flush=True)
         return
-    if not recorded:
-        return
+    if not recorded or (current is None and procedure != 'prepare'):
+        return  # Only builds prepared under the factory have a stage log to extend.
     stages = FACTORY_STEPS.get((procedure, current), FACTORY_STEPS.get((procedure, '*'), ()))
     for to in stages:
         try:
@@ -653,11 +653,11 @@ def factory_step(ticket, procedure, *, reason, evidence):
 
 
 def factory_event(ticket, event, *, reason, evidence):
-    """Log a fallback, recovery or hold inside the current stage, for a build with a loop record."""
+    """Log a fallback, recovery or hold inside the current stage of a build with a stage log."""
     foreman = os.environ.get('HC_TERMINAL_ID', '')
     try:
-        if not logged_stage(ticket)[1]:
-            return
+        if logged_stage(ticket)[0] is None:
+            return  # No stage log: never launched, or launched before the factory.
         entry = loop_record.record_event(ticket, event, reason=reason, evidence=evidence, foreman=foreman)
     except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
         _log_failed(ticket, ['event', ticket, '--event', event, '--reason', reason, '--evidence', evidence,
