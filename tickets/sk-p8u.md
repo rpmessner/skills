@@ -2,7 +2,7 @@
 id: sk-p8u
 title: "Start and relaunch every build only through launch.py, keeping its own Herdr space"
 type: task
-status: in_progress
+status: closed
 priority: 1
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["lesson"]
 created: 2026-12-17
-closed: null
-close_reason: null
+closed: 2026-12-18
+close_reason: "Merged in PR 175: every build launch goes through launch.py in its own Herdr space; orient and recovery handle hand-started builds."
 kind: feature
 ---
 
