@@ -2,7 +2,7 @@
 id: sk-j54
 title: "Publish fails after its gates when the owner ask lock is briefly busy"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["lesson"]
 created: 2026-12-18
-closed: null
-close_reason: null
+closed: 2026-12-18
+close_reason: "Merged in PR 183: owner ask lock waits 60s; publish reruns already skip gates recorded at an unchanged head."
 kind: break_fix
 ---
 

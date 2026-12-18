@@ -2,7 +2,7 @@
 id: sk-vat
 title: "Mark a usage limit seen on a new build's first turn so the next launch skips it"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["lesson"]
 created: 2026-12-18
-closed: null
-close_reason: null
+closed: 2026-12-18
+close_reason: "Merged in PR 182: a usage limit on a new build's first turn is marked in limited.json so the next launch skips it; per-repo list dropped for the factory (sk-xr6 Q8)."
 kind: break_fix
 ---
 

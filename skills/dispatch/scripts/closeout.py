@@ -944,15 +944,21 @@ def terminals(a):
                 and info['labels'].get('role') != 'issue-chat'
                 and info['state'] in ('live', 'finished'), f'cannot verify ownership of {a.terminal}')
         parent = info
-    children = [row for row in rows if row.get('parent') == a.terminal]
+    earlier = [row for row in rows
+               if row['address'] != a.terminal and LAUNCH['earlier_attempt'](row, a.name, a.ticket, a.tree)]
+    owners = {row['address'] for row in earlier}
+    if a.terminal:
+        owners.add(a.terminal)
+    children = [row for row in rows if row.get('parent') in owners and row['address'] not in owners]
     if children:
         chats = json.loads(output('hc', 'ls', '--all', '--label', 'role=issue-chat', '--json'))['terminals']
         addresses = {row['address'] for row in chats}
         children = [row for row in children if row['address'] not in addresses]
-    require(parent or not children, 'cannot verify orphaned children')
+    require(parent or not any(row.get('parent') == a.terminal for row in children),
+            'cannot verify orphaned children')
     for child in children:
         require(child['state'] == 'finished', f'live child {child["address"]}')
-    return children + ([parent] if parent else [])
+    return children + earlier + ([parent] if parent else [])
 
 
 def gate_record(a, head):

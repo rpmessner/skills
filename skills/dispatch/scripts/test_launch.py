@@ -1524,6 +1524,52 @@ else:
         self.assertEqual(self.cli('restart', 'demo-1'), 't10')
         self.assertNotIn('Restart model:', self.loop.read_text())
 
+    def test_restart_after_two_failed_attempts(self):
+        self.failed_start()
+        t9 = dict(address='t9', name='demo-build', state='finished', cwd=str(self.tree))
+        t10 = dict(address='t10', name='demo-build', state='finished', cwd=str(self.tree))
+        self.env.update(GET='{"state":"live","turn":0,"status":{"state":"idle"}}',
+                        TERMINALS=json.dumps([t9]))
+        self.cli('restart', 'demo-1', code=1)
+        del self.env['GET']
+        self.env.update(
+            ADDRESS='t11',
+            TERMINALS=json.dumps([t9, t10]),
+            DETAILS=json.dumps({
+                't9': dict(t9, labels={'ticket': 'demo-1'}),
+                't10': dict(t10, labels={'ticket': 'demo-1'}),
+                't11': dict(state='live', status=dict(state='working'), turn=0),
+            }),
+        )
+        self.assertEqual(self.cli('restart', 'demo-1'), 't11')
+        self.assertIn('- Restart terminal: t11', self.loop.read_text())
+
+    def test_restart_refuses_unrelated_same_name_terminal(self):
+        self.failed_start()
+        t9 = dict(address='t9', name='demo-build', state='finished', cwd=str(self.tree))
+        other_tree = str(self.root / 'other-build')
+        cases = [
+            ('different cwd', dict(address='t1', name='demo-build', state='finished', cwd=other_tree),
+             dict(ticket='demo-1')),
+            ('different ticket', dict(address='t1', name='demo-build', state='finished', cwd=str(self.tree)),
+             dict(ticket='demo-2')),
+            ('live same build', dict(address='t1', name='demo-build', state='live', cwd=str(self.tree)),
+             dict(ticket='demo-1')),
+            ('live different cwd', dict(address='t1', name='demo-build', state='live', cwd=other_tree),
+             dict(ticket='demo-2')),
+            ('scratch session', dict(address='t1', name='demo-build', state='finished', cwd=str(self.tree)),
+             dict(ticket='demo-1', scratch='1')),
+            ('issue chat', dict(address='t1', name='demo-build', state='finished', cwd=str(self.tree)),
+             dict(ticket='demo-1', role='issue-chat')),
+        ]
+        for label, row, labels in cases:
+            with self.subTest(label):
+                self.env.update(
+                    TERMINALS=json.dumps([row, t9]),
+                    DETAILS=json.dumps({'t1': dict(row, labels=labels), 't9': dict(t9, labels={'ticket': 'demo-1'})}),
+                )
+                self.unchanged('restart', 'name in use: demo-build')
+
     def test_idle_does_not_confirm(self):
         self.prepare()
         self.fill()

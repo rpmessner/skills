@@ -2599,6 +2599,37 @@ fi
         self.cli(*RETIRE)
         self.assertEqual(self.calls.read_text().count('docket close'), 1)
 
+    def test_retire_removes_earlier_attempts_only(self):
+        self.build_without_pr()
+        with (self.docs/'loop.md').open('a') as loop:
+            loop.write(
+                '- Restart: 2026-12-18T18:00:00Z previous terminal t1, reason startup failed\n'
+                '- Restart terminal: t2\n'
+                '- Restart: 2026-12-18T18:01:00Z previous terminal t2, reason startup failed\n'
+                '- Restart terminal: t3\n'
+            )
+        other_tree = str(self.root / 'other-build')
+        unrelated = [
+            dict(address='u1', name='build', state='finished', cwd=other_tree, labels={'ticket': 'x-1'}),
+            dict(address='u2', name='build', state='finished', cwd=str(self.tree), labels={'ticket': 'x-2'}),
+            dict(address='u3', name='other', state='finished', cwd=str(self.tree), labels={'ticket': 'x-1'}),
+            dict(address='u4', name='build', state='live', cwd=str(self.tree), labels={'ticket': 'x-1'}),
+        ]
+        self.terminals = [
+            dict(address='t1', name='build', state='finished', cwd=str(self.tree), labels={'ticket': 'x-1'}),
+            dict(address='t1c', parent='t1', state='finished'),
+            dict(address='t2', name='build', state='finished', cwd=str(self.tree), labels={'ticket': 'x-1'}),
+            dict(address='t3', name='build', state='live', cwd=str(self.tree), labels={'ticket': 'x-1'}),
+            *unrelated,
+        ]
+        self.terms.write_text(json.dumps(self.terminals))
+        out = self.cli(*RETIRE)
+        self.assertIn('remove_terminals t3: ok removed t1c t1 t2 t3', out.splitlines())
+        remaining = [row['address'] for row in json.loads(self.terms.read_text())]
+        self.assertEqual(remaining, ['u1', 'u2', 'u3', 'u4'])
+        calls = self.calls.read_text().splitlines()
+        self.assertEqual([line for line in calls if line.startswith('hc kill ')], ['hc kill t3'])
+
     def test_retry(self):
         self.env['FAIL_PREVIEW'] = '1'
         self.assertIn('remaining', self.cli(*RETIRE, code=1))

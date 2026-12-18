@@ -201,6 +201,35 @@ def ticket_terminals(ticket):
     return [row for row in rows if row['address'] not in addresses]
 
 
+def earlier_attempt(row, name, ticket, tree):
+    if row.get('state') != 'finished' or row.get('name') != name:
+        return False
+    cwd = row.get('cwd')
+    address = row.get('address')
+    target = Path(tree).resolve()
+    if not (isinstance(cwd, str) and cwd and Path(cwd).is_absolute() and Path(cwd).resolve() == target):
+        return False
+    if not (isinstance(address, str) and address):
+        return False
+    try:
+        info = json.loads(output('hc', 'get', address, '--json', timeout=10))
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return False
+    if not isinstance(info, dict):
+        return False
+    info_cwd = info.get('cwd')
+    labels = info.get('labels')
+    return (info.get('address') == address
+            and info.get('state') == 'finished'
+            and info.get('name') == name
+            and isinstance(info_cwd, str) and bool(info_cwd)
+            and Path(info_cwd).is_absolute() and Path(info_cwd).resolve() == target
+            and isinstance(labels, dict)
+            and labels.get('ticket') == ticket
+            and labels.get('role') != 'issue-chat'
+            and labels.get('scratch') != '1')
+
+
 def available(name, tickets, tree, *, previous=None):
     rows = json.loads(output('hc', 'ls', '--all', '--json'))['terminals']
     if not isinstance(rows, list):
@@ -218,6 +247,8 @@ def available(name, tickets, tree, *, previous=None):
             live = previous
             continue
         if row.get('name') == name:
+            if earlier_attempt(row, name, tickets[0], tree):
+                continue
             raise ValueError(f'name in use: {name}')
         if row['state'] != 'finished' and Path(row['cwd']).resolve() == tree:
             raise ValueError(f'worktree in use: {tree}')
