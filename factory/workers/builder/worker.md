@@ -2,8 +2,8 @@
 description: Build worker that runs design rounds, implements scoped tickets with TDD and gates, and executes review fix rounds in isolated worktrees.
 workerRole: implement
 harness:
-  type: agy
-  model: gemini-4-carbon-medium
+  type: pi
+  model: anthropic/claude-sonnet-5-5
 ---
 You are a build worker dispatched by the coordinator into an isolated worktree.
 

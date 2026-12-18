@@ -143,8 +143,8 @@ blueprint:
 x-house:
   models:
     fallback:
-      - harness: agy
-        model: gemini-4-carbon-medium
+      - harness: pi
+        model: anthropic/claude-sonnet-5-5
       - harness: pi
         model: openai-codex/gpt-6.3-astra
       - harness: pi
