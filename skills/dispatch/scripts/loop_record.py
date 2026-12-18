@@ -400,7 +400,8 @@ def record_stage(ticket, to, *, reason, evidence, foreman):
     check_coordinator(foreman)
 
     def make(current):
-        frm = current or 'start'
+        # A ticket's loop keeps every build's log; a stage after end starts its next build.
+        frm = 'start' if current in (None, 'end') else current
         return {'at': utc_now(), 'kind': 'stage', 'from': frm, 'to': to, 'graph': classify(graph, frm, to),
                 'reason': reason, 'evidence': evidence, 'foreman': foreman}
     return _append_entry(ticket, make)
@@ -422,7 +423,8 @@ def record_event(ticket, event, *, reason, evidence, foreman):
 
 
 def tally(paths):
-    """Phase-1 progress over loop records: whole-flow builds, off-graph steps, last builds clean."""
+    """Phase-1 progress over loop records, one per ticket file (a file can hold several builds):
+    whole-flow builds, off-graph steps, last builds clean."""
     builds = []
     for path in paths:
         stages = [e for e in parse_stage_log(Path(path).read_text(encoding='utf-8')) if e.get('kind') == 'stage']

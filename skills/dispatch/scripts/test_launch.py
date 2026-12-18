@@ -73,7 +73,7 @@ class LaunchTest(unittest.TestCase):
         self.env = dict(os.environ, PATH=f'{self.root}:{os.environ["PATH"]}',
                         HOME=temp.name, XDG_CONFIG_HOME=temp.name, XDG_DATA_HOME=temp.name,
                         XDG_STATE_HOME=str(self.root/'state'), DISPATCH_SWITCH_WAIT='0',
-                        LOG=str(self.log), HC_TERMINAL_ID='t75')
+                        LOG=str(self.log), HC_TERMINAL_ID='t75', STAGES=str(self.root/'stages.json'))
         # Each test edits its own copy of the factory; the real one is never touched.
         self.factory = self.root / 'factory'
         shutil.copytree(SCRIPT.parents[3] / 'factory', self.factory)
@@ -101,7 +101,14 @@ if os.getenv('CHECK_LOCK') and (args[0] in ('capacity', 'ready', 'run', '--list-
         else:
             sys.exit('not locked')
 if name == 'hc' and args == ['get',os.environ['HC_TERMINAL_ID'],'--json']:
-    print(json.dumps(dict(labels=json.loads(os.getenv('OWN', '{"role":"coordinator"}')))))
+    print(json.dumps(dict(labels=json.loads(os.getenv('OWN', '{"role":"coordinator"}')),
+                          address=os.environ['HC_TERMINAL_ID'], state='live')))
+elif name == 'docket' and args[:1] == ['stage']:
+    if os.getenv('STAGE_FAIL'):
+        sys.exit(2)
+    stages = json.loads(Path(os.environ['STAGES']).read_text()) if Path(os.environ['STAGES']).exists() else {}
+    stages[args[1]] = args[2]
+    Path(os.environ['STAGES']).write_text(json.dumps(stages))
 elif name == 'hc' and args[0] == 'get' and 'DETAILS' in os.environ:
     details = json.loads(os.environ['DETAILS'])
     if args[1] not in details:
@@ -167,10 +174,11 @@ elif name == 'docket' and args == ['question', 'show', 'demo-q-2', '--json']:
 elif name == 'docket' and args[0] == 'show' and args[2:] == ['--json']:
     labels = ['design'] if args[1] in os.getenv('MARKED', '').split() else []
     specified = args[1] in os.getenv('SPECIFIED', '').split()
+    stages = json.loads(Path(os.environ['STAGES']).read_text()) if Path(os.environ['STAGES']).exists() else {}
     print(json.dumps(dict(id=args[1], labels=labels, body=os.getenv('NOTES',''), status='in_progress', parent='demo-epic',
                           visual='specified' if specified else 'yes' if labels else 'no',
                           visual_quote='Align left.\\nKeep it blue.' if specified else None,
-                          go=None, blocked_by=['demo-2'])))
+                          go=None, blocked_by=['demo-2'], **({'stage': stages[args[1]]} if args[1] in stages else {}))))
 elif name == 'docket' and args == ['capacity', '--json']:
     print(os.getenv('CAPACITY', '{"running":0,"next":["demo-1"]}'))
 elif name == 'docket' and args[:3] == ['ready', '--go', '--scope']:
