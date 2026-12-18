@@ -2,7 +2,7 @@
 id: sk-7r1
 title: "launch.py fallback misses the Antigravity quota error and its reset time"
 type: bug
-status: in_progress
+status: closed
 priority: 1
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["lesson"]
 created: 2026-12-18
-closed: null
-close_reason: null
+closed: 2026-12-18
+close_reason: "Merged in PR 193: launch.py fallback recognises the Antigravity quota (native message and the real screen) with its reset time; restart without --model skips a limited recorded model."
 kind: break_fix
 ---
 
