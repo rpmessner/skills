@@ -1191,6 +1191,13 @@ def main():
             go.error('--from is required for a build')
         with SYNC['locked_project']() as project:
             checked_model = prepare(args, project)
+        if args.command == 'go' and args.self:
+            # The coordinator is the writer; without a claim the ticket reads as unworked Go.
+            ready = json.loads(output('docket', 'ready', '--go', '--json'))
+            unclaimed = {row['id'] for row in ready if row.get('pickup') == 'unclaimed'}
+            for target in [args.ticket, *args.also]:
+                if target in unclaimed:
+                    output('docket', 'update', target, '--status', 'in_progress')
         if args.command == 'go' and not args.self:
             try:
                 fill(args.ticket, args.source)
