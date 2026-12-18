@@ -2,7 +2,7 @@
 id: sk-xr6.2
 title: "Stage log in the loop record, with off-graph marks and a bar tally"
 type: task
-status: open
+status: in_progress
 priority: 2
 parent: sk-xr6
 blocked_by: ["sk-xr6.1"]
