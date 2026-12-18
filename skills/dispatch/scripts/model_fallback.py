@@ -326,6 +326,9 @@ def refusal(body, native=None):
         body = body[:-1]
     while body and AGY_QUOTA_OPTION.fullmatch(body[-1]):
         body = body[:-1]
+    if len(body) >= 2 and AGY_QUOTA.search(body[-2]) and re.search(r'(?i)\bresets?\b', body[-1]):
+        if not (len(body) > 2 and re.search(r'(?i)\b(?:example|quote|sample|fixture)\b|```', body[-3])):
+            return f'{body[-2]} {body[-1]}'
     if body and not (len(body) > 1 and re.search(r'(?i)\b(?:example|quote|sample|fixture)\b|```', body[-2])):
         error = body[-1]
         match = re.fullmatch(r'(?:Provider )?Error: (.+)', error, re.I)

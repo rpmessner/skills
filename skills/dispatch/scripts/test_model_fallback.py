@@ -142,6 +142,16 @@ class ModelFallbackTest(unittest.TestCase):
                 '? for shortcuts                                  auto · Gemini 4 Neon · medium\n',
                 'Individual quota reached. Resets in 2h 30m.',
             ),
+            (
+                'Individual quota reached\n'
+                'Resets in 4 hours\n'
+                '> Upgrade\n'
+                '  Buy top-up credits\n'
+                '  Switch model\n'
+                '  Not now\n'
+                '? for shortcuts                                  auto · Gemini 4 Neon · medium\n',
+                'Individual quota reached Resets in 4 hours',
+            ),
         ]
         for view, expected in views:
             with self.subTest(expected=expected):
