@@ -20,7 +20,7 @@ class GoStateTest(unittest.TestCase):
     def run_script(self, tickets, queued=(), running=(), ready=(), pickup=None, builds=(),
                    published=(), holds=None, other=(), stalled=(), skipped=(), questions=(), steps=(),
                    why=None, board=None, labels=None, peer=None, scope=None, chats=(),
-                   reviewed=()):
+                   reviewed=(), limits=None):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         subprocess.run(['git', 'init', '-q', temp.name], check=True)
@@ -123,9 +123,15 @@ else: sys.exit(2)
         if labels is not None:
             env['HC_TERMINAL_ID'] = 't1'
         self.root = root
+        state = root / 'state' / 'dispatch'
+        if limits is not None:
+            state.mkdir(parents=True, exist_ok=True)
+            text = limits if isinstance(limits, str) else json.dumps(limits)
+            (state / 'limited.json').write_text(text)
         result = subprocess.run([sys.executable, str(SCRIPT)], capture_output=True, text=True,
                                 cwd=temp.name, env={**env, 'PATH': temp.name, 'HOME': temp.name,
                                                     'XDG_DATA_HOME': temp.name,
+                                                    'XDG_STATE_HOME': str(root / 'state'),
                                                     'XDG_CONFIG_HOME': str(root / 'config')})
         return result, (json.loads(result.stdout) if result.stdout else None)
 
@@ -322,6 +328,57 @@ else: sys.exit(2)
         self.assertEqual(result.returncode, 4, result.stderr)
         self.assertEqual([r['id'] for r in out['unreported']], ['a-1'])
         self.assertTrue(out['unreported'][0]['report'].endswith('/a-1/report-r2.md'))
+
+    def test_unreported_follows_resumed_terminal_not_previous(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        subprocess.run(['git', 'init', '-q', temp.name], check=True)
+        root = Path(temp.name)
+        for key, prev, curr in (('a-1', 't0', 't1'), ('a-2', 't2', 't3')):
+            folder = root / 'builds' / key
+            folder.mkdir(parents=True)
+            (folder / 'loop.md').write_text(
+                f'- Branch: fix/{key}\n- Previous terminal: {prev}\n- Terminal: {curr}\n'
+                f'- Report: {folder}/report-r2.md\n')
+            (folder / 'report-r2.md').touch()
+        terminals = [
+            {'address': 't0', 'state': 'finished', 'status': 'done'},
+            {'address': 't1', 'state': 'live', 'status': 'working'},
+            {'address': 't2', 'state': 'finished', 'status': 'done'},
+            {'address': 't3', 'state': 'live', 'status': 'idle'},
+        ]
+        hc = root / 'hc'
+        hc.write_text(
+            f'#!{sys.executable}\nimport json,sys\n'
+            'if sys.argv[1:] == ["ls", "--all", "--label", "role=issue-chat", "--json"]:\n'
+            '    print(json.dumps({"terminals": []})); sys.exit()\n'
+            f'print(json.dumps({{"terminals": {terminals!r}}}))\n')
+        hc.chmod(0o755)
+        gh = root / 'gh'
+        gh.write_text(f'#!{sys.executable}\nprint("[]")\n')
+        gh.chmod(0o755)
+        tickets = [ticket('a-1', 'in_progress'), ticket('a-2', 'in_progress')]
+        docket = root / 'docket'
+        docket.write_text(
+            f'#!{sys.executable}\nimport json,sys\n'
+            f'tickets={tickets!r}\n'
+            'if sys.argv[1:]==["ls","--json"]: print(json.dumps([dict({"body":""}, **t) for t in tickets]))\n'
+            'elif sys.argv[1:]==["stalled","--json"]: print(json.dumps({"tickets":[],"skipped":[]}))\n'
+            'elif sys.argv[1:] in (["question","ls","--json"],["step","list","--json"],["ready","--go","--json"],["ready","--json"]):\n'
+            '    print("[]")\n'
+            'elif sys.argv[1:]==["hold","--list","--json"]: print("{}")\n'
+            'elif sys.argv[1:4]==["doc","show","loop"]: print("error: unknown command show", file=sys.stderr); sys.exit(2)\n'
+            'elif sys.argv[1:4]==["doc","path","loop"]:\n'
+            f'    print(json.dumps({{"path": "{root}/builds/" + sys.argv[4] + "/loop.md"}}))\n'
+            'else: sys.exit(2)\n')
+        docket.chmod(0o755)
+        env = dict(os.environ, PATH=f'{root}:{os.environ["PATH"]}')
+        env.pop('HC_TERMINAL_ID', None)
+        result = subprocess.run([sys.executable, SCRIPT], cwd=root, env=env,
+                                capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 4, result.stderr)
+        out = json.loads(result.stdout)
+        self.assertEqual([r['id'] for r in out['unreported']], ['a-2'])
 
     def test_legacy_board_skips_only_exact_current_review(self):
         result, out = self.run_script(
@@ -554,6 +611,125 @@ else: sys.exit(2)
 
     def test_unreadable_queue_is_unknown_not_empty(self):
         result, out = self.run_script([ticket('a-1', 'open', go=GO)], queued=None)
+        self.assertEqual(result.returncode, 1)
+        self.assertIsNone(out)
+        self.assertIn('go-state:', result.stderr)
+
+    def test_limit_hold_waits_while_marked_and_resumes_when_cleared_legacy(self):
+        now = datetime.now(timezone.utc)
+        old = (now - timedelta(hours=2)).isoformat()
+        recent = (now - timedelta(minutes=5)).isoformat()
+        future = (now + timedelta(hours=2)).isoformat()
+        past = (now - timedelta(minutes=1)).isoformat()
+        holds = {
+            'a-1': dict(at=old, waits_on='rescope', reason='limit:google-ai-ultra/gemini-4-neon Waiting for Pi'),
+            'a-2': dict(at=old, waits_on='rescope', reason='limit:agy:gemini-4-neon-medium Waiting for agy'),
+            'a-3': dict(at=recent, waits_on='rescope', reason='limit:openai-codex/gpt-6.3-astra Expired mark'),
+            'a-4': dict(at=recent, waits_on='rescope', reason='limit:anthropic/claude-opus-5-5 Unmarked'),
+        }
+        limits = {
+            'google-ai-ultra/gemini-4-neon': {'reason': '429', 'until': None},
+            'agy:gemini-4-neon-medium': {'reason': '429', 'until': future},
+            'openai-codex/gpt-6.3-astra': {'reason': '429', 'until': past},
+        }
+        result, out = self.run_script(
+            [ticket(k, 'in_progress') for k in holds],
+            builds=[(k, 'done', True) for k in holds],
+            holds=holds, limits=limits)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(out['board'], 'work')
+        self.assertEqual(out['limit_holds'], [
+            {'id': 'a-1', 'model': 'google-ai-ultra/gemini-4-neon',
+             'reason': holds['a-1']['reason'], 'until': None},
+            {'id': 'a-2', 'model': 'agy:gemini-4-neon-medium',
+             'reason': holds['a-2']['reason'], 'until': future},
+        ])
+        self.assertEqual(out['ready_to_resume'], [
+            {'id': 'a-3', 'model': 'openai-codex/gpt-6.3-astra', 'reason': holds['a-3']['reason']},
+            {'id': 'a-4', 'model': 'anthropic/claude-opus-5-5', 'reason': holds['a-4']['reason']},
+        ])
+        self.assertEqual(out['stale_holds'], [
+            {'id': 'a-3', 'reason': holds['a-3']['reason'], 'age_minutes': 5,
+             'limit_cleared': True, 'model': 'openai-codex/gpt-6.3-astra'},
+            {'id': 'a-4', 'reason': holds['a-4']['reason'], 'age_minutes': 5,
+             'limit_cleared': True, 'model': 'anthropic/claude-opus-5-5'},
+        ])
+        self.assertEqual([r['id'] for r in out['unreported']], ['a-3', 'a-4'])
+
+    def test_limit_hold_on_docket_board_waits_while_marked_and_resumes_when_cleared(self):
+        now = datetime.now(timezone.utc)
+        recent = (now - timedelta(minutes=7)).isoformat()
+        future = (now + timedelta(hours=1)).isoformat()
+        r1 = 'limit:google-ai-ultra/gemini-4-neon Waiting for Pi'
+        r2 = 'limit:openai-codex/gpt-6.3-astra Cleared recently'
+        r3 = 'limit:agy:gemini-4-neon-medium Cleared old'
+        stalled = [
+            {'id': 'a-1', 'accounted': {'kind': 'held', 'reason': r1}},
+            {'id': 'a-2', 'accounted': {'kind': 'held', 'reason': r2}},
+            {'id': 'a-3', 'accounted': {'kind': 'held', 'reason': r3}},
+        ]
+        # While a-1 is the only limit hold and is marked limited, board stays empty
+        # even if docket flagged it in stale_holds and unreported.
+        waiting_board = dict(
+            board='empty',
+            stale_holds=[{'id': 'a-1', 'reason': r1, 'age_minutes': 90}],
+            finished_epics=[], go_outside_queue=[], needs_design=[],
+            needs_attention=[], skipped_builds=[],
+            unreported=[{'id': 'a-1', 'report': '/tmp/builds/a-1/report.md'}],
+        )
+        result, out = self.run_script(
+            [], board=waiting_board, stalled=[stalled[0]],
+            limits={'google-ai-ultra/gemini-4-neon': {'reason': '429', 'until': future}},
+            holds='fail')
+        self.assertEqual(result.returncode, 4, result.stderr)
+        self.assertEqual(out['board'], 'empty')
+        self.assertEqual(out['stale_holds'], [])
+        self.assertEqual(out['unreported'], [])
+        self.assertEqual(out['limit_holds'], [
+            {'id': 'a-1', 'model': 'google-ai-ultra/gemini-4-neon', 'reason': r1, 'until': future},
+        ])
+        self.assertNotIn('ready_to_resume', out)
+
+        # When a-2 (recent, not in docket stale_holds) and a-3 (already in docket stale_holds)
+        # have no active limit mark, both show in ready_to_resume and stale_holds with board='work'.
+        mixed_board = dict(
+            board='empty',
+            stale_holds=[
+                {'id': 'a-1', 'reason': r1, 'age_minutes': 90},
+                {'id': 'a-3', 'reason': r3, 'age_minutes': 90},
+            ],
+            finished_epics=[], go_outside_queue=[], needs_design=[],
+            needs_attention=[], skipped_builds=[],
+            unreported=[{'id': 'a-1', 'report': '/tmp/builds/a-1/report.md'}],
+        )
+        result, out = self.run_script(
+            [], board=mixed_board, stalled=stalled,
+            limits={'google-ai-ultra/gemini-4-neon': {'reason': '429', 'until': future}},
+            holds={'a-2': {'at': recent, 'waits_on': 'rescope', 'reason': r2}})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(out['board'], 'work')
+        self.assertEqual(out['unreported'], [])
+        self.assertEqual(out['limit_holds'], [
+            {'id': 'a-1', 'model': 'google-ai-ultra/gemini-4-neon', 'reason': r1, 'until': future},
+        ])
+        self.assertEqual(out['ready_to_resume'], [
+            {'id': 'a-2', 'model': 'openai-codex/gpt-6.3-astra', 'reason': r2},
+            {'id': 'a-3', 'model': 'agy:gemini-4-neon-medium', 'reason': r3},
+        ])
+        self.assertEqual(out['stale_holds'], [
+            {'id': 'a-3', 'reason': r3, 'age_minutes': 90,
+             'limit_cleared': True, 'model': 'agy:gemini-4-neon-medium'},
+            {'id': 'a-2', 'reason': r2, 'age_minutes': 7,
+             'limit_cleared': True, 'model': 'openai-codex/gpt-6.3-astra'},
+        ])
+
+    def test_corrupt_limited_json_fails_closed_when_limit_hold_present(self):
+        board = dict(
+            board='empty', stale_holds=[], finished_epics=[], go_outside_queue=[],
+            needs_design=[], needs_attention=[], skipped_builds=[], unreported=[],
+        )
+        stalled = [{'id': 'a-1', 'accounted': {'kind': 'held', 'reason': 'limit:google-ai-ultra/gemini-4-neon'}}]
+        result, out = self.run_script([], board=board, stalled=stalled, limits='{not json')
         self.assertEqual(result.returncode, 1)
         self.assertIsNone(out)
         self.assertIn('go-state:', result.stderr)
