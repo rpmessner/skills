@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import select
 import signal
 import subprocess
 import sys
@@ -19,6 +20,7 @@ import model_fallback
 CATEGORIES = ('ready_to_resume', 'stale_holds', 'unclaimed')
 DEFAULT_INTERVAL = 900.0
 DEFAULT_POLL_STEP = 5.0
+MAX_FAILED_PASSES = 3  # consecutive passes where every repo read failed
 
 
 def xdg_state_base():
@@ -236,7 +238,9 @@ def check_repo(repo, *, go_state, state_dir, routes=None):
 
 
 def run_pass(*, repo, all_repos, go_state, state_dir, interval):
+    """Return (summary, exit code, ok repo count, error lines)."""
     results = []
+    errors = []
     all_limit_holds = []
     had_error = False
 
@@ -248,7 +252,7 @@ def run_pass(*, repo, all_repos, go_state, state_dir, interval):
                 raise ValueError('docket coordinator did not return a JSON object')
         except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
             print(f'recheck: {exc}', file=sys.stderr)
-            return None, 1
+            return None, 1, 0, [str(exc)]
         targets = live_repos(routes)
     else:
         routes = None
@@ -261,6 +265,7 @@ def run_pass(*, repo, all_repos, go_state, state_dir, interval):
             results.append(res)
         except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
             print(f'recheck: {target}: {exc}', file=sys.stderr)
+            errors.append(f'{target}: {exc}')
             had_error = True
 
     next_wake = compute_next_wake(all_limit_holds, interval)
@@ -268,7 +273,7 @@ def run_pass(*, repo, all_repos, go_state, state_dir, interval):
         'checked': results,
         'next_wake': next_wake.isoformat(),
     }
-    return summary, (1 if had_error else 0)
+    return summary, (1 if had_error else 0), len(results), errors
 
 
 def main(argv=None):
@@ -295,7 +300,7 @@ def main(argv=None):
     state_dir = (args.state_dir or default_state_dir()).expanduser()
 
     if not args.watch:
-        summary, code = run_pass(
+        summary, code, _, _ = run_pass(
             repo=args.repo, all_repos=args.all_repos, go_state=args.go_state,
             state_dir=state_dir, interval=args.interval,
         )
@@ -306,24 +311,46 @@ def main(argv=None):
     stop = {'flag': False}
     wake_now = {'flag': False}
 
+    # Handlers write to a pipe so the wait below returns at once; a write is
+    # signal-safe, unlike taking a lock inside threading.Event.set().
+    wake_r, wake_w = os.pipe()
+    os.set_blocking(wake_r, False)
+    os.set_blocking(wake_w, False)
+
+    def poke():
+        try:
+            os.write(wake_w, b'x')
+        except OSError:
+            pass
+
     def handle_stop(signum, frame):
         stop['flag'] = True
+        poke()
 
     def handle_hup(signum, frame):
         wake_now['flag'] = True
+        poke()
 
     signal.signal(signal.SIGTERM, handle_stop)
     signal.signal(signal.SIGINT, handle_stop)
     if hasattr(signal, 'SIGHUP'):
         signal.signal(signal.SIGHUP, handle_hup)
 
+    failed_passes = 0
     while not stop['flag']:
         wake_now['flag'] = False
         before_sig = limited_signature()
-        summary, _ = run_pass(
+        summary, _, ok, errors = run_pass(
             repo=args.repo, all_repos=args.all_repos, go_state=args.go_state,
             state_dir=state_dir, interval=args.interval,
         )
+        print(f'recheck: pass read {ok} ok, {len(errors)} failed', file=sys.stderr, flush=True)
+        failed_passes = failed_passes + 1 if errors and not ok else 0
+        if failed_passes >= MAX_FAILED_PASSES:
+            last = ' '.join(errors[-1].split())
+            print(f'recheck: exiting after {failed_passes} consecutive failed passes: {last}',
+                  file=sys.stderr, flush=True)
+            return 1
         if summary is not None:
             target = model_fallback.timestamp(summary['next_wake'])
         else:
@@ -335,7 +362,11 @@ def main(argv=None):
                 break
             if limited_signature() != before_sig:
                 break
-            time.sleep(min(remaining, args.poll_step))
+            select.select([wake_r], [], [], min(remaining, args.poll_step))
+            try:
+                os.read(wake_r, 4096)
+            except OSError:
+                pass
 
     return 0
 
