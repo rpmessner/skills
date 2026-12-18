@@ -172,7 +172,7 @@ def _parse_sequence(tokens, idx, indent):
         if content != "-" and not content.startswith("- "):
             break
         rest = content[1:].lstrip(" ")
-        item_indent = cur_indent + 2
+        item_indent = cur_indent + len(content) - len(rest)
         idx += 1
         if not rest:
             if idx < len(tokens) and tokens[idx][0] > cur_indent:

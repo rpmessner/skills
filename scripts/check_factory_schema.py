@@ -119,7 +119,7 @@ def validate_factory(factory_dir, schema_dir=None):
         errors.append(f"factory.yaml: {exc}")
         return errors, 0
 
-    for err in sorted(factory_validator.iter_errors(manifest), key=lambda e: list(e.absolute_path)):
+    for err in sorted(factory_validator.iter_errors(manifest), key=lambda e: ([str(p) for p in e.absolute_path], e.message)):
         errors.append(f"factory.yaml: {format_path(err)}: {err.message}")
 
     workers_dir = os.path.join(factory_dir, "workers")
@@ -144,7 +144,7 @@ def validate_factory(factory_dir, schema_dir=None):
         except (yaml.YAMLError, ValueError) as exc:
             errors.append(f"{label}: {exc}")
             continue
-        for err in sorted(worker_validator.iter_errors(fm), key=lambda e: list(e.absolute_path)):
+        for err in sorted(worker_validator.iter_errors(fm), key=lambda e: ([str(p) for p in e.absolute_path], e.message)):
             errors.append(f"{label}: {format_path(err)}: {err.message}")
 
     return errors, worker_count
