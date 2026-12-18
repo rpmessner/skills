@@ -9,8 +9,6 @@ From the coordinator’s Herdr terminal in the main checkout, launch sequentiall
 python3 "$D/launch.py" go <ticket> --name <build> --branch <branch> [--model <model>] --from <fills file>
 # Fix round on a parked build
 python3 "$D/launch.py" round <ticket> --from <findings file>
-# Resume a finished build's own session in a new terminal
-python3 "$D/launch.py" resume <ticket>
 ```
 
 Run `python3 "$D/ready-repos.py"` to list main-checkout frontiers. Report incomplete scans and failed reads; do not treat them as empty frontiers or substitute another tracker. Propose ticket, repo, build name and why each can run now. Omit epics, decision-blocked tickets and work needing Ryan live (logins, in-game probes) from proposals, not from the Go queue. Launch only approved work.
