@@ -2,7 +2,7 @@
 id: sk-0zu
 title: "Design rounds write design-pack.md where publish accepts it"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["lesson"]
 created: 2026-12-17
-closed: null
-close_reason: null
+closed: 2026-12-18
+close_reason: "Merged in PR 173: design-round packs go under builds/<ticket>/evidence/, and publish hints the move for a stray pack."
 kind: break_fix
 ---
 
