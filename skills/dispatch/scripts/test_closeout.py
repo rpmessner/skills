@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 SCRIPT = Path(__file__).with_name('closeout.py').resolve()
@@ -1906,6 +1907,47 @@ No'''
         self.assertNotIn('feat/demo', self.git(self.remote, 'branch'))
         self.assertFalse((self.docs/'gates.json').exists())
         self.publish()
+
+    def test_gate_timeout_kills_process_group(self):
+        command = 'sleep 60 & echo $! > "$HOME/child.pid"; echo before; wait'
+        started = time.monotonic()
+        out = self.cli('gate', 'x-1', '--gate-timeout', '0.5', '--gate', command, code=1)
+        elapsed = time.monotonic() - started
+        self.assertLess(elapsed, 4)
+        self.assertFalse((self.docs/'gates.json').exists())
+        pid = int((self.root/'child.pid').read_text().strip())
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pid, 0)
+        path = self.docs/'gate-fail-1.log'
+        self.assertIn(str(path), out)
+        self.assertIn('timed out', out.lower())
+        log = path.read_text()
+        self.assertIn('timeout', log.lower())
+        self.assertIn('0.5', log)
+        self.assertIn('before', log)
+        self.assertIn(command, log)
+
+    def test_publish_gate_timeout(self):
+        out = self.cli(*PUBLISH, '--gate-timeout', '0.5', '--gate', 'sleep 60', code=1)
+        self.assertIn('timed out', out.lower())
+        self.assertNotIn('feat/demo', self.git(self.remote, 'branch'))
+        self.assertFalse((self.docs/'gates.json').exists())
+
+    def test_gate_timeout_rejects_non_positive(self):
+        for bad in ('0', '-5', 'nan', 'inf', 'abc'):
+            self.assertIn('positive', self.cli('gate', 'x-1', '--gate-timeout', bad, '--gate', 'true', code=2))
+            self.assertIn('positive', self.cli(*PUBLISH, '--gate-timeout', bad, '--gate', 'true', code=2))
+
+    def test_gate_timeout_sigkills_stubborn_group(self):
+        command = 'trap "" TERM; sleep 60 & echo $! > "$HOME/stubborn.pid"; wait'
+        started = time.monotonic()
+        out = self.cli('gate', 'x-1', '--gate-timeout', '0.5', '--gate', command, code=1)
+        elapsed = time.monotonic() - started
+        self.assertLess(elapsed, 6)
+        self.assertIn('timed out', out.lower())
+        pid = int((self.root/'stubborn.pid').read_text().strip())
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pid, 0)
 
     def approval_build(self):
         self.use_real_documents()
