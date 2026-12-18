@@ -649,6 +649,43 @@ else:
         self.assertFalse(any(c[:2] == ['hc', 'send'] for c in self.calls))
         self.assertFalse((self.root/'state/dispatch/limited.json').exists())
 
+    def native(self, state, msg):
+        row = json.loads(self.env['GET'])
+        row['status'].update(state=state, msg=msg)
+        self.env['GET'] = json.dumps(row)
+
+    def test_fallback_reads_wrapped_limit_from_native_error_and_skips_pi_bug_hint(self):
+        # sk-h4j: Pi wrapped the 429 and printed its /bug hint last; hc's native status kept the full text.
+        self.limited_build()
+        allowance = ("429 You've reached your monthly Google AI Ultra allowance in third-party apps. "
+                     "Switch to a Gemini API key or wait for it to reset. Learn more: https://ai.dev/conne")
+        self.native('error', allowance)
+        self.env['SCREEN'] = ("Error: 429 You've reached your monthly Google AI Ultra allowance in third-party apps. Learn more:\n"
+                              "https://ai.dev/connect\n"
+                              "If this looks like a pi bug, use /bug to send a report to the developers.\n"
+                              "───── /tmp ─\n─────\n19K (1.8%)    gpt-6.3-astra • medium")
+        self.cli('fallback', 'demo-1')
+        self.assertIn('/model anthropic/claude-opus-5-5', [c[3] for c in self.calls if c[:2] == ['hc', 'send']])
+        self.assertIn(f'openai-codex/gpt-6.3-astra -> anthropic/claude-opus-5-5: Error: {allowance}', self.loop.read_text())
+
+    def test_fallback_skips_pi_bug_hint_after_single_line_error(self):
+        self.limited_build()
+        self.env['SCREEN'] = ('Error: Codex error: The usage limit has been reached\n'
+                              'If this looks like a pi bug, use /bug to send a report to the developers.\n'
+                              'Current model: openai-codex/gpt-6.3-astra')
+        self.cli('fallback', 'demo-1')
+        self.assertIn('Error: Codex error: The usage limit has been reached', self.loop.read_text())
+
+    def test_fallback_ignores_native_message_unless_error_state_names_a_limit(self):
+        self.limited_build()
+        self.env['SCREEN'] = 'If this looks like a pi bug, use /bug to send a report.\nCurrent model: a/b'
+        for state, msg in (('idle', '429 Too Many Requests'), ('error', '401 authentication failure'),
+                           ('error', None)):
+            self.native(state, msg)
+            self.cli('fallback', 'demo-1', code=2)
+        self.assertFalse(any(c[:2] == ['hc', 'send'] for c in self.calls))
+        self.assertFalse((self.root/'state/dispatch/limited.json').exists())
+
     def test_fallback_requires_exact_model_after_pin_and_never_replays_attempt(self):
         self.limited_build()
         self.env['AFTER_PIN'] = 'Current model: anthropic/claude-opus-5-5-other\nBifrost · pinned'
