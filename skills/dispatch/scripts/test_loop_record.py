@@ -105,6 +105,20 @@ class LoopRecordTest(unittest.TestCase):
         text = '- Report: old\n- Report: new: path-a\n- Report: \n- Rév_2: ok\n'
         self.assertEqual(loop_record.fields(text), {'Report': 'new: path-a', 'Rév_2': 'ok'})
 
+    def test_terminal_after_restart_wins_over_restart_terminal(self):
+        text = (
+            '- Model: first/model\n- Launch: attempted\n'
+            '- Restart: first retry\n- Restart terminal: t10\n'
+            '- Previous terminal: t10\n- Terminal: t11\n'
+        )
+        data = dict(ticket='demo-1', tickets=['demo-1'], design=[], state='launched',
+                    previous_terminal='t10', terminal='t11', model='first/model')
+        with patch.object(loop_record, 'query', return_value=data):
+            for read in (loop_record.fields, lambda t: loop_record.read('demo-1', t)):
+                parsed = read(text)
+                self.assertEqual(parsed['Previous terminal'], 't10')
+                self.assertEqual(parsed['Terminal'], 't11')
+
 
 class LoopRecordCliTest(unittest.TestCase):
     def setUp(self):
@@ -143,11 +157,17 @@ if name == 'docket' and args[:2] == ['doc', 'path']:
     print(Path.cwd() / 'builds' / ticket / f'{kind}.md')
 elif name == 'docket' and args == ['doc', 'show', 'loop', 'demo-1', '--json']:
     text = (Path.cwd() / 'builds' / 'demo-1' / 'loop.md').read_text()
-    for field in ('Model', 'Coordinator'):
+    for field in ('Model', 'Coordinator', 'Terminal', 'Previous terminal'):
         if sum(1 for line in text.splitlines() if line.startswith(f'- {field}: ')) > 1:
             print(f'error: duplicate or empty {field}', file=sys.stderr)
             sys.exit(2)
-    print(os.environ['LOOP_JSON'])
+    data = json.loads(os.environ['LOOP_JSON'])
+    for line in text.splitlines():
+        if line.startswith('- Terminal: '):
+            data['terminal'] = line.split(': ', 1)[1]
+        elif line.startswith('- Previous terminal: '):
+            data['previous_terminal'] = line.split(': ', 1)[1]
+    print(json.dumps(data))
 elif name == 'pi' and args[:1] == ['--list-models']:
     print(os.getenv(
         'PI_MODELS',
@@ -343,6 +363,85 @@ else:
             os.chdir(old_cwd)
         self.assertEqual(parsed['Model'], 'anthropic/claude-opus-5-5')
         self.assertEqual(parsed['Coordinator'], 't88')
+
+    def test_terminal_update_records_previous_and_current_terminal(self):
+        terminals = {
+            't88': {'address': 't88', 'state': 'live', 'cwd': '/tmp/demo-build',
+                    'labels': {'ticket': 'demo-1'}},
+            't99': {'address': 't99', 'state': 'live', 'cwd': '/tmp/demo-build',
+                    'labels': {'ticket': 'demo-1'}},
+        }
+        env = {'HC_TERMINALS': json.dumps(terminals)}
+        self.cli('update', 'demo-1', '--terminal', 't88', env=env)
+        text = self.loop.read_text()
+        self.assertEqual(sum(1 for line in text.splitlines() if line.startswith('- Terminal: ')), 1)
+        self.assertEqual(sum(1 for line in text.splitlines() if line.startswith('- Previous terminal: ')), 1)
+        self.assertIn('- Previous terminal: t2\n- Terminal: t88\n', text)
+        self.assertEqual(loop_record.fields(text)['Terminal'], 't88')
+        self.assertEqual(loop_record.fields(text)['Previous terminal'], 't2')
+
+        self.cli('update', 'demo-1', '--terminal', 't99', env=env)
+        text = self.loop.read_text()
+        self.assertEqual(sum(1 for line in text.splitlines() if line.startswith('- Terminal: ')), 1)
+        self.assertEqual(sum(1 for line in text.splitlines() if line.startswith('- Previous terminal: ')), 1)
+        self.assertIn('- Previous terminal: t88\n- Terminal: t99\n', text)
+        self.assertEqual(loop_record.fields(text)['Terminal'], 't99')
+        self.assertEqual(loop_record.fields(text)['Previous terminal'], 't88')
+
+    def test_terminal_update_rejects_wrong_label_cwd_or_state(self):
+        terminals = {
+            't80': {'address': 't80', 'state': 'finished', 'cwd': '/tmp/demo-build',
+                    'labels': {'ticket': 'demo-1'}},
+            't81': {'address': 't81', 'state': 'live', 'cwd': '/tmp/demo-build',
+                    'labels': {'ticket': 'other-1'}},
+            't82': {'address': 't82', 'state': 'live', 'cwd': '/tmp/other-build',
+                    'labels': {'ticket': 'demo-1'}},
+            't83': {'address': 't83', 'state': 'live', 'cwd': '/tmp/demo-build',
+                    'labels': {'ticket': 'demo-1', 'role': 'issue-chat'}},
+            't84': {'address': 't84', 'state': 'live', 'cwd': '/tmp/demo-build',
+                    'labels': {'ticket': 'demo-1', 'scratch': '1'}},
+        }
+        env = {'HC_TERMINALS': json.dumps(terminals)}
+        for addr, expected in [
+            ('t80', 'live'),
+            ('t81', 'ticket'),
+            ('t82', 'worktree'),
+            ('t83', 'issue-chat'),
+            ('t84', 'scratch'),
+            ('bad-id', 'address'),
+        ]:
+            with self.subTest(addr=addr):
+                err = self.cli('update', 'demo-1', '--terminal', addr, code=2, env=env)
+                self.assertIn(expected, err)
+                self.assertEqual(self.loop.read_text(), BASE_LOOP)
+
+    @unittest.skipUnless(shutil.which('docket'), 'real docket binary required')
+    def test_real_docket_doc_show_accepts_updated_terminal(self):
+        (self.repo / 'docket.toml').write_text('prefix = "demo"\n')
+        (self.repo / 'tickets').mkdir()
+        real_docket = shutil.which('docket')
+        (self.root / 'docket').unlink()
+        (self.root / 'docket').symlink_to(real_docket)
+        terminals = {
+            't88': {'address': 't88', 'state': 'live', 'cwd': '/tmp/demo-build',
+                    'labels': {'ticket': 'demo-1'}},
+            't99': {'address': 't99', 'state': 'live', 'cwd': '/tmp/demo-build',
+                    'labels': {'ticket': 'demo-1'}},
+        }
+        env = {'HC_TERMINALS': json.dumps(terminals)}
+        self.cli('update', 'demo-1', '--terminal', 't88', env=env)
+        self.cli('update', 'demo-1', '--terminal', 't99', env=env)
+        proc = subprocess.run(
+            [real_docket, 'doc', 'show', 'loop', 'demo-1', '--json'],
+            cwd=self.repo,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        data = json.loads(proc.stdout)
+        self.assertEqual(data['previous_terminal'], 't88')
+        self.assertEqual(data['terminal'], 't99')
 
     def test_harness_and_agy_model_switch(self):
         self.cli('update', 'demo-1', '--model', 'agy:gemini-4-neon-medium')

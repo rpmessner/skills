@@ -155,6 +155,11 @@ elif name == 'docket' and args == ['hold', '--list', '--json']:
 elif name == 'hc' and args == ['read', '--lines', '0', 't9']:
     screen = Path('screen')
     print(screen.read_text() if screen.exists() else os.environ['SCREEN'])
+elif name == 'hc' and args[0] == 'read':
+    if 'READ_SCREEN' in os.environ:
+        print(os.environ['READ_SCREEN'])
+    else:
+        sys.exit(3)
 elif name == 'docket' and args[0] == 'hold':
     sys.exit(int(os.getenv('HOLD_ERROR','0')))
 elif name == 'hc' and args[0] == 'send':
@@ -1748,3 +1753,147 @@ else:
         self.cli('fallback', 'demo-1')
         sends = [call[3] for call in self.calls if call[:2] == ['hc', 'send']]
         self.assertEqual(sends[0], '/model anthropic/claude-opus-5-5')
+
+    def test_resume_pi_build_from_finished_screen(self):
+        self.prepare('--model', 'openai-codex/gpt-6.3-astra')
+        self.fill()
+        self.cli('start', 'demo-1')
+        row = dict(address='t9', name='demo-build', state='finished', cwd=str(self.tree))
+        self.env.update(
+            ADDRESS='t10',
+            TERMINALS=json.dumps([row]),
+            READ_SCREEN='Done.\nTo resume this session: pi --session 01a2858e-de5f-752d-b318-336532e0b06a\n',
+            GET='{"state":"live","status":{"app":"pi","state":"idle"},"turn":0}',
+        )
+        self.log.write_text('')
+        out = self.cli('resume', 'demo-1')
+        self.assertEqual(out, 't10')
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertIn('ticket=demo-1', run)
+        self.assertIn('herdr.space=demo-build', run)
+        self.assertIn('--outlive-parent', run)
+        self.assertEqual(run[run.index('pi'):],
+                         ['pi', '--model', 'openai-codex/gpt-6.3-astra', '--session',
+                          '01a2858e-de5f-752d-b318-336532e0b06a'])
+        loop = self.loop.read_text()
+        self.assertIn('- Previous terminal: t9\n- Terminal: t10\n', loop)
+        self.assertEqual(sum(1 for line in loop.splitlines() if line.startswith('- Terminal: ')), 1)
+
+    def test_resume_agy_build_installs_guard_and_resumes_conversation(self):
+        self.prepare('--model', 'agy:gemini-4-neon-medium')
+        self.fill()
+        self.cli('start', 'demo-1')
+        hooks_file = self.tree / '.agents' / 'hooks.json'
+        hooks_file.unlink()
+        row = dict(address='t9', name='demo-build', state='finished', cwd=str(self.tree))
+        self.env.update(
+            ADDRESS='t10',
+            TERMINALS=json.dumps([row]),
+            READ_SCREEN='Resume with -c (or command below):\nagy --conversation=852f696c-8cff-482b-8b6a-ea9593fb46b4\n',
+            GET='{"state":"live","status":{"app":"antigravity","state":"idle"},"turn":0}',
+        )
+        self.log.write_text('')
+        out = self.cli('resume', 'demo-1')
+        self.assertEqual(out, 't10')
+        self.assertTrue(hooks_file.is_file())
+        self.assertEqual(self.git('status', '--porcelain', cwd=self.tree), '')
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertIn('ticket=demo-1', run)
+        self.assertIn('herdr.space=demo-build', run)
+        agy_args = run[run.index('agy'):]
+        self.assertEqual(agy_args, [
+            'agy', '--settings', json.dumps({'trustedWorkspaces': [str(self.tree)]}, separators=(',', ':')),
+            '--model', 'gemini-4-neon-medium',
+            '--conversation', '852f696c-8cff-482b-8b6a-ea9593fb46b4',
+            '--dangerously-skip-permissions',
+        ])
+        loop = self.loop.read_text()
+        self.assertIn('- Previous terminal: t9\n- Terminal: t10\n', loop)
+
+    def test_resume_falls_back_to_session_store_when_terminal_gone(self):
+        import sqlite3
+        self.prepare('--model', 'agy:gemini-4-neon-medium')
+        self.fill()
+        self.cli('start', 'demo-1')
+        db_dir = self.root / '.gemini' / 'antigravity-cli'
+        db_dir.mkdir(parents=True)
+        conn = sqlite3.connect(db_dir / 'conversation_summaries.db')
+        conn.execute(
+            'CREATE TABLE conversation_summaries ('
+            'conversation_id TEXT, workspace_uris TEXT, last_modified_time TEXT, parent_conversation_id TEXT)'
+        )
+        conn.execute(
+            'INSERT INTO conversation_summaries VALUES (?, ?, ?, ?)',
+            ('subagent-id-1234', json.dumps([self.tree.as_uri()]), '2026-12-18 05:00:00+00:00', 'parent-1'),
+        )
+        conn.execute(
+            'INSERT INTO conversation_summaries VALUES (?, ?, ?, ?)',
+            ('11111111-2222-3333-4444-555555555555', json.dumps([self.tree.as_uri()]), '2026-12-18 04:50:00+00:00', ''),
+        )
+        conn.commit()
+        conn.close()
+        self.env.update(
+            ADDRESS='t10',
+            TERMINALS='[]',
+            GET='{"state":"live","status":{"app":"antigravity","state":"idle"},"turn":0}',
+        )
+        self.log.write_text('')
+        self.assertEqual(self.cli('resume', 'demo-1'), 't10')
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertIn('11111111-2222-3333-4444-555555555555', run)
+
+    def test_resume_falls_back_to_pi_session_dir_when_terminal_gone(self):
+        self.prepare()
+        self.fill()
+        self.cli('start', 'demo-1')
+        encoded = '--' + str(self.tree).lstrip('/').replace('/', '-') + '--'
+        sdir = self.root / '.pi' / 'agent' / 'sessions' / encoded
+        sdir.mkdir(parents=True)
+        (sdir / '2026-12-18T01-00-00Z_aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.jsonl').write_text(
+            json.dumps({'type': 'session', 'id': 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', 'cwd': str(self.tree)}) + '\n'
+        )
+        self.env.update(
+            ADDRESS='t10',
+            TERMINALS='[]',
+            GET='{"state":"live","status":{"app":"pi","state":"idle"},"turn":0}',
+        )
+        self.log.write_text('')
+        self.assertEqual(self.cli('resume', 'demo-1'), 't10')
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertIn('aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', run)
+
+    def test_resume_refuses_when_live_missing_session_or_stopped(self):
+        self.prepare()
+        self.fill()
+        self.cli('start', 'demo-1')
+        before = self.loop.read_text()
+
+        # Still live
+        live_row = dict(address='t9', name='demo-build', state='live', cwd=str(self.tree))
+        self.env.update(TERMINALS=json.dumps([live_row]), LIVE='idle')
+        self.log.write_text('')
+        err = self.cli('resume', 'demo-1', code=2)
+        self.assertIn('still live', err)
+        self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
+        self.assertEqual(self.loop.read_text(), before)
+
+        # Finished, no session id anywhere
+        self.env.pop('LIVE', None)
+        finished_row = dict(address='t9', name='demo-build', state='finished', cwd=str(self.tree))
+        self.env.update(TERMINALS=json.dumps([finished_row]))
+        self.log.write_text('')
+        err = self.cli('resume', 'demo-1', code=2)
+        self.assertIn('session id', err)
+        self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
+        self.assertEqual(self.loop.read_text(), before)
+
+        # Held by stop instruction
+        self.env.update(
+            READ_SCREEN='To resume this session: pi --session 01a2858e-de5f-752d-b318-336532e0b06a\n',
+            NOTES='- 2026-01-01 user: [instruction abc stop round 1 terminal t9] stop\n',
+        )
+        self.log.write_text('')
+        err = self.cli('resume', 'demo-1', code=2)
+        self.assertIn('stop abc', err)
+        self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
+        self.assertEqual(self.loop.read_text(), before)

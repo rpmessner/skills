@@ -323,6 +323,57 @@ else: sys.exit(2)
         self.assertEqual([r['id'] for r in out['unreported']], ['a-1'])
         self.assertTrue(out['unreported'][0]['report'].endswith('/a-1/report-r2.md'))
 
+    def test_unreported_follows_resumed_terminal_not_previous(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        subprocess.run(['git', 'init', '-q', temp.name], check=True)
+        root = Path(temp.name)
+        for key, prev, curr in (('a-1', 't0', 't1'), ('a-2', 't2', 't3')):
+            folder = root / 'builds' / key
+            folder.mkdir(parents=True)
+            (folder / 'loop.md').write_text(
+                f'- Branch: fix/{key}\n- Previous terminal: {prev}\n- Terminal: {curr}\n'
+                f'- Report: {folder}/report-r2.md\n')
+            (folder / 'report-r2.md').touch()
+        terminals = [
+            {'address': 't0', 'state': 'finished', 'status': 'done'},
+            {'address': 't1', 'state': 'live', 'status': 'working'},
+            {'address': 't2', 'state': 'finished', 'status': 'done'},
+            {'address': 't3', 'state': 'live', 'status': 'idle'},
+        ]
+        hc = root / 'hc'
+        hc.write_text(
+            f'#!{sys.executable}\nimport json,sys\n'
+            'if sys.argv[1:] == ["ls", "--all", "--label", "role=issue-chat", "--json"]:\n'
+            '    print(json.dumps({"terminals": []})); sys.exit()\n'
+            f'print(json.dumps({{"terminals": {terminals!r}}}))\n')
+        hc.chmod(0o755)
+        gh = root / 'gh'
+        gh.write_text(f'#!{sys.executable}\nprint("[]")\n')
+        gh.chmod(0o755)
+        tickets = [ticket('a-1', 'in_progress'), ticket('a-2', 'in_progress')]
+        docket = root / 'docket'
+        docket.write_text(
+            f'#!{sys.executable}\nimport json,sys\n'
+            f'tickets={tickets!r}\n'
+            'if sys.argv[1:]==["ls","--json"]: print(json.dumps([dict({"body":""}, **t) for t in tickets]))\n'
+            'elif sys.argv[1:]==["stalled","--json"]: print(json.dumps({"tickets":[],"skipped":[]}))\n'
+            'elif sys.argv[1:] in (["question","ls","--json"],["step","list","--json"],["ready","--go","--json"],["ready","--json"]):\n'
+            '    print("[]")\n'
+            'elif sys.argv[1:]==["hold","--list","--json"]: print("{}")\n'
+            'elif sys.argv[1:4]==["doc","show","loop"]: print("error: unknown command show", file=sys.stderr); sys.exit(2)\n'
+            'elif sys.argv[1:4]==["doc","path","loop"]:\n'
+            f'    print(json.dumps({{"path": "{root}/builds/" + sys.argv[4] + "/loop.md"}}))\n'
+            'else: sys.exit(2)\n')
+        docket.chmod(0o755)
+        env = dict(os.environ, PATH=f'{root}:{os.environ["PATH"]}')
+        env.pop('HC_TERMINAL_ID', None)
+        result = subprocess.run([sys.executable, SCRIPT], cwd=root, env=env,
+                                capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 4, result.stderr)
+        out = json.loads(result.stdout)
+        self.assertEqual([r['id'] for r in out['unreported']], ['a-2'])
+
     def test_legacy_board_skips_only_exact_current_review(self):
         result, out = self.run_script(
             [ticket(key, 'in_progress') for key in ('a-1', 'a-2')],
