@@ -2,7 +2,7 @@
 id: sk-0dz
 title: "Close agy's quota menu before sending to an agy build"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["lesson"]
 created: 2026-12-17
-closed: null
-close_reason: null
+closed: 2026-12-18
+close_reason: "Merged in PR 177: sends to agy builds Escape the quota menu and confirm an empty editor first; models.md covers agy quota stops."
 kind: break_fix
 ---
 
