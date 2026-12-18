@@ -1226,7 +1226,8 @@ def switch(ticket):
                              f'running agy build {address} cannot switch harnesses in place')
         listed = fallback.catalog()
         old, bifrost, body = fallback.screen(address, listed)
-        error = fallback.refusal(body)
+        status = json.loads(output('hc', 'get', address, '--json')).get('status') or {}
+        error = fallback.refusal(body, status.get('msg') if status.get('state') == 'error' else None)
         if guard() != (turn, app):
             raise ValueError('build turn changed; inspect before recording a limit')
         marks = fallback.update(old, error)
@@ -1306,6 +1307,13 @@ def main():
             go.error('--from is required for a build')
         with SYNC['locked_project']() as project:
             checked_model = prepare(args, project)
+        if args.command == 'go' and args.self:
+            # The coordinator is the writer; without a claim the ticket reads as unworked Go.
+            ready = json.loads(output('docket', 'ready', '--go', '--json'))
+            unclaimed = {row['id'] for row in ready if row.get('pickup') == 'unclaimed'}
+            for target in [args.ticket, *args.also]:
+                if target in unclaimed:
+                    output('docket', 'update', target, '--status', 'in_progress')
         if args.command == 'go' and not args.self:
             try:
                 fill(args.ticket, args.source)

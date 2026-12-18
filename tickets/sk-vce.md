@@ -2,7 +2,7 @@
 id: sk-vce
 title: "Fall back to the next build model automatically on a usage limit"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-17
-closed: null
-close_reason: null
+closed: 2026-12-17
+close_reason: "PR #166 merged; launch.py fallback moves a limited build to the next listed unlimited model in the same session, new launches skip limited models (host default from model set), reset-limit clears marks. Not yet exercised against a live provider 429."
 ---
 
 ## For you
