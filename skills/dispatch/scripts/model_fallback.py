@@ -147,7 +147,17 @@ def screen(address, listed):
     return model, bifrost, body
 
 
-def refusal(body):
+# Pi prints this hint below a provider error; it is not later output.
+PI_HINT = re.compile(r'If this looks like a pi bug, use /bug\b.*', re.I)
+
+
+def refusal(body, native=None):
+    """Return the limit error from hc's native error message, else from the screen's last line."""
+    # Pi's own error text is not screen prose, and a wrapped screen error is split across lines.
+    if isinstance(native, str) and LIMIT.search(native):
+        return f'Error: {native.strip()}'
+    if body and PI_HINT.fullmatch(body[-1]):
+        body = body[:-1]
     if body and not (len(body) > 1 and re.search(r'(?i)\b(?:example|quote|sample|fixture)\b|```', body[-2])):
         error = body[-1]
         match = re.fullmatch(r'(?:Provider )?Error: (.+)', error, re.I)

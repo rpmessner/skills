@@ -1110,7 +1110,8 @@ def switch(ticket):
             raise ValueError('fallback already attempted; inspect terminal before retrying')
         listed = fallback.catalog()
         old, bifrost, body = fallback.screen(address, listed)
-        error = fallback.refusal(body)
+        status = json.loads(output('hc', 'get', address, '--json')).get('status') or {}
+        error = fallback.refusal(body, status.get('msg') if status.get('state') == 'error' else None)
         if guard() != turn:
             raise ValueError('build turn changed; inspect before recording a limit')
         marks = fallback.update(old, error)
