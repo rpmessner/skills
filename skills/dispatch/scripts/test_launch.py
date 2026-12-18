@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
@@ -23,6 +24,35 @@ QUESTION = dict(id='demo-q-1', ticket='demo-1', kind='design', status='answered'
                 answer={'pick': ['Keep colour']}, design_approved=True, proposal=PROPOSAL,
                 approved_option='Keep colour', options=['Keep colour'], evidence=[IMAGE],
                 design_options={'Keep colour': {'badge': [IMAGE]}})
+
+
+REAL_AGY_QUOTA_SCREEN = (
+    '● Edited 1 file (test_recheck.py) (ctrl+o to expand)\n'
+    '\n'
+    "⚠ You've reached your Google AI Ultra quota limit. Resets 3:32 PM.\n"
+    'Upgrade your plan:\n'
+    'https://antigravity.google/g1-upgrade?utm_campaign=argon_cli_limit\n'
+    'Error ID: 5121387a-b7e7-4cbf-a525-6eec966a3026-47\n'
+    '\n'
+    '────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n'
+    '> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)\n'
+    '────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n'
+    'Antigravity CLI  quota limit reached\n'
+    'Quota limit reached  (Google AI Ultra)\n'
+    '\n'
+    '> Upgrade your plan\n'
+    '  Higher rate limits and faster quota refreshes\n'
+    '  Add AI credits\n'
+    '  Purchase top-up credits in your browser\n'
+    '  Switch model\n'
+    '  Continue with another available model (/model)\n'
+    '  Not now\n'
+    '  Wait until quota resets 3:32 PM\n'
+    '\n'
+    'Keyboard: ↑/↓ Navigate  enter Select  esc Close\n'
+    '\n'
+    '                                                                                                     auto · Gemini 4 Carbon · medium\n'
+)
 
 
 class LaunchTest(unittest.TestCase):
@@ -1135,6 +1165,65 @@ else:
         self.assertIn('coordinator', self.cli('start', 'demo-1', code=2))
         self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
 
+    def self_wip(self):
+        # A coordinator --self build with a commit and an uncommitted edit, claimed by go --self.
+        self.assertEqual(self.go('--self', '--design', 'none').strip(), str(self.tree))
+        (self.tree/'work.txt').write_text('committed\n')
+        self.git('add', 'work.txt', cwd=self.tree)
+        self.git('-c', 'user.name=Test', '-c', 'user.email=test@example.org',
+                 'commit', '-qm', 'wip', cwd=self.tree)
+        (self.tree/'work.txt').write_text('committed\nuncommitted\n')
+        self.env.update(MODELS='anthropic claude-haiku-5-5 200K', READY=json.dumps([CLAIM]))
+        self.log.write_text('')
+        return dict(head=self.git('rev-parse', 'HEAD', cwd=self.tree),
+                    status=self.git('status', '--porcelain', cwd=self.tree),
+                    diff=self.git('diff', cwd=self.tree))
+
+    def brief_source(self):
+        template = (SCRIPT.parents[1] / 'brief-template.md').read_text()
+        source = self.root / 'fills.md'
+        source.write_text('\n'.join(f'## {name}\n{NONE if name == "Design" else name + " filled"}'
+                                   for name in re.findall(r'<<FILL: (.*?)>>', template)))
+        return source
+
+    def test_brief_turns_self_build_into_a_started_build_in_place(self):
+        before = self.self_wip()
+        self.cli('brief', 'demo-1', '--from', self.brief_source(), '--model', 'anthropic/claude-haiku-5-5')
+        self.assertEqual(self.cli('start', 'demo-1'), 't9')
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertEqual(run[run.index('--cwd') + 1], str(self.tree))
+        self.assertIn('herdr.space=demo-build', run)
+        i = run.index('pi')
+        self.assertEqual(run[i:i + 3], ['pi', '--model', 'anthropic/claude-haiku-5-5'])
+        loop = self.loop.read_text()
+        self.assertNotIn('Author: coordinator', loop)
+        for field in ('- Harness: pi\n', '- Model: anthropic/claude-haiku-5-5\n', '- Brief: ', '- Report: '):
+            self.assertIn(field, loop)
+        self.assertEqual(self.git('rev-parse', 'HEAD', cwd=self.tree), before['head'])
+        self.assertEqual(self.git('status', '--porcelain', cwd=self.tree), before['status'])
+        self.assertEqual(self.git('diff', cwd=self.tree), before['diff'])
+        self.assertIn('work in progress', self.brief.read_text())
+
+    def test_plain_self_build_still_refuses_start(self):
+        self.self_wip()
+        self.assertIn('coordinator change: no build brief', self.cli('start', 'demo-1', code=2))
+        self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
+
+    def test_brief_refuses_while_a_terminal_runs_in_the_worktree(self):
+        self.self_wip()
+        self.env['TERMINALS'] = json.dumps([dict(address='t9', name='other', state='live', cwd=str(self.tree))])
+        before = self.loop.read_bytes()
+        self.assertIn('worktree in use', self.cli('brief', 'demo-1', '--from', self.brief_source(),
+                                                 '--model', 'anthropic/claude-haiku-5-5', code=2))
+        self.assertEqual(self.loop.read_bytes(), before)
+        self.assertFalse(self.brief.exists())
+
+    def test_brief_refuses_a_build_that_was_not_self(self):
+        self.prepare()
+        before = self.loop.read_bytes()
+        self.assertIn('not a --self build', self.cli('brief', 'demo-1', '--from', self.brief_source(), code=2))
+        self.assertEqual(self.loop.read_bytes(), before)
+
     def test_design_round(self):
         self.prepare()
         self.env.update(MARKED='demo-1', READY=json.dumps([
@@ -2072,6 +2161,118 @@ else:
         marks = json.loads((self.root/'state/dispatch/limited.json').read_text())
         self.assertIn('agy:gemini-4-neon-medium', marks)
         self.assertIsNotNone(marks['agy:gemini-4-neon-medium']['until'])
+
+    def agy_limited_build(self, status, screen):
+        template = (SCRIPT.parents[1]/'brief-template.md').read_text()
+        source = self.root/'fills.md'
+        source.write_text(''.join(f'## {name}\n{NONE if name == "Design" else name}\n'
+                                  for name in re.findall(r'<<FILL: (.*?)>>', template)))
+        self.go('--model', 'agy:gemini-4-neon-medium', '--from', source)
+        self.log.write_text('')
+        self.env.update(
+            MODELS='openai-codex gpt-6.3-astra\nanthropic claude-opus-5-5',
+            GET=json.dumps(dict(state='live', status=dict(app='antigravity', **status), turn=2,
+                                labels=dict(ticket='demo-1'), cwd=str(self.tree), name='demo-build')),
+            SCREEN=screen)
+
+    def agy_mark(self):
+        marks = json.loads((self.root/'state/dispatch/limited.json').read_text())
+        return marks['agy:gemini-4-neon-medium']
+
+    def test_agy_fallback_marks_native_error_message_with_reset(self):
+        native = ('Individual quota reached. Please upgrade your subscription to increase your limits. '
+                  'Resets in 1h54m0s.')
+        self.agy_limited_build(dict(state='error', msg=native),
+                               'working on it\n──────────\n> \n──────────\n'
+                               '? for shortcuts                                  auto · Gemini 4 Neon · medium\n')
+        before = datetime.now(timezone.utc)
+        err = self.cli('fallback', 'demo-1', code=2)
+        self.assertIn('marked agy:gemini-4-neon-medium limited', err)
+        until = datetime.fromisoformat(self.agy_mark()['until'])
+        self.assertLess(abs((until - before) - timedelta(hours=1, minutes=54)), timedelta(minutes=1))
+        self.assertFalse(any(c[:2] == ['hc', 'send'] for c in self.calls))
+
+    def test_agy_fallback_marks_new_screen_with_clock_reset(self):
+        self.agy_limited_build(dict(state='blocked'), (
+            "\u26a0 You've reached your Google AI Ultra quota limit. Resets 3:32 PM.\n"
+            '> Upgrade your plan\n'
+            '  Add AI credits\n'
+            '  Switch model\n'
+            '  Not now\n'
+            '  Wait until quota resets 3:32 PM\n'
+            '  Keyboard: \u2191/\u2193 navigate, enter select, esc dismiss\n'
+            '? for shortcuts                                  auto · Gemini 4 Neon · medium\n'))
+        err = self.cli('fallback', 'demo-1', code=2)
+        self.assertIn('marked agy:gemini-4-neon-medium limited', err)
+        until = datetime.fromisoformat(self.agy_mark()['until']).astimezone()
+        self.assertEqual((until.hour, until.minute), (15, 32))
+        now = datetime.now().astimezone()
+        self.assertGreater(until, now)
+        self.assertLessEqual(until - now, timedelta(days=1, hours=1))
+
+    def test_agy_fallback_marks_real_captured_screen(self):
+        self.env['AGY_MODELS'] = ('gemini-4-neon-medium  Gemini 4 Neon (Medium)\n'
+                                  'gemini-4-carbon-medium  Gemini 4 Carbon (Medium)')
+        self.agy_limited_build(dict(state='blocked'), REAL_AGY_QUOTA_SCREEN)
+        self.cli('fallback', 'demo-1', code=2)
+        marks = json.loads((self.root/'state/dispatch/limited.json').read_text())
+        until = datetime.fromisoformat(marks['agy:gemini-4-carbon-medium']['until']).astimezone()
+        self.assertEqual((until.hour, until.minute), (15, 32))
+        self.assertGreater(until, datetime.now().astimezone())
+
+    def test_agy_fallback_ignores_quoted_new_screen_wording(self):
+        self.agy_limited_build(dict(state='blocked'), (
+            'For example:\n'
+            "\u26a0 You've reached your Google AI Ultra quota limit. Resets 3:32 PM.\n"
+            '? for shortcuts                                  auto · Gemini 4 Neon · medium\n'))
+        self.cli('fallback', 'demo-1', code=2)
+        self.assertFalse((self.root/'state/dispatch/limited.json').exists())
+
+    def restart_limited(self, recorded='first/model', models=''):
+        self.failed_start()
+        self.env['MODELS'] = f'first model 128K\nsecond model 128K\n{models}'
+        state = self.root/'state/dispatch'
+        state.mkdir(parents=True, exist_ok=True)
+        (state/'limited.json').write_text(json.dumps({recorded: dict(reason='x', until=None)}))
+        return state
+
+    def restart_model(self, *args):
+        self.assertEqual(self.cli('restart', 'demo-1', *args), 't10')
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        return run[run.index('--model') + 1]
+
+    def test_restart_skips_limited_recorded_model_for_host_default(self):
+        self.restart_limited('first/model', 'google-ai-ultra gemini-4-neon 128K')
+        self.assertEqual(self.restart_model(), 'google-ai-ultra/gemini-4-neon')
+        text = self.loop.read_text()
+        self.assertIn('- Restart model: google-ai-ultra/gemini-4-neon', text)
+
+    def test_restart_names_the_model_it_chose(self):
+        self.restart_limited('first/model', 'google-ai-ultra gemini-4-neon 128K')
+        result = subprocess.run([sys.executable, SCRIPT, 'restart', 'demo-1'], env=self.env, cwd=self.repo,
+                                capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.stdout.strip(), 't10', result.stderr)
+        self.assertIn('first/model is limited', result.stderr)
+        self.assertIn('google-ai-ultra/gemini-4-neon', result.stderr)
+
+    def test_restart_uses_first_unlimited_fallback_when_default_limited(self):
+        state = self.restart_limited('first/model', 'google-ai-ultra gemini-4-neon 128K\nsecond model 128K')
+        (state/'limited.json').write_text(json.dumps({
+            'first/model': dict(reason='x', until=None), 'google-ai-ultra/gemini-4-neon': dict(reason='x', until=None)}))
+        (state/'fallback').write_text('google-ai-ultra/gemini-4-neon\nsecond/model\n')
+        self.assertEqual(self.restart_model(), 'second/model')
+        self.assertIn('- Restart model: second/model', self.loop.read_text())
+
+    def test_restart_keeps_unlimited_recorded_model(self):
+        self.failed_start()
+        self.assertEqual(self.cli('restart', 'demo-1'), 't10')
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertEqual(run[run.index('--model') + 1], 'first/model')
+        self.assertNotIn('Restart model:', self.loop.read_text())
+
+    def test_restart_explicit_model_wins_over_limit(self):
+        self.restart_limited()
+        self.assertEqual(self.restart_model('--model', 'second/model'), 'second/model')
 
     def test_agy_provider_check_refuses_unknown_model(self):
         template = (SCRIPT.parents[1]/'brief-template.md').read_text()
