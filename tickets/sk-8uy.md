@@ -2,7 +2,7 @@
 id: sk-8uy
 title: "Open a spec ticket at sizing time and put spec questions in docket"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["lesson"]
 created: 2026-12-18
-closed: null
-close_reason: null
+closed: 2026-12-18
+close_reason: "Merged in PR 188: tight-spec opens a Spec decision ticket at sizing time, later questions go on it via ask.py, and to-tickets turns it into the epic on approval; 5/5 live sessions each step."
 kind: break_fix
 ---
 
