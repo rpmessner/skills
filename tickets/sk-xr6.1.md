@@ -2,7 +2,7 @@
 id: sk-xr6.1
 title: "Shared OFS factory and its check in the skills gate"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-18
-closed: null
-close_reason: null
+closed: 2026-12-18
+close_reason: "Merged in PR 187: factory/ (OFS 0.2.0, 11 stages, coordinator and builder workers, pinned schemas) with check_factory.py in the skills gate and check_factory_schema.py; builder is Pi Sonnet 5.5 per the owner switch."
 ---
 
 ## For you

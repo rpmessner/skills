@@ -1,3 +1,4 @@
+from datetime import datetime
 import json
 from pathlib import Path
 import re
@@ -7,6 +8,35 @@ import unittest
 from unittest.mock import patch
 
 import model_fallback as fb
+
+
+REAL_AGY_QUOTA_SCREEN = (
+    '● Edited 1 file (test_recheck.py) (ctrl+o to expand)\n'
+    '\n'
+    "⚠ You've reached your Google AI Ultra quota limit. Resets 3:32 PM.\n"
+    'Upgrade your plan:\n'
+    'https://antigravity.google/g1-upgrade?utm_campaign=argon_cli_limit\n'
+    'Error ID: 5121387a-b7e7-4cbf-a525-6eec966a3026-47\n'
+    '\n'
+    '────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n'
+    '> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)\n'
+    '────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n'
+    'Antigravity CLI  quota limit reached\n'
+    'Quota limit reached  (Google AI Ultra)\n'
+    '\n'
+    '> Upgrade your plan\n'
+    '  Higher rate limits and faster quota refreshes\n'
+    '  Add AI credits\n'
+    '  Purchase top-up credits in your browser\n'
+    '  Switch model\n'
+    '  Continue with another available model (/model)\n'
+    '  Not now\n'
+    '  Wait until quota resets 3:32 PM\n'
+    '\n'
+    'Keyboard: ↑/↓ Navigate  enter Select  esc Close\n'
+    '\n'
+    '                                                                                                     auto · Gemini 4 Carbon · medium\n'
+)
 
 
 class ModelFallbackTest(unittest.TestCase):
@@ -246,6 +276,15 @@ class ModelFallbackTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             fb.update('google-ai-ultra/gemini-4-neon', 'Manual limit', until='2099-01-01T12:00:00')
 
+    def test_real_captured_agy_screen_is_refused_with_clock_reset(self):
+        with patch.object(fb.subprocess, 'check_output', return_value=REAL_AGY_QUOTA_SCREEN):
+            err = fb.startup_refusal('t9', {'state': 'blocked'})
+        self.assertEqual(err, "\u26a0 You've reached your Google AI Ultra quota limit. Resets 3:32 PM.")
+        until = datetime.fromisoformat(fb.reset_time(err)).astimezone()
+        self.assertEqual((until.hour, until.minute), (15, 32))
+        body = [l.strip() for l in REAL_AGY_QUOTA_SCREEN.splitlines() if l.strip()]
+        self.assertEqual(fb.refusal(body[:body.index(next(l for l in body if l.startswith('────')))]), err)
+
     def test_startup_refusal_reads_native_error_or_screen(self):
         # Native error status returns immediately without reading screen.
         with patch.object(fb.subprocess, 'check_output', side_effect=AssertionError('should not read screen')):
@@ -299,8 +338,9 @@ class ModelFallbackTest(unittest.TestCase):
 
     def test_house_reads_builder_fallback_complex_and_stuck_rule_from_factory(self):
         house = fb.house()
-        self.assertEqual(house['builder'], 'anthropic/claude-sonnet-5-5')
-        self.assertEqual(house['fallback'], ['anthropic/claude-sonnet-5-5', 'openai-codex/gpt-6.3-astra',
+        self.assertEqual(house['builder'], 'anthropic/claude-haiku-5-5')
+        self.assertEqual(house['fallback'], ['anthropic/claude-haiku-5-5', 'anthropic/claude-sonnet-5-5',
+                                             'openai-codex/gpt-6.3-astra',
                                              'anthropic/claude-opus-5-5'])
         self.assertEqual(house['complex'], 'anthropic/claude-opus-5-5')
         self.assertEqual(house['stuck_after'], 3)
@@ -308,12 +348,18 @@ class ModelFallbackTest(unittest.TestCase):
 
     def test_house_follows_an_edited_builder_and_refuses_a_broken_factory(self):
         worker = self.factory / 'workers/builder/worker.md'
-        worker.write_text(worker.read_text().replace('model: anthropic/claude-sonnet-5-5',
+        worker.write_text(worker.read_text().replace('model: anthropic/claude-haiku-5-5',
                                                      'model: openai-codex/gpt-6.1-sol'))
         self.assertEqual(fb.house()['builder'], 'openai-codex/gpt-6.1-sol')
         manifest = self.factory / 'factory.yaml'
         manifest.write_text(re.sub(r'(?ms)^    complexSlice:\n.*?(?=^    stuckReview:)', '', manifest.read_text()))
         with self.assertRaisesRegex(ValueError, 'complexSlice'):
+            fb.house()
+
+    def test_house_refuses_factory_without_x_house_models_block(self):
+        manifest = self.factory / 'factory.yaml'
+        manifest.write_text(re.sub(r'(?ms)^x-house:\n.*\Z', '', manifest.read_text()))
+        with self.assertRaisesRegex(ValueError, 'missing x-house.models block'):
             fb.house()
 
     def test_newest_fable_picks_highest_version_and_refuses_none(self):

@@ -144,6 +144,8 @@ x-house:
   models:
     fallback:
       - harness: pi
+        model: anthropic/claude-haiku-5-5
+      - harness: pi
         model: anthropic/claude-sonnet-5-5
       - harness: pi
         model: openai-codex/gpt-6.3-astra

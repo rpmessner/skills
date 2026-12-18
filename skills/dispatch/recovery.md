@@ -8,6 +8,8 @@
 
 **Parked build with a report:** once you verify ownership and the terminal has finished or gone, run `python3 "$D/launch.py" round <ticket>` in the main checkout, then `fill` and `start` per `launch.md`.
 
+**Stalled `--self` build on a provider limit:** run `python3 "$D/launch.py" brief <ticket> --from <fills file> --model <provider/model>` to brief the coordinator's loop, then `start` (see launch.md). Stop any live terminal in the worktree first; `brief` refuses while one runs.
+
 **Closed build terminal worth keeping:** run `python3 "$D/launch.py" resume <ticket>` from the main checkout to reopen the build's own session in a new terminal and record it in `loop.md`; if already resumed by hand, record it with `python3 "$D/loop_record.py" update <ticket> --terminal <address>` (if it lacks `herdr.space`, follow **Build started by hand** instead).
 
 **Build started by hand (missing `herdr.space`):** Never relaunch a build with a bare `hc run` or put builds as tabs in the coordinator’s space. Every launch, relaunch, resume, fix round or harness change goes through `launch.py`, keeping each build in its own Herdr space (`herdr.space=<build name>`, folder = its worktree). Do not leave a hand-started spaceless build running or try to relabel it in place; inspect it with `hc get`/`hc read` and choose by worktree state:

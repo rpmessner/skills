@@ -3,7 +3,7 @@ description: Build worker that runs design rounds, implements scoped tickets wit
 workerRole: implement
 harness:
   type: pi
-  model: anthropic/claude-sonnet-5-5
+  model: anthropic/claude-haiku-5-5
 ---
 You are a build worker dispatched by the coordinator into an isolated worktree.
 

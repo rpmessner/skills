@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
-"""Read and append validated updates to a dispatch loop.md record."""
+"""Read and append validated updates to a dispatch loop.md record: model and terminal
+changes, and the append-only stage log (stage changes, events, tally)."""
 import argparse
+from datetime import datetime, timezone
 import fcntl
 import json
 import os
@@ -8,12 +10,16 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+from typing import NamedTuple
 
 _SCRIPTS = str(Path(__file__).resolve().parent)
 if _SCRIPTS not in sys.path:
     sys.path.insert(0, _SCRIPTS)
 from docket_query import query
 import model_fallback as fallback
+
+REPO = Path(__file__).resolve().parents[3]
+FACTORY_DIR = REPO / 'factory'
 
 
 LABELS = ('Build name', 'Worktree', 'Branch', 'Base SHA', 'Coordinator', 'Author', 'Model',
@@ -251,6 +257,200 @@ def update(ticket, *, model=None, coordinator=None, recovery=None, terminal=None
         record.flush()
 
 
+STAGE_LOG_PREFIX = '- Stage log: '
+PHASE1_BUILDS = 10  # docs/specs/factory.md decision 6
+TALLY_WINDOW = 5    # the last builds that must have no off-graph step
+
+
+class StageGraph(NamedTuple):
+    stages: frozenset
+    edges: dict
+    wildcard: frozenset
+    events: tuple
+
+
+def _targets(to):
+    if isinstance(to, str):
+        return [to]
+    if isinstance(to, list):
+        return [edge['stage'] for edge in to if isinstance(edge, dict) and isinstance(edge.get('stage'), str)]
+    return []
+
+
+def _check_factory():
+    # Imported lazily: the other dispatch scripts import this module and never need the factory.
+    checks = str(REPO / 'scripts')
+    if checks not in sys.path:
+        sys.path.append(checks)
+    import check_factory
+    return check_factory
+
+
+def stage_graph(factory_dir=FACTORY_DIR):
+    """Read the transitions and events from the factory; the factory is validated first."""
+    check_factory = _check_factory()
+    errors = check_factory.check_factory(str(factory_dir))
+    if errors:
+        raise ValueError('factory invalid: ' + '; '.join(errors))
+    manifest = check_factory.parse_yaml_mapping(
+        (Path(factory_dir) / 'factory.yaml').read_text(encoding='utf-8'))
+    blueprint = manifest['blueprint']
+    stages = blueprint['stages']
+    edges = {'start': frozenset(_targets(blueprint['start']['to']))}
+    for name, stage in stages.items():
+        edges[name] = frozenset(_targets(stage.get('to')))
+    house = manifest.get('x-house') or {}
+    abandon = house.get('abandon') or {}
+    to = abandon.get('to')
+    wildcard = frozenset([to]) if abandon.get('from') == '*' and isinstance(to, str) else frozenset()
+    return StageGraph(frozenset(stages), edges, wildcard, tuple(house.get('stageEvents') or ()))
+
+
+def classify(graph, frm, to):
+    if to in graph.edges.get(frm, frozenset()):
+        return 'allowed'
+    if frm != 'start' and to in graph.wildcard:
+        return 'allowed'
+    return 'off-graph'
+
+
+def utc_now():
+    return datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+def parse_stage_log(text):
+    return [json.loads(line[len(STAGE_LOG_PREFIX):])
+            for line in text.splitlines() if line.startswith(STAGE_LOG_PREFIX)]
+
+
+def current_stage(entries):
+    for entry in reversed(entries):
+        if entry.get('kind') == 'stage':
+            return entry['to']
+    return None
+
+
+def _note(label, value):
+    if value is None or '\n' in value or '\r' in value:
+        raise ValueError(f'{label} must be single-line')
+    cleaned = value.strip()
+    if not cleaned:
+        raise ValueError(f'{label} must be non-empty')
+    return cleaned
+
+
+def _ticket(ticket):
+    if not re.fullmatch(r'[a-zA-Z0-9][\w.-]*', ticket):
+        raise ValueError('invalid ticket')
+    return ticket
+
+
+def _docket(*args):
+    proc = subprocess.run(['docket', *args], text=True, capture_output=True, timeout=15)
+    if proc.returncode:
+        raise ValueError(f'docket {args[0]} failed: {(proc.stderr or proc.stdout).strip()}')
+    return proc.stdout
+
+
+def _docket_stage(ticket):
+    return json.loads(_docket('show', ticket, '--json')).get('stage')
+
+
+def _append_entry(ticket, make_entry):
+    """Append one stage log entry under the loop lock. A stage entry sets the docket stage first,
+    so a failed docket call leaves the record unchanged; the append only ever adds to the end."""
+    loop = Path(_docket('doc', 'path', 'loop', ticket).strip())
+    if not loop.exists():
+        raise ValueError(f'no build recorded for {ticket}')
+    with loop.open('a+', encoding='utf-8') as record:
+        fcntl.flock(record, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        record.seek(0)
+        text = record.read()
+        if os.fstat(record.fileno()).st_nlink != 1 or fields(text).get('Tickets', '').split()[:1] != [ticket]:
+            raise ValueError(f'inspect existing build: {loop}')
+        entries = parse_stage_log(text)
+        current = current_stage(entries)
+        docket_stage = _docket_stage(ticket)
+        if entries and docket_stage != current:
+            raise ValueError(f'docket stage {docket_stage!r} does not match last logged stage {current!r}')
+        entry = make_entry(current)
+        if entry['kind'] == 'stage':
+            _docket('stage', ticket, entry['to'])
+        if text and not text.endswith('\n'):
+            record.write('\n')
+        record.write(STAGE_LOG_PREFIX + json.dumps(entry) + '\n')
+        record.flush()
+    return entry
+
+
+def record_stage(ticket, to, *, reason, evidence, foreman):
+    """Log a stage change. A step the factory does not allow is logged as off-graph, not refused."""
+    _ticket(ticket)
+    graph = stage_graph()
+    if to != 'end' and to not in graph.stages:
+        raise ValueError(f'unknown stage {to!r}')
+    reason, evidence = _note('reason', reason), _note('evidence', evidence)
+    check_coordinator(foreman)
+
+    def make(current):
+        frm = current or 'start'
+        return {'at': utc_now(), 'kind': 'stage', 'from': frm, 'to': to, 'graph': classify(graph, frm, to),
+                'reason': reason, 'evidence': evidence, 'foreman': foreman}
+    return _append_entry(ticket, make)
+
+
+def record_event(ticket, event, *, reason, evidence, foreman):
+    """Log a fallback, recovery, hold or needs-coordinator event. The stage does not change."""
+    _ticket(ticket)
+    graph = stage_graph()
+    if event not in graph.events:
+        raise ValueError(f'unknown event {event!r}; expected one of {", ".join(graph.events)}')
+    reason, evidence = _note('reason', reason), _note('evidence', evidence)
+    check_coordinator(foreman)
+
+    def make(current):
+        return {'at': utc_now(), 'kind': 'event', 'event': event, 'stage': current,
+                'reason': reason, 'evidence': evidence, 'foreman': foreman}
+    return _append_entry(ticket, make)
+
+
+def tally(paths):
+    """Phase-1 progress over loop records: whole-flow builds, off-graph steps, last builds clean."""
+    builds = []
+    for path in paths:
+        stages = [e for e in parse_stage_log(Path(path).read_text(encoding='utf-8')) if e.get('kind') == 'stage']
+        if not stages:
+            continue
+        first = stages[0]
+        builds.append({
+            'ticket': Path(path).parent.name,
+            'first_at': first['at'],
+            'whole_flow': first['from'] == 'start' and first['to'] == 'select'
+            and any(e['to'] == 'close-out' for e in stages),
+            'off_graph': sum(1 for e in stages if e['graph'] == 'off-graph'),
+        })
+    builds.sort(key=lambda b: (b['first_at'], b['ticket']))
+    last = builds[-TALLY_WINDOW:]
+    return {
+        'builds': len(builds),
+        'whole_flow': sum(1 for b in builds if b['whole_flow']),
+        'off_graph_steps': sum(b['off_graph'] for b in builds),
+        'off_graph_builds': sum(1 for b in builds if b['off_graph']),
+        'last5': {'builds': len(last),
+                  'clean': len(last) == TALLY_WINDOW and all(b['off_graph'] == 0 for b in last)},
+    }
+
+
+def tally_text(summary):
+    last = summary['last5']
+    return '\n'.join([
+        f"builds with a stage log: {summary['builds']}",
+        f"whole flow (select through close-out): {summary['whole_flow']} of {PHASE1_BUILDS}",
+        f"off-graph steps: {summary['off_graph_steps']} in {summary['off_graph_builds']} builds",
+        f"last 5 builds clean: {'yes' if last['clean'] else 'no'} ({last['builds']} of {TALLY_WINDOW} available)",
+    ])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
@@ -260,12 +460,37 @@ def main():
     upd.add_argument('--coordinator', help='live hc address of the coordinator')
     upd.add_argument('--terminal', help='live hc address of the build terminal')
     upd.add_argument('--recovery', help='single-line recovery or error note')
+    stg = commands.add_parser('stage', help='log a stage change and set the docket stage')
+    stg.add_argument('ticket')
+    stg.add_argument('--to', required=True, help='factory stage name, or end to abandon')
+    stg.add_argument('--reason', required=True)
+    stg.add_argument('--evidence', required=True)
+    stg.add_argument('--foreman', required=True, help='live hc address of the foreman')
+    evt = commands.add_parser('event', help='log a fallback, recovery, hold or needs-coordinator event')
+    evt.add_argument('ticket')
+    evt.add_argument('--event', required=True)
+    evt.add_argument('--reason', required=True)
+    evt.add_argument('--evidence', required=True)
+    evt.add_argument('--foreman', required=True, help='live hc address of the foreman')
+    tal = commands.add_parser('tally', help='phase-1 progress over loop records')
+    tal.add_argument('paths', nargs='*', help='loop.md files; default builds/*/loop.md')
     args = parser.parse_args()
     if Path.cwd().resolve() != main_checkout(Path.cwd()):
         raise ValueError('run from the ticket repo main checkout')
     if args.command == 'update':
         update(args.ticket, model=args.model, coordinator=args.coordinator,
                recovery=args.recovery, terminal=args.terminal)
+    elif args.command == 'stage':
+        entry = record_stage(args.ticket, args.to, reason=args.reason, evidence=args.evidence,
+                             foreman=args.foreman)
+        print(f"{args.ticket}: {entry['from']} -> {entry['to']} ({entry['graph']})")
+    elif args.command == 'event':
+        entry = record_event(args.ticket, args.event, reason=args.reason, evidence=args.evidence,
+                             foreman=args.foreman)
+        print(f"{args.ticket}: {entry['event']} at {entry['stage']}")
+    elif args.command == 'tally':
+        paths = [Path(p) for p in args.paths] or sorted(Path('builds').glob('*/loop.md'))
+        print(tally_text(tally(paths)))
 
 
 if __name__ == '__main__':

@@ -568,6 +568,15 @@ def launch_model(ticket, complex_slice=False):
     return fallback.choose(ticket, fallback.catalog(harnesses), marks, preferred)
 
 
+def restart_model(ticket, recorded):
+    """The recorded model, or the launch model when the recorded one is limited."""
+    if recorded not in fallback.limits():
+        return recorded
+    chosen = launch_model(ticket)
+    print(f'launch: restart: {recorded} is limited; using {chosen}', file=sys.stderr)
+    return chosen
+
+
 def prepare(args, project):
     repo = Path.cwd()
     if not re.fullmatch(r'[a-z0-9]+(-[a-z0-9]+)*', args.name):
@@ -716,6 +725,7 @@ def replace_design(record, text, old, lines):
 # Recheck ownership at both round and start; a build can exit between them.
 LIFECYCLE = {
     ('prepared', 'fill'): ('prepared', 'fill'),
+    ('prepared', 'adopt'): ('prepared', 'adopt'),
     ('prepared', 'start'): ('launched', 'launch'),
     ('launched', 'fallback'): ('launched', 'switch'),
     ('round launched', 'fallback'): ('round launched', 'switch'),
@@ -857,7 +867,10 @@ def prepared(ticket, event):
             raise ValueError('loop must be a private file')
         text = record.read()
         fields = loop_record.read(ticket, text)
-        if fields.get('Author') == 'coordinator':
+        if event == 'adopt':
+            if fields.get('Author') != 'coordinator':
+                raise ValueError('not a --self build: nothing to brief')
+        elif fields.get('Author') == 'coordinator':
             raise ValueError('coordinator change: no build brief')
         tickets = fields['Tickets'].split()
         if not tickets or tickets[0] != ticket:
@@ -880,7 +893,7 @@ def prepared(ticket, event):
             raise ValueError(f'{reason}; inspect {loop}')
         if effect != 'write round' and fields['Coordinator'] != os.environ['HC_TERMINAL_ID']:
             raise ValueError('ticket or coordinator mismatch')
-        brief = Path(fields['Brief'])
+        brief = document(ticket, 'brief') if event == 'adopt' else Path(fields['Brief'])
         if brief.parent != loop.parent or brief.is_symlink():
             raise ValueError('unexpected brief path')
         yield record, fields, brief, text, effect
@@ -989,6 +1002,48 @@ def fill(ticket, source):
         print(f'filled {brief}')
 
 
+def adopt(ticket, source, model=None):
+    """Brief a coordinator --self build so start runs it in place: same worktree, branch and Herdr space."""
+    header, template = TEMPLATE.read_text().split('\n\n', 1)
+    with prepared(ticket, 'adopt') as (record, fields, brief, text, _):
+        if DESIGN_ROUND in fields['Design']:
+            raise ValueError(f'{ticket}: a design round is not briefed in place; retire it and launch the change')
+        tickets = fields['Tickets'].split()
+        tree = Path(fields['Worktree'])
+        head = check_tree(tree, fields['Branch'])
+        available(fields['Build name'], tickets, tree)
+        report = document(ticket, 'report')
+        if report.exists():
+            raise ValueError(f'existing report: {report}')
+        if brief.exists():
+            raise ValueError(f'existing build documents in {brief.parent}; inspect before briefing')
+        explicit = model is not None
+        model = model if explicit else launch_model(ticket, header)
+        check_provider(model)
+        if fallback.parse(model)[0] == 'agy':
+            agy_guard_payload()
+        harness, model_name = fallback.parse(model)
+        test_model = model_name if harness == 'pi' else header.split(': ', 1)[1]
+        base = fields['Base SHA']
+        filled = render(template.format(tickets=', '.join(tickets), ticket=ticket, coordinator=fields['Coordinator'],
+                                        worktree=tree, branch=fields['Branch'], repo=Path.cwd(), report=report,
+                                        base=base, name=fields['Build name'], model=test_model), source)
+        # The worktree already holds the coordinator's commits and edits; start checks HEAD against Adopted HEAD.
+        wip = (f'## Worktree state\nThe worktree already holds the coordinator\'s work in progress: commits after {base} '
+               f'(if any) and uncommitted changes (if any). Review them before you build on them, and keep them '
+               f'unless your tickets say otherwise. Check with `git -C {tree} log {base}..HEAD` and `git -C {tree} status`.\n')
+        with brief.open('x') as file:
+            file.write(filled.rstrip('\n') + '\n\n' + wip)
+        kept = re.sub(r'^- Author: coordinator\n', '', text, flags=re.M)
+        kept = kept if kept.endswith('\n') else kept + '\n'
+        updates = {'Harness': harness, 'Model': model_name, 'Brief': brief, 'Report': report,
+                   'Fix rounds': 0, 'Adopted HEAD': head}
+        if not explicit:
+            updates['Model policy'] = 'default'
+        rewrite(record, kept + ''.join(f'- {key}: {value}\n' for key, value in updates.items()))
+        print(brief)
+
+
 def replace_brief(brief, text):
     with tempfile.TemporaryDirectory(dir=brief.parent) as temp:
         replacement = Path(temp) / brief.name
@@ -1049,6 +1104,8 @@ def start(ticket, *, restart=False, model=None, checked_model=None):
             registration.enter_context(instruct.checkout_lock())
         record, fields, brief, loop_text, effect = build.enter_context(prepared(ticket, event))
         resuming = effect == 'resume'
+        # Only an adopted --self build has Adopted HEAD; its commits are the coordinator's, not Base SHA.
+        adopted = loop_record.fields(loop_text).get('Adopted HEAD')
         name = fields['Build name']
         tickets = fields['Tickets'].split()
         text = brief.read_text()
@@ -1070,7 +1127,7 @@ def start(ticket, *, restart=False, model=None, checked_model=None):
                 raise ValueError('expected --model provider/model or agy:model')
         else:
             registration.enter_context(instruct.checkout_lock())
-        if head != fields.get('Round HEAD', fields['Base SHA']):
+        if head != (fields.get('Round HEAD') or adopted or fields['Base SHA']):
             raise ValueError('worktree HEAD changed since prepare')
         own, flags = check_scope(tickets)
         # This dispatch-only field is not part of docket doc show's projection.
@@ -1087,6 +1144,11 @@ def start(ticket, *, restart=False, model=None, checked_model=None):
         stuck = resuming and model is None and int(fields['Fix rounds']) > house['stuck_after']
         if stuck:
             selected = fallback.newest_fable(fallback.fable_models(house['fable_query']), house['fable_query'])
+        # A build pinned by an explicit --model keeps its pin unless limited; then the factory picks.
+        if restart and model is None and policy not in ('default', 'complex'):
+            chosen = restart_model(ticket, selected)
+            if chosen != selected:
+                selected = model = chosen
         if selected != checked_model:
             check_provider(selected)
         harness, model_name = fallback.parse(selected)
@@ -1131,7 +1193,7 @@ def start(ticket, *, restart=False, model=None, checked_model=None):
                 raise ValueError(f'{ticket}: global limit unset; the owner must set the build limit')
             if capacity.get('status') == 'limit reached':
                 raise ValueError(f'{ticket}: limit reached; wait for a running build to finish')
-        if resuming or (restart and not proposal):
+        if resuming or adopted or (restart and not proposal):
             if len(rows) > 1:
                 raise ValueError(f'{ticket}: ambiguous docket ready --go')
             shown = json.loads(output('docket', 'show', ticket, '--json')) if not rows else None
@@ -1144,7 +1206,7 @@ def start(ticket, *, restart=False, model=None, checked_model=None):
             available(name, tickets, tree)
         if not live and not proposal and not in_next:
             remaining = capacity.get('remaining')
-            if not ((resuming or restart) and capacity.get('status') == 'available' and type(remaining) is int and remaining > 0):
+            if not ((resuming or restart or adopted) and capacity.get('status') == 'available' and type(remaining) is int and remaining > 0):
                 raise ValueError(f'{ticket} not in docket capacity next')
 
         prompt = f'Read {brief} and do what it says.'
@@ -1184,6 +1246,9 @@ def start(ticket, *, restart=False, model=None, checked_model=None):
                 if SPECIFIED in design or not approved or old not in (*none, []):
                     design_error('round must match loop.md')
                 replace_design(record, loop_text, old or ['no line recorded'], design)
+        elif adopted:
+            if design != fields['Design']:
+                design_error('brief must match loop.md')
         else:
             if selected != recorded_spec:
                 loop_text = record_model(record, loop_text, fields, harness, model_name)
@@ -1469,7 +1534,8 @@ def switch(ticket):
         if app == 'antigravity':
             model_map = fallback.agy_models()
             old, body = fallback.agy_screen(address, model_map)
-            error = fallback.refusal(body)
+            status = json.loads(output('hc', 'get', address, '--json')).get('status') or {}
+            error = fallback.refusal(body, status.get('msg') if status.get('state') == 'error' else None)
             if guard() != (turn, app):
                 raise ValueError('build turn changed; inspect before recording a limit')
             marks = fallback.update(old, error)
@@ -1564,6 +1630,10 @@ def main():
     commands.add_parser('prepare', parents=[prep], help='prepare a worktree without starting')
     fill_cmd = commands.add_parser('fill', help='fill or retry a prepared brief')
     fill_cmd.add_argument('--from', dest='source', required=True, type=Path)
+    brief_cmd = commands.add_parser('brief', help='brief a coordinator --self build so start runs it in place')
+    brief_cmd.add_argument('ticket')
+    brief_cmd.add_argument('--from', dest='source', required=True, type=Path)
+    brief_cmd.add_argument('--model')
     design_cmd = commands.add_parser('design', help='record an approved pick for a running build')
     design_cmd.add_argument('--design', action='append', required=True, help=f'repeat {DESIGN_FORM}')
     start_cmd = commands.add_parser('start', help='start or retry a filled brief after a refused start')
@@ -1610,6 +1680,8 @@ def main():
                 raise ValueError(f'{exc}; retry launch.py fill {args.ticket} --from <file> '
                                  f'then launch.py start {args.ticket}') from exc
             return start(args.ticket, checked_model=checked_model)
+    elif args.command == 'brief':
+        return adopt(args.ticket, args.source, args.model)
     elif args.command == 'fallback':
         return switch(args.ticket)
     elif args.command == 'hold-limit':

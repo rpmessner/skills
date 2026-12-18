@@ -2,7 +2,7 @@
 id: sk-xr6.2
 title: "Stage log in the loop record, with off-graph marks and a bar tally"
 type: task
-status: open
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: ["sk-xr6.1"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-18
-closed: null
-close_reason: null
+closed: 2026-12-18
+close_reason: "Merged in PR 191: loop_record.py stage/event/tally write an append-only stage log from the factory graph, mark off-graph steps, set the docket stage, and tally toward the 10-build bar; sk-xr6.4 wires it in."
 ---
 
 ## For you
