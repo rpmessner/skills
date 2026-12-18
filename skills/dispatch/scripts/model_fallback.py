@@ -260,6 +260,10 @@ AGY_QUOTA_OPTION = re.compile(
     r'|wait until quota resets)(?:\b.*)?$|^keyboard:.*$',
     re.I,
 )
+# What agy prints after the quota line: upgrade pointers, the error id, menu headers and option blurbs.
+AGY_QUOTA_TAIL = re.compile(
+    r'https?://\S+|error id: \S+|(?:antigravity cli )?quota limit reached\b.*|higher rate limits\b.*|'
+    r'purchase top-?up credits\b.*|continue with another available model\b.*', re.I)
 AGY_EMPTY_EDITOR = re.compile(
     r'^[>❯›]\s*(?:(?:auto|plan|accept-edits|manual)\s+mode(?:\s*:.*)?|(?:ask|type|send|enter)\b.*)?$',
     re.I,
@@ -335,7 +339,7 @@ def refusal(body, native=None):
         return f'Error: {native.strip()}'
     if body and PI_HINT.fullmatch(body[-1]):
         body = body[:-1]
-    while body and AGY_QUOTA_OPTION.fullmatch(body[-1]):
+    while body and (AGY_QUOTA_OPTION.fullmatch(body[-1]) or AGY_QUOTA_TAIL.fullmatch(body[-1])):
         body = body[:-1]
     if len(body) >= 2 and AGY_QUOTA.search(body[-2]) and re.search(r'(?i)\bresets?\b', body[-1]):
         if not (len(body) > 2 and re.search(r'(?i)\b(?:example|quote|sample|fixture)\b|```', body[-3])):

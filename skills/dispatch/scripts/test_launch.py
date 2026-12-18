@@ -26,6 +26,35 @@ QUESTION = dict(id='demo-q-1', ticket='demo-1', kind='design', status='answered'
                 design_options={'Keep colour': {'badge': [IMAGE]}})
 
 
+REAL_AGY_QUOTA_SCREEN = (
+    '● Edited 1 file (test_recheck.py) (ctrl+o to expand)\n'
+    '\n'
+    "⚠ You've reached your Google AI Ultra quota limit. Resets 3:32 PM.\n"
+    'Upgrade your plan:\n'
+    'https://antigravity.google/g1-upgrade?utm_campaign=argon_cli_limit\n'
+    'Error ID: 5121387a-b7e7-4cbf-a525-6eec966a3026-47\n'
+    '\n'
+    '────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n'
+    '> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)\n'
+    '────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n'
+    'Antigravity CLI  quota limit reached\n'
+    'Quota limit reached  (Google AI Ultra)\n'
+    '\n'
+    '> Upgrade your plan\n'
+    '  Higher rate limits and faster quota refreshes\n'
+    '  Add AI credits\n'
+    '  Purchase top-up credits in your browser\n'
+    '  Switch model\n'
+    '  Continue with another available model (/model)\n'
+    '  Not now\n'
+    '  Wait until quota resets 3:32 PM\n'
+    '\n'
+    'Keyboard: ↑/↓ Navigate  enter Select  esc Close\n'
+    '\n'
+    '                                                                                                     auto · Gemini 4 Carbon · medium\n'
+)
+
+
 class LaunchTest(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -2121,6 +2150,16 @@ else:
         now = datetime.now().astimezone()
         self.assertGreater(until, now)
         self.assertLessEqual(until - now, timedelta(days=1, hours=1))
+
+    def test_agy_fallback_marks_real_captured_screen(self):
+        self.env['AGY_MODELS'] = ('gemini-4-neon-medium  Gemini 4 Neon (Medium)\n'
+                                  'gemini-4-carbon-medium  Gemini 4 Carbon (Medium)')
+        self.agy_limited_build(dict(state='blocked'), REAL_AGY_QUOTA_SCREEN)
+        self.cli('fallback', 'demo-1', code=2)
+        marks = json.loads((self.root/'state/dispatch/limited.json').read_text())
+        until = datetime.fromisoformat(marks['agy:gemini-4-carbon-medium']['until']).astimezone()
+        self.assertEqual((until.hour, until.minute), (15, 32))
+        self.assertGreater(until, datetime.now().astimezone())
 
     def test_agy_fallback_ignores_quoted_new_screen_wording(self):
         self.agy_limited_build(dict(state='blocked'), (
