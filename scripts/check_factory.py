@@ -1,0 +1,562 @@
+#!/usr/bin/env python3
+"""House checks for the shared Open Factory Spec 0.2.0 factory (stdlib Python 3.9)."""
+import os
+import re
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+FACTORY_KEYS = frozenset({
+    "schemaVersion", "name", "description", "codeForges", "repositories",
+    "secrets", "mcpServers", "hooks", "networkPolicy", "cloudProviders",
+    "integrations", "extends", "workerDefaults", "agentDefaults",
+    "scorerDefaults", "blueprint",
+})
+REPO_KEYS = frozenset({"owner", "name", "codeForge", "deferred"})
+WORKER_DEFAULTS_KEYS = frozenset({"model", "harness", "runner", "secrets", "mcpServers", "hooks"})
+BLUEPRINT_KEYS = frozenset({
+    "extends", "params", "staffing", "workers", "gateOverrides",
+    "worker", "start", "stages",
+})
+START_KEYS = frozenset({"to"})
+STAGE_KEYS = frozenset({
+    "displayName", "description", "worker", "extends", "params", "staffing",
+    "workers", "gateOverrides", "inputs", "outputs", "prompt", "gates",
+    "to", "start", "stages",
+})
+EDGE_KEYS = frozenset({"stage", "when"})
+GATE_KEYS = frozenset({"when", "prompt", "outputs"})
+PROMPT_FILE_KEYS = frozenset({"file"})
+WORKER_KEYS = frozenset({
+    "extends", "params", "description", "workerRole", "spawnableBy",
+    "model", "harness", "runner", "secrets", "mcpServers",
+    "requiredRepos", "hooks", "networkPolicy",
+})
+HARNESS_KEYS = frozenset({"type", "model", "reasoningLevel", "auth"})
+HARNESS_AUTH_KEYS = frozenset({"source", "secretName"})
+WORKER_ROLES = frozenset({"foreman", "triage", "spec", "implement", "review", "verify", "custom", None})
+RESERVED_STAGES = frozenset({"start", "end", "foreman"})
+
+
+def _check_unknown_keys(mapping, allowed, label, errors):
+    for key in mapping:
+        if key not in allowed and not (isinstance(key, str) and key.startswith("x-")):
+            errors.append(f"factory: {label}: unknown key '{key}' (extensions must use 'x-' prefix)")
+
+
+class YamlError(ValueError):
+    """Raised when YAML or frontmatter syntax is invalid."""
+
+
+def _strip_comment(line):
+    in_single = False
+    in_double = False
+    escaped = False
+    for i, ch in enumerate(line):
+        if escaped:
+            escaped = False
+            continue
+        if ch == "\\" and in_double:
+            escaped = True
+            continue
+        if ch == "'" and not in_double:
+            in_single = not in_single
+        elif ch == '"' and not in_single:
+            in_double = not in_double
+        elif ch == "#" and not in_single and not in_double:
+            if i == 0 or line[i - 1] in (" ", "\t"):
+                return line[:i].rstrip()
+    return line.rstrip()
+
+
+def _parse_scalar(text, lineno):
+    s = text.strip()
+    if s == "{}":
+        return {}
+    if s == "[]":
+        return []
+    if s == "":
+        return ""
+    if s.startswith('"'):
+        if len(s) < 2 or not s.endswith('"'):
+            raise YamlError(f"line {lineno}: unterminated double-quoted string")
+        out = []
+        i = 1
+        end = len(s) - 1
+        escapes = {'"': '"', "\\": "\\", "n": "\n", "t": "\t", "r": "\r"}
+        while i < end:
+            ch = s[i]
+            if ch == "\\":
+                i += 1
+                if i >= end or s[i] not in escapes:
+                    raise YamlError(f"line {lineno}: unsupported escape sequence")
+                out.append(escapes[s[i]])
+            else:
+                out.append(ch)
+            i += 1
+        return "".join(out)
+    if s.startswith("'"):
+        if len(s) < 2 or not s.endswith("'"):
+            raise YamlError(f"line {lineno}: unterminated single-quoted string")
+        return s[1:-1].replace("''", "'")
+    if s in ("null", "~"):
+        return None
+    if s == "true":
+        return True
+    if s == "false":
+        return False
+    if re.fullmatch(r"-?(?:0|[1-9][0-9]*)", s):
+        return int(s)
+    return s
+
+
+def _split_mapping_line(content, lineno):
+    in_single = False
+    in_double = False
+    escaped = False
+    for i, ch in enumerate(content):
+        if escaped:
+            escaped = False
+            continue
+        if ch == "\\" and in_double:
+            escaped = True
+            continue
+        if ch == "'" and not in_double:
+            in_single = not in_single
+        elif ch == '"' and not in_single:
+            in_double = not in_double
+        elif ch == ":" and not in_single and not in_double:
+            if i + 1 == len(content) or content[i + 1] in (" ", "\t"):
+                key = content[:i].strip()
+                if not key:
+                    raise YamlError(f"line {lineno}: empty mapping key")
+                if key[0] in ("'", '"'):
+                    key = _parse_scalar(key, lineno)
+                rest = content[i + 1 :].strip()
+                return key, rest
+    return None, None
+
+
+def _tokenize_yaml(text):
+    tokens = []
+    for lineno, raw in enumerate(text.replace("\r\n", "\n").replace("\r", "\n").splitlines(), 1):
+        stripped = _strip_comment(raw)
+        if not stripped.strip():
+            continue
+        indent = len(stripped) - len(stripped.lstrip(" "))
+        if "\t" in stripped[:indent]:
+            raise YamlError(f"line {lineno}: tab indentation is not allowed")
+        tokens.append((indent, stripped[indent:], lineno))
+    return tokens
+
+
+def _parse_block(tokens, idx, indent):
+    if idx >= len(tokens):
+        return {}, idx
+    cur_indent, content, _ = tokens[idx]
+    if cur_indent < indent:
+        return {}, idx
+    if content == "-" or content.startswith("- "):
+        return _parse_sequence(tokens, idx, cur_indent)
+    return _parse_mapping(tokens, idx, cur_indent)
+
+
+def _parse_sequence(tokens, idx, indent):
+    items = []
+    while idx < len(tokens):
+        cur_indent, content, lineno = tokens[idx]
+        if cur_indent < indent:
+            break
+        if cur_indent > indent:
+            raise YamlError(f"line {lineno}: unexpected indentation in sequence")
+        if content != "-" and not content.startswith("- "):
+            break
+        rest = content[1:].lstrip(" ")
+        item_indent = cur_indent + len(content) - len(rest)
+        idx += 1
+        if not rest:
+            if idx < len(tokens) and tokens[idx][0] > cur_indent:
+                val, idx = _parse_block(tokens, idx, tokens[idx][0])
+                items.append(val)
+            else:
+                items.append(None)
+            continue
+        key, val_rest = _split_mapping_line(rest, lineno)
+        if key is not None:
+            entry = {}
+            if val_rest:
+                entry[key] = _parse_scalar(val_rest, lineno)
+            elif idx < len(tokens) and tokens[idx][0] > item_indent:
+                entry[key], idx = _parse_block(tokens, idx, tokens[idx][0])
+            else:
+                entry[key] = None
+            if idx < len(tokens) and tokens[idx][0] == item_indent:
+                more, idx = _parse_mapping(tokens, idx, item_indent, existing=entry)
+                entry = more
+            items.append(entry)
+        else:
+            items.append(_parse_scalar(rest, lineno))
+    return items, idx
+
+
+def _parse_mapping(tokens, idx, indent, existing=None):
+    mapping = {} if existing is None else existing
+    while idx < len(tokens):
+        cur_indent, content, lineno = tokens[idx]
+        if cur_indent < indent:
+            break
+        if cur_indent > indent:
+            raise YamlError(f"line {lineno}: unexpected indentation in mapping")
+        if content == "-" or content.startswith("- "):
+            break
+        key, rest = _split_mapping_line(content, lineno)
+        if key is None:
+            raise YamlError(f"line {lineno}: expected mapping entry")
+        if key in mapping:
+            raise YamlError(f"line {lineno}: duplicate key '{key}'")
+        idx += 1
+        if rest:
+            mapping[key] = _parse_scalar(rest, lineno)
+        elif idx < len(tokens) and tokens[idx][0] > indent:
+            mapping[key], idx = _parse_block(tokens, idx, tokens[idx][0])
+        elif idx < len(tokens) and tokens[idx][0] == indent and (
+            tokens[idx][1] == "-" or tokens[idx][1].startswith("- ")
+        ):
+            mapping[key], idx = _parse_sequence(tokens, idx, indent)
+        else:
+            mapping[key] = None
+    return mapping, idx
+
+
+def parse_yaml_mapping(text):
+    tokens = _tokenize_yaml(text)
+    if not tokens:
+        return {}
+    data, idx = _parse_block(tokens, 0, tokens[0][0])
+    if idx != len(tokens):
+        raise YamlError(f"line {tokens[idx][2]}: trailing content")
+    if not isinstance(data, dict):
+        raise YamlError("top-level YAML document must be a mapping")
+    return data
+
+
+def parse_frontmatter(text):
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+    lines = normalized.splitlines()
+    if not lines or lines[0] != "---":
+        raise YamlError("missing opening '---' frontmatter fence")
+    close = None
+    for i in range(1, len(lines)):
+        if lines[i] == "---":
+            close = i
+            break
+    if close is None:
+        raise YamlError("missing closing '---' frontmatter fence")
+    fm_text = "\n".join(lines[1:close])
+    return parse_yaml_mapping(fm_text)
+
+
+def load_workers(factory_dir, errors):
+    workers = {}
+    workers_dir = os.path.join(factory_dir, "workers")
+    if not os.path.isdir(workers_dir):
+        errors.append("factory: missing workers/ directory")
+        return workers
+    for name in sorted(os.listdir(workers_dir)):
+        wdir = os.path.join(workers_dir, name)
+        if not os.path.isdir(wdir):
+            continue
+        wfile = os.path.join(wdir, "worker.md")
+        if not os.path.isfile(wfile):
+            errors.append(f"factory: workers/{name}: missing worker.md")
+            continue
+        try:
+            with open(wfile, encoding="utf-8") as handle:
+                fm = parse_frontmatter(handle.read())
+        except YamlError as exc:
+            errors.append(f"factory: workers/{name}/worker.md: {exc}")
+            continue
+        workers[name] = fm
+    return workers
+
+
+def _check_harness(harness, label, errors, require_type_and_model=False):
+    if not isinstance(harness, dict):
+        errors.append(f"factory: {label}: harness must be a mapping")
+        return
+    _check_unknown_keys(harness, HARNESS_KEYS, label, errors)
+    if require_type_and_model:
+        if not isinstance(harness.get("type"), str) or not harness["type"].strip():
+            errors.append(f"factory: {label}: harness.type is required")
+        if not isinstance(harness.get("model"), str):
+            errors.append(f"factory: {label}: harness.model is required")
+    elif not any(k in harness for k in ("type", "model", "reasoningLevel", "auth")):
+        errors.append(f"factory: {label}: harness must declare at least one of type, model, reasoningLevel, or auth")
+    auth = harness.get("auth")
+    if isinstance(auth, dict):
+        _check_unknown_keys(auth, HARNESS_AUTH_KEYS, f"{label}.auth", errors)
+
+
+def _check_manifest_structure(manifest, errors):
+    _check_unknown_keys(manifest, FACTORY_KEYS, "factory.yaml", errors)
+    if manifest.get("schemaVersion") != "0.2.0":
+        errors.append(f"factory: factory.yaml: schemaVersion must be '0.2.0', got {manifest.get('schemaVersion')!r}")
+    name = manifest.get("name")
+    if not isinstance(name, str) or not name.strip():
+        errors.append("factory: factory.yaml: 'name' must be a non-empty string")
+    repos = manifest.get("repositories")
+    if not isinstance(repos, list):
+        errors.append("factory: factory.yaml: 'repositories' must be a list")
+    else:
+        for idx, repo in enumerate(repos):
+            if not isinstance(repo, dict):
+                errors.append(f"factory: factory.yaml: repositories[{idx}] must be a mapping")
+                continue
+            _check_unknown_keys(repo, REPO_KEYS, f"repositories[{idx}]", errors)
+            for field in ("owner", "name"):
+                val = repo.get(field)
+                if not isinstance(val, str) or not val.strip():
+                    errors.append(f"factory: factory.yaml: repositories[{idx}].{field} is required")
+
+    has_wd = "workerDefaults" in manifest
+    has_ad = "agentDefaults" in manifest
+    has_ext = "extends" in manifest
+    if not (has_wd or has_ad or has_ext):
+        errors.append("factory: factory.yaml: must declare one of workerDefaults, agentDefaults, or extends")
+    if has_wd and has_ad:
+        errors.append("factory: factory.yaml: workerDefaults and agentDefaults are mutually exclusive")
+    for defaults_key in ("workerDefaults", "agentDefaults"):
+        if defaults_key in manifest:
+            defaults = manifest[defaults_key]
+            if not isinstance(defaults, dict):
+                errors.append(f"factory: factory.yaml: {defaults_key} must be a mapping")
+            else:
+                _check_unknown_keys(defaults, WORKER_DEFAULTS_KEYS, defaults_key, errors)
+                if "model" in defaults and "harness" in defaults:
+                    errors.append(f"factory: factory.yaml: {defaults_key} cannot declare both model and harness")
+                if "harness" in defaults:
+                    _check_harness(defaults["harness"], f"{defaults_key}.harness", errors, require_type_and_model=True)
+
+
+def _extract_edges(to_value, label, errors):
+    targets = []
+    if isinstance(to_value, str):
+        if not to_value.strip():
+            errors.append(f"factory: {label}: empty transition target")
+        else:
+            targets.append(to_value)
+    elif isinstance(to_value, list):
+        if not to_value:
+            errors.append(f"factory: {label}: transition list must not be empty")
+        for idx, edge in enumerate(to_value):
+            if not isinstance(edge, dict):
+                errors.append(f"factory: {label}[{idx}]: transition must be a mapping")
+                continue
+            _check_unknown_keys(edge, EDGE_KEYS, f"{label}[{idx}]", errors)
+            target = edge.get("stage")
+            when = edge.get("when")
+            if not isinstance(target, str) or not target.strip():
+                errors.append(f"factory: {label}[{idx}]: missing 'stage'")
+            else:
+                targets.append(target)
+            if not isinstance(when, str) or not when.strip():
+                errors.append(f"factory: {label}[{idx}]: missing 'when'")
+    else:
+        errors.append(f"factory: {label}: missing or invalid 'to'")
+    return targets
+
+
+def _check_blueprint_graph(blueprint, errors):
+    _check_unknown_keys(blueprint, BLUEPRINT_KEYS, "blueprint", errors)
+    start = blueprint.get("start")
+    stages = blueprint.get("stages")
+    if not isinstance(start, dict):
+        errors.append("factory: blueprint.start must be a mapping")
+        return 0
+    _check_unknown_keys(start, START_KEYS, "blueprint.start", errors)
+    if not isinstance(stages, dict) or not stages:
+        errors.append("factory: blueprint.stages must be a non-empty mapping")
+        return 0
+
+    stage_names = list(stages.keys())
+    stage_set = set(stage_names)
+    for name in stage_names:
+        if not isinstance(name, str) or not name.strip() or "/" in name or name in RESERVED_STAGES:
+            errors.append(f"factory: invalid stage name '{name}'")
+
+    start_targets = _extract_edges(start.get("to"), "blueprint.start.to", errors)
+    for target in start_targets:
+        if target == "end":
+            errors.append("factory: blueprint.start.to cannot target 'end'")
+        elif target not in stage_set:
+            errors.append(f"factory: blueprint.start.to references unknown stage '{target}'")
+
+    adjacency = {}
+    for name, stage in stages.items():
+        if not isinstance(stage, dict):
+            errors.append(f"factory: stage '{name}' must be a mapping")
+            adjacency[name] = []
+            continue
+        _check_unknown_keys(stage, STAGE_KEYS, f"stage '{name}'", errors)
+        prompt = stage.get("prompt")
+        if isinstance(prompt, dict):
+            _check_unknown_keys(prompt, PROMPT_FILE_KEYS, f"stage '{name}'.prompt", errors)
+        elif prompt is None and "start" not in stage and "extends" not in stage:
+            errors.append(f"factory: stage '{name}': missing 'prompt'")
+        gates = stage.get("gates")
+        if gates is not None:
+            if not isinstance(gates, dict) or not gates:
+                errors.append(f"factory: stage '{name}'.gates must be a non-empty mapping")
+            else:
+                for gname, gate in gates.items():
+                    if not isinstance(gate, dict):
+                        errors.append(f"factory: stage '{name}'.gates.{gname} must be a mapping")
+                        continue
+                    _check_unknown_keys(gate, GATE_KEYS, f"stage '{name}'.gates.{gname}", errors)
+                    for req in ("prompt", "outputs"):
+                        val = gate.get(req)
+                        if not isinstance(val, str) or not val.strip():
+                            errors.append(f"factory: stage '{name}'.gates.{gname}: missing '{req}'")
+        targets = _extract_edges(stage.get("to"), f"stage '{name}'.to", errors)
+        valid_targets = []
+        for target in targets:
+            if target != "end" and target not in stage_set:
+                errors.append(f"factory: stage '{name}' references unknown target stage '{target}'")
+            else:
+                valid_targets.append(target)
+        adjacency[name] = valid_targets
+
+    reachable = set()
+    queue = [t for t in start_targets if t in stage_set]
+    while queue:
+        cur = queue.pop(0)
+        if cur in reachable:
+            continue
+        reachable.add(cur)
+        for nxt in adjacency.get(cur, ()):
+            if nxt in stage_set and nxt not in reachable:
+                queue.append(nxt)
+
+    for name in stage_names:
+        if name not in reachable:
+            errors.append(f"factory: stage '{name}' is unreachable from start")
+
+    can_end = _stages_reaching_end(stage_names, adjacency)
+    for name in stage_names:
+        if name not in can_end:
+            errors.append(f"factory: stage '{name}' cannot reach 'end'")
+
+    return len(stage_names)
+
+
+def _stages_reaching_end(stage_names, adjacency):
+    can_end = set()
+    changed = True
+    while changed:
+        changed = False
+        for name in stage_names:
+            if name in can_end:
+                continue
+            if any(t == "end" or t in can_end for t in adjacency.get(name, ())):
+                can_end.add(name)
+                changed = True
+    return can_end
+
+
+def _check_workers_and_refs(factory_dir, blueprint, workers, errors):
+    if not workers:
+        errors.append("factory: at least one worker is required under workers/")
+        return
+
+    for name, fm in workers.items():
+        label = f"workers/{name}/worker.md"
+        _check_unknown_keys(fm, WORKER_KEYS, label, errors)
+        if "workerRole" in fm and fm["workerRole"] not in WORKER_ROLES:
+            errors.append(f"factory: {label}: invalid workerRole {fm['workerRole']!r}")
+        if "model" in fm and "harness" in fm:
+            errors.append(f"factory: {label}: cannot declare both model and harness")
+        if "harness" in fm:
+            _check_harness(fm["harness"], f"{label}.harness", errors)
+        if "spawnableBy" in fm:
+            errors.append(f"factory: {label}: 'spawnableBy' is disallowed when factory declares a blueprint")
+
+    foremen = [name for name, fm in workers.items() if fm.get("workerRole") == "foreman"]
+    if len(foremen) != 1:
+        errors.append(
+            f"factory: expected exactly 1 foreman worker, found {len(foremen)}"
+            + (f" ({', '.join(foremen)})" if foremen else "")
+        )
+
+    root_worker = blueprint.get("worker")
+    if not isinstance(root_worker, str) or not root_worker.strip():
+        errors.append("factory: blueprint.worker is required")
+    elif root_worker not in workers:
+        errors.append(f"factory: blueprint.worker references missing worker '{root_worker}'")
+    elif len(foremen) == 1 and root_worker != foremen[0]:
+        errors.append(f"factory: blueprint.worker '{root_worker}' must be the foreman worker '{foremen[0]}'")
+
+    stages = blueprint.get("stages")
+    if not isinstance(stages, dict):
+        return
+    factory_root = os.path.realpath(factory_dir)
+    for name, stage in stages.items():
+        if not isinstance(stage, dict):
+            continue
+        wname = stage.get("worker")
+        if not isinstance(wname, str) or not wname.strip():
+            errors.append(f"factory: stage '{name}': missing 'worker'")
+        elif wname not in workers:
+            errors.append(f"factory: stage '{name}' references missing worker '{wname}'")
+        prompt = stage.get("prompt")
+        if isinstance(prompt, dict) and isinstance(prompt.get("file"), str):
+            rel = prompt["file"]
+            target = os.path.realpath(os.path.join(factory_root, rel))
+            if not (target.startswith(factory_root + os.sep) and os.path.isfile(target)):
+                errors.append(f"factory: stage '{name}': prompt file '{rel}' does not exist inside factory root")
+
+
+def inspect_factory(factory_dir):
+    errors = []
+    manifest_path = os.path.join(factory_dir, "factory.yaml")
+    if not os.path.isfile(manifest_path):
+        errors.append(f"factory: missing {manifest_path}")
+        return errors, 0, 0
+    try:
+        with open(manifest_path, encoding="utf-8") as handle:
+            manifest = parse_yaml_mapping(handle.read())
+    except YamlError as exc:
+        errors.append(f"factory: factory.yaml: {exc}")
+        return errors, 0, 0
+
+    _check_manifest_structure(manifest, errors)
+    workers = load_workers(factory_dir, errors)
+    blueprint = manifest.get("blueprint")
+    if isinstance(blueprint, dict):
+        stage_count = _check_blueprint_graph(blueprint, errors)
+        _check_workers_and_refs(factory_dir, blueprint, workers, errors)
+    else:
+        errors.append("factory: missing 'blueprint' mapping")
+        stage_count = 0
+    return errors, stage_count, len(workers)
+
+
+def check_factory(factory_dir):
+    errors, _, _ = inspect_factory(factory_dir)
+    return errors
+
+
+def main(argv=None):
+    args = sys.argv[1:] if argv is None else argv
+    if len(args) > 1:
+        print("usage: check_factory.py [factory_dir]", file=sys.stderr)
+        return 2
+    factory_dir = args[0] if args else os.path.join(ROOT, "factory")
+    errors, stage_count, worker_count = inspect_factory(factory_dir)
+    for err in errors:
+        print("FAIL", err)
+    print(f"factory: {stage_count} stages, {worker_count} workers, {len(errors)} errors")
+    return 1 if errors else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

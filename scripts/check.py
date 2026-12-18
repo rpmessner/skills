@@ -4,6 +4,7 @@ import fnmatch, glob, os, re, shlex, sys
 
 # python -I (as the Stop hook runs these) leaves the script's folder off the import path.
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import check_factory
 import house_toml
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -174,6 +175,8 @@ def main():
     budget = catalog.get("budget", {}).get("always_on_tokens", 0)
     if budget and always_on > budget:
         errors.append(f"budget: always-on ~{always_on} tokens exceeds {budget}")
+
+    errors.extend(check_factory.check_factory(os.path.join(ROOT, "factory")))
 
     for e in errors:
         print("FAIL", e)
