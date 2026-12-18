@@ -49,6 +49,16 @@ def canonical(spec):
     return format_spec(harness, model)
 
 
+def limit_hold_model(reason):
+    if not isinstance(reason, str) or not reason.startswith('limit:'):
+        return None
+    rest = reason[6:]
+    if not rest or rest[0].isspace():
+        return None
+    token = rest.split(None, 1)[0]
+    return canonical(token) if valid(token) else None
+
+
 def pi_catalog():
     listing = subprocess.check_output(['pi', '--list-models'], text=True, stderr=subprocess.PIPE, timeout=15)
     return {f'{parts[0]}/{parts[1]}' for line in listing.splitlines()
@@ -137,7 +147,7 @@ def limits():
     return active
 
 
-def update(model, error=None):
+def update(model, error=None, *, until=None):
     key = canonical(model)
     STATE.mkdir(parents=True, exist_ok=True)
     # Coordinators in different repos share marks, not their checkout locks.
@@ -147,7 +157,8 @@ def update(model, error=None):
         if error is None:
             marks.pop(key, None)
         else:
-            marks[key] = dict(reason=error, until=reset_time(error))
+            reset = timestamp(until).isoformat() if until is not None else reset_time(error)
+            marks[key] = dict(reason=error, until=reset)
         with tempfile.TemporaryDirectory(dir=STATE) as tmp:
             path = Path(tmp)/'limited.json'
             path.write_text(json.dumps(marks, indent=2) + '\n')

@@ -1897,3 +1897,61 @@ else:
         self.assertIn('stop abc', err)
         self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
         self.assertEqual(self.loop.read_text(), before)
+
+    def test_hold_limit_records_mark_and_docket_hold(self):
+        out = self.cli('hold-limit', 'demo-1', 'pi:google-ai-ultra/gemini-4-neon',
+                       '--reason', 'Wait for Pi reset', '--until', '2099-01-01T12:00:00Z')
+        self.assertEqual(out, 'demo-1: held on limit:google-ai-ultra/gemini-4-neon')
+        self.assertIn(
+            ['docket', 'hold', 'demo-1', '--reason', 'limit:google-ai-ultra/gemini-4-neon Wait for Pi reset'],
+            self.calls,
+        )
+        marks = json.loads((self.root/'state/dispatch/limited.json').read_text())
+        self.assertEqual(marks['google-ai-ultra/gemini-4-neon']['until'], '2099-01-01T12:00:00+00:00')
+        self.assertEqual(marks['google-ai-ultra/gemini-4-neon']['reason'], 'Wait for Pi reset')
+
+        # Existing mark is preserved when --until is omitted.
+        self.log.write_text('')
+        self.cli('hold-limit', 'demo-2', 'google-ai-ultra/gemini-4-neon')
+        self.assertIn(
+            ['docket', 'hold', 'demo-2', '--reason', 'limit:google-ai-ultra/gemini-4-neon'],
+            self.calls,
+        )
+        marks = json.loads((self.root/'state/dispatch/limited.json').read_text())
+        self.assertEqual(marks['google-ai-ultra/gemini-4-neon']['until'], '2099-01-01T12:00:00+00:00')
+        self.assertEqual(marks['google-ai-ultra/gemini-4-neon']['reason'], 'Wait for Pi reset')
+
+        # Works for agy models too (without --until -> until is None).
+        self.log.write_text('')
+        self.cli('hold-limit', 'demo-1', 'agy:gemini-4-neon-medium', '--reason', 'Agy quota')
+        self.assertIn(
+            ['docket', 'hold', 'demo-1', '--reason', 'limit:agy:gemini-4-neon-medium Agy quota'],
+            self.calls,
+        )
+        marks = json.loads((self.root/'state/dispatch/limited.json').read_text())
+        self.assertIsNone(marks['agy:gemini-4-neon-medium']['until'])
+
+    def test_hold_limit_validation_scope_and_failure(self):
+        err = self.cli('hold-limit', 'demo-1', 'not-a-model', code=2)
+        self.assertIn('expected provider/model or agy:model', err)
+        self.assertFalse(any(c[:2] == ['docket', 'hold'] for c in self.calls))
+
+        err = self.cli('hold-limit', 'demo-1', 'google-ai-ultra/gemini-4-neon',
+                       '--until', '2000-01-01T00:00:00Z', code=2)
+        self.assertIn('in the past', err)
+        self.assertFalse(any(c[:2] == ['docket', 'hold'] for c in self.calls))
+
+        err = self.cli('hold-limit', 'demo-1', 'google-ai-ultra/gemini-4-neon',
+                       '--reason', 'line1\nline2', code=2)
+        self.assertIn('multiline', err)
+        self.assertFalse(any(c[:2] == ['docket', 'hold'] for c in self.calls))
+
+        self.env['OWN'] = json.dumps(dict(role='coordinator', scope='demo-a'))
+        err = self.cli('hold-limit', 'demo-2', 'google-ai-ultra/gemini-4-neon', code=2)
+        self.assertIn('outside coordinator scope', err)
+        self.assertFalse(any(c[:2] == ['docket', 'hold'] for c in self.calls))
+        self.env.pop('OWN')
+
+        self.env['HOLD_ERROR'] = '2'
+        self.cli('hold-limit', 'demo-1', 'google-ai-ultra/gemini-4-neon', code=2)
+        self.assertFalse((self.root/'state/dispatch/limited.json').exists())
