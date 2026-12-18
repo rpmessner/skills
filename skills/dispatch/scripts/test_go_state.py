@@ -11,9 +11,9 @@ SCRIPT = Path(__file__).resolve().with_name('go-state.py')
 GO = {'by': 'owner', 'at': '2026-12-13T21:47:13Z'}
 
 
-def ticket(ticket_id, status, go=None, kind='task', blocked_by=()):
+def ticket(ticket_id, status, go=None, kind='task', blocked_by=(), labels=()):
     return {'id': ticket_id, 'title': ticket_id, 'status': status, 'type': kind,
-            'go': go, 'blocked_by': list(blocked_by)}
+            'go': go, 'blocked_by': list(blocked_by), 'labels': list(labels)}
 
 
 class GoStateTest(unittest.TestCase):
@@ -456,6 +456,52 @@ else: sys.exit(2)
                 self.assertEqual(result.returncode, 4, result.stderr)
                 self.assertEqual(out['board'], 'empty')
                 self.assertEqual(out['needs_attention'], [])
+
+    def test_map_pickup_is_listed_under_map_not_work(self):
+        result, out = self.run_script(
+            [ticket('a-1', 'open', go=GO, kind='decision', labels=['wayfinder:research'])],
+            queued=['a-1'], pickup={'a-1': 'map'},
+            stalled=[{'id': 'a-1', 'accounted': {'kind': 'held'}}])
+        self.assertEqual(result.returncode, 4, result.stderr)
+        self.assertEqual(out['board'], 'empty')
+        self.assertEqual(out['map'], [{'id': 'a-1', 'title': 'a-1'}])
+        self.assertEqual(out['needs_attention'], [])
+        self.assertEqual(out['go_outside_queue'], [])
+        self.assertEqual(out['unreported'], [])
+
+    def test_wayfinder_label_reclassifies_unclaimed_or_waiting_for_slot_as_map(self):
+        for pickup in ('unclaimed', 'waiting_for_slot'):
+            with self.subTest(pickup=pickup):
+                result, out = self.run_script(
+                    [ticket('a-1', 'open', go=GO, kind='decision', labels=['wayfinder:research']),
+                     ticket('a-2', 'open', go=GO)],
+                    queued=['a-1', 'a-2'], pickup={'a-1': pickup, 'a-2': 'unclaimed'})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(out['board'], 'work')
+                self.assertEqual(out['map'], [{'id': 'a-1', 'title': 'a-1'}])
+                self.assertEqual(out['needs_attention'], [])
+                self.assertEqual(out['go_outside_queue'], [])
+
+    def test_wayfinder_map_epic_is_map_not_unclaimed_or_stalled(self):
+        result, out = self.run_script(
+            [ticket('m-1', 'open', go=GO, kind='epic', labels=['wayfinder:map']),
+             ticket('m-1.1', 'open', go=GO, kind='decision', labels=['wayfinder:grilling'])],
+            queued=['m-1', 'm-1.1'], pickup={'m-1': 'unclaimed', 'm-1.1': 'unclaimed'},
+            stalled=[{'id': 'm-1', 'accounted': {'kind': 'stalled', 'root': 'x', 'why': 'why'}},
+                     {'id': 'm-1.1', 'accounted': {'kind': 'stalled', 'root': 'm-1', 'why': 'why'}}])
+        self.assertEqual(result.returncode, 4, result.stderr)
+        self.assertEqual(out['board'], 'empty')
+        self.assertEqual(out['map'], [{'id': 'm-1', 'title': 'm-1'}, {'id': 'm-1.1', 'title': 'm-1.1'}])
+        self.assertEqual(out['go_outside_queue'], [])
+        self.assertEqual(out['needs_attention'], [])
+
+    def test_wayfinder_go_mark_outside_queue_is_not_reported(self):
+        result, out = self.run_script(
+            [ticket('a-1', 'open', go=GO, kind='decision', labels=['wayfinder:research'], blocked_by=['a-9'])],
+            stalled=[{'id': 'a-1', 'accounted': {'kind': 'stalled', 'root': 'a-7', 'why': 'blocked'}}])
+        self.assertEqual(result.returncode, 4, result.stderr)
+        self.assertEqual(out['go_outside_queue'], [])
+        self.assertEqual(out['board'], 'empty')
 
     def test_pending_design_is_accounted_not_work(self):
         result, out = self.run_script(
