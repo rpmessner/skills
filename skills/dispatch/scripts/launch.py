@@ -1257,6 +1257,26 @@ def switch(ticket):
         print(f'{ticket} {address}: {old} -> {target}; continuation sent')
 
 
+def hold_limit(ticket, model, *, reason=None, until=None):
+    if not re.fullmatch(r'[a-zA-Z0-9][\w.-]*', ticket):
+        raise ValueError('invalid ticket')
+    check_scope([ticket])
+    spec = fallback.canonical(model)
+    note_text = ''
+    if reason is not None:
+        if '\n' in reason or '\r' in reason:
+            raise ValueError('multiline hold reason')
+        note_text = reason.strip()
+    if until is not None and fallback.timestamp(until) <= datetime.now(timezone.utc):
+        raise ValueError('usage reset timestamp is in the past')
+    marks = fallback.limits()
+    hold_reason = f'limit:{spec} {note_text}' if note_text else f'limit:{spec}'
+    output('docket', 'hold', ticket, '--reason', hold_reason)
+    if spec not in marks or until is not None:
+        fallback.update(spec, note_text or f'Held {ticket} until {spec} resets', until=until)
+    print(f'{ticket}: held on limit:{spec}')
+
+
 def launch_error(record, exc):
     note(record, 'Check launch', exc)
     print(f'launch: {exc}; inspect {record.name}, do not relaunch', file=sys.stderr)
@@ -1292,6 +1312,11 @@ def main():
     round_cmd = commands.add_parser('round', help='prepare a fix round, or fill and start it with --from')
     round_cmd.add_argument('--from', dest='source', type=Path, help='findings under ## This round; other fills optional')
     fallback_cmd = commands.add_parser('fallback', help='switch a stopped Pi build on provider limit evidence')
+    hold_limit_cmd = commands.add_parser('hold-limit', help='hold a ticket until a limited model resets')
+    hold_limit_cmd.add_argument('ticket')
+    hold_limit_cmd.add_argument('model')
+    hold_limit_cmd.add_argument('--reason')
+    hold_limit_cmd.add_argument('--until')
     commands.add_parser('reset-limit', help='clear a reported usage reset').add_argument('model')
     for command in (fill_cmd, design_cmd, start_cmd, restart_cmd, round_cmd, fallback_cmd):
         command.add_argument('ticket')
@@ -1323,6 +1348,8 @@ def main():
             return start(args.ticket, checked_model=checked_model)
     elif args.command == 'fallback':
         return switch(args.ticket)
+    elif args.command == 'hold-limit':
+        return hold_limit(args.ticket, args.model, reason=args.reason, until=args.until)
     elif args.command == 'reset-limit':
         fallback.update(args.model)
     elif args.command == 'restart':
