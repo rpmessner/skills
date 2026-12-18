@@ -151,4 +151,4 @@ spec you haven't shown. Once approved: for a project, ask the **Break into ticke
 `to-tickets` skill's start gate (read `../to-tickets/SKILL.md`) in chat; on a yes, follow
 that file. For a small change, proceed through the normal workflow.
 
-On project-spec approval, pass the slug, spec path and pack path to `to-tickets`.
+On project-spec approval, pass the slug, spec path and pack path to `to-tickets`. In a docket repo, if the handoff leaves any ticket waiting on an action only the owner can do (for example, running `/tight-spec` on another spec ticket), file a step on that ticket from the main checkout with `python3 ~/.agents/skills/dispatch/scripts/ask.py step <id> '<instruction>' --then '<next action>'` (per `tickets` → Owner asks) so it appears in docket's Your steps — never leave an owner-only action as chat text only.

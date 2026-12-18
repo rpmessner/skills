@@ -50,8 +50,8 @@ This is the coordinator's state machine. `closed` includes cleanup, not just a p
 
 **Owner asks (docket).** Each turn record all asks, including builds and prior chat. Use the closest ticket/epic; new chore only if none fits. Chat: link new/changed IDs once, one per line, no repeats. One ask, one record. Say what to open, do and expect; no ticket shorthand.
 
-- Decision: `docket question new --ticket <id> --kind choice` (yes/no: `--kind confirm`) with `--title`, `--ask`, choice options and `--recommendation`.
-- Only Ryan can try or run, or he takes over: `docket step create '<instruction>' --ticket <id> --then 'Resume <id>: <next action>'`. When he takes over, first read [go-queue.md → Hold](go-queue.md#hold) for the run sheet fields.
+- Decision: `python3 "$D/ask.py" question <id> --kind choice` (yes/no: `--kind confirm`) with `--title`, `--ask`, choice options and `--recommendation`.
+- Only Ryan can do, try or run, or he takes over: `python3 "$D/ask.py" step <id> '<instruction>' --then 'Resume <id>: <next action>'` (never chat text only). When he takes over, first read [go-queue.md → Hold](go-queue.md#hold) for the run sheet fields.
 - PR: neither. Use Pull requests (Close out step 6).
 - An open pull request, question or step is already the ask; to add a different ask, withdraw the open question or step and file one ask covering both. Never add a second ask or an owner hold beside it.
 - Never set Go, change build limits or answer for Ryan.
