@@ -780,6 +780,7 @@ def lifecycle_step(phase, event):
 STARTUP = {
     ('pending', 'deadline'): ('unconfirmed', 'diagnose'),
     ('pending', 'not-live'): ('unconfirmed', 'diagnose'),
+    ('pending', 'error'): ('unconfirmed', 'diagnose'),
     ('pending', 'active'): ('confirmed', 'hold'),
     ('pending', 'idle'): ('pending', 'wait'),
 }
@@ -790,6 +791,8 @@ def step(phase, state, status, turn, expired):
         event = 'deadline'
     elif state != 'live':
         event = 'not-live'
+    elif status == 'error':
+        event = 'error'
     elif status == 'working' or turn >= 1:
         event = 'active'
     else:
@@ -797,17 +800,24 @@ def step(phase, state, status, turn, expired):
     return STARTUP[phase, event]
 
 
-def confirm(address, record, deadline, baseline=0):
+def confirm(address, record, deadline, baseline=0, *, ticket=None, model=None):
     phase = 'pending'
     last = None
+    last_status = None
+    limit_error = None
     while time.monotonic() < deadline:
         row = json.loads(output('hc', 'get', address, '--json', timeout=deadline - time.monotonic()))
         state, turn = row['state'], row.get('turn', 0)
-        status = (row.get('status') or {}).get('state')
+        last_status = row.get('status') or {}
+        status = last_status.get('state')
         evidence = f'state={state} status={status} turn={turn}'
         if evidence != last:
             note(record, 'Startup', evidence)
             last = evidence
+        if model is not None and status == 'blocked':
+            limit_error = fallback.startup_refusal(address, last_status)
+            if limit_error:
+                break
         phase, effect = step(phase, state, status, turn - baseline, time.monotonic() >= deadline)
         if effect == 'diagnose':
             break
@@ -820,6 +830,14 @@ def confirm(address, record, deadline, baseline=0):
         except subprocess.TimeoutExpired:
             break
         time.sleep(max(0, min(then + 0.25, deadline) - time.monotonic()))
+    if model is not None:
+        error = limit_error or fallback.startup_refusal(address, last_status)
+        if error:
+            if fallback.valid(model):
+                fallback.update(model, error)
+            if ticket:
+                note(record, 'Usage limit', f'{ticket} {address} {model}: {error}')
+            raise ValueError(f'usage limit on {model} at startup ({address}): {error}')
     raise ValueError(f'startup unconfirmed for {address}: {last}')
 
 
@@ -1225,7 +1243,7 @@ def start(ticket, *, restart=False, model=None, checked_model=None):
         registration.close()
         try:
             print(address, flush=True)
-            confirm(address, record, deadline, baseline)
+            confirm(address, record, deadline, baseline, ticket=ticket, model=None if live else selected)
             if live:
                 return  # The first launch already held sibling tickets.
             claim_failed = False

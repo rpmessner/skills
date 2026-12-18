@@ -24,7 +24,8 @@ Leave capacity waits (`waiting_for_slot`) to docket; no hold or owner step. `glo
 
 Hold for facts or tickets: `docket hold <id> --reason "<plain words>"`, not `docket stage`. Keeps Go; no owner flag. Recheck each wake; release ended holds (`docket release <id>`) before launch even if in `next`.
 
-- An open pull request, question or step counts as waiting on Ryan. Never add another or an owner hold.
+- An open pull request, question or step on that ticket already counts as waiting on Ryan: never add another ask or an owner hold.
+- Model or harness question: hold only each ticket whose launch depends on the answer with `docket hold <id> --reason "<plain words>" --waits-on <question id>` (never `--waits-on owner` or an unlinked reason), so docket releases it when the question is answered. Never hold unrelated Go tickets or the whole queue; launch other approved work on the next available model per `launch_model()`.
 - Ryan will run the commands himself: give him one run sheet with `docket step create` on the ticket. Set `--machine` for another machine, `--report` for what to send back and `--note` for how to undo. Then repeat `--action '<what to do>' --run '<command to copy>' --expect '<expected result>'` once per command, in order.
 - Only a fact from Ryan, nothing for him to run and no open ask: `--waits-on owner`. The reason is Ryan’s action: write his instruction, not your note. For re-scope or other facts omit `--waits-on`.
 - Configured repo’s open ticket: `--waits-on <ticket-id>`. Check refusals; if closed, build. Settled closure ends waits. Two tickets, one build: label primary, hold other with `--waits-on <primary>`.
@@ -42,6 +43,7 @@ Hold for facts or tickets: `docket hold <id> --reason "<plain words>"`, not `doc
 - For each `needs_attention` or `skipped` entry **this turn**, `hc read <terminal>`; for `skipped` also check the PR yourself. Take the report, answer or raise the question, or handle the error per `models.md`. Never launch a second build.
 - For `needs_attention` with `kind: "gate_stalled"` (`closeout.py` gates time out after 30 minutes; this covers external or hung gates): read `holder.command` and `holder.worktree`. If the holder belongs to this coordinator (its own build's worktree or its own gate), inspect it and stop the hung gate process. Otherwise tell the owning coordinator with `hc send`, or raise it to Ryan. Never kill another repo's process without checking.
 - For each `finished_epics` entry follow `closeout.md` step 7 now.
+- On `[dispatch] recheck: ...`, re-read live state (`go-state.py` and `docket ready --go --json`) before acting; `recheck.py` only wakes and never claims, releases, or launches.
 
 ## Next Go
 
