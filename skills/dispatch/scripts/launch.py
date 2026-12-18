@@ -10,7 +10,6 @@ import os
 from pathlib import Path
 import re
 import runpy
-import shlex
 import subprocess
 import sys
 import tempfile
@@ -435,77 +434,50 @@ def set_model(model):
     print(f'Default: {spec}')
 
 
-def agy_hooks_path():
-    return Path.home() / '.gemini' / 'config' / 'hooks.json'
+AGY_HOOK_ENTRY_TIMEOUT = 30
+AGY_HOOK_EXCLUDE = '/.agents/hooks.json'
 
 
-def agy_guard_command_matches(command, hooks_dir, expected):
-    try:
-        tokens = shlex.split(command)
-    except ValueError:
-        return False
-    if not tokens:
-        return False
-    direct = True
-    idx = 0
-    if os.path.basename(tokens[0]) in ('python', 'python3'):
-        direct = False
-        idx = 1
-        while idx < len(tokens) and tokens[idx].startswith('-'):
-            idx += 1
-        if idx >= len(tokens):
-            return False
-    candidate = Path(tokens[idx]).expanduser()
-    if not candidate.is_absolute():
-        candidate = hooks_dir / candidate
-    try:
-        resolved = candidate.resolve(strict=True)
-    except OSError:
-        return False
-    if resolved != expected:
-        return False
-    return (not direct) or os.access(resolved, os.X_OK)
-
-
-def check_agy_guard():
-    if not AGY_HOOK.is_file():
-        raise ValueError(f'refusing unguarded agy launch: missing house-guard hook at {AGY_HOOK}')
+def agy_guard_payload():
+    if not AGY_HOOK.is_file() or not os.access(AGY_HOOK, os.X_OK):
+        raise ValueError(f'refusing unguarded agy launch: missing executable house-guard hook at {AGY_HOOK}')
     expected = AGY_HOOK.resolve()
-    hooks_path = agy_hooks_path()
-    try:
-        config = json.loads(hooks_path.read_text())
-    except (OSError, ValueError):
-        config = None
-    if isinstance(config, dict):
-        for entry in config.values():
-            if not isinstance(entry, dict) or entry.get('enabled', True) is not True:
-                continue
-            pre = entry.get('PreToolUse')
-            if not isinstance(pre, list):
-                continue
-            for group in pre:
-                if not isinstance(group, dict) or group.get('matcher') not in ('*', ''):
-                    continue
-                handlers = group.get('hooks')
-                if not isinstance(handlers, list):
-                    continue
-                for handler in handlers:
-                    if (isinstance(handler, dict) and handler.get('type', 'command') == 'command'
-                            and isinstance(handler.get('command'), str)
-                            and agy_guard_command_matches(handler['command'], hooks_path.parent, expected)):
-                        return
-    install = json.dumps({
+    return json.dumps({
         'house-guard': {
             'PreToolUse': [{
                 'matcher': '*',
-                'hooks': [{'type': 'command', 'command': str(expected), 'timeout': 20}],
+                'hooks': [{'type': 'command', 'command': str(expected), 'timeout': AGY_HOOK_ENTRY_TIMEOUT}],
             }],
         },
-    })
-    raise ValueError(
-        f'refusing unguarded agy launch: {hooks_path} must enable a PreToolUse hook '
-        f'with matcher "*" running {expected}. Install {install} in {hooks_path}.'
-    )
+    }, indent=2) + '\n'
+
+
+def install_agy_guard(tree):
+    payload = agy_guard_payload()
+    if git(tree, '--literal-pathspecs', 'ls-files', '-z', '--', '.agents/hooks.json'):
+        raise ValueError('refusing unguarded agy launch: .agents/hooks.json is tracked in git')
+    agents = tree / '.agents'
+    hooks_file = agents / 'hooks.json'
+    if agents.is_symlink() or (agents.exists() and not agents.is_dir()) or hooks_file.is_symlink():
+        raise ValueError(f'refusing unguarded agy launch: unsafe path {hooks_file}')
+    raw_exclude = git(tree, 'rev-parse', '--git-path', 'info/exclude')
+    exclude = Path(raw_exclude) if Path(raw_exclude).is_absolute() else tree / raw_exclude
+    try:
+        exclude.parent.mkdir(parents=True, exist_ok=True)
+        existing = exclude.read_text() if exclude.exists() else ''
+        if AGY_HOOK_EXCLUDE not in existing.splitlines():
+            prefix = '' if (not existing or existing.endswith('\n')) else '\n'
+            with exclude.open('a') as handle:
+                handle.write(f'{prefix}{AGY_HOOK_EXCLUDE}\n')
+        agents.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=agents) as temp:
+            staged = Path(temp) / 'hooks.json'
+            staged.write_text(payload)
+            staged.replace(hooks_file)
+        if hooks_file.is_symlink() or hooks_file.read_text() != payload:
+            raise ValueError('written hooks.json does not match expected guard config')
+    except OSError as exc:
+        raise ValueError(f'refusing unguarded agy launch: cannot install {hooks_file}: {exc}') from exc
 
 
 def check_provider(model):
@@ -586,7 +558,7 @@ def prepare(args, project):
     if args.command == 'go' and not args.self:
         check_provider(model)
         if fallback.parse(model)[0] == 'agy':
-            check_agy_guard()
+            agy_guard_payload()
     if not args.worktree or not tree.exists():
         start_point = check_branch(checkout, args.branch, project)
         if tree.exists() or tree.is_symlink():
@@ -1039,7 +1011,7 @@ def start(ticket, *, restart=False, model=None, checked_model=None):
             check_provider(selected)
         harness, model_name = fallback.parse(selected)
         if harness == 'agy':
-            check_agy_guard()
+            install_agy_guard(tree)
         capacity = json.loads(output('docket', 'capacity', '--json'))
         if isinstance(capacity, dict) and capacity.get('status') == 'parked':
             raise ValueError(f'{ticket}: this project is parked; only the owner brings it back')

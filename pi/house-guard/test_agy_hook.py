@@ -159,6 +159,18 @@ class AgyHookTest(unittest.TestCase):
                 })
                 self.assertEqual(decision, {'decision': 'allow'})
 
+    def test_slow_hook_times_out_and_denies(self):
+        hook = self.hooks / 'block-dangerous-shell.sh'
+        hook.write_text('#!/bin/sh\nsleep 5\nexit 0\n')
+        hook.chmod(0o755)
+        env = dict(self.env, HOUSE_GUARD_TIMEOUT='0.3')
+        decision = self.run_hook({
+            'cwd': str(self.work),
+            'toolCall': {'name': 'run_command', 'args': {'CommandLine': 'echo slow'}},
+        }, env=env)
+        self.assertEqual(decision['decision'], 'deny')
+        self.assertIn('timed out', decision['reason'])
+
 
 if __name__ == '__main__':
     unittest.main()
