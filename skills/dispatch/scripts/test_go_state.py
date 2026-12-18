@@ -734,6 +734,50 @@ else: sys.exit(2)
         self.assertIsNone(out)
         self.assertIn('go-state:', result.stderr)
 
+    def test_gate_stalled_board_passes_holder_fields_through_as_work(self):
+        attention = [
+            {
+                'id': 'a-1',
+                'kind': 'gate_stalled',
+                'terminal': 't8',
+                'stall': 'blocked_on_lock',
+                'elapsed_minutes': 47,
+                'holder': {
+                    'pid': 77777,
+                    'command': 'cargo test -p docket-window',
+                    'worktree': '/tmp/holder-wt',
+                },
+            },
+            {
+                'id': 'a-2',
+                'kind': 'gate_stalled',
+                'terminal': 't9',
+                'stall': 'running_gate',
+                'elapsed_minutes': 62,
+                'holder': {
+                    'pid': 88888,
+                    'command': 'bash scripts/gate.sh',
+                    'worktree': None,
+                },
+            },
+        ]
+        board = dict(
+            board='work', stale_holds=[], finished_epics=[], go_outside_queue=[],
+            needs_design=[], needs_attention=attention, skipped_builds=[], unreported=[],
+        )
+        stalled = [
+            {'id': row['id'], 'accounted': {'kind': 'gate_stalled', 'terminal': row['terminal'],
+                                            'stall': row['stall'], 'elapsed_minutes': row['elapsed_minutes'],
+                                            'holder': row['holder']}}
+            for row in attention
+        ]
+        result, out = self.run_script([], queued=None, board=board, stalled=stalled, holds='fail')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(out['board'], 'work')
+        self.assertEqual(out['needs_attention'], attention)
+        self.assertEqual(out['unreported'], [])
+        self.assertEqual(out['stale_holds'], [])
+
 
 if __name__ == '__main__':
     unittest.main()

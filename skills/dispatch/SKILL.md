@@ -65,7 +65,7 @@ Raise **needs coordinator** to Ryan in the same turn per **Owner asks**; the app
 1. Run `python3 "$D/go-state.py"` each wake and at turn end (exit 1 means unknown). Handle `pending_instructions` first, even on an empty board: read instruction and outcome notes in `docket show <ticket> --json`, not the wake. Run `python3 "$D/instruct.py" stop <ticket> <id>` for stops; otherwise use `python3 "$D/instruct.py" outcome <ticket> <id> seen|acting|paused|done --evidence '…'` (acting before work, done after verification). Pause interrupted attempts; only after lookup use `seen` to requeue or `done` to confirm with `--evidence 'lookup …'`. After a stop, complete only an explicit resume before other work. Then run `docket ready --go --json`, `docket check` and `docket show <id> --json` for the ticket Ryan named.
 2. Check holds and ownership first: `stale_claim` (verify), `stale_holds` (resolve), `go_outside_queue` (hidden marks). Apply **Owner asks** even if empty.
 3. Check every pickup: `unclaimed` (Build), `building` (labels), `held` (Hold), `waiting_on_you` (existing ask), `in_review` (its PR is the ask), `waiting_for_slot` (Slots), `needs_design` by `why` (`missing`, `incomplete`, `not_approved`, `pending`).
-4. **Wake-ups:** `turn_ended`, `build_blocked`, `build_error` (stopped). Handle `unreported` (reports), `needs_attention` (terminal), `skipped` (PR check) and `finished_epics` (close-out) this turn. Never launch a second build.
+4. **Wake-ups:** `turn_ended`, `build_blocked`, `build_error` (stopped), `gate_stalled` (stuck gate; see `go-queue.md`). Handle `unreported` (reports), `needs_attention` (terminal or gate holder), `skipped` (PR check) and `finished_epics` (close-out) this turn. Never launch a second build.
 5. Check `board`: handle `work`; for `empty` follow **Next Go** even with hidden marks. End each wake by rechecking labels and `docket ready --go --json` for every direct or epic Go ID.
 
 **Run in parallel.** Launch all buildable Go tickets within capacity, even on shared files. Name running siblings in each brief. Let `publish` merge the base. Fix small conflicts and republish to gate the resolution; send larger ones back as a build round. Combine branches into one PR only when they cannot merge separately. A ticket's `blocked_by` still holds.
@@ -73,6 +73,7 @@ Raise **needs coordinator** to Ryan in the same turn per **Owner asks**; the app
 | Line | Read and act |
 | --- | --- |
 | `[docket] ready: <ids>` | Apply **Go queue** to all current IDs. |
+| `[docket] unparked` | Apply **Go queue**: run `go-state.py` and handle any `needs_attention` (including `gate_stalled`), `unreported`, `stale_holds`, or ready work. |
 | `[docket step <id>] done` or `cannot do` | Read `docket step show <id> --json`. If still done, verify the expected result yourself where possible, then resume the ticket named in `then`. On failed verification pause; on `cannot_do` read `reason` and replan. |
 | `[docket question <id>] answered ...` | Read `docket question show <id> --json`. If still answered, apply or relay the answer. Never merge from an answer. |
 | `[docket question <id>] reopened` | Read `docket question show <id> --json`. If open, pause the dependent action, notify the affected build and wait for a new answer. |
