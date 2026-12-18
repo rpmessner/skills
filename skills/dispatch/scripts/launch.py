@@ -605,6 +605,15 @@ def launch_model(ticket, header=None):
     return fallback.choose(ticket, fallback.catalog(harnesses), marks)
 
 
+def restart_model(ticket, recorded):
+    """The recorded model, or the launch model when the recorded one is limited."""
+    if recorded not in fallback.limits():
+        return recorded
+    chosen = launch_model(ticket)
+    print(f'launch: restart: {recorded} is limited; using {chosen}', file=sys.stderr)
+    return chosen
+
+
 def prepare(args, project):
     repo = Path.cwd()
     if not re.fullmatch(r'[a-z0-9]+(-[a-z0-9]+)*', args.name):
@@ -1116,11 +1125,10 @@ def start(ticket, *, restart=False, model=None, checked_model=None):
         selected = fallback.canonical(model) if model is not None and fallback.valid(model) else (model or recorded_spec)
         if not restart and not resuming and loop_record.fields(loop_text).get('Model policy') == 'default':
             selected = launch_model(ticket)  # A limit may have changed since prepare.
-        if restart and model is None and selected in fallback.limits():
-            # A limited recorded model would hit the same limit at once.
-            chosen = launch_model(ticket)
-            print(f'launch: restart: {selected} is limited; using {chosen}', file=sys.stderr)
-            selected = model = chosen
+        if restart and model is None:
+            chosen = restart_model(ticket, selected)
+            if chosen != selected:
+                selected = model = chosen
         if selected != checked_model:
             check_provider(selected)
         harness, model_name = fallback.parse(selected)
