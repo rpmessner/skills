@@ -230,13 +230,43 @@ def available(name, tickets, tree, *, previous=None):
     return terminals, live
 
 
+def slash_keys(command):
+    """Encode a single-line Pi slash command as `hc keys` key names."""
+    if not isinstance(command, str) or not command.startswith('/') or '\n' in command or '\r' in command:
+        raise ValueError('expected a single-line slash command')
+    keys = []
+    for ch in command:
+        if ch == ' ':
+            keys.append('space')
+        elif 'a' <= ch <= 'z' or '0' <= ch <= '9' or ch in '/-.':
+            keys.append(ch)
+        elif 'A' <= ch <= 'Z':
+            keys.append(f'shift+{ch.lower()}')
+        else:
+            raise ValueError(f'unsupported key for slash command: {ch!r}')
+    return keys
+
+
+def type_slash(address, command):
+    """Confirm the Pi editor is empty, then type a slash command via `hc keys` and submit it."""
+    keys = slash_keys(command)
+    view = output('hc', 'read', '--lines', '0', address, timeout=10)
+    lines = [line.strip() for line in view.splitlines() if line.strip()]
+    rules = [i for i, line in enumerate(lines) if line.startswith('────')]
+    if rules and (len(rules) < 2 or rules[-2] != rules[-1] - 1):
+        raise ValueError('cannot verify empty Pi editor')
+    return output('hc', 'keys', address, '--', *keys, 'esc', 'enter', timeout=10)
+
+
 def send_to_build(address, message, *, harness=None):
-    """Send a message to a build terminal; for agy, Escape any quota menu and confirm an empty editor first."""
+    """Send a message to a build terminal; Pi slash commands go via `hc keys`, agy clears any quota menu first."""
     is_agy = harness == 'agy'
     if harness is None:
         row = json.loads(output('hc', 'get', address, '--json', timeout=10))
         is_agy = (row.get('status') or {}).get('app') == 'antigravity'
     if not is_agy:
+        if isinstance(message, str) and message.startswith('/'):
+            return type_slash(address, message)
         return output('hc', 'send', address, message)
     view = output('hc', 'read', '--lines', '0', address, timeout=10)
     if fallback.agy_quota_menu(view):
