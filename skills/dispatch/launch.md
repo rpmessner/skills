@@ -2,7 +2,7 @@
 
 A `ticket=<id>` terminal with `role=issue-chat` is a conversation, not a build or evidence of a claim. Exclude it when checking pickup, ownership or recovery.
 
-From the coordinator’s Herdr terminal in the main checkout, launch sequentially. Every build launch, relaunch, fix round or harness change (Pi or `agy:`) goes **only** through `launch.py` (`go`, `restart [--model <provider/model|agy:model>]`, `round`, `fallback`), never a bare `hc run`. Each build keeps its own Herdr space (`herdr.space=<build name>`, folder = its worktree), nested under the repo in the Herdr sidebar; never launch builds as tabs in the coordinator’s space. Pick one:
+From the coordinator’s Herdr terminal in the main checkout, launch sequentially. Every build launch, relaunch, resume, fix round or harness change (Pi or `agy:`) goes **only** through `launch.py` (`go`, `restart [--model <provider/model|agy:model>]`, `resume`, `round`, `fallback`), never a bare `hc run`. Each build keeps its own Herdr space (`herdr.space=<build name>`, folder = its worktree), nested under the repo in the Herdr sidebar; never launch builds as tabs in the coordinator’s space. Pick one:
 
 ```bash
 # New build: --branch names the feature branch (e.g. fix/x-1-demo), never the base
