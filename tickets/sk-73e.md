@@ -2,7 +2,7 @@
 id: sk-73e
 title: "A coordinator self build looks stalled to docket and the stop hook"
 type: bug
-status: in_progress
+status: closed
 priority: 3
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: sk-h4j
 labels: ["lesson"]
 created: 2026-12-17
-closed: null
-close_reason: null
+closed: 2026-12-17
+close_reason: "Skills half merged (PR #168: go --self claims unclaimed tickets) and docket half merged (docket-ewl, docket PR 341). Live check: launch.py go sk-73e --self claimed it (in_progress); docket stalled accounts it building on coordinator t2j7, no hold, not listed unclaimed."
 kind: break_fix
 ---
 
