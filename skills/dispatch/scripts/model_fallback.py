@@ -12,6 +12,7 @@ import tempfile
 
 
 STATE = Path(os.getenv('XDG_STATE_HOME') or Path.home()/'.local/state') / 'dispatch'
+REPO_MODELS = Path('.agents') / 'dispatch-models'
 DEFAULT_ORDER = ['openai-codex/gpt-6.3-astra', 'anthropic/claude-opus-5-5']
 MODEL = r'[\w.-]+/[\w./:+-]+'
 AGY_MODEL = r'[\w][\w.-]*'
@@ -96,18 +97,36 @@ def catalog(harnesses=None):
     return listed
 
 
-def order():
-    try:
-        raw = (STATE/'fallback').read_text().splitlines()
-    except FileNotFoundError:
-        raw = DEFAULT_ORDER
+def _parse_list(lines):
     entries = []
-    for line in raw:
+    for line in lines:
         item = line.strip()
         if not item or item.startswith('#'):
             continue
         entries.append(canonical(item) if valid(item) else item)
     return list(dict.fromkeys(entries))
+
+
+def repo_order(repo=None):
+    base = Path.cwd() if repo is None else Path(repo)
+    try:
+        raw = (base / REPO_MODELS).read_text().splitlines()
+    except FileNotFoundError:
+        return []
+    return _parse_list(raw)
+
+
+def host_order():
+    try:
+        raw = (STATE / 'fallback').read_text().splitlines()
+    except FileNotFoundError:
+        return None
+    return _parse_list(raw)
+
+
+def order(repo=None):
+    host = host_order()
+    return list(dict.fromkeys(repo_order(repo) + (DEFAULT_ORDER if host is None else host)))
 
 
 def timestamp(value):
@@ -335,3 +354,31 @@ def refusal(body, native=None):
         if (match and LIMIT.search(match[1])) or AGY_QUOTA.search(error):
             return error
     raise ValueError('no current provider limit error; inspect terminal')
+
+
+def startup_refusal(address, status=None):
+    """Return a usage-limit refusal from startup status or visible screen, else None."""
+    native = status.get('msg') if isinstance(status, dict) and status.get('state') == 'error' else None
+    if isinstance(native, str) and LIMIT.search(native):
+        return f'Error: {native.strip()}'
+    try:
+        view = subprocess.check_output(['hc', 'read', '--lines', '0', address], text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    lines = [line.strip() for line in view.splitlines() if line.strip()]
+    if not lines:
+        return None
+    rules = [i for i, line in enumerate(lines) if line.startswith('────')]
+    if len(rules) >= 2:
+        editor = lines[rules[-2] + 1:rules[-1]]
+        body = lines[:rules[-2]] + (editor if agy_quota_menu(view) and not agy_editor_empty(view) else [])
+    else:
+        body = list(lines)
+        if body and 'Bifrost ·' in body[-1]:
+            body.pop()
+        if body and (FOOTER.fullmatch(body[-1]) or AGY_FOOTER.fullmatch(body[-1])):
+            body.pop()
+    try:
+        return refusal(body, native)
+    except ValueError:
+        return None
