@@ -35,7 +35,7 @@ Run this skill only when one of these is true:
 Otherwise, with an approved spec in hand, ask in chat "Break <spec name> into tickets?" and wait. Do
 not start on your own judgement.
 
-If `tight-spec` opened a `Spec:` decision ticket for this project, keep its ID for publishing: link the published epic and build tickets to it with `--related <spec-id>`, rather than turning the decision ticket into the epic.
+If `tight-spec` opened a `Spec:` decision ticket for this project, keep its ID as the epic: on approval, convert it with `$TICKETS update <spec-id> --type epic` (adding `--title "<epic title>"` to drop the `Spec:` prefix if the epic title differs) and file every build ticket as its child (`--parent <spec-id>`). Do not close the spec ticket at approval or create a separate epic.
 
 ## 1. Gather context
 
@@ -138,7 +138,7 @@ the pack; the builder builds to that shape.
 
 On docket, when a published ticket's next action is something only the owner can do (for example, running `/tight-spec` on a spec ticket), file a step on that ticket from the main checkout with `python3 ~/.agents/skills/dispatch/scripts/ask.py step <id> '<instruction>' --then '<next action>'` (per `tickets` → Owner asks) so it appears in docket's Your steps — never leave it as chat text only.
 
-If `tight-spec` opened a `Spec:` decision ticket for this project, close it on approval (`$TICKETS close <spec-id>`) once the linked build tickets are published (or hand its closure to the coordinator with the published files).
+If `tight-spec` opened a `Spec:` decision ticket for this project, confirm it is now the open epic (`--type epic`) with all published build tickets as its children (`--parent <spec-id>`), and leave it open — nothing is closed at approval.
 
 Report the epic and ticket ids with titles and the frontier: files use
 `$TICKETS ready --json | jq --arg epic "$EPIC" '[.[] | select(.parent == $epic)]'`;
