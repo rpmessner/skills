@@ -1013,6 +1013,12 @@ else:
         self.assertIn('- Design: Design round: mockups only', self.loop.read_text())
         self.unchanged('round', 'design round')
 
+    def test_design_round_brief_names_evidence_path(self):
+        self.prepare()
+        text = self.brief.read_text()
+        self.assertIn(f'{self.repo}/builds/demo-1/evidence/design-pack.md', text)
+        self.assertNotIn(f'under {self.repo}/builds/demo-1/ ', text)
+
     def test_round_requires_all_labels(self):
         self.env['MARKED'] = 'demo-1'
         self.prepare('--also', 'demo-2')
