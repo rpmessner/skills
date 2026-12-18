@@ -460,6 +460,124 @@ class RecheckTest(unittest.TestCase):
             _, stderr = watcher.communicate(timeout=5)
         self.assertEqual(watcher.returncode, 0, stderr)
 
+    def run_watch(self, repo, go_state, state_dir, env, extra=(), timeout=10):
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), *extra, '--go-state', str(go_state),
+             '--state-dir', str(state_dir / 'recheck'), '--watch', '--interval', '0.05',
+             '--poll-step', '0.01', '--quiet'],
+            cwd=repo, capture_output=True, text=True, env=env, timeout=timeout)
+
+    def break_docket(self, root, flag):
+        # docket fails while `flag` exists
+        docket = root / 'bin' / 'docket'
+        docket.write_text(
+            f'#!{sys.executable}\n'
+            'import json, os, sys\n'
+            f'if os.path.exists({str(flag)!r}):\n'
+            '    print("docket is down", file=sys.stderr)\n'
+            '    sys.exit(1)\n'
+            'args = sys.argv[1:]\n'
+            'print(json.dumps([] if args[:1] == ["ready"] else {}))\n'
+        )
+
+    def test_watch_exits_nonzero_after_three_all_failed_passes(self):
+        root, repo, go_state, state_dir, _, env = self.make_env(
+            go_state_payload={'board': 'empty', 'stale_holds': []}, go_state_code=4)
+        flag = root / 'down'
+        flag.touch()
+        self.break_docket(root, flag)
+        proc = self.run_watch(repo, go_state, state_dir, env, ['--repo', str(repo)])
+        self.assertEqual(proc.returncode, 1, proc.stderr)
+        self.assertEqual(proc.stderr.count(f'recheck: {repo.resolve()}: docket is down'), 3, proc.stderr)
+        self.assertIn('3 consecutive failed passes', proc.stderr)
+        self.assertTrue(proc.stderr.rstrip().endswith('docket is down'), proc.stderr)
+
+    def test_watch_good_read_resets_failure_count(self):
+        import signal
+        import time
+        root, repo, go_state, state_dir, _, env = self.make_env(
+            go_state_payload={'board': 'empty', 'stale_holds': []}, go_state_code=4)
+        flag = root / 'down'
+        self.break_docket(root, flag)
+        watcher = subprocess.Popen(
+            [sys.executable, str(SCRIPT), '--repo', str(repo), '--go-state', str(go_state),
+             '--state-dir', str(state_dir / 'recheck'), '--watch', '--interval', '0.05',
+             '--poll-step', '0.01', '--quiet'],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
+        try:
+            # Alternate: two failed passes, then recover, repeatedly; never three in a row.
+            for _ in range(4):
+                flag.touch()
+                time.sleep(0.07)  # at most two passes while down
+                flag.unlink()
+                time.sleep(0.12)
+            self.assertIsNone(watcher.poll(), 'watcher exited despite resets')
+        finally:
+            watcher.send_signal(signal.SIGTERM)
+            _, stderr = watcher.communicate(timeout=5)
+        self.assertEqual(watcher.returncode, 0, stderr)
+
+    def test_watch_partial_pass_is_not_a_failed_pass(self):
+        import signal
+        import time
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        good, bad = root / 'good', root / 'bad'
+        good.mkdir()
+        bad.mkdir()
+        bin_dir = root / 'bin'
+        bin_dir.mkdir()
+        routes = {str(good.resolve()): {'source': 'own', 'address': 't1'},
+                  str(bad.resolve()): {'source': 'own', 'address': 't2'}}
+        go_state = root / 'go_state.py'
+        go_state.write_text(
+            f'#!{sys.executable}\nimport json, os, sys\n'
+            'if os.path.basename(os.getcwd()) == "bad":\n'
+            '    print("boom", file=sys.stderr)\n'
+            '    sys.exit(1)\n'
+            'print(json.dumps({"board": "empty", "stale_holds": []}))\n'
+            'sys.exit(4)\n')
+        docket = bin_dir / 'docket'
+        docket.write_text(
+            f'#!{sys.executable}\nimport json, sys\n'
+            'args = sys.argv[1:]\n'
+            f'print(json.dumps({routes!r} if args[0] == "coordinator" else []))\n')
+        docket.chmod(0o755)
+        env = os.environ.copy()
+        env['PATH'] = f'{bin_dir}:{env["PATH"]}'
+        env['XDG_STATE_HOME'] = str(root / 'state')
+        watcher = subprocess.Popen(
+            [sys.executable, str(SCRIPT), '--all', '--go-state', str(go_state),
+             '--state-dir', str(root / 'state' / 'recheck'), '--watch', '--interval', '0.05',
+             '--poll-step', '0.01', '--quiet'],
+            cwd=good, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
+        try:
+            time.sleep(0.8)
+            self.assertIsNone(watcher.poll(), 'partial passes must not stop the watcher')
+        finally:
+            watcher.send_signal(signal.SIGTERM)
+            _, stderr = watcher.communicate(timeout=5)
+        self.assertEqual(watcher.returncode, 0, stderr)
+
+    def test_watch_sigterm_during_wait_exits_at_once(self):
+        import signal
+        import time
+        _, repo, go_state, state_dir, _, env = self.make_env(
+            go_state_payload={'board': 'empty', 'stale_holds': []}, go_state_code=4)
+        watcher = subprocess.Popen(
+            [sys.executable, str(SCRIPT), '--repo', str(repo), '--go-state', str(go_state),
+             '--state-dir', str(state_dir / 'recheck'), '--watch', '--interval', '60',
+             '--poll-step', '5', '--quiet'],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
+        time.sleep(1.0)  # first pass done, now waiting
+        self.assertIsNone(watcher.poll())
+        started = time.monotonic()
+        watcher.send_signal(signal.SIGTERM)
+        _, stderr = watcher.communicate(timeout=5)
+        self.assertLess(time.monotonic() - started, 1.0)
+        self.assertEqual(watcher.returncode, 0, stderr)
+
     def test_next_wake_reads_limited_json_and_isolated_mode_works(self):
         from datetime import datetime, timedelta, timezone
         soon = (datetime.now(timezone.utc) + timedelta(seconds=120)).replace(microsecond=0)
