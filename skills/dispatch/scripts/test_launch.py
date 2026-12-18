@@ -385,6 +385,38 @@ else:
         self.assertFalse((self.docs/'brief-r2.md').exists())
         self.assertFalse(any(c[:2] == ['hc', 'send'] for c in self.calls))
 
+    def stalled(self, kind):
+        return json.dumps({'tickets': [{'id': 'demo-1', 'accounted': {'kind': kind, 'terminal': 't9'}}]})
+
+    def test_refused_round_leaves_loop_and_brief_untouched(self):
+        self.live_build('idle')
+        source = self.root / 'findings.md'
+        source.write_text('## This round\nFix the gate.')
+        before = self.loop.read_bytes()
+        self.env['STALLED'] = self.stalled('in_review')
+        self.assertIn('inspect docket stalled (in_review)', self.cli('round', 'demo-1', '--from', source, code=2))
+        self.assertEqual(self.loop.read_bytes(), before)
+        self.assertFalse((self.docs / 'brief-r2.md').exists())
+        self.assertFalse((self.docs / 'report-r2.md').exists())
+        self.assertFalse(any(call[:2] == ['hc', 'send'] for call in self.calls))
+
+        self.env['STALLED'] = self.stalled('turn_ended')
+        self.assertEqual(self.cli('round', 'demo-1', '--from', source).splitlines()[-1], 't9')
+        self.assertTrue((self.docs / 'brief-r2.md').exists())
+        self.assertIn('- Fix rounds: 1\n', self.loop.read_text())
+        self.assertNotIn('- Fix rounds: 2\n', self.loop.read_text())
+
+    def test_refused_round_on_other_pickup_leaves_documents_untouched(self):
+        self.live_build('idle')
+        source = self.root / 'findings.md'
+        source.write_text('## This round\nFix the gate.')
+        before = self.loop.read_bytes()
+        self.env['READY'] = '[{"id":"demo-1","pickup":"waiting_for_slot"}]'
+        self.assertIn('cannot resume pickup waiting_for_slot', self.cli('round', 'demo-1', '--from', source, code=2))
+        self.assertEqual(self.loop.read_bytes(), before)
+        self.assertFalse((self.docs / 'brief-r2.md').exists())
+        self.assertFalse((self.docs / 'report-r2.md').exists())
+
     def test_round_sends_brief_to_idle_build_once(self):
         self.live_build('idle')
         self.brief = Path(self.cli('round', 'demo-1'))

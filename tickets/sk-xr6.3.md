@@ -2,7 +2,7 @@
 id: sk-xr6.3
 title: "Builder model comes from the factory, not the host"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: ["sk-vat","sk-xr6.1"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-18
-closed: null
-close_reason: null
+closed: 2026-12-18
+close_reason: "Merged in PR 195: launch.py takes the builder model from factory/workers/builder/worker.md (Pi Haiku 5.5), fallback/complex/stuck-review from x-house.models; model set refuses; --model overrides one launch; limited.json stays per host."
 ---
 
 ## For you

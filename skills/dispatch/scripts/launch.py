@@ -1028,11 +1028,16 @@ def prepare_round(ticket, source=None):
                       '', text, flags=re.M)
         updates['Previous terminal'] = fields['Terminal'].split()[0]
         updated = kept.rstrip('\n') + '\n' + ''.join(f'- {key}: {value}\n' for key, value in updates.items())
+        original = Path(record.name).read_bytes()
         with brief.open('x') as file:
             file.write(body)
-        rewrite(record, updated)
+        try:
+            rewrite(record, updated)
+        except BaseException:
+            brief.unlink(missing_ok=True)  # The brief must not outlive a loop that never recorded it.
+            raise
         print(brief)
-        return brief
+        return original, brief
 
 
 MARKER = re.compile(r'^<<FILL: (.+?)>>(\r?\n|\Z)', re.MULTILINE)
@@ -1188,7 +1193,20 @@ def check_round_pickup(ticket, ready, shown, stalled, live):
         raise ValueError(f'{ticket}: inspect docket stalled ({kind})')
 
 
-def start(ticket, *, restart=False, model=None, checked_model=None):
+def restore_round(ticket, original, brief):
+    """Undo a round that start refused before its first side effect: loop.md byte-identical, no brief."""
+    with document(ticket, 'loop').open('r+b') as record:
+        fcntl.flock(record, fcntl.LOCK_EX)
+        if os.fstat(record.fileno()).st_nlink != 1:
+            raise ValueError('loop must be a private file')
+        record.seek(0)
+        record.write(original)
+        record.truncate()
+        record.flush()
+    brief.unlink(missing_ok=True)
+
+
+def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=None):
     event = 'restart' if restart else 'start'
     with ExitStack() as build, ExitStack() as registration:
         registration.enter_context(ask.git_lock())
@@ -1352,6 +1370,8 @@ def start(ticket, *, restart=False, model=None, checked_model=None):
             replace_brief(brief, quoted_brief(text, tickets, design, approved))
         baseline = idle_turn(live) if effect == 'send' else 0
         instruct.check_stops(tickets)
+        if round_guard is not None:
+            round_guard['committed'] = True  # From here a refusal must persist for the retry.
         if effect == 'send':
             if stuck and live_model != selected:
                 switch_live_model(live, selected)
@@ -1814,10 +1834,27 @@ def main():
         return code
     elif args.command == 'round':
         with ask.git_lock():
-            brief = prepare_round(args.ticket, args.source)
-        factory_step(args.ticket, 'round', reason='review findings sent as a fix round', evidence=str(brief))
-        if args.source:
-            return start(args.ticket)
+            original, brief = prepare_round(args.ticket, args.source)
+
+        def log_round():
+            factory_step(args.ticket, 'round', reason='review findings sent as a fix round', evidence=str(brief))
+
+        if not args.source:
+            log_round()
+            return None
+        # Log only once the round is committed. A refusal before that restores loop.md
+        # byte for byte, which would drop the entry after the docket stage had moved.
+        guard = {'committed': False}
+        try:
+            code = start(args.ticket, round_guard=guard)
+        except BaseException:
+            if guard['committed']:
+                log_round()
+            else:
+                restore_round(args.ticket, original, brief)
+            raise
+        log_round()
+        return code
     elif args.command == 'fill':
         fill(args.ticket, args.source)
     elif args.command == 'design':
