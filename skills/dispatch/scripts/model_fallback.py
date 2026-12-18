@@ -194,7 +194,8 @@ def choose(ticket, listed, marks, current=None, *, harness=None):
     question = shlex.join(['docket', 'question', 'new', '--ticket', ticket, '--kind', 'choice',
                            '--title', 'Build model limit', '--ask', 'No available fallback. How should we proceed?',
                            '--option', 'Wait for reset', '--option', 'Choose another model', '--recommend', 'Wait for reset'])
-    raise ValueError(f'no unlimited fallback; propose once: {question}')
+    hold = shlex.join(['docket', 'hold', ticket, '--reason', 'Waiting on model choice', '--waits-on', '<question-id>'])
+    raise ValueError(f'no unlimited fallback; propose once: {question}; hold only {ticket}: {hold}')
 
 
 # Pi renders the error above the editor, then the model in its status line.

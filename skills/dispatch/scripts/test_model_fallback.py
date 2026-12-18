@@ -69,6 +69,20 @@ class ModelFallbackTest(unittest.TestCase):
         marks = fb.update('agy:gemini-4-neon-medium')
         self.assertEqual(fb.choose('sk-1', listed, marks), 'agy:gemini-4-neon-medium')
 
+    def test_choose_no_unlimited_fallback_scopes_hold_to_ticket(self):
+        self.state.mkdir(parents=True)
+        (self.state / 'fallback').write_text('openai-codex/gpt-6.3-astra\n')
+        listed = {'openai-codex/gpt-6.3-astra'}
+        marks = fb.update('openai-codex/gpt-6.3-astra', 'Error: 429 rate limit exceeded')
+        with self.assertRaises(ValueError) as ctx:
+            fb.choose('sk-1', listed, marks)
+        message = str(ctx.exception)
+        self.assertIn('docket question new --ticket sk-1', message)
+        self.assertIn(
+            "hold only sk-1: docket hold sk-1 --reason 'Waiting on model choice' --waits-on '<question-id>'",
+            message,
+        )
+
     def test_agy_quota_menu_and_empty_editor_detection(self):
         quota_menu = (
             'Individual quota reached. Resets in 4 hours.\n'
