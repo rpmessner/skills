@@ -2931,10 +2931,10 @@ class FactoryStageTest(CloseoutTest):
         self.assertIn('builds/x-1/pr.md', files)
         self.assertNotIn('builds/x-1/loop.md', files)
 
-    def test_republish_after_failed_gate_logs_nothing_new(self):
+    def test_failed_gate_leaves_the_stage_for_the_fix(self):
         self.prepare('--self')
         self.cli(*PUBLISH, '--gate', 'false', code=1)
-        self.assertEqual(self.stages()[-1][:2], ('review', 'publish'))
+        self.assertEqual(self.stages()[-1][:2], ('prepare', 'build'))  # A failed gate publishes nothing.
         self.cli(*PUBLISH, '--gate', 'true')
         self.assertEqual([s[1] for s in self.stages()[3:]], ['review', 'publish', 'merge-approval'])
 

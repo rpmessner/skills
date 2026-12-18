@@ -504,8 +504,6 @@ def check_publish(a):
                     record.write('\n')
                 stamp = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
                 LAUNCH['note'](record, 'Reviewed', f'{report} at {stamp}')
-    LAUNCH['factory_step'](a.ticket, 'publish visible' if a.marked else 'publish',
-                           reason='review passed; publishing the reviewed head', evidence=f'head {a.head}')
 
 
 def merge(a):
@@ -781,11 +779,15 @@ def gates(a):
         require(git(a.tree, 'rev-parse', 'HEAD') == a.head, 'commit changed before reuse')
         if a.command == 'publish':
             carry_pass(a, a.head)
-        return
-    record = safe_path(Path.cwd(), a.pr.parent/'gates.json')
-    record.unlink(missing_ok=True)  # A failed rerun must not leave a green receipt.
-    results = run_gates(a, a.tree, a.branch, a.head)
-    save_record(record, dict(base=a.target, tip=a.head, gates=results))
+    else:
+        record = safe_path(Path.cwd(), a.pr.parent/'gates.json')
+        record.unlink(missing_ok=True)  # A failed rerun must not leave a green receipt.
+        results = run_gates(a, a.tree, a.branch, a.head)
+        save_record(record, dict(base=a.target, tip=a.head, gates=results))
+    if a.command == 'publish':
+        # A failed gate leaves the build where review found it, so its fix round reads as findings.
+        LAUNCH['factory_step'](a.ticket, 'publish visible' if a.marked else 'publish',
+                               reason='review passed and the gates pass; publishing', evidence=f'head {a.head}')
 
 
 class GateFailure(ValueError):
