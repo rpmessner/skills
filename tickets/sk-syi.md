@@ -2,7 +2,7 @@
 id: sk-syi
 title: "models.md allows Haiku and Sonnet 5.5 in Pi (Ryan, 2026-12-18)"
 type: chore
-status: deferred
+status: closed
 priority: 1
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-18
-closed: null
-close_reason: null
+closed: 2026-12-18
+close_reason: "Merged in PR 189: models.md allows Haiku 5.5 and Sonnet 5.5 as Pi builders (Haiku the current default), Ryan 2026-12-18."
 ---
 
 ## For you
