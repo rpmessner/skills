@@ -1748,3 +1748,57 @@ else:
         self.cli('fallback', 'demo-1')
         sends = [call[3] for call in self.calls if call[:2] == ['hc', 'send']]
         self.assertEqual(sends[0], '/model anthropic/claude-opus-5-5')
+
+    def run_labels(self, run):
+        return [run[i + 1] for i, arg in enumerate(run) if arg == '--label']
+
+    def test_start_sets_herdr_space_label(self):
+        self.prepare('--model', 'provider/test')
+        self.fill()
+        self.assertEqual(self.cli('start', 'demo-1'), 't9')
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertIn('herdr.space=demo-build', self.run_labels(run))
+        self.assertEqual(run[run.index('--cwd') + 1], str(self.tree))
+
+        self.log.write_text('')
+        self.env.update(ADDRESS='t10', READY='[{"id":"demo-2","pickup":"unclaimed"}]',
+                        CAPACITY='{"running":0,"next":["demo-2"]}')
+        self.cli('prepare', 'demo-2', '--name', 'agy-build', '--branch', 'feat/demo-2-agy',
+                 '--model', 'agy:gemini-4-neon-medium')
+        agy_brief = self.repo / 'builds/demo-2/brief.md'
+        text = agy_brief.read_text().replace('<<FILL: Design>>', NONE)
+        agy_brief.write_text(re.sub('<<FILL: .*?>>', 'done', text))
+        self.assertEqual(self.cli('start', 'demo-2'), 't10')
+        agy_run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertIn('herdr.space=agy-build', self.run_labels(agy_run))
+        self.assertEqual(agy_run[agy_run.index('--cwd') + 1], str(self.root / 'agy-build'))
+
+    def test_restart_sets_herdr_space_label_for_pi(self):
+        self.failed_start()
+        self.assertEqual(self.cli('restart', 'demo-1', '--model', 'second/model'), 't10')
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertIn('herdr.space=demo-build', self.run_labels(run))
+        self.assertEqual(run[run.index('--cwd') + 1], str(self.tree))
+
+    def test_restart_sets_herdr_space_label_for_agy(self):
+        self.failed_start()
+        self.assertEqual(self.cli('restart', 'demo-1', '--model', 'agy:gemini-4-neon-medium'), 't10')
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertIn('herdr.space=demo-build', self.run_labels(run))
+        self.assertEqual(run[run.index('--cwd') + 1], str(self.tree))
+        self.assertIn('agy', run)
+        self.assertTrue((self.tree / '.agents' / 'hooks.json').is_file())
+        self.assertEqual(self.git('status', '--porcelain', cwd=self.tree), '')
+        loop_text = self.loop.read_text()
+        self.assertIn('- Restart harness: agy\n', loop_text)
+        self.assertIn('- Restart model: gemini-4-neon-medium\n', loop_text)
+
+    def test_round_launch_sets_herdr_space_label(self):
+        self.park()
+        self.log.write_text('')
+        findings = self.root / 'findings.md'
+        findings.write_text('## This round\nFix the gate.\n')
+        self.assertEqual(self.cli('round', 'demo-1', '--from', findings).splitlines()[-1], 't10')
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertIn('herdr.space=demo-build', self.run_labels(run))
+        self.assertEqual(run[run.index('--cwd') + 1], str(self.tree))
