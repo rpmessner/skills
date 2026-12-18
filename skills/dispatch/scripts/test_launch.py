@@ -927,6 +927,22 @@ else:
         self.assertIn('launch.py prepare', error)
         self.assertNotIn('Errno', error)
 
+    def test_go_self_claims_unclaimed_tickets(self):
+        # sk-73e: a self build left its ticket open, so the stalled-Go hook blocked.
+        self.assertEqual(self.go('--self', '--design', 'none').strip(), str(self.tree))
+        self.assertEqual([c for c in self.calls if c[:2] == ['docket', 'update']],
+                         [['docket', 'update', 'demo-1', '--status', 'in_progress']])
+        self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
+
+    def test_go_self_leaves_a_claimed_ticket_alone(self):
+        self.env['READY'] = json.dumps([dict(id='demo-1', pickup='building', stale_claim=True)])
+        self.go('--self', '--design', 'none')
+        self.assertFalse(any(c[:2] == ['docket', 'update'] for c in self.calls))
+
+    def test_prepare_self_does_not_claim(self):
+        self.prepare('--self', '--design', 'none')
+        self.assertFalse(any(c[:2] == ['docket', 'update'] for c in self.calls))
+
     def test_self_cannot_start(self):
         self.assertEqual(self.prepare('--self', '--design', 'none'), str(self.tree))
         self.assertIn('- Design: ' + NONE, self.loop.read_text())
