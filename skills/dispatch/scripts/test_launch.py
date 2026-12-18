@@ -1165,6 +1165,65 @@ else:
         self.assertIn('coordinator', self.cli('start', 'demo-1', code=2))
         self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
 
+    def self_wip(self):
+        # A coordinator --self build with a commit and an uncommitted edit, claimed by go --self.
+        self.assertEqual(self.go('--self', '--design', 'none').strip(), str(self.tree))
+        (self.tree/'work.txt').write_text('committed\n')
+        self.git('add', 'work.txt', cwd=self.tree)
+        self.git('-c', 'user.name=Test', '-c', 'user.email=test@example.org',
+                 'commit', '-qm', 'wip', cwd=self.tree)
+        (self.tree/'work.txt').write_text('committed\nuncommitted\n')
+        self.env.update(MODELS='anthropic claude-haiku-5-5 200K', READY=json.dumps([CLAIM]))
+        self.log.write_text('')
+        return dict(head=self.git('rev-parse', 'HEAD', cwd=self.tree),
+                    status=self.git('status', '--porcelain', cwd=self.tree),
+                    diff=self.git('diff', cwd=self.tree))
+
+    def brief_source(self):
+        template = (SCRIPT.parents[1] / 'brief-template.md').read_text()
+        source = self.root / 'fills.md'
+        source.write_text('\n'.join(f'## {name}\n{NONE if name == "Design" else name + " filled"}'
+                                   for name in re.findall(r'<<FILL: (.*?)>>', template)))
+        return source
+
+    def test_brief_turns_self_build_into_a_started_build_in_place(self):
+        before = self.self_wip()
+        self.cli('brief', 'demo-1', '--from', self.brief_source(), '--model', 'anthropic/claude-haiku-5-5')
+        self.assertEqual(self.cli('start', 'demo-1'), 't9')
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertEqual(run[run.index('--cwd') + 1], str(self.tree))
+        self.assertIn('herdr.space=demo-build', run)
+        i = run.index('pi')
+        self.assertEqual(run[i:i + 3], ['pi', '--model', 'anthropic/claude-haiku-5-5'])
+        loop = self.loop.read_text()
+        self.assertNotIn('Author: coordinator', loop)
+        for field in ('- Harness: pi\n', '- Model: anthropic/claude-haiku-5-5\n', '- Brief: ', '- Report: '):
+            self.assertIn(field, loop)
+        self.assertEqual(self.git('rev-parse', 'HEAD', cwd=self.tree), before['head'])
+        self.assertEqual(self.git('status', '--porcelain', cwd=self.tree), before['status'])
+        self.assertEqual(self.git('diff', cwd=self.tree), before['diff'])
+        self.assertIn('work in progress', self.brief.read_text())
+
+    def test_plain_self_build_still_refuses_start(self):
+        self.self_wip()
+        self.assertIn('coordinator change: no build brief', self.cli('start', 'demo-1', code=2))
+        self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
+
+    def test_brief_refuses_while_a_terminal_runs_in_the_worktree(self):
+        self.self_wip()
+        self.env['TERMINALS'] = json.dumps([dict(address='t9', name='other', state='live', cwd=str(self.tree))])
+        before = self.loop.read_bytes()
+        self.assertIn('worktree in use', self.cli('brief', 'demo-1', '--from', self.brief_source(),
+                                                 '--model', 'anthropic/claude-haiku-5-5', code=2))
+        self.assertEqual(self.loop.read_bytes(), before)
+        self.assertFalse(self.brief.exists())
+
+    def test_brief_refuses_a_build_that_was_not_self(self):
+        self.prepare()
+        before = self.loop.read_bytes()
+        self.assertIn('not a --self build', self.cli('brief', 'demo-1', '--from', self.brief_source(), code=2))
+        self.assertEqual(self.loop.read_bytes(), before)
+
     def test_design_round(self):
         self.prepare()
         self.env.update(MARKED='demo-1', READY=json.dumps([

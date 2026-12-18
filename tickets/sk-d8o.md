@@ -2,7 +2,7 @@
 id: sk-d8o
 title: "Let design-pack check state machines without an owner /statechart step"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["lesson"]
 created: 2026-12-18
-closed: null
-close_reason: null
+closed: 2026-12-18
+close_reason: "Merged in PR 186: design-pack runs scripts/statechart directly, no owner /statechart step; 5/5 live sessions filed no step."
 kind: break_fix
 ---
 
