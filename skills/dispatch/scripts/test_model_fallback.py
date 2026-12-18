@@ -69,6 +69,102 @@ class ModelFallbackTest(unittest.TestCase):
         marks = fb.update('agy:gemini-4-neon-medium')
         self.assertEqual(fb.choose('sk-1', listed, marks), 'agy:gemini-4-neon-medium')
 
+    def test_agy_quota_menu_and_empty_editor_detection(self):
+        quota_menu = (
+            'Individual quota reached. Resets in 4 hours.\n'
+            '> Upgrade\n'
+            '  Buy top-up credits\n'
+            '  Switch model\n'
+            '  Not now\n'
+            '? for shortcuts                                  auto · Gemini 4 Neon · medium\n'
+        )
+        quota_menu_in_rules = (
+            '──────────\n'
+            'Individual quota reached. Resets in 4 hours.\n'
+            '> Upgrade\n'
+            '  Buy top-up credits\n'
+            '  Switch model\n'
+            '  Not now\n'
+            '──────────\n'
+            '? for shortcuts                                  auto · Gemini 4 Neon · medium\n'
+        )
+        empty_editor = (
+            'All tests passed.\n'
+            '──────────\n'
+            '> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)\n'
+            '──────────\n'
+            '? for shortcuts                                  auto · Gemini 4 Neon · medium\n'
+        )
+        empty_after_escape = (
+            'Individual quota reached. Resets in 4 hours.\n'
+            '──────────\n'
+            '> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)\n'
+            '──────────\n'
+            '? for shortcuts                                  auto · Gemini 4 Neon · medium\n'
+        )
+        draft_editor = (
+            '──────────\n'
+            '> /upgrade\n'
+            '──────────\n'
+            '? for shortcuts                                  auto · Gemini 4 Neon · medium\n'
+        )
+        self.assertTrue(fb.agy_quota_menu(quota_menu))
+        self.assertTrue(fb.agy_quota_menu(quota_menu_in_rules))
+        self.assertFalse(fb.agy_quota_menu(empty_editor))
+        self.assertFalse(fb.agy_quota_menu(empty_after_escape))
+
+        self.assertFalse(fb.agy_editor_empty(quota_menu))
+        self.assertFalse(fb.agy_editor_empty(quota_menu_in_rules))
+        self.assertTrue(fb.agy_editor_empty(empty_editor))
+        self.assertTrue(fb.agy_editor_empty(empty_after_escape))
+        self.assertFalse(fb.agy_editor_empty(draft_editor))
+
+    def test_agy_screen_and_refusal_recognize_quota_menu(self):
+        model_map = {'gemini-4-neon-medium': 'Gemini 4 Neon (Medium)'}
+        views = [
+            (
+                'Individual quota reached. Resets in 4 hours.\n'
+                '> Upgrade\n'
+                '  Buy top-up credits\n'
+                '  Switch model\n'
+                '  Not now\n'
+                '? for shortcuts                                  auto · Gemini 4 Neon · medium\n',
+                'Individual quota reached. Resets in 4 hours.',
+            ),
+            (
+                '──────────\n'
+                'Individual quota reached. Resets in 2h 30m.\n'
+                '> Upgrade\n'
+                '  Buy top-up credits\n'
+                '  Switch model\n'
+                '  Not now\n'
+                '──────────\n'
+                '? for shortcuts                                  auto · Gemini 4 Neon · medium\n',
+                'Individual quota reached. Resets in 2h 30m.',
+            ),
+            (
+                'Individual quota reached\n'
+                'Resets in 4 hours\n'
+                '> Upgrade\n'
+                '  Buy top-up credits\n'
+                '  Switch model\n'
+                '  Not now\n'
+                '? for shortcuts                                  auto · Gemini 4 Neon · medium\n',
+                'Individual quota reached Resets in 4 hours',
+            ),
+        ]
+        for view, expected in views:
+            with self.subTest(expected=expected):
+                with patch.object(fb.subprocess, 'check_output', return_value=view):
+                    spec, body = fb.agy_screen('t9', model_map)
+                self.assertEqual(spec, 'agy:gemini-4-neon-medium')
+                error = fb.refusal(body)
+                self.assertEqual(error, expected)
+                self.assertIsNotNone(fb.reset_time(error))
+
+        with self.assertRaises(ValueError):
+            fb.refusal(['Example output:', 'Individual quota reached. Resets in 4 hours.'])
+
     def test_agy_screen_parses_footer_and_error(self):
         view = (
             'Error: 429 usage limit reached\n'

@@ -230,6 +230,32 @@ def available(name, tickets, tree, *, previous=None):
     return terminals, live
 
 
+def send_to_build(address, message, *, harness=None):
+    """Send a message to a build terminal; for agy, Escape any quota menu and confirm an empty editor first."""
+    is_agy = harness == 'agy'
+    if harness is None:
+        row = json.loads(output('hc', 'get', address, '--json', timeout=10))
+        is_agy = (row.get('status') or {}).get('app') == 'antigravity'
+    if not is_agy:
+        return output('hc', 'send', address, message)
+    view = output('hc', 'read', '--lines', '0', address, timeout=10)
+    if fallback.agy_quota_menu(view):
+        output('hc', 'keys', address, 'esc', timeout=10)
+        deadline = time.monotonic() + float(os.getenv('DISPATCH_AGY_ESC_WAIT', '2'))
+        while True:
+            view = output('hc', 'read', '--lines', '0', address, timeout=10)
+            if not fallback.agy_quota_menu(view) and fallback.agy_editor_empty(view):
+                break
+            if time.monotonic() >= deadline:
+                break
+            time.sleep(min(0.2, max(0, deadline - time.monotonic())))
+        if fallback.agy_quota_menu(view):
+            raise ValueError(f'agy quota menu still open on {address}; refusing to send')
+    if not fallback.agy_editor_empty(view):
+        raise ValueError(f'cannot verify empty agy editor on {address}; refusing to send')
+    return output('hc', 'send', address, message)
+
+
 def idle_turn(address):
     row = json.loads(output('hc', 'get', address, '--json'))
     status = (row.get('status') or {}).get('state')
@@ -1113,7 +1139,7 @@ def start(ticket, *, restart=False, model=None, checked_model=None):
         baseline = idle_turn(live) if effect == 'send' else 0
         instruct.check_stops(tickets)
         if effect == 'send':
-            output('hc', 'send', live, prompt)
+            send_to_build(live, prompt, harness=harness)
         # A refused send is retryable; even a failed run can leave a live terminal.
         if restart:
             stamp = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
@@ -1310,8 +1336,9 @@ def switch(ticket):
             row = json.loads(output('hc', 'get', address, '--json'))
             status = row.get('status') or {}
             labels = row.get('labels') or {}
+            allowed_states = ('error', 'blocked', 'idle', 'done') if status.get('app') == 'antigravity' else ('error', 'idle', 'done')
             if (row.get('state') != 'live' or status.get('app') not in ('pi', 'antigravity')
-                    or status.get('state') not in ('error', 'idle', 'done')
+                    or status.get('state') not in allowed_states
                     or labels.get('ticket') != ticket or row.get('name') != fields['Build name']
                     or Path(row.get('cwd', '')).resolve() != Path(fields['Worktree'])
                     or os.path.lexists(fields['Report'])):
@@ -1376,7 +1403,7 @@ def switch(ticket):
         def send(command):
             if guard() != (turn, app):
                 raise ValueError('build turn changed; inspect before continuing')
-            output('hc', 'send', address, command)
+            send_to_build(address, command, harness='agy' if app == 'antigravity' else 'pi')
 
         send('/model ' + target)
         current, status = wait_screen(lambda m, _: m == target)
