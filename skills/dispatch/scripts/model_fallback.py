@@ -1,4 +1,4 @@
-"""Host-local usage limits and evidence from the visible Pi screen."""
+"""Host-local usage limits, harness/model specs and evidence from visible screens."""
 from datetime import datetime, timedelta, timezone
 import fcntl
 import json
@@ -14,13 +14,90 @@ import tempfile
 STATE = Path(os.getenv('XDG_STATE_HOME') or Path.home()/'.local/state') / 'dispatch'
 DEFAULT_ORDER = ['openai-codex/gpt-6.3-astra', 'anthropic/claude-opus-5-5']
 MODEL = r'[\w.-]+/[\w./:+-]+'
+AGY_MODEL = r'[\w][\w.-]*'
+HARNESSES = ('pi', 'agy')
 
 
-def catalog():
+def parse(spec):
+    """Split a harness/model spec into (harness, model). Bare provider/model defaults to pi."""
+    if not isinstance(spec, str):
+        return 'pi', ''
+    if spec.startswith('agy:'):
+        return 'agy', spec[4:]
+    if spec.startswith('pi:'):
+        return 'pi', spec[3:]
+    return 'pi', spec
+
+
+def format_spec(harness, model):
+    if harness == 'agy':
+        return f'agy:{model}'
+    return model
+
+
+def valid(spec):
+    harness, model = parse(spec)
+    if harness == 'agy':
+        return bool(re.fullmatch(AGY_MODEL, model))
+    return bool(re.fullmatch(MODEL, model))
+
+
+def canonical(spec):
+    harness, model = parse(spec)
+    if not valid(spec):
+        raise ValueError('expected provider/model or agy:model')
+    return format_spec(harness, model)
+
+
+def pi_catalog():
     listing = subprocess.check_output(['pi', '--list-models'], text=True, stderr=subprocess.PIPE, timeout=15)
     return {f'{parts[0]}/{parts[1]}' for line in listing.splitlines()
             if not line.startswith('No models') and len(parts := line.split()) >= 2
             and parts[:2] != ['provider', 'model'] and re.fullmatch(MODEL, f'{parts[0]}/{parts[1]}')}
+
+
+def agy_models():
+    listing = subprocess.check_output(['agy', 'models'], text=True, stderr=subprocess.PIPE, timeout=15)
+    models = {}
+    for raw in listing.splitlines():
+        clean = raw.rsplit('\r', 1)[-1].strip()
+        if not clean:
+            continue
+        parts = clean.split(None, 1)
+        if parts and re.fullmatch(AGY_MODEL, parts[0]):
+            models[parts[0]] = parts[1].strip() if len(parts) > 1 else ''
+    return models
+
+
+def agy_catalog():
+    return {f'agy:{name}' for name in agy_models()}
+
+
+def catalog(harnesses=None):
+    requested = ('pi',) if harnesses is None else tuple(dict.fromkeys(harnesses))
+    listed = set()
+    if 'pi' in requested:
+        listed.update(pi_catalog())
+    if 'agy' in requested:
+        try:
+            listed.update(agy_catalog())
+        except (OSError, subprocess.SubprocessError) as exc:
+            print(f'launch: cannot run agy models: {exc}; skipping agy fallbacks', file=sys.stderr)
+    return listed
+
+
+def order():
+    try:
+        raw = (STATE/'fallback').read_text().splitlines()
+    except FileNotFoundError:
+        raw = DEFAULT_ORDER
+    entries = []
+    for line in raw:
+        item = line.strip()
+        if not item or item.startswith('#'):
+            continue
+        entries.append(canonical(item) if valid(item) else item)
+    return list(dict.fromkeys(entries))
 
 
 def timestamp(value):
@@ -61,17 +138,16 @@ def limits():
 
 
 def update(model, error=None):
-    if not re.fullmatch(MODEL, model):
-        raise ValueError('expected provider/model')
+    key = canonical(model)
     STATE.mkdir(parents=True, exist_ok=True)
     # Coordinators in different repos share marks, not their checkout locks.
     with (STATE/'limited.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         marks = limits()
         if error is None:
-            marks.pop(model, None)
+            marks.pop(key, None)
         else:
-            marks[model] = dict(reason=error, until=reset_time(error))
+            marks[key] = dict(reason=error, until=reset_time(error))
         with tempfile.TemporaryDirectory(dir=STATE) as tmp:
             path = Path(tmp)/'limited.json'
             path.write_text(json.dumps(marks, indent=2) + '\n')
@@ -79,21 +155,20 @@ def update(model, error=None):
         return marks
 
 
-def choose(ticket, listed, marks, current=None):
-    try:
-        order = (STATE/'fallback').read_text().splitlines()
-    except FileNotFoundError:
-        order = DEFAULT_ORDER
-    order = list(dict.fromkeys(s for line in order if (s := line.strip()) and not s.startswith('#')))
-    if current in order:
-        index = order.index(current) + 1
-        order = order[index:] + order[:index]
+def choose(ticket, listed, marks, current=None, *, harness=None):
+    entries = order()
+    current_key = canonical(current) if current and valid(current) else current
+    if current_key in entries:
+        index = entries.index(current_key) + 1
+        entries = entries[index:] + entries[:index]
     candidates = []
-    for model in order:
-        if not re.fullmatch(MODEL, model) or model not in listed:
-            print(f'launch: skipping unlisted fallback {model}', file=sys.stderr)
-        elif model != current and model not in marks:
-            candidates.append(model)
+    for entry in entries:
+        if harness is not None and valid(entry) and parse(entry)[0] != harness:
+            continue
+        if not valid(entry) or entry not in listed:
+            print(f'launch: skipping unlisted fallback {entry}', file=sys.stderr)
+        elif entry != current_key and entry not in marks:
+            candidates.append(entry)
     if candidates:
         return candidates[0]
     question = shlex.join(['docket', 'question', 'new', '--ticket', ticket, '--kind', 'choice',
@@ -105,6 +180,7 @@ def choose(ticket, listed, marks, current=None):
 # Pi renders the error above the editor, then the model in its status line.
 # Never search scrollback, prompts, command echoes or the launch argv for a model.
 FOOTER = re.compile(r'^(?:Current model: (\S+)|(?:.*\s{2,})?(?:\(([^() ]+)\) )?(\S+) • (?:off|minimal|low|medium|high|xhigh|max))$')
+AGY_FOOTER = re.compile(r'^(?:Current model: agy:(\S+)|(?:.*\s{2,})?(?:auto|plan|accept-edits|manual)\s+·\s+(.+?)\s+·\s+(none|low|medium|high|xhigh|max))$', re.I)
 LIMIT = re.compile(r"(?:HTTP(?:/\d[.\d]*)? )?429\b|(?:rate[ _-]?limit(?:ed|_error)?|too many requests)\b|"
                    r"(?:you(?:'ve| have)? (?:hit|reached|exceeded) (?:your |the |a )?)?(?:extra[ -])?usage[ _-]limit\b|"
                    r"extra[ -]usage (?:is )?(?:disabled|exhausted|not enabled)", re.I)
@@ -129,7 +205,7 @@ def screen(address, listed):
     explicit, provider, name = match.groups()
     model = explicit or (f'{provider}/{name}' if provider else name)
     if '/' not in model:
-        names = [item for item in listed if item.partition('/')[2] == model]
+        names = [item for item in listed if '/' in item and item.partition('/')[2] == model]
         if len(names) != 1:
             raise ValueError('ambiguous current Pi model')
         model = names[0]
@@ -145,6 +221,33 @@ def screen(address, listed):
     if len(bifrost) > 1:
         raise ValueError('ambiguous Bifrost status')
     return model, bifrost, body
+
+
+def agy_screen(address, model_map):
+    view = subprocess.check_output(['hc', 'read', '--lines', '0', address], text=True, timeout=10)
+    lines = [line.strip() for line in view.splitlines() if line.strip()]
+    if not lines:
+        raise ValueError('cannot verify current agy model; inspect terminal')
+    rules = [i for i, line in enumerate(lines) if line.startswith('────')]
+    if len(rules) >= 2:
+        body, footer = lines[:rules[-2]], lines[rules[-1]+1:]
+    else:
+        body, footer = lines[:-1], lines[-1:]
+    match = AGY_FOOTER.fullmatch(footer[-1]) if footer else None
+    if not match:
+        raise ValueError('cannot verify current agy model; inspect terminal')
+    explicit, display, effort = match.groups()
+    if explicit:
+        model = explicit
+    else:
+        wanted = f'{display} ({effort})'.lower()
+        matches = [mid for mid, label in model_map.items() if label.lower() == wanted]
+        if len(matches) != 1:
+            raise ValueError(f'ambiguous current agy model: {display} ({effort})')
+        model = matches[0]
+    if not re.fullmatch(AGY_MODEL, model):
+        raise ValueError('invalid current agy model')
+    return f'agy:{model}', body
 
 
 # Pi prints this hint below a provider error; it is not later output.

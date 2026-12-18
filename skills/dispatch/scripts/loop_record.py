@@ -13,6 +13,7 @@ _SCRIPTS = str(Path(__file__).resolve().parent)
 if _SCRIPTS not in sys.path:
     sys.path.insert(0, _SCRIPTS)
 from docket_query import query
+import model_fallback as fallback
 
 
 LABELS = ('Build name', 'Worktree', 'Branch', 'Base SHA', 'Coordinator', 'Author', 'Model',
@@ -69,8 +70,14 @@ def reviewed(text, report):
 
 def apply_restarts(result, text):
     # Docket rejects duplicate Model, Launch, Terminal and Coordinator fields.
-    # Model and coordinator switches carry into later rounds; only the active
-    # attempt owns a terminal.
+    # Model, harness and coordinator switches carry into later rounds; only the
+    # active attempt owns a terminal.
+    harness = re.search(r'^- Harness: (.+)$', text, re.M)
+    if harness:
+        result['Harness'] = harness[1]
+    harnesses = re.findall(r'^- (?:Restart|Fallback|Switch) harness: (.+)$', text, re.M)
+    if harnesses:
+        result['Harness'] = harnesses[-1]
     models = re.findall(r'^- (?:Restart|Fallback|Switch) model: (.+)$', text, re.M)
     if models:
         result['Model'] = models[-1]
@@ -97,17 +104,27 @@ def main_checkout(tree):
 
 
 def check_model(model):
-    if not re.fullmatch(r'[\w][\w.-]*/\S+', model):
-        raise ValueError('expected --model provider/model')
-    provider, _, name = model.partition('/')
-    if (provider, name) == ('provider', 'model'):
+    harness, name = fallback.parse(model)
+    if not fallback.valid(model):
+        raise ValueError('expected --model provider/model or agy:model')
+    if harness == 'agy':
+        try:
+            listed = fallback.agy_models()
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise ValueError(f'cannot verify model {model} with agy models: {exc}') from exc
+        if name not in listed:
+            raise ValueError(f'agy models does not list {name}')
+        return harness, name
+    provider, _, model_id = name.partition('/')
+    if (provider, model_id) == ('provider', 'model'):
         raise ValueError('pi --list-models does not list provider/model')
     try:
         listing = output('pi', '--list-models', provider, stderr=subprocess.PIPE, timeout=15)
     except (OSError, subprocess.SubprocessError) as exc:
         raise ValueError(f'cannot verify model {model} with pi --list-models: {exc}') from exc
-    if not any(line.split()[:2] == [provider, name] for line in listing.splitlines()):
-        raise ValueError(f'pi --list-models does not list {model}')
+    if not any(line.split()[:2] == [provider, model_id] for line in listing.splitlines()):
+        raise ValueError(f'pi --list-models does not list {name}')
+    return harness, name
 
 
 def check_coordinator(address):
@@ -135,16 +152,16 @@ def check_recovery(text):
 def update(ticket, *, model=None, coordinator=None, recovery=None):
     if not re.fullmatch(r'[a-zA-Z0-9][\w.-]*', ticket):
         raise ValueError('invalid ticket')
+    model_change = None
     additions = []
     if model is not None:
-        check_model(model)
-        additions.append(('Switch model', model))
+        model_change = check_model(model)
     if coordinator is not None:
         check_coordinator(coordinator)
         additions.append(('Switch coordinator', coordinator))
     if recovery is not None:
         additions.append(('Recovery', check_recovery(recovery)))
-    if not additions:
+    if model_change is None and not additions:
         raise ValueError('specify at least one of --model, --coordinator, or --recovery')
     loop = Path(output('docket', 'doc', 'path', 'loop', ticket, stderr=subprocess.PIPE, timeout=15))
     if not loop.exists():
@@ -155,9 +172,16 @@ def update(ticket, *, model=None, coordinator=None, recovery=None):
         current = read(ticket, text)
         if os.fstat(record.fileno()).st_nlink != 1 or current.get('Tickets', '').split()[:1] != [ticket]:
             raise ValueError(f'inspect existing build: {loop}')
+        writes = []
+        if model_change is not None:
+            harness, name = model_change
+            if harness == 'agy' or model.startswith('pi:') or current.get('Harness') == 'agy':
+                writes.append(('Switch harness', harness))
+            writes.append(('Switch model', name))
+        writes.extend(additions)
         if text and not text.endswith('\n'):
             record.write('\n')
-        for key, value in additions:
+        for key, value in writes:
             record.write(f'- {key}: {value}\n')
         record.flush()
 
@@ -167,7 +191,7 @@ def main():
     commands = parser.add_subparsers(dest='command', required=True)
     upd = commands.add_parser('update', help='append a model switch, coordinator change or recovery note')
     upd.add_argument('ticket')
-    upd.add_argument('--model', help='provider/model listed by pi --list-models')
+    upd.add_argument('--model', help='provider/model listed by pi --list-models, or agy:model listed by agy models')
     upd.add_argument('--coordinator', help='live hc address of the coordinator')
     upd.add_argument('--recovery', help='single-line recovery or error note')
     args = parser.parse_args()

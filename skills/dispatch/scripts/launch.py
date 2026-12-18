@@ -26,6 +26,7 @@ import model_fallback as fallback
 
 SYNC = runpy.run_path(str(Path(__file__).resolve().with_name('sync-main.py')))
 TEMPLATE = Path(__file__).resolve().parents[1] / 'brief-template.md'
+AGY_HOOK = Path(__file__).resolve().parents[3] / 'pi' / 'house-guard' / 'agy-hook.py'
 
 
 def output(*args, **kwargs):
@@ -367,9 +368,9 @@ def default_model(header=None):
         model = model_path().read_text().strip()
     except FileNotFoundError:
         return header.split(': ', 1)[1]
-    if not re.fullmatch(r'[\w][\w.-]*/\S+', model):
-        raise ValueError(f'invalid model in {model_path()}; run launch.py model set provider/model')
-    return model
+    if not fallback.valid(model):
+        raise ValueError(f'invalid model in {model_path()}; run launch.py model set provider/model or agy:model')
+    return fallback.canonical(model)
 
 
 def show_models():
@@ -390,34 +391,109 @@ def show_models():
         if (terminal['state'] != 'live' or not labels.get('ticket')
                 or labels.get('role') == 'issue-chat' or labels.get('scratch') == '1'):
             continue
-        # Dispatch starts env DEVSERVE_OWNER=... pi --model MODEL BRIEF.
+        # Dispatch starts env DEVSERVE_OWNER=... pi --model MODEL BRIEF
+        # or env DEVSERVE_OWNER=... agy [--settings ...] --model MODEL ...
         argv = terminal.get('argv') or []
         if 'pi' in argv:
             args = argv[argv.index('pi') + 1:]
             if len(args) >= 2 and args[0] == '--model':
                 print(labels['ticket'], address, args[1])
+        elif 'agy' in argv:
+            args = argv[argv.index('agy') + 1:]
+            if '--model' in args:
+                idx = args.index('--model')
+                if idx + 1 < len(args):
+                    print(labels['ticket'], address, f'agy:{args[idx + 1]}')
 
 
 def set_model(model):
-    listing = output('pi', '--list-models', stderr=subprocess.PIPE, timeout=15)
-    rows = [line.split() for line in listing.splitlines()]
-    header = next((i for i, row in enumerate(rows) if row[:2] == ['provider', 'model']), None)
-    available = sorted(f'{row[0]}/{row[1]}' for row in rows[header + 1:] if len(row) >= 2) if header is not None else []
-    if not available:
-        raise ValueError('pi --list-models returned no model table; default unchanged')
-    if model not in available:
-        raise ValueError(f'pi does not list {model}; available: {", ".join(available)}')
+    harness, name = fallback.parse(model)
+    if harness == 'agy':
+        listed = sorted(fallback.agy_models())
+        if not listed:
+            raise ValueError('agy models returned no models; default unchanged')
+        if name not in listed:
+            raise ValueError(f'agy does not list {name}; available: {", ".join(listed)}')
+        spec = f'agy:{name}'
+    else:
+        listing = output('pi', '--list-models', stderr=subprocess.PIPE, timeout=15)
+        rows = [line.split() for line in listing.splitlines()]
+        header = next((i for i, row in enumerate(rows) if row[:2] == ['provider', 'model']), None)
+        available = sorted(f'{row[0]}/{row[1]}' for row in rows[header + 1:] if len(row) >= 2) if header is not None else []
+        if not available:
+            raise ValueError('pi --list-models returned no model table; default unchanged')
+        if name not in available:
+            raise ValueError(f'pi does not list {name}; available: {", ".join(available)}')
+        spec = name
     path = model_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=path.parent) as temp:
         replacement = Path(temp) / path.name
-        replacement.write_text(model + '\n')
+        replacement.write_text(spec + '\n')
         replacement.replace(path)
-    print(f'Default: {model}')
+    print(f'Default: {spec}')
+
+
+AGY_HOOK_ENTRY_TIMEOUT = 30
+AGY_HOOK_EXCLUDE = '/.agents/hooks.json'
+
+
+def agy_guard_payload():
+    if not AGY_HOOK.is_file() or not os.access(AGY_HOOK, os.X_OK):
+        raise ValueError(f'refusing unguarded agy launch: missing executable house-guard hook at {AGY_HOOK}')
+    expected = AGY_HOOK.resolve()
+    return json.dumps({
+        'house-guard': {
+            'PreToolUse': [{
+                'matcher': '*',
+                'hooks': [{'type': 'command', 'command': str(expected), 'timeout': AGY_HOOK_ENTRY_TIMEOUT}],
+            }],
+        },
+    }, indent=2) + '\n'
+
+
+def install_agy_guard(tree):
+    payload = agy_guard_payload()
+    if git(tree, '--literal-pathspecs', 'ls-files', '-z', '--', '.agents/hooks.json'):
+        raise ValueError('refusing unguarded agy launch: .agents/hooks.json is tracked in git')
+    agents = tree / '.agents'
+    hooks_file = agents / 'hooks.json'
+    if agents.is_symlink() or (agents.exists() and not agents.is_dir()) or hooks_file.is_symlink():
+        raise ValueError(f'refusing unguarded agy launch: unsafe path {hooks_file}')
+    raw_exclude = git(tree, 'rev-parse', '--git-path', 'info/exclude')
+    exclude = Path(raw_exclude) if Path(raw_exclude).is_absolute() else tree / raw_exclude
+    try:
+        exclude.parent.mkdir(parents=True, exist_ok=True)
+        existing = exclude.read_text() if exclude.exists() else ''
+        if AGY_HOOK_EXCLUDE not in existing.splitlines():
+            prefix = '' if (not existing or existing.endswith('\n')) else '\n'
+            with exclude.open('a') as handle:
+                handle.write(f'{prefix}{AGY_HOOK_EXCLUDE}\n')
+        agents.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=agents) as temp:
+            staged = Path(temp) / 'hooks.json'
+            staged.write_text(payload)
+            staged.replace(hooks_file)
+        if hooks_file.is_symlink() or hooks_file.read_text() != payload:
+            raise ValueError('written hooks.json does not match expected guard config')
+    except OSError as exc:
+        raise ValueError(f'refusing unguarded agy launch: cannot install {hooks_file}: {exc}') from exc
 
 
 def check_provider(model):
-    provider, separator, _ = model.partition('/')
+    harness, name = fallback.parse(model)
+    if harness == 'agy':
+        if not fallback.valid(model):
+            raise ValueError('invalid agy model')
+        try:
+            listed = fallback.agy_models()
+        except (OSError, subprocess.SubprocessError) as exc:
+            print(f'launch: cannot run agy models: {exc}; skipping provider check', file=sys.stderr)
+            return
+        if name not in listed:
+            raise ValueError(f'agy lists no model {name}; choose another model')
+        return
+    provider, separator, _ = name.partition('/')
     if not separator:  # pi also accepts unqualified model names
         return
     if not re.fullmatch(r'[\w][\w.-]*', provider):
@@ -437,7 +513,8 @@ def launch_model(ticket, header=None):
     marks = fallback.limits()
     if preferred not in marks:
         return preferred
-    return fallback.choose(ticket, fallback.catalog(), marks)
+    harnesses = {fallback.parse(entry)[0] for entry in fallback.order() if fallback.valid(entry)} or {'pi'}
+    return fallback.choose(ticket, fallback.catalog(harnesses), marks)
 
 
 def prepare(args, project):
@@ -480,6 +557,8 @@ def prepare(args, project):
         raise ValueError('multiline loop field')
     if args.command == 'go' and not args.self:
         check_provider(model)
+        if fallback.parse(model)[0] == 'agy':
+            agy_guard_payload()
     if not args.worktree or not tree.exists():
         start_point = check_branch(checkout, args.branch, project)
         if tree.exists() or tree.is_symlink():
@@ -497,10 +576,12 @@ def prepare(args, project):
         if design == [DESIGN_ROUND]:
             fields['Report'] = report
     else:
+        harness, model_name = fallback.parse(model)
+        test_model = model_name if harness == 'pi' else header.split(': ', 1)[1]
         text = template.format(tickets=', '.join(tickets), ticket=args.ticket, coordinator=coordinator,
                                worktree=tree, branch=args.branch, repo=repo, report=report,
-                               base=base, name=args.name, model=model)
-        fields.update({'Model': model, 'Brief': brief, 'Report': report, 'Fix rounds': 0})
+                               base=base, name=args.name, model=test_model)
+        fields.update({'Harness': harness, 'Model': model_name, 'Brief': brief, 'Report': report, 'Fix rounds': 0})
         if not args.model:
             fields['Model policy'] = 'default'
     loop.parent.mkdir(parents=True, exist_ok=True)
@@ -748,13 +829,15 @@ def prepare_round(ticket, source=None):
         coordinator = os.environ['HC_TERMINAL_ID']
         if '\n' in coordinator or '\r' in coordinator:
             raise ValueError('invalid coordinator address')
-        template = TEMPLATE.read_text().split('\n\n', 1)[1]
+        header, template = TEMPLATE.read_text().split('\n\n', 1)
         template = template.replace('## Read first\n', '## This round\n<<FILL: This round>>\n\n'
                                     '## Read first\n- {previous_report}\n')
+        harness = fields.get('Harness', 'pi')
+        test_model = fields['Model'] if harness == 'pi' else header.split(': ', 1)[1]
         body = template.format(ticket=ticket, tickets=', '.join(fields['Tickets'].split()),
                                coordinator=coordinator, worktree=fields['Worktree'], branch=fields['Branch'],
                                repo=Path.cwd(), report=report, previous_report=fields['Report'],
-                               base=fields['Base SHA'], name=fields['Build name'], model=fields['Model'])
+                               base=fields['Base SHA'], name=fields['Build name'], model=test_model)
         if source:
             body = render(body, source, previous)
         updates = {'Coordinator': coordinator, 'Brief': brief, 'Report': report,
@@ -909,8 +992,8 @@ def start(ticket, *, restart=False, model=None, checked_model=None):
                 raise ValueError(f'existing report: {report}')
             if report != document(ticket, 'report'):
                 raise ValueError(f'unexpected report path: {report}')
-            if model is not None and not re.fullmatch(r'[\w.-]+/\S+', model):
-                raise ValueError('expected --model provider/model')
+            if model is not None and not fallback.valid(model):
+                raise ValueError('expected --model provider/model or agy:model')
         else:
             registration.enter_context(instruct.checkout_lock())
         if head != fields.get('Round HEAD', fields['Base SHA']):
@@ -919,11 +1002,16 @@ def start(ticket, *, restart=False, model=None, checked_model=None):
         # This dispatch-only field is not part of docket doc show's projection.
         if loop_record.fields(loop_text).get('Coordinator scope') != own:
             raise ValueError(f'{ticket}: coordinator scope changed since prepare')
-        selected = model or fields['Model']
+        recorded_harness = fields.get('Harness', 'pi')
+        recorded_spec = fallback.format_spec(recorded_harness, fields['Model'])
+        selected = fallback.canonical(model) if model is not None and fallback.valid(model) else (model or recorded_spec)
         if not restart and not resuming and loop_record.fields(loop_text).get('Model policy') == 'default':
             selected = launch_model(ticket)  # A limit may have changed since prepare.
         if selected != checked_model:
             check_provider(selected)
+        harness, model_name = fallback.parse(selected)
+        if harness == 'agy':
+            install_agy_guard(tree)
         capacity = json.loads(output('docket', 'capacity', '--json'))
         if isinstance(capacity, dict) and capacity.get('status') == 'parked':
             raise ValueError(f'{ticket}: this project is parked; only the owner brings it back')
@@ -980,10 +1068,16 @@ def start(ticket, *, restart=False, model=None, checked_model=None):
                 raise ValueError(f'{ticket} not in docket capacity next')
 
         prompt = f'Read {brief} and do what it says.'
+        if harness == 'agy':
+            settings = json.dumps({'trustedWorkspaces': [str(tree)]}, separators=(',', ':'))
+            run_cmd = ['agy', '--settings', settings, '--model', model_name,
+                       '--dangerously-skip-permissions', '-i', prompt]
+        else:
+            run_cmd = ['pi', '--model', model_name, prompt]
         command = ['hc', 'run', '--bg', '--outlive-parent', '--json', '--name', name,
                    '--cwd', tree, '--label', f'ticket={ticket}', '--label', f'herdr.space={name}',
                    *(['--label', f'scope={own}'] if own else []),
-                   '--', 'env', f'DEVSERVE_OWNER={name}', 'pi', '--model', selected, prompt]
+                   '--', 'env', f'DEVSERVE_OWNER={name}', *run_cmd]
         approved = check_approval(design, tickets, launching=not resuming, records=False)
         instruct.check_stops(tickets)  # Do not change Design on a refused start.
         if restart:
@@ -1001,8 +1095,13 @@ def start(ticket, *, restart=False, model=None, checked_model=None):
                     design_error('round must match loop.md')
                 replace_design(record, loop_text, old or ['no line recorded'], design)
         else:
-            if selected != fields['Model']:
-                rewrite(record, loop_text.replace(f'- Model: {fields["Model"]}\n', f'- Model: {selected}\n', 1))
+            if selected != recorded_spec:
+                updated = loop_text.replace(f'- Model: {fields["Model"]}\n', f'- Model: {model_name}\n', 1)
+                if f'- Harness: {recorded_harness}\n' in updated:
+                    updated = updated.replace(f'- Harness: {recorded_harness}\n', f'- Harness: {harness}\n', 1)
+                else:
+                    updated = updated.replace(f'- Model: {model_name}\n', f'- Harness: {harness}\n- Model: {model_name}\n', 1)
+                rewrite(record, updated)
             for line in design:
                 note(record, 'Design', line)
         if SPECIFIED in design:
@@ -1019,7 +1118,9 @@ def start(ticket, *, restart=False, model=None, checked_model=None):
                 record.write('\n')
             note(record, 'Restart', f'{stamp} previous terminal {previous}, reason startup failed')
             if model is not None:
-                note(record, 'Restart model', model)
+                if harness == 'agy' or harness != recorded_harness:
+                    note(record, 'Restart harness', harness)
+                note(record, 'Restart model', model_name)
         else:
             note(record, 'Launch', 'attempted')
         deadline = time.monotonic() + 60
@@ -1073,7 +1174,7 @@ def switch(ticket):
             row = json.loads(output('hc', 'get', address, '--json'))
             status = row.get('status') or {}
             labels = row.get('labels') or {}
-            if (row.get('state') != 'live' or status.get('app') != 'pi'
+            if (row.get('state') != 'live' or status.get('app') not in ('pi', 'antigravity')
                     or status.get('state') not in ('error', 'idle', 'done')
                     or labels.get('ticket') != ticket or row.get('name') != fields['Build name']
                     or Path(row.get('cwd', '')).resolve() != Path(fields['Worktree'])
@@ -1088,8 +1189,8 @@ def switch(ticket):
                 raise ValueError('project is parked')
             instruct.check_stops(tickets)
             if type(row.get('turn')) is not int or row['turn'] < 0:
-                raise ValueError('invalid Pi turn')
-            return row['turn']
+                raise ValueError('invalid build turn')
+            return row['turn'], status.get('app')
 
         def wait_screen(check):
             deadline = time.monotonic() + float(os.getenv('DISPATCH_SWITCH_WAIT', '5'))
@@ -1104,25 +1205,40 @@ def switch(ticket):
                     return None, None
                 time.sleep(min(0.25, max(0, deadline - time.monotonic())))
 
-        turn = guard()
+        turn, app = guard()
         event = f'{address} turn {turn}'
         if f'- Fallback attempt: {event}\n' in text:
             raise ValueError('fallback already attempted; inspect terminal before retrying')
+        if app == 'antigravity':
+            model_map = fallback.agy_models()
+            old, body = fallback.agy_screen(address, model_map)
+            error = fallback.refusal(body)
+            if guard() != (turn, app):
+                raise ValueError('build turn changed; inspect before recording a limit')
+            marks = fallback.update(old, error)
+            if not text.endswith('\n'):
+                record.write('\n')
+            note(record, 'Usage limit', f'{ticket} {address} {old}: {error}')
+            note(record, 'Fallback attempt', event)
+            harnesses = {fallback.parse(entry)[0] for entry in fallback.order() if fallback.valid(entry)} | {'pi'}
+            target = fallback.choose(ticket, fallback.catalog(harnesses), marks, old)
+            raise ValueError(f'marked {old} limited; new launches will use {target}; '
+                             f'running agy build {address} cannot switch harnesses in place')
         listed = fallback.catalog()
         old, bifrost, body = fallback.screen(address, listed)
         status = json.loads(output('hc', 'get', address, '--json')).get('status') or {}
         error = fallback.refusal(body, status.get('msg') if status.get('state') == 'error' else None)
-        if guard() != turn:
+        if guard() != (turn, app):
             raise ValueError('build turn changed; inspect before recording a limit')
         marks = fallback.update(old, error)
         if not text.endswith('\n'):
             record.write('\n')
         note(record, 'Usage limit', f'{ticket} {address} {old}: {error}')
         note(record, 'Fallback attempt', event)
-        target = fallback.choose(ticket, listed, marks, old)
+        target = fallback.choose(ticket, listed, marks, old, harness='pi')
 
         def send(command):
-            if guard() != turn:
+            if guard() != (turn, app):
                 raise ValueError('build turn changed; inspect before continuing')
             output('hc', 'send', address, command)
 

@@ -129,7 +129,7 @@ class LoopRecordCliTest(unittest.TestCase):
         )
         self.docs.mkdir(parents=True)
         self.loop.write_text(BASE_LOOP)
-        for name in ('docket', 'pi', 'hc'):
+        for name in ('docket', 'pi', 'hc', 'agy'):
             stub = self.root / name
             stub.write_text(f'#!{sys.executable}\n' + '''
 import json, os, sys
@@ -155,6 +155,12 @@ elif name == 'pi' and args[:1] == ['--list-models']:
         'openai-codex gpt-6.3-astra 272K 128K yes yes\\n'
         'openai-codex gpt-6.1-sol 500K 128K yes yes\\n'
         'anthropic claude-opus-5-5 1.0M 128K yes yes\\n',
+    ))
+elif name == 'agy' and args == ['models']:
+    print(os.getenv(
+        'AGY_MODELS',
+        'gemini-4-neon-medium          Gemini 4 Neon (Medium)\\n'
+        'gemini-4-neon-low             Gemini 4 Neon (Low)\\n',
     ))
 elif name == 'hc' and args[:1] == ['get'] and args[-1:] == ['--json']:
     addr = args[1]
@@ -239,6 +245,24 @@ else:
         self.assertEqual(parsed['Model'], 'anthropic/claude-opus-5-5')
         self.assertEqual(parsed['Coordinator'], 't88')
 
+    def test_harness_and_agy_model_switch(self):
+        self.cli('update', 'demo-1', '--model', 'agy:gemini-4-neon-medium')
+        text = self.loop.read_text()
+        self.assertIn('- Switch harness: agy\n- Switch model: gemini-4-neon-medium\n', text)
+        parsed = self.read_with_stub()
+        self.assertEqual(parsed['Harness'], 'agy')
+        self.assertEqual(parsed['Model'], 'gemini-4-neon-medium')
+
+        self.cli('update', 'demo-1', '--model', 'anthropic/claude-opus-5-5')
+        text = self.loop.read_text()
+        self.assertIn('- Switch harness: pi\n- Switch model: anthropic/claude-opus-5-5\n', text)
+        parsed = self.read_with_stub()
+        self.assertEqual(parsed['Harness'], 'pi')
+        self.assertEqual(parsed['Model'], 'anthropic/claude-opus-5-5')
+
+        err = self.cli('update', 'demo-1', '--model', 'agy:missing-model', code=2)
+        self.assertIn('does not list', err)
+
     def test_combined_with_fallback_model_line(self):
         self.loop.write_text(BASE_LOOP + '- Fallback model: anthropic/claude-opus-5-5\n')
         self.assertEqual(self.read_with_stub()['Model'], 'anthropic/claude-opus-5-5')
@@ -319,3 +343,21 @@ else:
             os.chdir(old_cwd)
         self.assertEqual(parsed['Model'], 'anthropic/claude-opus-5-5')
         self.assertEqual(parsed['Coordinator'], 't88')
+
+    def test_harness_and_agy_model_switch(self):
+        self.cli('update', 'demo-1', '--model', 'agy:gemini-4-neon-medium')
+        text = self.loop.read_text()
+        self.assertIn('- Switch harness: agy\n- Switch model: gemini-4-neon-medium\n', text)
+        parsed = self.read_with_stub()
+        self.assertEqual(parsed['Harness'], 'agy')
+        self.assertEqual(parsed['Model'], 'gemini-4-neon-medium')
+
+        self.cli('update', 'demo-1', '--model', 'anthropic/claude-opus-5-5')
+        text = self.loop.read_text()
+        self.assertIn('- Switch harness: pi\n- Switch model: anthropic/claude-opus-5-5\n', text)
+        parsed = self.read_with_stub()
+        self.assertEqual(parsed['Harness'], 'pi')
+        self.assertEqual(parsed['Model'], 'anthropic/claude-opus-5-5')
+
+        err = self.cli('update', 'demo-1', '--model', 'agy:missing-model', code=2)
+        self.assertIn('does not list', err)
