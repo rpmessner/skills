@@ -200,10 +200,51 @@ class AskTest(unittest.TestCase):
         self.assertFalse(self.writes.exists())
 
     def test_lock_timeout_never_files(self):
+        self.env['DISPATCH_ASK_LOCK_TIMEOUT'] = '0.2'
         with (self.root/'.git/dispatch-ask.lock').open('a') as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            self.assertIn('lock', self.cli(*QUESTION, success=False))
+            err = self.cli(*QUESTION, success=False)
+            self.assertIn('waiting for owner ask lock', err)
+            self.assertIn('owner ask lock busy after 0.2s; retry', err)
         self.assertFalse(self.writes.exists())
+
+    def test_default_ask_lock_waits_60s_and_fails_with_retry_message(self):
+        from contextlib import redirect_stderr
+        import io
+        if str(SCRIPT.parent) not in sys.path:
+            sys.path.insert(0, str(SCRIPT.parent))
+        import ask
+        now = [0.0]
+        sleeps = []
+
+        def fake_monotonic():
+            return now[0]
+
+        def fake_sleep(seconds):
+            sleeps.append(seconds)
+            now[0] += 10.0
+
+        cwd = os.getcwd()
+        orig_monotonic, orig_sleep = ask.time.monotonic, ask.time.sleep
+        orig_timeout = os.environ.pop('DISPATCH_ASK_LOCK_TIMEOUT', None)
+        os.chdir(self.root)
+        ask.time.monotonic = fake_monotonic
+        ask.time.sleep = fake_sleep
+        stderr = io.StringIO()
+        try:
+            with (self.root/'.git/dispatch-ask.lock').open('a') as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                with redirect_stderr(stderr), self.assertRaises(TimeoutError) as ctx:
+                    with ask.checkout_lock():
+                        pass
+            self.assertEqual(str(ctx.exception), 'owner ask lock busy after 60s; retry')
+            self.assertIn('waiting for owner ask lock', stderr.getvalue())
+            self.assertEqual(len(sleeps), 6)
+        finally:
+            if orig_timeout is not None:
+                os.environ['DISPATCH_ASK_LOCK_TIMEOUT'] = orig_timeout
+            ask.time.monotonic, ask.time.sleep = orig_monotonic, orig_sleep
+            os.chdir(cwd)
 
     def test_uncertain_write_is_looked_up_before_retry(self):
         self.env['UNCERTAIN'] = '1'
