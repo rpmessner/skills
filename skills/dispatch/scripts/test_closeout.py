@@ -70,6 +70,20 @@ elif tool == 'gh':
     elif args == ['repo','view','--json','url','--jq','.url']:
         print(os.getenv('GH_TARGET', 'https://github.com/demo/alpha'))
     elif args[:2] == ['pr','list']:
+        if os.getenv('HOLD_ASK_LOCK'):
+            import subprocess
+            holder = subprocess.Popen(
+                [sys.executable, '-c',
+                 'import fcntl, os, sys, time; '
+                 'fd = os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT, 0o600); '
+                 'fcntl.flock(fd, fcntl.LOCK_EX); '
+                 'print("locked", flush=True); sys.stdout.close(); '
+                 'time.sleep(float(sys.argv[2]))',
+                 str(Path(os.getcwd())/'.git/dispatch-ask.lock'), os.environ['HOLD_ASK_LOCK']],
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                start_new_session=True, text=True)
+            assert holder.stdout.readline().strip() == 'locked'
+            holder.stdout.close()
         print(os.getenv('PRS','[]'))
     elif args[:2] in (['pr','create'], ['pr','edit']):
         (root/'body').write_bytes(Path(args[args.index('--body-file')+1]).read_bytes())
@@ -2808,3 +2822,35 @@ fi
             self.assertIn(text, body)
         self.assertTrue(body.rstrip().endswith(FOOTER))
         self.assertEqual(self.git(self.repo, 'worktree', 'list').count('\n'), 1)
+
+    def test_publish_waits_for_brief_ask_lock_at_pull_request(self):
+        self.env['HOLD_ASK_LOCK'] = '3'
+        out = self.publish()
+        self.assertIn('waiting for owner ask lock', out)
+        self.assertIn(URL, out)
+        self.assertIn('gh pr create', self.calls.read_text())
+
+    def test_publish_rerun_after_pull_request_lock_timeout_skips_unchanged_gates(self):
+        import fcntl
+        command = 'echo ran >> "$HOME/runs"'
+        self.env.update(HOLD_ASK_LOCK='0.6', DISPATCH_ASK_LOCK_TIMEOUT='0.2')
+        out = self.cli(*PUBLISH, '--gate', command, code=1)
+        self.assertIn('failed at pull_request', out)
+        self.assertIn('waiting for owner ask lock', out)
+        self.assertIn('owner ask lock busy after 0.2s; retry', out)
+        tip = self.git(self.tree, 'rev-parse', 'HEAD')
+        self.assertEqual(self.git(self.remote, 'rev-parse', 'feat/demo'), tip)
+        self.assertEqual((self.root/'runs').read_text().splitlines(), ['ran'])
+        del self.env['HOLD_ASK_LOCK']
+        del self.env['DISPATCH_ASK_LOCK_TIMEOUT']
+        with (self.repo/'.git/dispatch-ask.lock').open('a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        out = self.cli(*PUBLISH, '--gate', command)
+        self.assertIn(URL, out)
+        self.assertEqual(self.git(self.remote, 'rev-parse', 'feat/demo'), tip)
+        self.assertEqual((self.root/'runs').read_text().splitlines(), ['ran'])
+        self.cli(*PUBLISH, '--gate', command, '--gate', 'true')
+        self.assertEqual((self.root/'runs').read_text().splitlines(), ['ran'] * 2)
+        self.git(self.tree, 'commit', '-qm', 'next', '--allow-empty')
+        self.cli(*PUBLISH, '--gate', command, '--gate', 'true')
+        self.assertEqual((self.root/'runs').read_text().splitlines(), ['ran'] * 3)

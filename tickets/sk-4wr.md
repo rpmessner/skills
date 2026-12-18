@@ -2,7 +2,7 @@
 id: sk-4wr
 title: "Split the coordinator loop from the session the owner talks to"
 type: epic
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-15
-closed: null
-close_reason: null
+closed: 2026-12-17
+close_reason: "All 12 children closed. Pair trial recorded in skills/dispatch/trial.md (PR 154): checks 1, 3, 4, 5 pass; 2 partial; 6 not proven. README section 'Chat and coordinator' added in PR 154. Owner-words checks continue in sk-3k1."
 ---
 
 ## For you
