@@ -153,8 +153,14 @@ elif name == 'docket' and args[0] == 'update':
 elif name == 'docket' and args == ['hold', '--list', '--json']:
     print(os.getenv('HOLDS', '{}'))
 elif name == 'hc' and args == ['read', '--lines', '0', 't9']:
-    screen = Path('screen')
-    print(screen.read_text() if screen.exists() else os.environ['SCREEN'])
+    if 'SCREEN_SEQ' in os.environ:
+        seq = json.loads(os.environ['SCREEN_SEQ'])
+        count = int(Path('reads').read_text()) if Path('reads').exists() else 0
+        Path('reads').write_text(str(count + 1))
+        print(seq[min(count, len(seq) - 1)])
+    else:
+        screen = Path('screen')
+        print(screen.read_text() if screen.exists() else os.environ['SCREEN'])
 elif name == 'hc' and args[0] == 'read':
     if 'READ_SCREEN' in os.environ:
         print(os.environ['READ_SCREEN'])
@@ -163,16 +169,35 @@ elif name == 'hc' and args[0] == 'read':
 elif name == 'docket' and args[0] == 'hold':
     sys.exit(int(os.getenv('HOLD_ERROR','0')))
 elif name == 'hc' and args[0] == 'keys':
-    if 'AFTER_ESC' in os.environ and 'esc' in args[2:]:
+    keys = args[2:]
+    if keys and keys[0] == '--':
+        keys = keys[1:]
+    if 'AFTER_ESC' in os.environ and 'esc' in keys:
         Path('screen').write_text(os.environ['AFTER_ESC'])
+    buf = Path('typed').read_text() if Path('typed').exists() else ''
+    for key in keys:
+        if key == 'space':
+            buf += ' '
+        elif key == 'esc':
+            pass
+        elif key == 'enter':
+            if 'SCREEN' in os.environ:
+                if buf.startswith('/model '):
+                    Path('screen').write_text(os.environ['AFTER_MODEL'])
+                elif buf == '/bifrost pin':
+                    Path('screen').write_text(os.environ['AFTER_PIN'])
+            buf = ''
+        elif len(key) == 1 and (key.islower() or key.isdigit() or key in '/-.'):
+            buf += key
+        elif len(key) == 7 and key.startswith('shift+') and key[6].islower():
+            buf += key[6].upper()
+        else:
+            print(f'error: unknown key "{key}"', file=sys.stderr)
+            sys.exit(6)
+    Path('typed').write_text(buf)
 elif name == 'hc' and args[0] == 'send':
     if os.getenv('SEND_ERROR'):
         sys.exit(9)
-    if 'SCREEN' in os.environ:
-        if args[2].startswith('/model '):
-            Path('screen').write_text(os.environ['AFTER_MODEL'])
-        elif args[2] == '/bifrost pin':
-            Path('screen').write_text(os.environ['AFTER_PIN'])
     Path('sent').touch()
 elif name == 'hc' and args[0] == 'wait' and os.getenv('LIVE'):
     Path('waited').touch()
@@ -581,17 +606,50 @@ else:
                                             labels=dict(ticket='demo-1'), cwd=str(self.tree), name='demo-build')),
                         MODELS='provider model context\nopenai-codex gpt-6.3-astra 128K\nanthropic claude-opus-5-5 128K',
                         SCREEN='Error: 429 Too Many Requests\n───── /tmp ─\n─────\n49K (18.0%) • 55 tok/s    gpt-6.3-astra • medium\nBifrost · on',
-                        AFTER_MODEL='Current model: anthropic/claude-opus-5-5\nBifrost · on',
+                        AFTER_MODEL='───── /tmp ─\n─────\nCurrent model: anthropic/claude-opus-5-5\nBifrost · on',
                         AFTER_PIN='Current model: anthropic/claude-opus-5-5\njev: ok  Bifrost · pinned')
+
+    def typed_commands(self):
+        commands = []
+        for call in self.calls:
+            if call[:2] == ['hc', 'keys']:
+                keys = call[3:]
+                if keys and keys[0] == '--':
+                    keys = keys[1:]
+                commands.append((call[2], keys))
+        return commands
+
+    def typed_texts(self):
+        texts = []
+        for _, keys in self.typed_commands():
+            chars = []
+            for key in keys:
+                if key == 'space':
+                    chars.append(' ')
+                elif key in ('esc', 'enter'):
+                    continue
+                elif len(key) == 7 and key.startswith('shift+'):
+                    chars.append(key[6].upper())
+                else:
+                    chars.append(key)
+            texts.append(''.join(chars))
+        return texts
 
     def test_fallback_switches_current_not_launch_model_and_pins_before_continuing(self):
         self.limited_build()
         self.cli('fallback', 'demo-1')
+        self.assertEqual(self.typed_commands(), [
+            ('t9', ['/', 'm', 'o', 'd', 'e', 'l', 'space',
+                    'a', 'n', 't', 'h', 'r', 'o', 'p', 'i', 'c', '/',
+                    'c', 'l', 'a', 'u', 'd', 'e', '-', 'o', 'p', 'u', 's', '-', '5', '-', '5',
+                    'esc', 'enter']),
+            ('t9', ['/', 'b', 'i', 'f', 'r', 'o', 's', 't', 'space', 'p', 'i', 'n',
+                    'esc', 'enter']),
+        ])
         sends = [call[2:] for call in self.calls if call[:2] == ['hc', 'send']]
-        self.assertEqual(sends[:2], [['t9', '/model anthropic/claude-opus-5-5'], ['t9', '/bifrost pin']])
-        self.assertEqual(len(sends), 3)
-        self.assertEqual(sends[2][0], 't9')
-        self.assertIn('Continue', sends[2][1])
+        self.assertEqual(len(sends), 1)
+        self.assertEqual(sends[0][0], 't9')
+        self.assertIn('Continue', sends[0][1])
         self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
         self.assertIn('demo-1 t9 openai-codex/gpt-6.3-astra -> anthropic/claude-opus-5-5: Error: 429 Too Many Requests', self.loop.read_text())
         self.assertIn('- Fallback model: anthropic/claude-opus-5-5', self.loop.read_text())
@@ -604,11 +662,12 @@ else:
         self.cli('model', 'set', 'host/default')
         self.log.write_text('')
         (directory/'fallback').write_text('absent/model\nhost/default\nother/custom\nanthropic/claude-opus-5-5\n')
-        self.env.update(SCREEN="Error: OpenAI API returned 429: You've hit your usage limit. Try again in 20 minutes.\nCurrent model: host/default",
+        self.env.update(SCREEN="Error: OpenAI API returned 429: You've hit your usage limit. Try again in 20 minutes.\n───── /tmp ─\n─────\nCurrent model: host/default",
                         AFTER_MODEL='Current model: other/custom')
         self.cli('fallback', 'demo-1')
-        self.assertEqual([c[3] for c in self.calls if c[:2] == ['hc', 'send']][0], '/model other/custom')
-        self.assertNotIn(['hc', 'send', 't9', '/bifrost pin'], self.calls)
+        self.assertEqual(self.typed_texts(), ['/model other/custom'])
+        self.assertEqual([c[3] for c in self.calls if c[:2] == ['hc', 'send']],
+                         ['Continue the interrupted build from where you stopped. Follow the same brief.'])
         self.assertIsNotNone(json.loads((directory/'limited.json').read_text())['host/default']['until'])
         self.env.update(ADDRESS='t10', GET='{"state":"live","status":{"state":"working"},"turn":1}',
                         READY='[{"id":"demo-2","pickup":"unclaimed"}]', CAPACITY='{"running":0,"next":["demo-2"]}')
@@ -675,13 +734,15 @@ else:
                               "If this looks like a pi bug, use /bug to send a report to the developers.\n"
                               "───── /tmp ─\n─────\n19K (1.8%)    gpt-6.3-astra • medium")
         self.cli('fallback', 'demo-1')
-        self.assertIn('/model anthropic/claude-opus-5-5', [c[3] for c in self.calls if c[:2] == ['hc', 'send']])
+        self.assertEqual(self.typed_texts(), ['/model anthropic/claude-opus-5-5', '/bifrost pin'])
+        self.assertFalse(any(c[3].startswith('/') for c in self.calls if c[:2] == ['hc', 'send']))
         self.assertIn(f'openai-codex/gpt-6.3-astra -> anthropic/claude-opus-5-5: Error: {allowance}', self.loop.read_text())
 
     def test_fallback_skips_pi_bug_hint_after_single_line_error(self):
         self.limited_build()
         self.env['SCREEN'] = ('Error: Codex error: The usage limit has been reached\n'
                               'If this looks like a pi bug, use /bug to send a report to the developers.\n'
+                              '───── /tmp ─\n─────\n'
                               'Current model: openai-codex/gpt-6.3-astra')
         self.cli('fallback', 'demo-1')
         self.assertIn('Error: Codex error: The usage limit has been reached', self.loop.read_text())
@@ -701,8 +762,8 @@ else:
         self.env['AFTER_PIN'] = 'Current model: anthropic/claude-opus-5-5-other\nBifrost · pinned'
         self.assertIn('unconfirmed', self.cli('fallback', 'demo-1', code=2))
         self.assertIn('already attempted', self.cli('fallback', 'demo-1', code=2))
-        self.assertEqual([c[3] for c in self.calls if c[:2] == ['hc', 'send']],
-                         ['/model anthropic/claude-opus-5-5', '/bifrost pin'])
+        self.assertEqual(self.typed_texts(), ['/model anthropic/claude-opus-5-5', '/bifrost pin'])
+        self.assertFalse(any(c[:2] == ['hc', 'send'] for c in self.calls))
 
     def test_fallback_second_limit_stops_and_stays_stopped_on_repeat_wake(self):
         self.limited_build()
@@ -719,7 +780,81 @@ else:
         self.limited_build()
         self.env['AFTER_MODEL'] = '/model anthropic/claude-opus-5-5\nCurrent model: wrong/claude-opus-5-5'
         self.assertIn('unconfirmed', self.cli('fallback', 'demo-1', code=2))
-        self.assertEqual([c[3] for c in self.calls if c[:2] == ['hc', 'send']], ['/model anthropic/claude-opus-5-5'])
+        self.assertEqual(self.typed_texts(), ['/model anthropic/claude-opus-5-5'])
+        self.assertFalse(any(c[:2] == ['hc', 'send'] for c in self.calls))
+
+    def test_fallback_refuses_screen_without_editor_rules_and_types_nothing(self):
+        self.limited_build()
+        self.env['SCREEN'] = 'Error: 429 Too Many Requests\nCurrent model: openai-codex/gpt-6.3-astra'
+        self.assertIn('empty Pi editor', self.cli('fallback', 'demo-1', code=2))
+        self.assertFalse(any(c[:2] in (['hc', 'keys'], ['hc', 'send']) for c in self.calls))
+
+    def test_fallback_refuses_non_empty_editor_and_types_nothing(self):
+        self.limited_build()
+        self.env['SCREEN'] = (
+            'Error: 429 Too Many Requests\n'
+            '───── /tmp ─\n'
+            'unfinished user draft\n'
+            '─────\n'
+            '49K (18.0%) • 55 tok/s    gpt-6.3-astra • medium\n'
+            'Bifrost · on'
+        )
+        self.assertIn('empty Pi editor', self.cli('fallback', 'demo-1', code=2))
+        self.assertFalse(any(c[:2] in (['hc', 'keys'], ['hc', 'send']) for c in self.calls))
+
+    def test_fallback_refuses_non_empty_editor_before_typing_second_command(self):
+        self.limited_build()
+        self.env['AFTER_MODEL'] = (
+            '───── /tmp ─\n'
+            'draft typed during switch\n'
+            '─────\n'
+            '49K (18.0%) • 55 tok/s    anthropic/claude-opus-5-5 • medium\n'
+            'Bifrost · on'
+        )
+        self.assertIn('unconfirmed model switch', self.cli('fallback', 'demo-1', code=2))
+        self.assertEqual(self.typed_texts(), ['/model anthropic/claude-opus-5-5'])
+        self.assertFalse(any(c[:2] == ['hc', 'send'] for c in self.calls))
+
+    def test_fallback_refuses_draft_appearing_right_before_typing(self):
+        self.limited_build()
+        draft = (
+            'Error: 429 Too Many Requests\n'
+            '───── /tmp ─\n'
+            'draft typed just before keys\n'
+            '─────\n'
+            '49K (18.0%) • 55 tok/s    gpt-6.3-astra • medium\n'
+            'Bifrost · on'
+        )
+        self.env['SCREEN_SEQ'] = json.dumps([self.env['SCREEN'], draft])
+        self.assertIn('empty Pi editor', self.cli('fallback', 'demo-1', code=2))
+        self.assertFalse(any(c[:2] in (['hc', 'keys'], ['hc', 'send']) for c in self.calls))
+
+    def test_fallback_refuses_unsupported_key_char_without_typing(self):
+        self.limited_build()
+        state = self.root/'state'/'dispatch'
+        state.mkdir(parents=True)
+        self.env['MODELS'] = f'{self.env["MODELS"]}\nvendor model:v1 128K'
+        (state/'fallback').write_text('vendor/model:v1\n')
+        self.assertIn('unsupported key', self.cli('fallback', 'demo-1', code=2))
+        self.assertFalse(any(c[:2] in (['hc', 'keys'], ['hc', 'send']) for c in self.calls))
+
+    def test_fallback_encodes_uppercase_letters_with_shift(self):
+        self.limited_build()
+        state = self.root/'state'/'dispatch'
+        state.mkdir(parents=True)
+        self.env['MODELS'] = f'{self.env["MODELS"]}\nVendor Model-A 128K'
+        (state/'fallback').write_text('Vendor/Model-A\n')
+        self.env.update(
+            SCREEN='Error: 429 Too Many Requests\n───── /tmp ─\n─────\n49K (18.0%) • 55 tok/s    gpt-6.3-astra • medium',
+            AFTER_MODEL='Current model: Vendor/Model-A',
+        )
+        self.cli('fallback', 'demo-1')
+        self.assertEqual(self.typed_commands(), [
+            ('t9', ['/', 'm', 'o', 'd', 'e', 'l', 'space',
+                    'shift+v', 'e', 'n', 'd', 'o', 'r', '/',
+                    'shift+m', 'o', 'd', 'e', 'l', '-', 'shift+a',
+                    'esc', 'enter']),
+        ])
 
     def test_go_with_issue_chat(self):
         self.env['ISSUE_CHAT'] = '1'
@@ -1907,8 +2042,8 @@ else:
         state.mkdir(parents=True)
         (state/'fallback').write_text('agy:gemini-4-neon-medium\nanthropic/claude-opus-5-5\n')
         self.cli('fallback', 'demo-1')
-        sends = [call[3] for call in self.calls if call[:2] == ['hc', 'send']]
-        self.assertEqual(sends[0], '/model anthropic/claude-opus-5-5')
+        self.assertEqual(self.typed_texts(), ['/model anthropic/claude-opus-5-5', '/bifrost pin'])
+        self.assertFalse(any(c[3].startswith('/') for c in self.calls if c[:2] == ['hc', 'send']))
 
     def run_labels(self, run):
         return [run[i + 1] for i, arg in enumerate(run) if arg == '--label']
