@@ -2302,11 +2302,15 @@ else:
         self.prepare('--model', 'provider/model\n- Tickets: demo-1 demo-9', code=2)
         self.assertFalse(self.tree.exists())
 
-    def test_explicit_new_path(self):
+    def test_explicit_worktree_outside_home_keeps_its_absolute_path(self):
+        home = self.root / 'home'
+        home.mkdir()
+        self.env['HOME'] = str(home)
         target = self.root / 'another folder'
         self.prepare('--worktree', target)
         self.assertEqual(self.git('branch', '--show-current', cwd=target), 'feat/demo-1-launch')
-        self.assertIn(str(target), self.loop.read_text())
+        self.assertIn(f'- Worktree: {target}\n', self.loop.read_text())
+        self.assertIn(f'- Worktree: {target} on feat/demo-1-launch\n', self.brief.read_text())
 
     def test_shared_loop_cannot_append_to_another_file(self):
         self.prepare()
