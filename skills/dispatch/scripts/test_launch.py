@@ -1824,6 +1824,22 @@ else:
                     self.assertIn(advice, error)
         self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
 
+    def test_granted_slot_starts_while_ready_says_waiting(self):
+        # docket-nwi.11: capacity grants on read; ready --go can still say waiting_for_slot.
+        self.prepare()
+        self.fill()
+        self.env['READY'] = '[{"id":"demo-1","pickup":"waiting_for_slot"}]'
+        self.env['CAPACITY'] = '{"status":"limit reached","running":4,"remaining":0,"next":["demo-1"]}'
+        self.assertIn('t9', self.cli('start', 'demo-1'))
+
+    def test_waiting_without_grant_still_refused(self):
+        self.prepare()
+        self.fill()
+        self.env['READY'] = '[{"id":"demo-1","pickup":"waiting_for_slot"}]'
+        self.env['CAPACITY'] = '{"status":"available","running":3,"remaining":1,"next":["demo-11"]}'
+        self.assertIn('not unclaimed in docket ready --go', self.cli('start', 'demo-1', code=2))
+        self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
+
     def test_legacy_capacity_uses_next(self):
         self.prepare()
         self.fill()

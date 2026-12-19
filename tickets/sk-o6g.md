@@ -2,7 +2,7 @@
 id: sk-o6g
 title: "Remove the tracked beads skill that Pi offers every skills build"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-19
+close_reason: "Merged in PR 220: removed the tracked .agents/skills/beads left by bd init; Pi builds no longer see a beads skill"
+stage: "end"
 ---
 
 ## For you

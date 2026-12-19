@@ -1,6 +1,6 @@
 # sk-4wr.3 — Pi turn-end checks
 
-Commit `911f437e96337af469e0abdec380d0656379e17b` on `feat/sk-4wr.3-pi-turn-end` in `/home/rpmessner/dev/utils/piturnend`. No push, ticket changes or installation. Pre-existing untracked `.pi/` untouched.
+Commit `911f437e96337af469e0abdec380d0656379e17b` on `feat/sk-4wr.3-pi-turn-end` in `~/dev/utils/piturnend`. No push, ticket changes or installation. Pre-existing untracked `.pi/` untouched.
 
 `pi/house-guard/index.ts` runs both shared programs through `hook-python.sh --stop` with the configured 5/15 second timeouts. The hooks decide roles. A JSON block on success or exit 2 with stderr feeds Pi one custom message and requests one continuation. Failures and warnings go into agent context without requesting work. `agent_settled` resets the re-entry guard. For question-like output the adapter projects successful current-prompt Bash calls into temporary private Claude JSONL for recorded-asks, then removes it. No pre-command behavior changed. Updated `test.ts` and the reference in `AGENTS.md`.
 
