@@ -54,8 +54,8 @@ Entries(s, seq) ==
 
 Last(s, seq) == IF seq = <<>> THEN s ELSE seq[Len(seq)]
 
-\* factory_step logs the stages in order. If one write fails it prints that one
-\* stage as a command to run by hand and returns: the later stages are dropped.
+\* factory_step logs the stages in order. If one write fails it prints the command
+\* for that stage and every later stage of the procedure, in order, and returns.
 Log(proc) ==
   LET seq == Steps(proc, stage) IN
   \/ /\ stage' = Last(stage, seq)
@@ -67,7 +67,7 @@ Log(proc) ==
           LET done == SubSeq(seq, 1, i - 1) IN
           /\ stage' = Last(stage, done)
           /\ logged' = Entries(stage, done)
-          /\ repair' = Append(repair, seq[i])
+          /\ repair' = repair \o SubSeq(seq, i, Len(seq))
 
 NoLog == logged' = <<>> /\ UNCHANGED <<stage, faults, repair>>
 
