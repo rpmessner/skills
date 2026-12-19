@@ -1114,7 +1114,8 @@ def prepare_round(ticket, source=None):
                                repo=Path.cwd(), report=report, previous_report=fields['Report'],
                                base=fields['Base SHA'], name=fields['Build name'], model=test_model)
         if source:
-            body = render(body, source, previous)
+            # The loop's Design lines are the one source of the pick; a fills file may not carry another.
+            body = render(body, source, previous, design=fields['Design'] or None)
         updates = {'Coordinator': coordinator, 'Brief': brief, 'Report': report,
                    'Fix rounds': int(fields['Fix rounds']) + 1, 'Round HEAD': head}
         if own:
@@ -1138,7 +1139,7 @@ MARKER = re.compile(r'^<<FILL: (.+?)>>(\r?\n|\Z)', re.MULTILINE)
 HEADING = re.compile(r'^## ([^\r\n]+)\r?\n?', re.MULTILINE)
 
 
-def render(text, source, previous=None):
+def render(text, source, previous=None, design=None):
     parts = HEADING.split(source.read_bytes().decode())
     sections = {}
     errors = []
@@ -1148,6 +1149,12 @@ def render(text, source, previous=None):
         if name in sections:
             errors.append(f'duplicate: {name}')
         sections[name] = body
+    if design:
+        # Quote lines under Specified are refreshed from docket at start, so they do not count here.
+        given = [line for line in sections.get('Design', '').splitlines() if line.strip() and not line.startswith('> ')]
+        if 'Design' in sections and given != design:
+            errors.append('Design: fills disagree with loop.md; leave ## Design out of the findings file')
+        sections['Design'] = '\n'.join(design) + '\n'
 
     if previous:
         if not sections.get('This round', '').strip():
@@ -1473,7 +1480,8 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
             if not ((resuming or restart or adopted) and capacity.get('status') == 'available' and type(remaining) is int and remaining > 0):
                 raise ValueError(f'{ticket} not in docket capacity next')
 
-        prompt = f'Read {brief} and do what it says.'
+        # The worker file holds the fixed builder rules; the brief holds only this build's task.
+        prompt = f'{fallback.worker_body()}\n\nRead {brief} and do what it says.'
         if harness == 'agy':
             settings = json.dumps({'trustedWorkspaces': [str(tree)]}, separators=(',', ':'))
             run_cmd = ['agy', '--settings', settings, '--model', model_name,
