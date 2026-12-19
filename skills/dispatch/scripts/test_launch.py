@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -1518,6 +1519,46 @@ else:
         self.assertEqual(self.worker_body().splitlines().count(rule), 1)
         self.assertNotIn('Create and change files', self.brief.read_text())
 
+    def assert_no_github_credentials(self, run, harness):
+        # hc gets its environment from the core, not the launch.py process.
+        # Seed the environment at the captured command boundary and run the real env wrapper.
+        tokens = ('GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN',
+                  'SSH_AUTH_SOCK')
+        inherited = dict(self.env, **dict.fromkeys(tokens, 'fixture'), GH_CONFIG_DIR=str(self.root),
+                         GIT_CONFIG_PARAMETERS="'credential.helper=!fixture'", GIT_TERMINAL_PROMPT='1',
+                         GIT_ASKPASS='echo')
+        wrapper = run[run.index('--') + 1:run.index(harness)]
+        env = json.loads(subprocess.check_output(
+            [*wrapper, sys.executable, '-c', 'import json, os; print(json.dumps(dict(os.environ)))'],
+            text=True, env=inherited))
+        self.assertFalse(set(tokens) & env.keys())
+        gh_dir = Path(env['GH_CONFIG_DIR'])
+        self.assertNotEqual(gh_dir, self.root)
+        self.assertEqual(list(gh_dir.iterdir()), [])
+        self.assertEqual(env['DEVSERVE_OWNER'], 'demo-build')
+        self.assertEqual(env['HOME'], inherited['HOME'])
+        self.assertEqual(env['GIT_TERMINAL_PROMPT'], '0')
+        ssh = shlex.split(env['GIT_SSH_COMMAND'])
+        for flag in ('IdentityFile=none', 'IdentityAgent=none', 'IdentitiesOnly=yes', 'BatchMode=yes'):
+            self.assertIn(flag, ssh)
+        self.assertEqual(ssh[ssh.index('-F') + 1], os.devnull)
+        git = subprocess.run(
+            ['git', '-C', self.tree, 'credential', 'fill'], input='protocol=https\nhost=github.com\n\n',
+            text=True, capture_output=True, env=env)
+        self.assertNotEqual(git.returncode, 0)
+        self.assertIn('terminal prompts disabled', git.stderr)
+        self.assertEqual(git.stdout, '')
+        return gh_dir
+
+    def test_start_isolates_github_credentials(self):
+        self.prepare()
+        self.fill()
+        self.git('config', '--local', 'credential.https://github.com.helper',
+                 '!f() { echo username=fixture; echo password=fixture; }; f', cwd=self.tree)
+        self.cli('start', 'demo-1')
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assert_no_github_credentials(run, 'pi')
+
     def test_two_ticket_start(self):
         self.prepare('--also', 'demo-2', '--model', 'provider/test')
         self.assertIn('demo-2', self.brief.read_text())
@@ -1526,10 +1567,12 @@ else:
         self.assertNotIn('Do not change ticket status', self.brief.read_text())
         self.fill()
         self.assertIn('t9', self.cli('start', 'demo-1'))
-        self.assertIn(['hc', 'run', '--bg', '--outlive-parent', '--json', '--name', 'demo-build',
-                       '--cwd', str(self.tree), '--label', 'ticket=demo-1', '--label', 'herdr.space=demo-build',
-                       '--', 'env', 'DEVSERVE_OWNER=demo-build', 'pi', '--model', 'provider/test',
-                       self.prompt(self.brief)], self.calls)
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertEqual(run[:run.index('--') + 2],
+                         ['hc', 'run', '--bg', '--outlive-parent', '--json', '--name', 'demo-build',
+                          '--cwd', str(self.tree), '--label', 'ticket=demo-1', '--label', 'herdr.space=demo-build',
+                          '--', 'env'])
+        self.assertEqual(run[run.index('pi'):], ['pi', '--model', 'provider/test', self.prompt(self.brief)])
         self.assertIn(['docket', 'hold', 'demo-2', '--reason', 'Built in the same build as demo-1',
                        '--waits-on', 'demo-1'], self.calls)
         self.assertIn('Terminal: t9', self.loop.read_text())
@@ -2496,6 +2539,7 @@ else:
         # Brief's read-only pi test session keeps a valid Pi model, not the agy model id.
         self.assertIn('- Test-session model: google-ai-ultra/gemini-4-neon\n', self.brief.read_text())
         run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assert_no_github_credentials(run, 'agy')
         agy_args = run[run.index('agy') + 1:]
         self.assertEqual(agy_args[:2], ['--settings', json.dumps({'trustedWorkspaces': [str(self.tree)]}, separators=(',', ':'))])
         self.assertEqual(agy_args[2:], ['--model', 'gemini-4-neon-medium', '--dangerously-skip-permissions',
@@ -2960,6 +3004,9 @@ else:
         self.prepare('--model', 'openai-codex/gpt-6.3-astra')
         self.fill()
         self.cli('start', 'demo-1')
+        first, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        first_gh_dir = self.assert_no_github_credentials(first, 'pi')
+        (first_gh_dir / 'hosts.yml').write_text('old build state')
         row = dict(address='t9', name='demo-build', state='finished', cwd=str(self.tree))
         self.env.update(
             ADDRESS='t10',
@@ -2974,6 +3021,7 @@ else:
         self.assertIn('ticket=demo-1', run)
         self.assertIn('herdr.space=demo-build', run)
         self.assertIn('--outlive-parent', run)
+        self.assertNotEqual(self.assert_no_github_credentials(run, 'pi'), first_gh_dir)
         self.assertEqual(run[run.index('pi'):],
                          ['pi', '--model', 'openai-codex/gpt-6.3-astra', '--session',
                           '01a2858e-de5f-752d-b318-336532e0b06a'])
@@ -3002,6 +3050,7 @@ else:
         run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
         self.assertIn('ticket=demo-1', run)
         self.assertIn('herdr.space=demo-build', run)
+        self.assert_no_github_credentials(run, 'agy')
         agy_args = run[run.index('agy'):]
         self.assertEqual(agy_args, [
             'agy', '--settings', json.dumps({'trustedWorkspaces': [str(self.tree)]}, separators=(',', ':')),

@@ -1387,6 +1387,23 @@ def restore_round(ticket, original, brief):
     brief.unlink(missing_ok=True)
 
 
+def build_command(ticket, name, tree, own, run_cmd):
+    # Each new terminal gets an empty gh directory, retired with the worktree's Git metadata.
+    gh_dir = tempfile.mkdtemp(prefix='dispatch-gh-', dir=git(tree, 'rev-parse', '--absolute-git-dir'))
+    unset = ('GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN',
+             'SSH_AUTH_SOCK', 'GIT_CONFIG_PARAMETERS')
+    ssh = ('ssh -F /dev/null -o IdentityFile=none -o IdentityAgent=none -o IdentitiesOnly=yes '
+           '-o BatchMode=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no')
+    # Reset HTTPS helpers without losing the ordinary Git config needed for local commits.
+    return ['hc', 'run', '--bg', '--outlive-parent', '--json', '--name', name,
+            '--cwd', tree, '--label', f'ticket={ticket}', '--label', f'herdr.space={name}',
+            *(['--label', f'scope={own}'] if own else []),
+            '--', 'env', *(f'-u{key}' for key in unset), f'DEVSERVE_OWNER={name}',
+            f'GH_CONFIG_DIR={gh_dir}', f'GIT_SSH_COMMAND={ssh}', 'GIT_TERMINAL_PROMPT=0',
+            'GIT_ASKPASS=', 'GIT_CONFIG_COUNT=1', 'GIT_CONFIG_KEY_0=credential.helper',
+            'GIT_CONFIG_VALUE_0=', *run_cmd]
+
+
 def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=None, slot_kind=None):
     event = 'restart' if restart else 'start'
     with ExitStack() as build, ExitStack() as registration:
@@ -1521,10 +1538,6 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
                        '--dangerously-skip-permissions', '-i', prompt]
         else:
             run_cmd = ['pi', '--model', model_name, prompt]
-        command = ['hc', 'run', '--bg', '--outlive-parent', '--json', '--name', name,
-                   '--cwd', tree, '--label', f'ticket={ticket}', '--label', f'herdr.space={name}',
-                   *(['--label', f'scope={own}'] if own else []),
-                   '--', 'env', f'DEVSERVE_OWNER={name}', *run_cmd]
         approved = check_approval(design, tickets, launching=not resuming, records=False)
         live_model = None
         if effect == 'send' and moving:
@@ -1588,7 +1601,8 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
             note(record, 'Launch', 'attempted')
         deadline = time.monotonic() + 60
         try:
-            address = live or json.loads(output(*command, timeout=60))['address']
+            address = live or json.loads(output(*build_command(ticket, name, tree, own, run_cmd),
+                                                timeout=60))['address']
             if not isinstance(address, str) or not address.strip():
                 raise ValueError('missing hc run address')
             note(record, 'Restart terminal' if restart else 'Terminal', address)
@@ -1780,14 +1794,10 @@ def resume(ticket):
                        '--conversation', session_id, '--dangerously-skip-permissions']
         else:
             run_cmd = ['pi', '--model', model_name, '--session', session_id]
-        command = ['hc', 'run', '--bg', '--outlive-parent', '--json', '--name', name,
-                   '--cwd', tree, '--label', f'ticket={ticket}', '--label', f'herdr.space={name}',
-                   *(['--label', f'scope={own}'] if own else []),
-                   '--', 'env', f'DEVSERVE_OWNER={name}', *run_cmd]
         instruct.check_stops(tickets)
         deadline = time.monotonic() + 60
         try:
-            address = json.loads(output(*command, timeout=60))['address']
+            address = json.loads(output(*build_command(ticket, name, tree, own, run_cmd), timeout=60))['address']
             if not isinstance(address, str) or not address.strip():
                 raise ValueError('missing hc run address')
             loop_record.record_terminal(record, loop_text, previous, address)
