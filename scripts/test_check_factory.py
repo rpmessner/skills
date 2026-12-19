@@ -78,6 +78,19 @@ class CheckFactoryCliTest(unittest.TestCase):
         self.assertIn("11 stages", result.stdout)
         self.assertIn("2 workers", result.stdout)
 
+    def test_scorer_with_unknown_source_fails(self):
+        root = self.make_factory(manifest=VALID_FACTORY + textwrap.dedent('''\
+            x-house:
+              scorers:
+                minutes_to_publish:
+                  description: Build-to-publish time.
+                  source: imaginary_clock
+        '''))
+        result = self.run_cli(str(root))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('scorers.minutes_to_publish.source', result.stdout)
+        self.assertIn("unknown source 'imaginary_clock'", result.stdout)
+
     def test_unreachable_stage_fails(self):
         orphan = textwrap.indent(textwrap.dedent("""\
             orphan:

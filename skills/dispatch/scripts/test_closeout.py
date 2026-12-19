@@ -3111,12 +3111,40 @@ class FactoryStageTest(CloseoutTest):
         self.assertTrue(all(s[2] == 'allowed' for s in self.stages()))
         self.assertEqual(json.loads((self.root/'stages').read_text())['x-1'], 'end')
 
+    def test_retire_records_declared_scores_from_the_first_publish(self):
+        self.prepare('--self')
+        self.by_hand('review', 'correct')
+        self.cli(*PUBLISH, '--gate', 'true')
+        loop = self.docs / 'loop.md'
+        prefix = '- Stage log: '
+        lines = loop.read_text().splitlines()
+        # Pin the two stage timestamps so elapsed time does not depend on the test machine.
+        for index, line in enumerate(lines):
+            if line.startswith(prefix):
+                entry = json.loads(line[len(prefix):])
+                if entry['to'] in ('build', 'publish'):
+                    entry['at'] = ('2026-12-19T10:00:00Z' if entry['to'] == 'build'
+                                   else '2026-12-19T10:12:30Z')
+                    lines[index] = prefix + json.dumps(entry)
+        lines.extend(['- Fix rounds: 1', '- Switch model: demo/first', '- Fallback model: demo/second',
+                      '- Restart model: demo/second'])
+        loop.write_text('\n'.join(lines) + '\n')
+        self.git(self.remote, 'update-ref', 'refs/heads/main', 'feat/demo')
+        self.git(self.tree, 'branch', '--unset-upstream')
+        self.cli(*RETIRE)
+        scores = [json.loads(line.split(': ', 1)[1]) for line in loop.read_text().splitlines()
+                  if line.startswith('- Scores: ')]
+        self.assertEqual(scores, [dict(first_pass_clean=False, fix_rounds=1,
+                                       minutes_to_publish=12.5, model_switches=2)])
+
     def test_records_pull_request_carries_the_loop_record_with_its_log(self):
+        self.use_real_documents()
         self.retire_merged()
         self.cli(*RECORDS)
         loop = self.git(self.remote, 'show', 'chore/x-1-records:builds/x-1/loop.md')
         self.assertIn('"from": "close-out"', loop)
         self.assertIn('"to": "end"', loop)
+        self.assertIn('- Scores: {"first_pass_clean": true,', loop)
 
     def test_retiring_an_unchanged_build_logs_abandon_to_end(self):
         self.prepare('--self')
@@ -3128,6 +3156,7 @@ class FactoryStageTest(CloseoutTest):
         self.assertEqual(self.stages()[-1][1], 'design')
         self.cli('retire', 'x-1', '--design-round', '--discard-design-branch')
         self.assertEqual(self.stages()[-1][1], 'design')
+        self.assertNotIn('- Scores:', (self.docs/'loop.md').read_text())
 
 
 # FactoryStageTest reuses CloseoutTest's fixtures; run only its own tests.
