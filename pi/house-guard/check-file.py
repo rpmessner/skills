@@ -89,7 +89,7 @@ def protect(path):
 
 
 # Commands whose operands are deleted (mv: its sources; find: its start paths, with -delete).
-REMOVERS = {'rm', 'rmdir', 'unlink', 'shred'}
+REMOVERS = {'rm', 'rmdir', 'unlink', 'shred', 'trash', 'trash-put'}
 
 
 def removed(args):

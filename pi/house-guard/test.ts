@@ -305,6 +305,7 @@ expect("block", `/usr/bin/rm -rf "${docketHome}"`, linked, ownerRefusal);
 expect("block", `/usr/bin/rm -rf "${docketHome}/"`, linked, ownerRefusal);
 expect("block", `/usr/bin/rm -r "${dataHome}"`, linked, ownerRefusal);
 expect("block", `/usr/bin/rmdir "${docketHome}"`, linked, ownerRefusal);
+expect("block", `trash "${docketHome}"`, linked, ownerRefusal);
 expect("block", `mv "${docketHome}" /tmp/x`, linked, ownerRefusal);
 expect("block", `find "${docketHome}" -delete`, linked, ownerRefusal);
 expect("block", `find "${docketHome}" -name x -delete`, linked, ownerRefusal);
