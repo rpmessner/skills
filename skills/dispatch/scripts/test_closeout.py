@@ -324,7 +324,6 @@ class CloseoutTest(unittest.TestCase):
         self.git(self.repo, 'switch', '-qc', 'work')
         self.git(self.repo, 'commit', '-qm', 'integration', '--allow-empty')
         self.git(self.repo, 'push', '-q', 'origin', 'work')
-        self.git(self.repo, 'switch', '-q', 'main')
         return self.git(self.repo, 'rev-parse', 'origin/work')
 
     def test_linked_publish_regate_approved_retire(self):
@@ -365,7 +364,6 @@ class CloseoutTest(unittest.TestCase):
 
     def test_work_publish_retire(self):
         base = self.work_branch()
-        main = self.git(self.repo, 'rev-parse', 'HEAD')
         self.assertIn(URL, self.publish())
         self.assertIn('gh pr create --base work', self.calls.read_text())
         self.assertEqual(self.git(self.remote, 'merge-base', 'feat/demo', 'work'), base)
@@ -374,7 +372,8 @@ class CloseoutTest(unittest.TestCase):
         self.git(self.remote, 'update-ref', 'refs/heads/work', 'feat/demo')
         self.git(self.tree, 'branch', '--unset-upstream')
         self.cli(*RETIRE)
-        self.assertEqual(self.git(self.repo, 'rev-parse', 'HEAD'), main)
+        # Retire fast-forwards the main checkout, which holds the work branch, to the merge.
+        self.assertEqual(self.git(self.repo, 'rev-parse', 'HEAD'), self.git(self.remote, 'rev-parse', 'work'))
         self.assertFalse(self.tree.exists())
 
     def test_work_approved(self):
@@ -452,7 +451,6 @@ class CloseoutTest(unittest.TestCase):
         self.git(self.repo, 'add', 'builds')
         self.git(self.repo, 'commit', '-qm', 'integration records')
         self.git(self.repo, 'push', '-q', 'origin', 'work')
-        self.git(self.repo, 'switch', '-q', 'main')
         self.docs.mkdir(parents=True, exist_ok=True)
         self.report.write_text('tested')
         self.body.write_text('changed')
@@ -478,7 +476,7 @@ class CloseoutTest(unittest.TestCase):
         base = self.work_branch()
         self.git(self.tree, 'merge', '--ff-only', base)
         _, head, body, _, _ = self.design_body(base)
-        self.body.write_text(body.replace(base, self.git(self.repo, 'rev-parse', 'HEAD')))
+        self.body.write_text(body.replace(base, self.git(self.repo, 'rev-parse', 'HEAD~1')))
         self.assertIn(f'Captured: {base} {head}', self.publish(2))
         self.body.write_text(body)
         self.assertIn(URL, self.publish())
