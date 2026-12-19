@@ -466,7 +466,8 @@ await lint("allow", "new member inherits exactly");
 commit();
 for (const path of ["clippy.toml", ".clippy.toml", "rustfmt.toml", ".rustfmt.toml", "deny.toml", "rust-toolchain",
 	"rust-toolchain.toml", "mise.toml", ".mise.toml", ".cargo/config.toml", "guard/lints.floor.toml",
-	"guard/text-baseline.toml", "scripts/sub/check", ".github/workflows/test.yml"]) {
+	"guard/text-baseline.toml", "scripts/gate.sh", "scripts/lint_floor.py", "scripts/guard-text.sh",
+	"scripts/guard_text.py", ".github/workflows/test.yml"]) {
 	add(path, "x=true");
 	await lint("block", `add ${path}`);
 	commit();
@@ -477,6 +478,16 @@ for (const path of ["clippy.toml", ".clippy.toml", "rustfmt.toml", ".rustfmt.tom
 	await lint("block", `delete ${path}`);
 	commit();
 }
+// Only the four gate scripts above are lint approval paths (dot-78e). Other scripts stay ordinary.
+add("scripts/sub/check", "x=true");
+await lint("allow", "add scripts/sub/check");
+commit();
+add("scripts/sub/check", "x=false");
+await lint("allow", "edit scripts/sub/check");
+commit();
+run("rm", "-q", "--", "scripts/sub/check");
+await lint("allow", "delete scripts/sub/check");
+commit();
 add("clippy.toml", "x=true");
 commit();
 run("mv", "clippy.toml", "ordinary");
