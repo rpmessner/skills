@@ -29,6 +29,8 @@ Edges == {
 
 Wildcard == {"end"}
 
+RetryUnlogged == TRUE
+
 StepRows ==
   (<<"abandoned", "*">> :> <<"end">>) @@
   (<<"abandoned", "end">> :> <<>>) @@

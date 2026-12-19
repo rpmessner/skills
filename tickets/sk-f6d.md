@@ -2,7 +2,7 @@
 id: sk-f6d
 title: "Cut skills build gate time: the dispatch suite runs twice at nice 19"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "correct"
+closed: 2026-12-19
+close_reason: "Merged in PR 213: gate timings recorded per command, module timeout, skills line moved to house.yaml"
+stage: "end"
 ---
 
 ## For you
