@@ -2,7 +2,7 @@
 id: sk-vpo
 title: "launch.py round ignores a design pick recorded with launch.py design"
 type: bug
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-19
+close_reason: "Merged in PR 231: round renders the loop's recorded design pick; findings with a different pick are refused before anything is written."
+stage: "end"
 ---
 
 ## For you
