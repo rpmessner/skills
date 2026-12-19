@@ -42,7 +42,7 @@ Codex has no house guard of its own. Each `codex exec` the runner starts turns o
 - `-c hooks.PreToolUse=[...]` runs the unchanged `~/.claude/hooks/block-dangerous-shell.sh` on every Bash call (matcher `^Bash$`).
 - `--dangerously-bypass-hook-trust` lets that hook run without trust stored in `~/.codex`. Without it Codex skips the hook.
 - `-c approval_policy="never"` makes a sandbox refusal final instead of asking a reviewer.
-- `--json`: the review is the last `agent_message`. Per-turn token usage comes from `turn.completed`. Hook refusals are logged on stderr as `Command blocked by PreToolUse hook: ...`.
+- `--json`: a clean exit with `turn.completed` is a success, whatever stderr says (user MCP servers log warnings such as `authentication required` there). The review is the last `agent_message`. Per-turn token usage comes from `turn.completed`. Hook refusals are logged on stderr as `Command blocked by PreToolUse hook: ...`.
 
 Edits are not hooked: Codex sends `apply_patch` text, not a file path, so the edit guard cannot judge them. The read-only sandbox stops writes instead. Nothing is written to `~/.codex` or the fixture.
 
