@@ -524,6 +524,21 @@ else:
         self.env['LOOP'] = 'null'
         self.unchanged('start', 'invalid docket doc show')
 
+    def test_sent_back_round_after_approval_logs_out_of_integrate_to_correct(self):
+        self.live_build('idle')
+        self.loop.write_text(self.loop.read_text() + ''.join(
+            '- Stage log: ' + json.dumps(dict(at='2026-12-18T10:00:00Z', kind='stage', graph='allowed', reason='r',
+                                              evidence='e', foreman='t9', **{'from': frm, 'to': to})) + '\n'
+            for frm, to in [('build', 'review'), ('review', 'publish'), ('publish', 'merge-approval'),
+                            ('merge-approval', 'integrate')]))
+        (self.root/'stages.json').write_text(json.dumps({'demo-1': 'integrate'}))
+        source = self.root/'findings.md'
+        source.write_text('## This round\nFix the failed check.')
+        self.cli('round', 'demo-1', '--from', source)
+        self.assertEqual([s[:2] for s in self.stages()[-2:]], [('integrate', 'review'), ('review', 'correct')])
+        self.assertTrue(all(s[2] == 'allowed' for s in self.stages()))
+        self.assertEqual(self.docket_stage(), 'correct')
+
     def test_round_requires_launched_build(self):
         self.prepare()
         self.unchanged('round', 'no launched terminal')
