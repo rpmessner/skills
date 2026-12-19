@@ -328,7 +328,6 @@ class CloseoutTest(unittest.TestCase):
         self.git(self.repo, 'switch', '-qc', 'work')
         self.git(self.repo, 'commit', '-qm', 'integration', '--allow-empty')
         self.git(self.repo, 'push', '-q', 'origin', 'work')
-        self.git(self.repo, 'switch', '-q', 'main')
         return self.git(self.repo, 'rev-parse', 'origin/work')
 
     def test_linked_publish_regate_approved_retire(self):
@@ -369,7 +368,6 @@ class CloseoutTest(unittest.TestCase):
 
     def test_work_publish_retire(self):
         base = self.work_branch()
-        main = self.git(self.repo, 'rev-parse', 'HEAD')
         self.assertIn(URL, self.publish())
         self.assertIn('gh pr create --base work', self.calls.read_text())
         self.assertEqual(self.git(self.remote, 'merge-base', 'feat/demo', 'work'), base)
@@ -378,7 +376,8 @@ class CloseoutTest(unittest.TestCase):
         self.git(self.remote, 'update-ref', 'refs/heads/work', 'feat/demo')
         self.git(self.tree, 'branch', '--unset-upstream')
         self.cli(*RETIRE)
-        self.assertEqual(self.git(self.repo, 'rev-parse', 'HEAD'), main)
+        # Retire fast-forwards the main checkout, which holds the work branch, to the merge.
+        self.assertEqual(self.git(self.repo, 'rev-parse', 'HEAD'), self.git(self.remote, 'rev-parse', 'work'))
         self.assertFalse(self.tree.exists())
 
     def test_work_approved(self):
@@ -456,7 +455,6 @@ class CloseoutTest(unittest.TestCase):
         self.git(self.repo, 'add', 'builds')
         self.git(self.repo, 'commit', '-qm', 'integration records')
         self.git(self.repo, 'push', '-q', 'origin', 'work')
-        self.git(self.repo, 'switch', '-q', 'main')
         self.docs.mkdir(parents=True, exist_ok=True)
         self.report.write_text('tested')
         self.body.write_text('changed')
@@ -482,7 +480,7 @@ class CloseoutTest(unittest.TestCase):
         base = self.work_branch()
         self.git(self.tree, 'merge', '--ff-only', base)
         _, head, body, _, _ = self.design_body(base)
-        self.body.write_text(body.replace(base, self.git(self.repo, 'rev-parse', 'HEAD')))
+        self.body.write_text(body.replace(base, self.git(self.repo, 'rev-parse', 'HEAD~1')))
         self.assertIn(f'Captured: {base} {head}', self.publish(2))
         self.body.write_text(body)
         self.assertIn(URL, self.publish())
@@ -1931,6 +1929,93 @@ No'''
         self.cli(*PUBLISH, '--gate', 'false', code=1)
         self.assertFalse(path.exists())
 
+    def side_commit(self, name, path, text, parent='main'):
+        """A commit on origin, not yet on any branch, that a gate can make origin's tip."""
+        clone = self.root/f'side-{name}'
+        self.git(self.root, 'clone', '-q', self.remote, clone)
+        self.git(clone, 'checkout', '-q', parent)
+        (clone/path).write_text(text)
+        self.git(clone, 'add', path)
+        self.git(clone, '-c', 'user.name=other', '-c', 'user.email=o@example.org', 'commit', '-qm', name)
+        self.git(clone, 'push', '-q', 'origin', f'HEAD:refs/side/{name}')
+        return self.git(clone, 'rev-parse', 'HEAD')
+
+    def moving_gate(self, ref, *tips):
+        """A gate that records each run and moves origin's ref to the next tip on each of its first runs."""
+        (self.root/'moves').write_text(''.join(f'{tip}\n' for tip in tips))
+        return ('echo ran >> "$HOME/runs"; tip=$(head -n1 "$HOME/moves"); sed -i 1d "$HOME/moves"; '
+                f'[ -z "$tip" ] || git -C "$HOME/origin.git" update-ref refs/heads/{ref} "$tip"')
+
+    def test_publish_merges_a_base_moved_during_gates_and_reruns_them_once(self):
+        moved = self.side_commit('moved', 'other', 'from main')
+        out = self.cli(*PUBLISH, '--gate', self.moving_gate('main', moved), '--gate', 'true')
+        self.assertIn(URL, out)
+        self.assertIn(f'base moved to {moved}; merging it and rerunning the gates', out)
+        self.assertNotIn('sync and recapture', out)
+        self.assertEqual((self.root/'runs').read_text().splitlines(), ['ran'] * 2)
+        pushed = self.git(self.remote, 'rev-parse', 'feat/demo')
+        self.assertEqual(self.git(self.remote, 'show', 'feat/demo:other'), 'from main')
+        self.assertEqual(self.git(self.remote, 'show', '-s', '--format=%P', pushed).split()[1], moved)
+        self.assertEqual(self.git(self.remote, 'log', '--merges', '--format=%s', 'feat/demo').splitlines(),
+                         ['chore(x-1): merge main into feat/demo'])  # Main had not moved before publish.
+        record = json.loads((self.docs/'gates.json').read_text())
+        self.assertEqual((record['tip'], record['base']), (pushed, moved))
+        self.assertEqual([g['command'] for g in record['gates']][1:], ['true'])
+        self.assertNotIn('tested', record)
+        self.assertEqual(self.calls.read_text().count('gh pr create'), 1)
+
+    def test_publish_reruns_a_reused_gate_pass_when_the_base_moves(self):
+        command = 'echo ran >> "$HOME/runs"'
+        self.work_branch()
+        self.cli('gate', 'x-1', '--gate', command)
+        moved = self.side_commit('moved', 'other', 'from work', parent='origin/work')
+        # The pass is reused through publish's first merge, after which work moves.
+        hook = self.repo/'.git/hooks/post-merge'
+        hook.write_text(f'#!/bin/sh\nunset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE\n{self.moving_gate("work", moved).split("; ", 1)[1]}\n')
+        hook.chmod(0o755)
+        out = self.cli(*PUBLISH, '--gate', command)
+        self.assertIn(URL, out)
+        self.assertIn(f'base moved to {moved}', out)
+        self.assertEqual((self.root/'runs').read_text().splitlines(), ['ran'] * 2)
+        record = json.loads((self.docs/'gates.json').read_text())
+        self.assertEqual((record['tip'], record['base']), (self.git(self.remote, 'rev-parse', 'feat/demo'), moved))
+
+    def test_publish_stops_when_the_moved_base_conflicts(self):
+        (self.tree/'code').write_text('branch')
+        self.git(self.tree, 'commit', '-qam', 'branch change')
+        moved = self.side_commit('moved', 'code', 'main change')
+        out = self.cli(*PUBLISH, '--gate', self.moving_gate('main', moved), code=1)
+        self.assertIn('failed at merge_moved_base main: base moved; sync and recapture', out)
+        self.assertEqual((self.root/'runs').read_text().splitlines(), ['ran'])
+        self.assertIn('CONFLICT', out)
+        self.assertEqual(self.git(self.remote, 'branch', '--list', 'feat/demo'), '')
+        self.assertFalse((self.root/'body').exists())
+        self.assertFalse(Path(self.git(self.tree, 'rev-parse', '--git-path', 'MERGE_HEAD')).exists())
+        self.assertEqual(self.git(self.tree, 'status', '--porcelain'), '')
+        # The pass at the head publish stopped on stays for the coordinator's rerun after sync.
+        record = json.loads((self.docs/'gates.json').read_text())
+        self.assertEqual(record['tip'], self.git(self.tree, 'rev-parse', 'HEAD'))
+
+    def test_publish_stops_when_the_base_moves_again_during_the_rerun(self):
+        first = self.side_commit('first', 'one', '1')
+        second = self.side_commit('second', 'two', '2', parent='origin/main')
+        out = self.cli(*PUBLISH, '--gate', self.moving_gate('main', first, second), code=1)
+        self.assertIn('failed at push feat/demo: base moved; sync and recapture', out)
+        self.assertEqual((self.root/'runs').read_text().splitlines(), ['ran'] * 2)
+        self.assertEqual(self.git(self.remote, 'branch', '--list', 'feat/demo'), '')
+        self.assertNotIn('gh pr create', self.calls.read_text())
+
+    def test_design_publish_still_stops_on_a_moved_base(self):
+        base = self.git(self.repo, 'rev-parse', 'HEAD')
+        _, _, body, _, _ = self.design_body(base)
+        self.body.write_text(body)
+        self.report.write_text('final report')
+        moved = self.side_commit('moved', 'other', 'from main')
+        out = self.cli(*PUBLISH, '--gate', self.moving_gate('main', moved), code=1)
+        self.assertIn('failed at push feat/demo: base moved; sync and recapture', out)
+        self.assertEqual((self.root/'runs').read_text().splitlines(), ['ran'])
+        self.assertEqual(self.git(self.remote, 'branch', '--list', 'feat/demo'), '')
+
     def test_gate_failure(self):
         out = self.cli(*PUBLISH, '--gate', 'true', '--gate', 'false', code=1)
         self.assertIn('completed', out)
@@ -2963,6 +3048,13 @@ class FactoryStageTest(CloseoutTest):
                          [('build', 'review'), ('review', 'publish'), ('publish', 'merge-approval')])
         self.assertTrue(all(s[2] == 'allowed' for s in self.stages()))
         self.assertEqual(json.loads((self.root/'stages').read_text())['x-1'], 'merge-approval')
+
+    def test_moved_base_retry_logs_publish_once(self):
+        self.prepare('--self')
+        moved = self.side_commit('moved', 'other', 'from main')
+        self.cli(*PUBLISH, '--gate', self.moving_gate('main', moved))
+        self.assertEqual([s[:2] for s in self.stages()[3:]],
+                         [('build', 'review'), ('review', 'publish'), ('publish', 'merge-approval')])
 
     def test_build_pull_request_never_carries_the_loop_record(self):
         self.prepare('--self')
