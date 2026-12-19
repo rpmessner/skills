@@ -594,6 +594,7 @@ FACTORY_STEPS = {
     ('round', 'review'): ('correct',),
     ('round', 'try-it'): ('build',),
     ('round', 'merge-approval'): ('review', 'build'),  # Sent back: the head changes.
+    ('round', 'publish'): ('review', 'correct'),  # Gates passed, no pull request yet: findings still come back first.
     ('publish', 'build'): ('review', 'publish'),
     ('publish', 'correct'): ('review', 'publish'),
     ('publish', 'review'): ('publish',),
