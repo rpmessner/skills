@@ -306,6 +306,7 @@ else:
                                 capture_output=True, text=True, timeout=10)
         self.calls = [json.loads(line) for line in self.log.read_text().splitlines()]
         self.assertEqual(result.returncode, code, result.stderr)
+        self.stdout = result.stdout
         return result.stdout.strip() if not code else result.stderr
 
     def prepare(self, *args, branch='feat/demo-1-launch', **kwargs):
@@ -425,6 +426,39 @@ else:
         self.assertIn('- Fix rounds: 1\n', self.loop.read_text())
         self.assertNotIn('- Fix rounds: 2\n', self.loop.read_text())
 
+    def previous_terminal_loop(self):
+        self.park()  # Terminal t9, launched by an earlier start.
+        self.loop.write_text(self.loop.read_text().replace('- Terminal: t9\n', '- Previous terminal: t8\n- Terminal: t9\n'))
+        self.env.update(TERMINALS='[{"address":"t9","name":"demo-build","state":"finished"}]',
+                        READY='[{"id":"demo-1","pickup":"unclaimed"}]')
+        source = self.root / 'findings.md'
+        source.write_text('## This round\nFix the gate.')
+        return source
+
+    def test_round_on_loop_with_previous_terminal_writes_one(self):
+        source = self.previous_terminal_loop()
+        self.env.update(CAPACITY='{"running":0,"next":["demo-1"]}')
+        self.assertEqual(self.cli('round', 'demo-1', '--from', source).splitlines()[-1], 't10')
+        loop = self.loop.read_text()
+        self.assertEqual(re.findall('^- Previous terminal: (.*)$', loop, re.M), ['t9'])
+        self.assertEqual(re.findall('^- Terminal: (.*)$', loop, re.M), ['t10'])
+        self.assertIn(str(self.docs / 'brief-r2.md'), self.stdout.splitlines())
+
+    def test_refused_round_at_start_rolls_back_with_rerun_hint(self):
+        source = self.previous_terminal_loop()
+        self.env['CAPACITY'] = '{"running":1,"next":[],"remaining":0,"status":"limit reached"}'
+        before = self.loop.read_bytes()
+        self.log.write_text('')
+        stderr = self.cli('round', 'demo-1', '--from', source, code=2)
+        self.assertIn('limit reached', stderr)
+        self.assertIn('rolled back', stderr)
+        self.assertIn(f'launch.py round demo-1 --from {source}', stderr)
+        self.assertEqual(self.stdout, '')
+        self.assertEqual(self.loop.read_bytes(), before)
+        self.assertFalse((self.docs / 'brief-r2.md').exists())
+        self.assertFalse((self.docs / 'report-r2.md').exists())
+        self.assertFalse(any(c[:2] in (['hc', 'run'], ['hc', 'send'], ['docket', 'stage']) for c in self.calls))
+
     def test_refused_round_on_other_pickup_leaves_documents_untouched(self):
         self.live_build('idle')
         source = self.root / 'findings.md'
@@ -508,7 +542,7 @@ else:
         third = Path(self.cli('round', 'demo-1'))
         self.assertIn(str(self.docs/'report-r2.md'), third.read_text())
         loop = self.loop.read_text()
-        self.assertEqual(re.findall('^- Previous terminal: (.*)$', loop, re.M), ['t9', 't10'])
+        self.assertEqual(re.findall('^- Previous terminal: (.*)$', loop, re.M), ['t10'])
         self.assertIn('- Fix rounds: 2\n', loop)
         self.assertNotIn('- Terminal:', loop)
 
