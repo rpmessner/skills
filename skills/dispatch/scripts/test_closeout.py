@@ -2180,20 +2180,33 @@ fi
         self.assertNotIn('hc send t6', calls)
         self.assertEqual(calls.count('hc send t5 '), 2)
 
-    def test_hand_over_and_queue_refuse_records_only(self):
-        # docket-0my: only `approved` takes records_only; hand-over and queue still need Approve.
+    def test_hand_over_skips_records_only(self):
+        one, _, _ = self.queue_builds()
+        self.env.update(RECORDS_ONLY=one['url'], HC_TERMINAL_ID='t3')
+        url = one['url']
+        output = self.cli('hand-over', 'x-1')
+        self.assertIn(f'skip {url}: records only; merge with closeout.py approved --pull {url}',
+                      output.splitlines())
+        self.assertNotIn('gh pr merge', output)
+        calls = self.calls.read_text()
+        self.assertNotIn('docket note', calls)
+        self.assertNotIn('hc send', calls)
+
+    def test_queue_continues_past_records_only(self):
         one, _, own = self.queue_builds()
-        self.env['RECORDS_ONLY'] = one['url']
         self.env['HC_TERMINAL_ID'] = 't3'
-        error = self.cli('hand-over', 'x-1', code=2)
-        self.assertIn(f"{one['url']}: owner must press Approve", error)
-        self.env['HC_TERMINAL_ID'] = 't5'
-        self.env['RECORDS_ONLY'] = own['url']
-        for args in (('queue',), ('queue', '--gate')):
-            with self.subTest(args=args):
-                error = self.cli(*args, code=2)
-                self.assertIn(f"{own['url']}: owner must press Approve", error)
-                self.assertNotIn('gh pr merge', error)
+        self.cli('hand-over', 'x-1')
+        url = own['url']
+        self.env.update(RECORDS_ONLY=url, HC_TERMINAL_ID='t5')
+        (self.docs.parent/'x-3'/'gates.json').unlink()
+        skip = f'skip {url}: records only; merge with closeout.py approved --pull {url}'
+        pin = f"x-1 {one['url']} {one['headRefOid']}"
+        self.assertEqual(self.cli('queue').splitlines(), [skip, pin])
+        self.assertEqual(self.cli('queue', '--gate').splitlines(), [
+            skip, f'{pin} ready to merge',
+            f"gh pr merge 1 --merge --repo demo/alpha --match-head-commit {one['headRefOid']}",
+        ])
+        self.assertNotIn('gh pr merge', self.calls.read_text())
 
     def test_queue_order_and_pins(self):
         one, two, own = self.queue_builds()

@@ -1006,7 +1006,8 @@ RECORDS_ONLY = 'records_only'
 
 def require_approval(a, url, *, listed_head=None):
     """Return the pinned merge command and the approval: the owner's approved_at (parsed for queue),
-    or RECORDS_ONLY when docket allowed the head without an owner."""
+    or RECORDS_ONLY when docket allowed the head without an owner. Only `approved` gets a
+    merge command for RECORDS_ONLY."""
     pull = re.fullmatch(r'https://github\.com/([A-Za-z0-9_-]+)/([A-Za-z0-9_.-]+)/pull/([1-9][0-9]*)', url)
     require(pull and pull[2] not in ('.', '..') and int(pull[3]) < 2**64, 'invalid pull request URL')
     target = query('pull', 'checkout', url)
@@ -1048,8 +1049,7 @@ def require_approval(a, url, *, listed_head=None):
     required = {'version', 'pull', 'head', 'approved', 'reason'}
     # docket-0my: records_only allows a pull changing only records into the work branch of a
     # project with records_merge on, once its required checks pass. No owner time applies.
-    # Only `approved` takes it; hand-over and queue still need the owner's Approve.
-    allowed = ('owner_approved', RECORDS_ONLY) if a.command == 'approved' else ('owner_approved',)
+    allowed = ('owner_approved', RECORDS_ONLY)
     require(isinstance(record, dict) and record.keys() - {'approved_at'} == required
             and type(record['version']) is int and record['version'] == 1 and record['pull'] == url
             and isinstance(record['head'], str) and re.fullmatch('[0-9a-f]{40}', record['head'])
@@ -1058,6 +1058,8 @@ def require_approval(a, url, *, listed_head=None):
     at = record.get('approved_at')
     if record['reason'] == RECORDS_ONLY:
         require(at is None, need)
+        if a.command != 'approved':
+            return None, RECORDS_ONLY
         at = RECORDS_ONLY
     elif a.command == 'queue' or at is not None:
         at = merge_queue.parse_approved_at(url, at)
@@ -1131,6 +1133,10 @@ def handover_note(url, head):
     return f'[hand-over] {url} {head}'
 
 
+def skip_records_only(url):
+    print(f'skip {url}: records only; merge with closeout.py approved --pull {url}')
+
+
 def hand_over(a):
     scope = session_scope(coordinator=True)
     require(scope, 'hand-over requires an initiative coordinator')
@@ -1139,7 +1145,10 @@ def hand_over(a):
     require(a.scope == scope, 'build outside coordinator scope')
     pr = build_pull(a)
     require(pr['isCrossRepository'] is False, 'need a same-repo PR')
-    require_approval(a, pr['url'], listed_head=pr['headRefOid'])
+    _, at = require_approval(a, pr['url'], listed_head=pr['headRefOid'])
+    if at == RECORDS_ONLY:
+        skip_records_only(pr['url'])
+        return
     note = handover_note(pr['url'], pr['headRefOid'])
     run('docket', 'note', a.ticket, note)
     notify(None, f'{a.ticket} {note}')
@@ -1783,6 +1792,8 @@ def candidates(a):
         if 'verify' not in effects:
             continue
         command, item.at = require_approval(item, item.url, listed_head=item.head)
+        if item.at == RECORDS_ONLY:
+            skip_records_only(item.url)
         item.state, effects = merge_queue.step(state, 'approved' if command else 'unapproved')
         if 'order' not in effects:
             continue
