@@ -3072,6 +3072,22 @@ else:
         self.assertTrue(all(s[2] == 'allowed' for s in self.stages()))
         self.assertEqual(self.docket_stage(), 'correct')
 
+    def test_fix_round_at_merge_approval_logs_review_correct(self):
+        # Sent back before Approve: the pull request is open and the head changes, so it logs correct like integrate.
+        self.live_build('idle')
+        steps = [('build', 'review'), ('review', 'publish'), ('publish', 'merge-approval')]
+        self.loop.write_text(self.loop.read_text() + ''.join(
+            '- Stage log: ' + json.dumps(dict(at='2026-12-19T10:00:00Z', kind='stage', **{'from': f, 'to': t},
+                                              graph='allowed', reason='r', evidence='e', foreman='t1')) + '\n'
+            for f, t in steps))
+        (self.root/'stages.json').write_text(json.dumps({'demo-1': 'merge-approval'}))
+        source = self.root/'findings.md'
+        source.write_text('## This round\nFix the failed check.')
+        self.cli('round', 'demo-1', '--from', source)
+        self.assertEqual([s[:2] for s in self.stages()[-2:]], [('merge-approval', 'review'), ('review', 'correct')])
+        self.assertTrue(all(s[2] == 'allowed' for s in self.stages()))
+        self.assertEqual(self.docket_stage(), 'correct')
+
     def test_restart_logs_recovery_then_build(self):
         self.failed_start()
         self.assertEqual(self.stages()[-1][1], 'prepare')
