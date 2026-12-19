@@ -121,6 +121,27 @@ def git_phase(a):
         yield
 
 
+def local_gate_base(names):
+    require(not any(os.environ.get(key) for key in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE')),
+            'explicit Git directory, worktree or index override')
+    require(SYNC['line']('rev-parse', '--show-toplevel') == str(Path.cwd()) and Path('.git').is_dir(),
+            'run at the root of the main checkout')
+    require(not Path('.git/MERGE_HEAD').exists(), 'merge in progress')
+    if names is None:
+        try:
+            head = SYNC['line']('symbolic-ref', '-q', 'refs/remotes/origin/HEAD')
+        except subprocess.CalledProcessError:
+            head = ''
+        prefix = 'refs/remotes/origin/'
+        require(head.startswith(prefix) and head[len(prefix):] not in ('', 'HEAD'),
+                'missing local origin/HEAD; ask the coordinator to sync origin')
+        default = work = head[len(prefix):]
+    else:
+        default, work = names
+    SYNC['require_checkout'](default, names)
+    return default, work, SYNC['remote_tip'](work)
+
+
 def checkout_base(a, *, refresh=False):
     project = SYNC['project']() if refresh else a.project
     require(project[0] == a.project[0], 'code_repo changed; retry')
@@ -129,8 +150,9 @@ def checkout_base(a, *, refresh=False):
     if code and a.command == 'records':
         names = None
     with SYNC['in_checkout'](CODE):
-        dry_run = a.command == 'gate' or (a.command == 'records' and a.list)
-        return SYNC['checkout_base'](names, linked=bool(code), dry_run=dry_run)
+        if a.command == 'gate':
+            return local_gate_base(names)
+        return SYNC['checkout_base'](names, linked=bool(code), dry_run=a.command == 'records' and a.list)
 
 
 def checkout(a):
@@ -808,7 +830,8 @@ def gates(a):
         record = safe_path(Path.cwd(), a.pr.parent/'gates.json')
         record.unlink(missing_ok=True)  # A failed rerun must not leave a green receipt.
         results = run_gates(a, a.tree, a.branch, a.head)
-        save_record(record, dict(base=a.target, tip=a.head, gates=results))
+        base_source = 'local_tracking_ref' if a.command == 'gate' else 'origin'
+        save_record(record, dict(base=a.target, base_source=base_source, tip=a.head, gates=results))
     if a.command == 'publish' and not a.moved:
         # A failed gate leaves the build where review found it, so its fix round reads as findings.
         # A rerun after a moved base stays in publish, already logged.
