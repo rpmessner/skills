@@ -2,7 +2,7 @@
 id: sk-fs1
 title: "house-guard lets mv -t move the docket store away"
 type: bug
-status: in_progress
+status: closed
 priority: 1
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-19
+close_reason: "Merged in PR 219: house-guard parses mv like GNU mv (-t, --target-directory, -T, --), so mv -t cannot move the docket store; 419 guard tests pass"
+stage: "end"
 ---
 
 ## For you
