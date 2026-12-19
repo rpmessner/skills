@@ -92,12 +92,49 @@ def protect(path):
 REMOVERS = {'rm', 'rmdir', 'unlink', 'shred', 'trash', 'trash-put'}
 
 
+def mv_operands(args):
+    # GNU mv: options may follow operands, -- ends them, and -t/--target-directory take a value.
+    # Returns (operand indices, whether a target directory was given). -T cancels a target.
+    operands, target, no_target, ends = [], False, False, False
+    i = 1
+    while i < len(args):
+        arg = args[i]
+        if ends or not arg.startswith('-') or arg == '-':
+            operands.append(i)
+        elif arg == '--':
+            ends = True
+        elif arg.startswith('--'):
+            name, equals, _ = arg[2:].partition('=')
+            if name and 'target-directory'.startswith(name):
+                target = True
+                if not equals:
+                    i += 1
+            elif name and 'no-target-directory'.startswith(name) and len(name) > 3:
+                no_target = True
+            elif name and 'suffix'.startswith(name) and not equals:
+                i += 1
+        else:
+            # Short options cluster: -vt DIR, -tDIR, -Tf. A value-taking letter ends the cluster.
+            for position, letter in enumerate(arg[1:], 2):
+                if letter in 'tS':
+                    target = target or letter == 't'
+                    if position == len(arg):
+                        i += 1
+                    break
+                if letter == 'T':
+                    no_target = True
+        i += 1
+    return operands, target and not no_target
+
+
 def removed(args):
     name = os.path.basename(args[0])
     if name in REMOVERS:
         return set(range(1, len(args)))
     if name == 'mv':
-        return set(range(1, len(args) - 1))
+        operands, target = mv_operands(args)
+        # With a target directory every operand is a source; otherwise the last operand is the destination.
+        return set(operands) if target else set(operands[:-1])
     if name == 'find' and '-delete' in args:
         end = next((i for i, a in enumerate(args) if i and a[:1] in ('-', '!', '(')), len(args))
         return set(range(1, end))

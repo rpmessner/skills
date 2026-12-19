@@ -307,6 +307,17 @@ expect("block", `/usr/bin/rm -r "${dataHome}"`, linked, ownerRefusal);
 expect("block", `/usr/bin/rmdir "${docketHome}"`, linked, ownerRefusal);
 expect("block", `trash "${docketHome}"`, linked, ownerRefusal);
 expect("block", `mv "${docketHome}" /tmp/x`, linked, ownerRefusal);
+// With -t / --target-directory the destination comes first; every other operand is a source.
+expect("block", `mv -t /tmp/x "${docketHome}"`, linked, ownerRefusal);
+expect("block", `mv --target-directory=/tmp/x "${docketHome}"`, linked, ownerRefusal);
+expect("block", `mv -t/tmp/x "${docketHome}"`, linked, ownerRefusal);
+expect("block", `mv --target-directory /tmp/x "${docketHome}"`, linked, ownerRefusal);
+expect("block", `mv -vt /tmp/x "${docketHome}"`, linked, ownerRefusal);
+expect("block", `mv -t /tmp/x -- "${docketHome}"`, linked, ownerRefusal);
+expect("block", `mv "${docketHome}" -t /tmp/x`, linked, ownerRefusal);
+expect("block", `mv -T "${docketHome}" /tmp/x`, linked, ownerRefusal);
+expect("block", `mv -- "${docketHome}" /tmp/x`, linked, ownerRefusal);
+expect("allow", `mv -T /tmp/x "${docketHome}"`, linked);
 expect("block", `find "${docketHome}" -delete`, linked, ownerRefusal);
 expect("block", `find "${docketHome}" -name x -delete`, linked, ownerRefusal);
 expect("block", `bash -c "rm -rf '${docketHome}'"`, linked, ownerRefusal);
@@ -355,6 +366,11 @@ const cli = (request: Input, expected: string, hook = join(hooksDir, "docket-own
 for (const [request, expected] of compatibilityCases) cli(request, expected);
 cli({ path: "../deep/../record" }, approval);
 cli({ command: "echo ok > notes.md" }, "allow");
+// Moving a file out of the store's folder stays allowed with either destination form. docket-owner.py,
+// which runs in the shell hook chain, still refuses these (dotfiles' hook, out of scope); check-file alone allows them.
+cli({ command: `mv -t "${dataHome}" "${docketHome}/requests.json"` }, "allow");
+cli({ command: `mv -t /tmp/x -- "${docketHome}/requests.json"` }, "allow");
+cli({ command: `mv -T "${docketHome}/requests.json" /tmp/x` }, "allow");
 // Destination-only verdicts for the docket delete rule. Requests stay writable; the Claude hook is judged separately.
 for (const command of [`echo x > "${docketHome}/requests.json"`, `rm "${docketHome}/requests.json"`,
 	`/usr/bin/rm -rf "${join(dataHome, "other")}"`, "rm -rf notes", `mv "${docketHome}/requests.json" "${dataHome}"`]) cli({ command }, "allow");
