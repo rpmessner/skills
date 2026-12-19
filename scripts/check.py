@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Gate for the house skill set: manifest coverage, names, collisions, source refs, always-on budget."""
 import fnmatch, glob, os, re, shlex, sys
+from pathlib import Path
 
 # python -I (as the Stop hook runs these) leaves the script's folder off the import path.
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
@@ -13,7 +14,8 @@ MODES = {"own", "adopt", "adapt", "merge"}
 
 
 def front_matter(path):
-    text = open(path, encoding="utf-8").read()
+    with open(path, encoding="utf-8") as handle:
+        text = handle.read()
     if not text.startswith("---\n"):
         return None
     end = text.find("\n---", 4)
@@ -44,6 +46,58 @@ def plain_scalar_hazards(path):
         if ": " in value or " #" in value or value[0] in "[]{}&*!%@`,?-":
             bad.append(m.group(1))
     return bad
+
+
+def escape_xml(text):
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;").replace("'", "&apos;")
+
+
+def skill_block(name, description, location):
+    """One skill as Pi renders it into the system prompt (pi-coding-agent formatSkillsForPrompt)."""
+    return (
+        "  <skill>\n"
+        f"    <name>{escape_xml(name)}</name>\n"
+        f"    <description>{escape_xml(description)}</description>\n"
+        f"    <location>{escape_xml(location)}</location>\n"
+        "  </skill>"
+    )
+
+
+def house_always_on(root, home):
+    """(rendered chars, legacy token estimate) for model-invocable house skills, as Pi lists them from `home`."""
+    chars = legacy = 0
+    for d in sorted(os.listdir(os.path.join(root, "skills"))):
+        path = os.path.join(root, "skills", d, "SKILL.md")
+        fm = front_matter(path) if os.path.isfile(path) else None
+        if fm is None or fm.get("disable-model-invocation", "").lower() == "true":
+            continue
+        desc = fm.get("description", "")
+        location = str(Path(home) / ".agents" / "skills" / d / "SKILL.md")
+        chars += len(skill_block(d, desc, location))
+        legacy += (len(d) + len(desc)) // 4
+    return chars, legacy
+
+
+def outside_skills(home, house_names):
+    """(name, tokens, folder) for model-invocable skills Pi lists from folders outside this repo. Information only."""
+    found, seen = [], set()
+    for folder in (Path(home) / ".agents" / "skills", Path(home) / ".pi" / "agent" / "skills"):
+        if not folder.is_dir():
+            continue
+        for entry in sorted(folder.iterdir()):
+            path = entry / "SKILL.md"
+            if entry.name in house_names or not path.is_file():
+                continue
+            real = path.resolve()
+            if real in seen:
+                continue  # Pi loads each real path once.
+            seen.add(real)
+            fm = front_matter(str(path))
+            if fm is None or fm.get("disable-model-invocation", "").lower() == "true":
+                continue
+            block = skill_block(entry.name, fm.get("description", ""), str(path))
+            found.append((entry.name, len(block) // 4, str(folder)))
+    return found
 
 
 def resolve_ref(ref, sources):
@@ -151,7 +205,6 @@ def main():
     for n in sorted(set(names) - set(dirs)):
         errors.append(f"catalog: '{n}' has no skills/{n}/ directory")
 
-    always_on = 0
     for d in dirs:
         path = os.path.join(skills_dir, d, "SKILL.md")
         if not os.path.isfile(path):
@@ -169,9 +222,8 @@ def main():
             errors.append(f"skills/{d}/SKILL.md: missing description")
         for key in plain_scalar_hazards(path):
             errors.append(f"skills/{d}/SKILL.md: quote the '{key}' value; strict YAML (pi) rejects it unquoted")
-        if fm.get("disable-model-invocation", "").lower() != "true":
-            always_on += (len(d) + len(fm.get("description", ""))) // 4
-
+    chars, legacy = house_always_on(ROOT, Path.home())
+    always_on = chars // 4
     budget = catalog.get("budget", {}).get("always_on_tokens", 0)
     if budget and always_on > budget:
         errors.append(f"budget: always-on ~{always_on} tokens exceeds {budget}")
@@ -181,7 +233,10 @@ def main():
 
     for e in errors:
         print("FAIL", e)
-    print(f"{len(dirs)} skills, always-on ~{always_on}/{budget} tokens, {len(errors)} errors")
+    for name, tokens, folder in outside_skills(Path.home(), set(dirs)):
+        print(f"outside: {name} ~{tokens} tokens ({folder}), information only")
+    print(f"{len(dirs)} skills, always-on {chars} chars = ~{always_on}/{budget} tokens "
+          f"(old measure {legacy}), {len(errors)} errors")
     return 1 if errors else 0
 
 
