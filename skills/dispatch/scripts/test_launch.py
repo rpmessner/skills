@@ -3338,6 +3338,19 @@ else:
         self.assertTrue(all(s[2] == 'allowed' for s in self.stages()))
         self.assertEqual(self.docket_stage(), 'correct')
 
+    def test_round_records_the_review_findings_for_the_round_head(self):
+        self.live_build('idle')
+        head = self.git('rev-parse', 'HEAD', cwd=self.tree)
+        source = self.root/'findings.md'
+        source.write_text('## This round\nFix the gate.')
+        self.cli('round', 'demo-1', '--from', source)
+        entries = [e for e in self.logged() if e['kind'] == 'check']
+        self.assertEqual(len(entries), 1)
+        entry = entries[0]
+        entry.pop('at')
+        self.assertEqual(entry, dict(kind='check', check='review', head=head, result='findings',
+                                     stage='review', foreman='t76', evidence=str(self.docs/'brief-r2.md')))
+
     def test_fix_round_after_publish_gates_logs_review_correct(self):
         # Gates passed, no pull request yet: the build is at publish and the builder gets findings.
         self.live_build('idle')
