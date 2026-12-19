@@ -28,6 +28,10 @@ tool = Path(sys.argv[0]).name
 args = sys.argv[1:]
 if tool == 'gh' and 'CODE_CWD' in os.environ:
     assert os.getcwd() == os.environ['CODE_CWD']
+if tool == 'docket' and args[:1] == ['slot']:
+    with (root/'slot-calls').open('a') as calls:
+        print(' '.join(args), file=calls)
+    sys.exit(0 if os.getenv('SLOT') else 2) if args == ['--help'] else sys.exit(int(os.getenv('SLOT_RELEASE_EXIT', '0')))
 if tool == 'docket' and args == ['branch', '--json']:
     assert Path.cwd() == root/'demo'
     if os.getenv('PAUSE_BRANCH'):
@@ -3083,6 +3087,12 @@ class FactoryStageTest(CloseoutTest):
                 for e in (json.loads(line[len(prefix):]) for line in (self.docs/'loop.md').read_text().splitlines()
                           if line.startswith(prefix)) if e['kind'] == 'stage']
 
+    def heads(self):
+        prefix = '- Stage log: '
+        return {(e['from'], e['to']): e.get('head')
+                for e in (json.loads(line[len(prefix):]) for line in (self.docs/'loop.md').read_text().splitlines()
+                          if line.startswith(prefix)) if e['kind'] == 'stage'}
+
     def by_hand(self, *stages):
         for to in stages:
             subprocess.run([sys.executable, SCRIPT.with_name('loop_record.py'), 'stage', 'x-1', '--to', to,
@@ -3098,6 +3108,15 @@ class FactoryStageTest(CloseoutTest):
                          [('build', 'review'), ('review', 'publish'), ('publish', 'merge-approval')])
         self.assertTrue(all(s[2] == 'allowed' for s in self.stages()))
         self.assertEqual(json.loads((self.root/'stages').read_text())['x-1'], 'merge-approval')
+
+    def test_publish_records_the_branch_head_on_build_review_and_review_publish(self):
+        self.prepare('--self')
+        self.cli(*PUBLISH, '--gate', 'true')
+        head = self.git(self.tree, 'rev-parse', 'HEAD')
+        heads = self.heads()
+        self.assertEqual(heads[('build', 'review')], head)
+        self.assertEqual(heads[('review', 'publish')], head)
+        self.assertEqual([k for k, v in heads.items() if v], [('build', 'review'), ('review', 'publish')])
 
     def test_moved_base_retry_logs_publish_once(self):
         self.prepare('--self')
@@ -3153,6 +3172,16 @@ class FactoryStageTest(CloseoutTest):
         self.git(self.remote, 'update-ref', 'refs/heads/main', 'feat/demo')
         self.git(self.tree, 'branch', '--unset-upstream')
         self.cli(*RETIRE)
+
+    def test_retire_releases_self_slot(self):
+        self.env.update(SLOT='1')
+        self.retire_merged()
+        self.assertIn('slot release x-1 --json', (self.root/'slot-calls').read_text())
+
+    def test_retire_succeeds_when_slot_already_freed(self):
+        self.env.update(SLOT='1', SLOT_RELEASE_EXIT='2')  # docket freed the slot when the ticket closed
+        self.retire_merged()
+        self.assertEqual(json.loads((self.root/'stages').read_text())['x-1'], 'end')
 
     def test_retire_after_merge_logs_integrate_close_out_and_end(self):
         self.retire_merged()
