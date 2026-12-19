@@ -189,6 +189,25 @@ x-house:
     from: "*"
     to: end
     note: Explicit owner abandon transitions any stage directly to end.
+  merge-types:
+    protectedPaths:
+      - agents/claude-hooks/
+      - pi/house-guard/
+      - factory/
+      - .factory/
+    types:
+      production:
+        owner_approve: true
+        review: true
+        gate: full
+      personal:
+        owner_approve: false
+        review: true
+        gate: full
+      prototyping:
+        owner_approve: false
+        review: false
+        gate: builds-and-tests
   gates:
     go: Docket Go mark on the ticket or its epic.
     design-question: Docket --kind design question pick.
