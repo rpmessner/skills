@@ -19,6 +19,8 @@ OneFault | EndTracked | build is ended | log says prepare
 OneFault | EndTracked | build is ended | log says review
 OneFault | EndTracked | build is ended | log says select
 OneFault | EndTracked | build is ended | log says try-it
+# Finding C (sk-xr6.10): a failed write in 'publish visible' leaves the log at try-it; a round then logs try-it -> build while the builder is fixing.
+OneFault | FixRoundTracked | build is fixing | log says build
 OneFault | FixRoundTracked | build is fixing | log says integrate
 OneFault | FixRoundTracked | build is fixing | log says review
 OneFault | FixRoundTracked | build is fixing | log says select
