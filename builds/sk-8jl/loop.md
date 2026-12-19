@@ -2,13 +2,13 @@
 
 - Build name: sourcehint
 - Tickets: sk-8jl
-- Worktree: /home/rpmessner/dev/utils/sourcehint
+- Worktree: ~/dev/utils/sourcehint
 - Branch: chore/sk-8jl-source-hint
 - Base SHA: e9aa2c29c4b20a7237b4eb4d319ffaf2c510fd0f
 - Coordinator: t75
 - Model: openai-codex/gpt-6.3-astra
-- Brief: /home/rpmessner/dev/utils/skills/builds/sk-8jl/brief.md
-- Report: /home/rpmessner/dev/utils/skills/builds/sk-8jl/report.md
+- Brief: ~/dev/utils/skills/builds/sk-8jl/brief.md
+- Report: ~/dev/utils/skills/builds/sk-8jl/report.md
 - Fix rounds: 0
 - Design: None: nothing a user sees changes.
 - Launch: attempted

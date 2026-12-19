@@ -1,6 +1,6 @@
 # sk-4wr.7 — close-out records
 
-Branch `feat/sk-4wr.7-closeout-scripts` in `/home/rpmessner/dev/utils/closeoutrecords`, reviewed against `3cf1a5554677fbb079008be4f261988574206150`.
+Branch `feat/sk-4wr.7-closeout-scripts` in `~/dev/utils/closeoutrecords`, reviewed against `3cf1a5554677fbb079008be4f261988574206150`.
 
 - `73d496e74195742c250887708ef8c4c6bb000432` — gate receipts, fresh approval checks, install plan, CLI tests and `skills/dispatch/closeout.md`.
 - `ac2281349e894e8aaa5261c53993465ea5dd65b9` — check the replacement receipt on second publish.
