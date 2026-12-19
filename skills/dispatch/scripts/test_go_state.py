@@ -20,7 +20,7 @@ class GoStateTest(unittest.TestCase):
     def run_script(self, tickets, queued=(), running=(), ready=(), pickup=None, builds=(),
                    published=(), holds=None, other=(), stalled=(), skipped=(), questions=(), steps=(),
                    why=None, board=None, labels=None, peer=None, scope=None, chats=(),
-                   reviewed=(), limits=None):
+                   reviewed=(), limits=None, home_paths=False):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         subprocess.run(['git', 'init', '-q', temp.name], check=True)
@@ -35,13 +35,14 @@ class GoStateTest(unittest.TestCase):
             folder.mkdir(parents=True)
             address = f't{len(terminals)}'
             terminals.append({'address': address, 'state': 'live', 'status': status})
+            path = f'~/builds/{key}' if home_paths else folder
             (folder / 'loop.md').write_text(
-                f'- Branch: fix/{key}\n- Terminal: {address}\n- Report: {folder}/report-r2.md\n')
+                f'- Branch: fix/{key}\n- Terminal: {address}\n- Report: {path}/report-r2.md\n')
             (folder / ('report-r2.md' if current else 'report.md')).touch()
             with (folder / 'loop.md').open('a') as loop:
                 for ticket_id, name in reviewed:
                     if ticket_id == key:
-                        loop.write(f'- Reviewed: {folder}/{name} at 2026-12-17T01:00:00Z\n')
+                        loop.write(f'- Reviewed: {path}/{name} at 2026-12-17T01:00:00Z\n')
         if labels is not None:
             hc = root / 'hc'
             hc.write_text(f'''#!{sys.executable}
@@ -381,12 +382,16 @@ else: sys.exit(2)
         self.assertEqual([r['id'] for r in out['unreported']], ['a-2'])
 
     def test_legacy_board_skips_only_exact_current_review(self):
-        result, out = self.run_script(
-            [ticket(key, 'in_progress') for key in ('a-1', 'a-2')],
-            builds=[('a-1', 'done', True), ('a-2', 'idle', True)],
-            reviewed=[('a-1', 'report.md'), ('a-1', 'report-r2.md'), ('a-2', 'report-r2.md.old')])
-        self.assertEqual(result.returncode, 4, result.stderr)
-        self.assertEqual([row['id'] for row in out['unreported']], ['a-2'])
+        for home_paths in (False, True):
+            with self.subTest(home_paths=home_paths):
+                result, out = self.run_script(
+                    [ticket(key, 'in_progress') for key in ('a-1', 'a-2')],
+                    builds=[('a-1', 'done', True), ('a-2', 'idle', True)],
+                    reviewed=[('a-1', 'report.md'), ('a-1', 'report-r2.md'), ('a-2', 'report-r2.md.old')],
+                    home_paths=home_paths)
+                self.assertEqual(result.returncode, 4, result.stderr)
+                self.assertEqual([row['id'] for row in out['unreported']], ['a-2'])
+                self.assertEqual(out['unreported'][0]['report'], str(self.root/'builds/a-2/report-r2.md'))
 
     def test_closed_children_do_not_hide_open_descendants(self):
         result, out = self.run_script([

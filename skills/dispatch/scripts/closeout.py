@@ -504,7 +504,7 @@ def check_publish(a):
                 if not text.endswith('\n'):
                     record.write('\n')
                 stamp = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
-                LAUNCH['note'](record, 'Reviewed', f'{report} at {stamp}')
+                LAUNCH['note'](record, 'Reviewed', f'{loop_record.home_relative(report)} at {stamp}')
 
 
 def merge(a):

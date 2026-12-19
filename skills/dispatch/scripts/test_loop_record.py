@@ -367,6 +367,20 @@ else:
         )
         self.assertEqual(self.read_with_stub()['Coordinator'], 't99')
 
+    def test_update_shortens_only_path_fields_in_a_legacy_record(self):
+        home = self.repo.parent
+        self.loop.write_text(BASE_LOOP.replace('/tmp/demo-build', f'{home}/demo-build')
+                             .replace('/tmp/report.md', f'{home}/report.md')
+                             .replace('/tmp/brief.md', f'{home}-elsewhere/brief.md'))
+        self.cli('update', 'demo-1', '--recovery', f'left {home}/demo-build as-is',
+                 env={'HOME': str(home)})
+        self.assertIn('- Worktree: ~/demo-build\n', self.loop.read_text())
+        self.assertIn('- Report: ~/report.md\n', self.loop.read_text())
+        self.assertIn(f'- Brief: {home}-elsewhere/brief.md\n', self.loop.read_text())
+        self.assertIn(f'- Recovery: left {home}/demo-build as-is\n', self.loop.read_text())
+        self.cli('update', 'demo-1', '--recovery', 'reopened', env={'HOME': str(home)})
+        self.assertIn('- Worktree: ~/demo-build\n', self.loop.read_text())
+
     def test_recovery_and_combined_update_preserves_existing_lines(self):
         self.loop.write_text(BASE_LOOP.rstrip('\n'))
         self.cli(

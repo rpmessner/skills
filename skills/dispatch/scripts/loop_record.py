@@ -26,10 +26,37 @@ LABELS = ('Build name', 'Worktree', 'Branch', 'Base SHA', 'Coordinator', 'Author
           'Brief', 'Report', 'Round HEAD', 'Previous terminal', 'Terminal', 'Retiring design tip')
 
 
+PATH_FIELDS = ('Worktree', 'Report', 'Brief')
+PATH_LINE = re.compile(r'^(- (?:' + '|'.join(PATH_FIELDS) + r'): )(.+)$', re.M)
+REVIEW_LINE = re.compile(r'^(- Reviewed: )(.+)( at \S+)$', re.M)
+
+
+def home_relative(path):
+    """Render a path under HOME for a record without touching other paths."""
+    path = str(path)
+    home = str(Path.home())
+    if home != '/':
+        if path == home:
+            return '~'
+        if path.startswith(home + '/'):
+            return '~' + path[len(home):]
+    return path
+
+
+def format_fields(fields):
+    return ''.join(f'- {key}: {home_relative(value) if key in PATH_FIELDS else value}\n'
+                   for key, value in fields.items())
+
+
+def shorten_path_lines(text):
+    text = PATH_LINE.sub(lambda m: m[1] + home_relative(m[2]), text)
+    return REVIEW_LINE.sub(lambda m: m[1] + home_relative(m[2]) + m[3], text)
+
+
 def read(ticket, text):
     result = read_record(ticket, text)
-    for key in ('Worktree', 'Report', 'Brief'):
-        if result.get(key, '').startswith('~/'):
+    for key in PATH_FIELDS:
+        if key in result:
             result[key] = os.path.expanduser(result[key])
     return result
 
@@ -71,7 +98,8 @@ def current_report(text):
 
 def reviewed(text, report):
     # Docket keeps repeated Reviewed lines in unknown, including earlier rounds.
-    return any(path == str(report) for path in re.findall(r'^- Reviewed: (.+) at \S+$', text, re.M))
+    return any(os.path.expanduser(match[2]) == os.path.expanduser(report)
+               for match in REVIEW_LINE.finditer(text))
 
 
 def apply_restarts(result, text):
@@ -223,7 +251,7 @@ def update(ticket, *, model=None, coordinator=None, recovery=None, terminal=None
         raise ValueError(f'no build recorded for {ticket}')
     with loop.open('r+') as record:
         fcntl.flock(record, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        text = record.read()
+        original = text = record.read()
         current = read(ticket, text)
         if os.fstat(record.fileno()).st_nlink != 1 or current.get('Tickets', '').split()[:1] != [ticket]:
             raise ValueError(f'inspect existing build: {loop}')
@@ -244,16 +272,15 @@ def update(ticket, *, model=None, coordinator=None, recovery=None, terminal=None
             if old_addr == terminal:
                 old_addr = current.get('Previous terminal')
             text = replace_terminal(text, old_addr, terminal)
-            extra = ''.join(f'- {key}: {value}\n' for key, value in writes)
+        text = shorten_path_lines(text)
+        extra = ('\n' if text and not text.endswith('\n') else '') + ''.join(
+            f'- {key}: {value}\n' for key, value in writes)
+        if text == original:
+            record.write(extra)
+        else:
             record.seek(0)
             record.write(text + extra)
             record.truncate()
-            record.flush()
-            return
-        if text and not text.endswith('\n'):
-            record.write('\n')
-        for key, value in writes:
-            record.write(f'- {key}: {value}\n')
         record.flush()
 
 

@@ -4,6 +4,7 @@ import argparse
 from dataclasses import dataclass, replace
 import fcntl
 import json
+import os
 from pathlib import Path
 import re
 import secrets
@@ -145,7 +146,7 @@ def terminal(label, value, cwd):
 
 def target(ticket, text):
     fields = loop_record.fields(text)
-    tree = Path(fields['Worktree'])
+    tree = Path(os.path.expanduser(fields['Worktree']))
     if (not tree.is_absolute() or tree == Path.cwd() or fields['Tickets'].split()[0] != ticket):
         raise ValueError('wrong build loop')
     address = terminal('ticket', ticket, tree)
