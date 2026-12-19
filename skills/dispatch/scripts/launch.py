@@ -624,10 +624,14 @@ def logged_stage(ticket):
     return loop_record.current_stage(loop_record.parse_stage_log(text)), True
 
 
-def _log_failed(ticket, args, exc):
-    command = ' '.join(shlex.quote(str(a)) for a in args)
-    print(f'stage log not written for {ticket}: {exc}; log it by hand: '
-          f'python3 "$D/loop_record.py" {command}', file=sys.stderr, flush=True)
+def _log_failed(ticket, commands, exc):
+    """Print the loop_record.py command for each stage a procedure still had to log, in order.
+    Each command's `from` is read from the log when it runs, so running them in order is on-graph."""
+    print(f'stage log not written for {ticket}: {exc}; log these by hand, in order: ',
+          file=sys.stderr, flush=True)
+    for args in commands:
+        command = ' '.join(shlex.quote(str(a)) for a in args)
+        print(f'python3 "$D/loop_record.py" {command}', file=sys.stderr, flush=True)
 
 
 def factory_step(ticket, procedure, *, reason, evidence):
@@ -641,12 +645,13 @@ def factory_step(ticket, procedure, *, reason, evidence):
     if not recorded or (current is None and procedure != 'prepare'):
         return  # Only builds prepared under the factory have a stage log to extend.
     stages = FACTORY_STEPS.get((procedure, current), FACTORY_STEPS.get((procedure, '*'), ()))
-    for to in stages:
+    for index, to in enumerate(stages):
         try:
             entry = loop_record.record_stage(ticket, to, reason=reason, evidence=evidence, foreman=foreman)
         except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
-            _log_failed(ticket, ['stage', ticket, '--to', to, '--reason', reason, '--evidence', evidence,
-                                 '--foreman', foreman or 'ADDR'], exc)
+            # The failed stage and every stage after it: none of them is in the log yet.
+            _log_failed(ticket, [['stage', ticket, '--to', later, '--reason', reason, '--evidence', evidence,
+                                  '--foreman', foreman or 'ADDR'] for later in stages[index:]], exc)
             return
         mark = ' (off-graph)' if entry['graph'] == 'off-graph' else ''
         print(f"stage {ticket}: {entry['from']} -> {entry['to']}{mark}", file=sys.stderr, flush=True)
@@ -660,8 +665,8 @@ def factory_event(ticket, event, *, reason, evidence):
             return  # No stage log: never launched, or launched before the factory.
         entry = loop_record.record_event(ticket, event, reason=reason, evidence=evidence, foreman=foreman)
     except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
-        _log_failed(ticket, ['event', ticket, '--event', event, '--reason', reason, '--evidence', evidence,
-                             '--foreman', foreman or 'ADDR'], exc)
+        _log_failed(ticket, [['event', ticket, '--event', event, '--reason', reason, '--evidence', evidence,
+                              '--foreman', foreman or 'ADDR']], exc)
         return
     print(f"event {ticket}: {event} at {entry['stage']}", file=sys.stderr, flush=True)
 
