@@ -1,0 +1,42 @@
+// Reader's words for FactoryStageLog.tla, for the /statechart skill's view option.
+const where: Record<string, string> = {
+  none: "No build yet",
+  prepared: "Worktree prepared",
+  design: "Design round, or waiting for the design pick",
+  building: "Builder building",
+  fixing: "Builder in a fix round",
+  publishing: "Publish passed its gates, pull request not posted",
+  awaiting: "Pull request waiting for Approve",
+  approved: "Approve verified, merge command printed",
+  merged: "Merge verified, retiring",
+  ended: "Build retired",
+};
+
+export const title = "A build through dispatch, and what its stage log says";
+
+export const state = (v: any) => `${where[v.pos]} | log: ${v.stage}`;
+
+const steps: Record<string, string> = {
+  Prepare: "launch.py prepare",
+  SelfStart: "the --self coordinator starts",
+  Launch: "launch.py start",
+  Restart: "launch.py restart",
+  Round: "launch.py round",
+  PublishGates: "closeout.py publish passes its gates",
+  PublishPost: "closeout.py publish posts the pull request",
+  Approved: "closeout.py approved <ticket>",
+  RetireTicket: "closeout.py retire verifies the merge",
+  RetireBranch: "closeout.py retire removes the branch",
+  RetireUnchanged: "closeout.py retire of a build with no commits",
+  RetireDesign: "closeout.py retire --design-round",
+  RunPrintedCommand: "the coordinator runs the printed loop_record.py stage command",
+  Work: "the builder commits",
+  OwnerApproves: "Ryan presses Approve",
+  Merge: "gh pr merge succeeds",
+  Finished: "nothing more happens",
+};
+
+export const step = (action: string, from: any, to: any) => {
+  const label = steps[action] ?? action;
+  return to.faults > from.faults ? `${label} [one log write fails]` : label;
+};
