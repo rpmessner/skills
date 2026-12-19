@@ -298,6 +298,26 @@ expect("block", `touch "$NOT_SET_HERE/docket/records/repo-1234abcd/go/demo-1"`, 
 expect("block", `touch "$NOT_SET_HERE/docket/records/repo-1234abcd/approvals/pr"`, linked, approval);
 expect("block", `touch "$(git rev-parse --git-common-dir)/../../../docket/records/x/go/y"`, linked, ownerRefusal);
 expect("block", `/usr/bin/rm -rf "${ownerRoot}"`, linked, ownerRefusal);
+// Deleting or moving a folder that holds a store deletes the store: ancestors of records and of the legacy approvals store.
+const dataHome = process.env.XDG_DATA_HOME!;
+const docketHome = join(dataHome, "docket");
+expect("block", `/usr/bin/rm -rf "${docketHome}"`, linked, ownerRefusal);
+expect("block", `/usr/bin/rm -rf "${docketHome}/"`, linked, ownerRefusal);
+expect("block", `/usr/bin/rm -r "${dataHome}"`, linked, ownerRefusal);
+expect("block", `/usr/bin/rmdir "${docketHome}"`, linked, ownerRefusal);
+expect("block", `trash "${docketHome}"`, linked, ownerRefusal);
+expect("block", `mv "${docketHome}" /tmp/x`, linked, ownerRefusal);
+expect("block", `find "${docketHome}" -delete`, linked, ownerRefusal);
+expect("block", `find "${docketHome}" -name x -delete`, linked, ownerRefusal);
+expect("block", `bash -c "rm -rf '${docketHome}'"`, linked, ownerRefusal);
+expect("block", `cd "${dataHome}" && /usr/bin/rm -rf docket`, linked, ownerRefusal);
+expect("block", `/usr/bin/rm -rf "${join(docketHome, "approvals")}"`, linked, approval);
+expect("block", `/usr/bin/rm -rf "${join(docketHome, "records/repo-1234abcd")}"`, linked, ownerRefusal);
+expect("allow", `ls "${docketHome}"`, linked);
+expect("allow", `cat "${docketHome}/requests.json"`, linked);
+expect("allow", `cd "${dataHome}"`, linked);
+expect("allow", `find "${docketHome}" -name x`, linked);
+expect("allow", "ls ~ ~/.local /", linked);
 expect("block", `python3 -c 'open("${goMark}", "w")'`, linked, ownerRefusal);
 expect("block", `python <<'PY'\nopen("${goMark}", "w")\nPY`, linked, ownerRefusal);
 expect("block", `cp -t"${store}/go" x`, linked, ownerRefusal);
@@ -335,6 +355,9 @@ const cli = (request: Input, expected: string, hook = join(hooksDir, "docket-own
 for (const [request, expected] of compatibilityCases) cli(request, expected);
 cli({ path: "../deep/../record" }, approval);
 cli({ command: "echo ok > notes.md" }, "allow");
+// Destination-only verdicts for the docket delete rule. Requests stay writable; the Claude hook is judged separately.
+for (const command of [`echo x > "${docketHome}/requests.json"`, `rm "${docketHome}/requests.json"`,
+	`/usr/bin/rm -rf "${join(dataHome, "other")}"`, "rm -rf notes", `mv "${docketHome}/requests.json" "${dataHome}"`]) cli({ command }, "allow");
 // Isolate Pi's path check from the installed dotfiles hook's own Python requirements.
 const compatibleHook = join(repo, "compatible.py");
 writeFileSync(compatibleHook, `def file_write(path, cwd):\n    assert path == cwd / 'notes.md'\n`);
