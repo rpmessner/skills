@@ -102,7 +102,7 @@ Re-entry (only after a go):
 ## Ask-first boundaries
 
 - Any step that spends Codex quota: Phase 0b, the seed run, and the candidate run.
-- Installing SkillOpt or any other package, even at the pin.
+- Installing SkillOpt or any other package. The install of SkillOpt at the pin needs owner decision 10 approved; nothing else is covered.
 - Changing a fixture, label, the gate, the verdict numbers, or the ceiling after the seed run starts. A change starts a new run with a new approval.
 - Editing hooks, `pi/house-guard`, `launch.py` or any file the Left to the builder list does not name.
 - Pointing a rollout at a real repository, tracker or `~/.claude` state.
