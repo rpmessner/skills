@@ -12,7 +12,10 @@ import sys
 
 
 REFUSAL = "Only the docket window writes approvals. The owner approves on docket's Pull requests tab."
+OWNER_REFUSAL = "Docket owner records are written only by docket: ask the owner through a docket question."
 STORE = Path('docket/approvals')
+# docket-sh3.7: owner records live under <data>/docket/records/<repo>-<hash>/, one child per repo.
+RECORDS = Path('docket/records')
 
 
 @cache
@@ -58,10 +61,22 @@ def targets(path):
     yield resolve(path.parent) / path.name
 
 
+def owned(text):
+    # Text that names a docket store. Approvals keep their own refusal wherever they sit.
+    if 'docket/approvals' in text or re.search(r'docket/records/[^\s\'"`]*approvals', text):
+        return REFUSAL
+    if 'docket/records' in text:
+        return OWNER_REFUSAL
+    return None
+
+
 def protect(path):
     for target in targets(path):
         if target.is_relative_to(data / STORE) or target.is_relative_to(resolve(data / STORE)):
             sys.exit(REFUSAL)
+        for root in (data / RECORDS, resolve(data / RECORDS)):
+            if target.is_relative_to(root):
+                sys.exit(REFUSAL if 'approvals' in target.relative_to(root).parts else OWNER_REFUSAL)
         for folder in (target, *target.parents):
             if folder.name != 'approvals' or folder.parent.name != 'docket':
                 continue
@@ -108,8 +123,8 @@ def shell(command, cwd):
     def operand(value):
         if not value:
             return
-        if '$' in value and 'docket/approvals' in value:
-            sys.exit(REFUSAL)
+        if '$' in value and owned(value):
+            sys.exit(owned(value))
         if value.startswith('~/'):
             value = str(Path.home() / value[2:])
         for directory in directories:
@@ -117,14 +132,14 @@ def shell(command, cwd):
                 protect(directory / value)
             except OSError as error:
                 # Arguments include prose and programs which cannot be pathnames.
-                if error.errno not in (errno.ENAMETOOLONG, errno.ENOTDIR) or 'docket/approvals' in value:
+                if error.errno not in (errno.ENAMETOOLONG, errno.ENOTDIR) or owned(value):
                     raise
 
     def program(source):
         for match in re.finditer(r'''(['"`])([^'"`]+)\1''', source):
             operand(match[2])
-        if 'docket/approvals' in source:
-            sys.exit(REFUSAL)
+        if owned(source):
+            sys.exit(owned(source))
 
     def visit(node):
         for redirect in node.get('Redirs', []):
