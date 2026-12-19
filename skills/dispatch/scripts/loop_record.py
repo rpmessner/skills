@@ -396,7 +396,7 @@ HEAD_MOVES = frozenset({('build', 'review'), ('review', 'publish')})
 
 
 def record_stage(ticket, to, *, reason, evidence, foreman, head=None):
-    """Log a stage change. A step the factory does not allow is logged as off-graph, not refused.
+    """Log a stage change. Off-graph moves are recorded, but an already logged end is refused.
     `head` is the full SHA of the build branch at the move; only HEAD_MOVES record it."""
     _ticket(ticket)
     if head is not None and not re.fullmatch(r'[0-9a-f]{40}', head):
@@ -408,6 +408,8 @@ def record_stage(ticket, to, *, reason, evidence, foreman, head=None):
     check_coordinator(foreman)
 
     def make(current):
+        if current == to == 'end':
+            raise ValueError(f'{ticket}: end is already logged')
         # A ticket's loop keeps every build's log; a stage after end starts its next build.
         frm = 'start' if current in (None, 'end') else current
         entry = {'at': utc_now(), 'kind': 'stage', 'from': frm, 'to': to, 'graph': classify(graph, frm, to),

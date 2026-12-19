@@ -3140,6 +3140,29 @@ class FactoryStageTest(CloseoutTest):
         self.assertTrue(all(s[2] == 'allowed' for s in self.stages()))
         self.assertEqual(json.loads((self.root/'stages').read_text())['x-1'], 'end')
 
+    def test_replaying_end_after_work_branch_retire_preserves_stage_log(self):
+        self.work_branch()
+        self.prepare('--self')
+        self.cli(*PUBLISH, '--gate', 'true')
+        self.env['PR_BASE'] = 'work'
+        self.git(self.remote, 'update-ref', 'refs/heads/work', 'feat/demo')
+        self.git(self.tree, 'branch', '--unset-upstream')
+        self.cli(*RETIRE)
+        self.assertEqual([row for row in self.stages() if row[1] == 'end'],
+                         [('close-out', 'end', 'allowed')])
+        loop = self.docs/'loop.md'
+        before = loop.read_bytes()
+        retry = subprocess.run(
+            [sys.executable, SCRIPT.with_name('loop_record.py'), 'stage', 'x-1', '--to', 'end',
+             '--reason', 'build retired', '--evidence', 'retire --close verified', '--foreman', 't9'],
+            cwd=self.repo, env=self.env, capture_output=True, text=True)
+        self.assertEqual(retry.returncode, 2, retry.stderr)
+        self.assertIn('end is already logged', retry.stderr)
+        self.assertEqual(loop.read_bytes(), before)
+        tally = subprocess.check_output([sys.executable, SCRIPT.with_name('loop_record.py'), 'tally', loop],
+                                        cwd=self.repo, env=self.env, text=True)
+        self.assertIn('off-graph steps: 0 in 0 builds', tally)
+
     def test_records_pull_request_carries_the_loop_record_with_its_log(self):
         self.retire_merged()
         self.cli(*RECORDS)
