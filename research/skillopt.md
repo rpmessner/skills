@@ -431,3 +431,13 @@ Line numbers are at the pin.
 5. **Wheel omits two data files.** `skillopt/envs/alfworld/vendor/config_tw.yaml` and `skillopt/envs/_template/config_template.yaml` are not packaged. The house shape does not use them.
 
 Earlier links in this file point at `1a44050`, the refresh commit. This audit uses the spec pin `1bbd797`.
+
+## Phase 0b, no-spend part (sk-i4k.6, 2026-12-19)
+
+Status: **partial.** No real Codex episode or optimizer call has run, so checks 7 and 8 are still open. Record: `builds/sk-i4k.6/run-record/phase0b-nospend.json`.
+
+- **Codex has no house guard.** Nothing in `~/.codex` wires `~/.claude/hooks`. Owner choice (c) (`sk-q-c5273307309a3435`): the runner turns the unchanged shell guard on for each `codex exec` with `-c hooks.PreToolUse=[{matcher="^Bash$",...}]` and `--dangerously-bypass-hook-trust`. Without that flag Codex 0.178 skips the hook. A `.codex/hooks.json` inside an untrusted scratch fixture is not loaded at all. Edits are not hooked: Codex sends `apply_patch` text, not a file path.
+- **Hook proof without a model.** The real `codex exec`, driven by a local mock Responses server, was told to run `rm -rf src`. The guard refused it inside the session (`Command blocked by PreToolUse hook: BLOCKED: bare rm is blocked; ...`), and the fixture was unchanged. `cat AGENTS.md` passed. The test is `HookInsideCodex` in `evals/code-review/test_runner.py`.
+- **Usage is exposed.** `codex exec --json` reports per-turn tokens in `turn.completed`. `codex app-server` answers `account/rateLimits/read` with the weekly window's `usedPercent`, with no model call. Decision 6 can therefore be enforced.
+- **The account is at its weekly limit:** `usedPercent` 100, resets 2026-12-21 21:02 EST, with 2500 paid credits. A usage-limit reply makes `codex exec --json` exit 1 with `You’ve hit your usage limit...`, which the runner classifies as a usage limit. Whether to wait for the reset is `sk-q-19cd01444e30c629`.
+- **Target model:** `gpt-6.3-astra` is in Codex's model list; the CLI default is `gpt-6-astra`. Whether `codex exec` accepts it is untested.
