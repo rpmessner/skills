@@ -2,7 +2,7 @@
 id: sk-m5k
 title: "launch.py brief refuses every --self build under docket's coordinator loop state"
 type: bug
-status: in_progress
+status: closed
 priority: 1
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: ["lesson"]
 created: 2026-12-18
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-19
+close_reason: "Merged in PR 200: launch.py LIFECYCLE accepts docket's coordinator state for adopt, so brief then start hands a --self build on; earlier brief/report stay as earlier rounds. docket-6wr hand-off left to t2j6."
+stage: "end"
 ---
 
 ## For you

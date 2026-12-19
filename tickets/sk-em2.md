@@ -2,7 +2,7 @@
 id: sk-em2
 title: "house-guard: protect docket owner records in their new home outside .git"
 type: task
-status: in_progress
+status: closed
 priority: 1
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-18
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-19
+close_reason: "Merged in PR 199: pi house-guard refuses shell and file writes under <data>/docket/records (approvals and other owner records) and keeps refusing legacy paths; test.ts matched to dot-78e. Ancestor deletes follow in sk-d4n."
+stage: "end"
 ---
 
 ## For you
