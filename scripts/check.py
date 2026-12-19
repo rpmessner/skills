@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Gate for the house skill set: manifest coverage, names, collisions, source refs, always-on budget."""
-import fnmatch, glob, os, re, shlex, sys
+import fnmatch, glob, os, re, shlex, subprocess, sys
 from pathlib import Path
 
 # python -I (as the Stop hook runs these) leaves the script's folder off the import path.
@@ -9,6 +9,7 @@ import check_factory
 import house_toml
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+RECORD_FOLDERS = ("builds", "tickets", "docs", "notes", "research")
 NAME_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 MODES = {"own", "adopt", "adapt", "merge"}
 
@@ -98,6 +99,27 @@ def outside_skills(home, house_names):
             block = skill_block(entry.name, fm.get("description", ""), str(path))
             found.append((entry.name, len(block) // 4, str(folder)))
     return found
+
+
+def home_path_errors(root, home=None):
+    """Tracked records must write the home prefix as ~. Same boundary rule as dispatch's sync-main.py scrub."""
+    home = str(Path.home()) if home is None else home
+    if home in ("", "/"):
+        return []
+    listed = subprocess.run(["git", "-C", root, "ls-files", "-z", "--", *RECORD_FOLDERS], capture_output=True)
+    if listed.returncode != 0:
+        return []  # Not a git checkout: nothing is tracked.
+    pattern = re.compile(re.escape(os.fsencode(home)) + rb"(?=/|$|[\s\x22\x27`])")
+    errors = []
+    for raw in filter(None, listed.stdout.split(b"\0")):
+        rel = os.fsdecode(raw)
+        path = os.path.join(root, rel)
+        if not os.path.isfile(path):
+            continue  # Tracked but deleted in the worktree.
+        with open(path, "rb") as handle:
+            if pattern.search(handle.read()):
+                errors.append(f"home path in {rel}: write it as ~")
+    return errors
 
 
 def resolve_ref(ref, sources):
@@ -230,6 +252,7 @@ def main():
 
     errors.extend(check_factory.check_factory(os.path.join(ROOT, "factory")))
     errors.extend(check_own_repo_file())
+    errors.extend(home_path_errors(ROOT))
 
     for e in errors:
         print("FAIL", e)
