@@ -303,6 +303,8 @@ This refresh re-checks the 2026-10-18 verdict against current upstream and our o
 
 ### What changed for our three harness questions
 
+File paths below are relative to `microsoft/SkillOpt` at `1bbd797`, read through `gh api .../contents/<path>?ref=main`.
+
 | Question | Result at `main` 1bbd797 | Evidence |
 |---|---|---|
 | Can **pi** be a rollout harness with house hooks on? | **No.** Target exec whitelist is still `codex_exec`, `claude_code_exec`, `cursor_exec`, `copilot_exec`. Sleep's `PiCliBackend` still passes `--no-tools --no-skills --no-context-files --no-extensions`, which disables the house extension. | `skillopt/model/backend_config.py` (`is_target_exec_backend`); `skillopt_sleep/backend.py` (`PiCliBackend`, `--no-extensions`) |
