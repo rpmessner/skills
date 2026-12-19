@@ -1,6 +1,6 @@
 # sk-4wr.5 — instruction inbox and stop guard
 
-Branch `feat/sk-4wr.5-instructions` in `/home/rpmessner/dev/utils/instructions`, base `16e5bd69290f576c9dddfe93195929a92f6220df`.
+Branch `feat/sk-4wr.5-instructions` in `~/dev/utils/instructions`, base `16e5bd69290f576c9dddfe93195929a92f6220df`.
 
 - `dfd25f29f9e1d51c398b4d5d92395450870e8b82` — notes, receipts, reconciliation, stop handler, submission guards, command reference and tests.
 - `6e880645e93fe1aeb050b74c129f73026a8d59bd` — defer loop creation on invalid transitions, tighten identity/readback checks, test stale rounds.

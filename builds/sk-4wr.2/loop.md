@@ -2,7 +2,7 @@
 
 - Build name: pairstart
 - Tickets: sk-4wr.2
-- Worktree: /home/rpmessner/dev/utils/pairstart
+- Worktree: ~/dev/utils/pairstart
 - Branch: feat/sk-4wr.2-pair-start
 - Base SHA: 3cf1a5554677fbb079008be4f261988574206150
 - Model: openai-codex/gpt-6.3-astra
@@ -11,8 +11,8 @@
 - Startup: state=live status=idle turn=0
 - Startup: state=live status=working turn=0
 - Coordinator: t75
-- Brief: /home/rpmessner/dev/utils/skills/builds/sk-4wr.2/brief-r2.md
-- Report: /home/rpmessner/dev/utils/skills/builds/sk-4wr.2/report-r2.md
+- Brief: ~/dev/utils/skills/builds/sk-4wr.2/brief-r2.md
+- Report: ~/dev/utils/skills/builds/sk-4wr.2/report-r2.md
 - Fix rounds: 1
 - Round HEAD: f80264823e98a5073ef15bcb8b7457c07848c6af
 - Previous terminal: t26f

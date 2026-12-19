@@ -2,7 +2,7 @@
 id: sk-xr6.4
 title: "Dispatch follows the factory; first end-to-end skills build"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: ["sk-xr6.2","sk-xr6.3"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-18
-closed: null
-close_reason: null
+closed: 2026-12-18
+close_reason: "Merged in PR 197. End-to-end check passed on the first skills build after the merge: sk-3yv (PR 198) logged start -> select -> prepare -> build -> review -> publish -> merge-approval -> integrate -> close-out -> end, all graph: allowed, docket stage end."
 ---
 
 ## For you

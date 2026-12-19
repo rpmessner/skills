@@ -555,7 +555,7 @@ process.env.PATH = bin;
 process.env.GH_HOST = "github.com";
 const head = "a".repeat(40);
 const pin = `--match-head-commit ${head}`;
-const merge = `gh pr merge 42 --squash ${pin}`;
+const merge = `gh pr merge 42 --merge ${pin}`;
 const url = "https://github.com/example/project/pull/42";
 const stub = (name: string, body: string) => writeFileSync(join(bin, name), `#!/bin/sh\n[ "$PWD" = "$HOME" ] || exit 1\n${body}\n`, { mode: 0o755 });
 stub("gh", `[ "$*" = 'repo view --json url' ] || exit 1
@@ -598,21 +598,38 @@ record(`{"approved":false,${JSON.stringify(approved).slice(1)}`);
 expect("block", merge, repo, unreadable);
 record("not JSON");
 expect("block", merge, repo, unreadable);
-const spellings = ["gh pr merge 42 --squash", "true && /usr/bin/gh pr merge -sd 42", `gh pr merge '${url}' -d`,
+const spellings = ["gh pr merge 42 --merge", "true && /usr/bin/gh pr merge -md 42", `gh pr merge '${url}' -d`,
 	`gh pr merge ${url} --merge`, "gh pr merge -R example/project --subject 'release 43' 42",
 	"gh --repo=example/project pr merge 42", "gh pr merge 42 --repo example/project"].map(cmd => `${cmd} ${pin}`);
 record(noApproval);
 for (const cmd of spellings) expect("block", cmd, repo, absent);
 record(approved);
 for (const cmd of spellings) expect("allow", cmd, repo);
+// docket-0my: a records-only verdict allows the same pinned merge; it carries no owner time.
+const recordsOnly = { ...approved, approved_at: null, reason: "records_only" };
+const { approved_at: _, ...recordsNoTime } = recordsOnly;
+for (const value of [recordsOnly, recordsNoTime]) {
+	record(value);
+	for (const cmd of spellings) expect("allow", cmd, repo);
+	expect("block", merge.replace(head, moved), repo, `Wrong head pin for ${url}`);
+	expect("block", `${merge} --auto`, repo, "Remove --auto");
+}
+for (const [changes, reason] of [
+	[{ approved: false }, absent], [{ head: moved }, `Wrong head pin for ${url}`],
+	[{ approved_at: "2026-12-17T14:32:00Z" }, unexpected], [{ reason: "records" }, absent],
+] as const) {
+	record({ ...recordsOnly, ...changes });
+	expect("block", merge, repo, reason);
+}
+record(approved);
 expect("allow", `cd ${repo} && gh pr merge 42 ${pin}`);
 expect("block", "gh pr merge", repo);
-expect("block", "gh pr merge 42 --squash", repo, "Require --match-head-commit");
+expect("block", "gh pr merge 42 --merge", repo, "Require --match-head-commit");
 expect("block", `${merge} ${pin}`, repo, "Duplicate head pin");
 expect("block", `${merge} --auto`, repo, "Remove --auto");
 expect("block", `gh pr merge ${pin}`, repo, "Cannot identify pull request");
 expect("allow", "gh pr view 42 --json mergeStateStatus", repo);
-for (const cmd of ["gh pr merge --squash", "gh pr merge $PR", "gh pr merge 42 43",
+for (const cmd of ["gh pr merge --merge", "gh pr merge $PR", "gh pr merge 42 43",
 	"gh pr merge --body 42 43", "gh pr merge -R other/project 42", `gh pr merge ${url}0`,
 	`${merge}; gh pr merge 43`, `${merge}\ngh pr merge 43`, `GH_REPO=other/project ${merge}`,
 	`bash -c '${merge}'`, "echo `gh pr merge 43`", `${merge} && rm notes.md`]) expect("block", cmd, repo);
