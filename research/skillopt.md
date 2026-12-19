@@ -407,3 +407,27 @@ If those three pass, the first experiment is: skill `code-review` (merge), datas
 [loop]: https://github.com/microsoft/SkillOpt/blob/1a44050fc53aa4938a7a3927b6cca550491bfe51/docs/guide/training-loop.md
 [sleep-cycle]: https://github.com/microsoft/SkillOpt/blob/1a44050fc53aa4938a7a3927b6cca550491bfe51/skillopt_sleep/cycle.py#L704-L709
 [sleep-budget]: https://github.com/microsoft/SkillOpt/blob/1a44050fc53aa4938a7a3927b6cca550491bfe51/skillopt_sleep/budget.py
+
+## Source audit at the pin (sk-i4k.5, 2026-12-19)
+
+Pin `1bbd79713ced71f8e1e82a8ece8b55f57f7dcfdc` (main, 2026-12-19), cloned to a scratch directory and checked out. Result: **pass**. Install in `~/.local/share/skillopt/venv` (Python 3.12, skillopt 0.2.0). Full record: `builds/sk-i4k.5/run-record/audit.json`.
+
+Line numbers are at the pin.
+
+- **Gate is strict `>`; ties reject.** `skillopt/evaluation/gate.py:205` (`if cand_score > current_score`), reject branch at `gate.py:223`.
+- **Slow update off by config.** `optimizer.use_slow_update` → `use_slow` at `skillopt/engine/trainer.py:1833`; the whole block is `trainer.py:1832-2211`. Base default is `true` (`configs/_base_/default.yaml:99`), so the house config sets it `false`.
+- **Meta update off by config.** `optimizer.use_meta_skill` at `trainer.py:2214`; base default `true` (`default.yaml:105`).
+- **Gate on by config.** `evaluation.use_gate`, read at `trainer.py:1116`. Setting it `false` makes the trainer force-accept every candidate (`trainer.py:1672-1690`). Keep it on.
+- **Gate metric.** `evaluation.gate_metric` (`trainer.py:1117`, default `hard`). The house sets `soft`.
+- **Training shape.** `train.num_epochs` (`trainer.py:930`), `train.batch_size` and `train.train_size` (steps at `trainer.py:953`: `ceil(train_size / (batch_size * accumulation))`, so 4/4 gives one step), `optimizer.learning_rate` as `edit_budget` (`trainer.py:978`, clip at `trainer.py:1476`), `optimizer.lr_scheduler: constant` (`trainer.py:977`), `optimizer.lr_control_mode: fixed` (`trainer.py:935`), `gradient.merge_batch_size` ≥ 2 (`trainer.py:950`).
+- **Selection and test.** `evaluation.sel_env_num: 0` means the whole split (`skillopt/datasets/base.py:508`). Split names `train`/`val`/`test`, with `selection` aliased to `val` (`datasets/base.py:151-160`). Test runs once after training under `evaluation.eval_test` (`trainer.py:2347`).
+
+**Caveats the house config must handle:**
+
+1. **Failure-only reflection is not a YAML switch.** Reflection reads `failure_only` from the adapter object (`skillopt/envs/base.py:263`). `gradient.failure_only` lands in cfg (`config.py:154`), but nothing in `trainer.py` reads it. The house adapter must set `failure_only=True` in its constructor. A YAML-only setting does nothing.
+2. **Two worker settings.** Merge uses `cfg["analyst_workers"]` (`trainer.py:1425`). Reflection uses the adapter's `analyst_workers` (`envs/base.py:262`). Set both to 1.
+3. **Two edit budgets.** The reflection prompt reads the adapter's `edit_budget` (`envs/base.py:265`). The clip reads the config value (`trainer.py:1476`). Set both to 1.
+4. **Base defaults are large.** `default.yaml` has `num_epochs: 4`, `batch_size: 40`, `analyst_workers: 16`, `learning_rate: 4`, `lr_scheduler: cosine`, and slow and meta on. The house config must override every one.
+5. **Wheel omits two data files.** `skillopt/envs/alfworld/vendor/config_tw.yaml` and `skillopt/envs/_template/config_template.yaml` are not packaged. The house shape does not use them.
+
+Earlier links in this file point at `1a44050`, the refresh commit. This audit uses the spec pin `1bbd797`.
