@@ -1558,9 +1558,11 @@ else:
         self.prepare()
         self.fill()
         text = self.brief.read_text()
-        self.assertEqual(text.count('if that send is refused too'), 1)
-        self.assertIn(f'{self.tree}/builds/demo-1/question.md', text)
-        self.assertIn('[demo-1 question] ', text)
+        path = self.tree / 'builds/demo-1/question.md'
+        self.assertEqual(text.count(f'"[demo-1 question] {path}"'), 1)
+        self.assertIn(f'write the question to `{path}`', text)
+        self.assertIn('For a refused question send, follow the fallback in Build loop instead.', text)
+        self.assertIn('If the path-only send is refused too, stop and wait.', text)
 
     def test_round_requires_all_labels(self):
         self.env['MARKED'] = 'demo-1'

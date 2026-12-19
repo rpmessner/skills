@@ -17,7 +17,7 @@ Agy test-session model: google-ai-ultra/gemini-4-neon
 - For `Design round: mockups only`, produce only `design-pack` views at {repo}/builds/{ticket}/evidence/design-pack.md (and any extra views under {repo}/builds/{ticket}/evidence/) and throwaway prototype commits on this branch. Leave separate PNGs for every option in this worktree’s `.pi/design/TICKET/NAME/FILE.png`. Run `hc send {coordinator} "[{ticket} images] <folder and proposed option/change names>"` for the coordinator to publish images only. Wait for the `pr-assets` commit. Report the folder, option → change mapping and each pinned URL on its own `Image: https://github.com/OWNER/REPO/blob/FULL_COMMIT/TICKET/NAME/FILE.png?raw=true` line in evidence order. No product build or Try it.
 - If work would change what a user sees beyond the Design section, stop. Send the coordinator a question describing what would change. The coordinator marks the ticket and re-asks. Do not build it or change labels to bypass review.
 - Write your report to {report}, not inside this worktree. Then run `hc send {coordinator} "[{ticket} report] {report}"`.
-- If a report or question send is refused or fails, stay in this turn. Retry the same plain `hc send` every 3 minutes until delivered or 20 retries (one hour). Check `hc read` first if delivery is uncertain. Never use `--force`: it can answer the coordinator's dialog.
+- For a refused question send, follow the fallback in Build loop instead. For other refusals or send failures, stay in this turn. Retry the same plain `hc send` every 3 minutes until delivered or 20 retries (one hour). Check `hc read` first if delivery is uncertain. Never use `--force`: it can answer the coordinator's dialog.
 - After an hour of failed retries, stop and report the blocker locally with the retained report path or question.
 - If the coordinator re-announces its address, use that address for subsequent questions and reports.
 
@@ -48,7 +48,10 @@ For a registered app, use `devserve`. It finds the app folder from anywhere in t
 For an unregistered app, use separate ports and a database unique to this worktree. Registration needs operator approval.
 
 ## Build loop
-Send material blockers to the coordinator with `hc send`. If a question's send is refused, write it to `{worktree}/builds/{ticket}/question.md`, send only `[{ticket} question] {worktree}/builds/{ticket}/question.md`, and wait; if that send is refused too, stop and wait. Work until every done criterion holds. Hand off early only near the context limit (above about 85%), at a clean, green point, with a precise list of what remains; a table without its executor is not a stopping point. A partial report must say partial.
+Send material blockers to the coordinator with `hc send`.
+If `hc send` refuses a question before delivery, write the question to `{worktree}/builds/{ticket}/question.md`, send only its path with `hc send {coordinator} "[{ticket} question] {worktree}/builds/{ticket}/question.md"`, and wait for the answer. If the path-only send is refused too, stop and wait.
+
+Work until every done criterion holds. Hand off early only near the context limit (above about 85%), at a clean, green point, with a precise list of what remains; a table without its executor is not a stopping point. A partial report must say partial.
 
 ## Design
 <<FILL: Design>>
