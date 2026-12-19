@@ -2,7 +2,7 @@
 id: sk-i4k.1
 title: "Research pass: SkillOpt on the house skills, refreshed for December"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: sk-i4k
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-18
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-19
+close_reason: "Merged in PR 201: research/skillopt.md refresh 2026-12-19. Verdict: paid run stays deferred; first experiment is code-review on 12 seeded fixtures via codex_exec on Codex quota, after scorer/fixtures, a Codex hook proof and a measured quota."
+stage: "end"
 ---
 
 ## For you
