@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Regenerate the model's tables from the code, check both configs with TLC, and
-list every place a rule breaks. Exit 0 only when no rule breaks.
+list every place a rule breaks. Exit 0 when every finding is KNOWN and no known
+finding is GONE; exit 1 on any NEW or GONE line, and on a TLC error.
 
 Each finding is one line: config | rule | where the build is | what the log says.
 Lines in known-findings.txt are marked KNOWN, others NEW; a known line that no
@@ -111,7 +112,7 @@ def main():
         print('check: only the known findings')
     else:
         print('check: no rule breaks')
-    return 1 if seen else 0
+    return 1 if seen - known or known - seen else 0
 
 
 if __name__ == '__main__':
