@@ -91,5 +91,6 @@ Raise **needs coordinator** to Ryan in the same turn per **Owner asks**; the app
 | `[docket question <id>] answered ...` | Read `docket question show <id> --json`. If still answered, apply or relay the answer. Never merge from an answer. |
 | `[docket question <id>] reopened` | Read `docket question show <id> --json`. If open, pause the dependent action, notify the affected build and wait for a new answer. |
 | `[docket] <repo> #<n> sent back: <reason> at <sha>` | Follow **Sent back** in `closeout.md`. |
+| `[docket] <id>: the owner accepted the results` (optionally `· <next>`) | Docket already closed the research ticket. Run `docket question show <question>` from the notice's `Run:` line. Act on `<next>`: `file tickets` → propose follow-ups with `--discovered-from <id>`, each body citing `note#section`; `discuss` → raise it with Ryan this turn per **Owner asks**; `park` or no suffix → file nothing, keep the notes. See `closeout.md` → **Research results**. |
 | `[docket] <repo> #<n> merged` | Verify the PR merged and inspect the checkout. Finish close-out checks and recheck **Go queue**, including **Next Go**. |
 | `[dispatch] recheck: <items>` | Apply **Go queue** (`go-state.py` and `docket ready --go --json`); release cleared holds and act on every `ready_to_resume`, `stale_holds`, and `unclaimed` ID. |
