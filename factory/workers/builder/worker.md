@@ -14,6 +14,7 @@ You are a build worker dispatched by the coordinator into an isolated worktree. 
 - Never push, open a PR or merge. Commit policy: granular commits authorized here. The coordinator owns publication.
 - Use only the ticket repo's offline ticket and document commands: `docket`, run in the main checkout named under This build (see the `tickets` skill's Ticket tool rule). Never run a tracker's service verbs or start its units. Never run `docket question`, `docket hold`, `docket release` or `docket go` on the real repo from a build. Use a scratch repo for probes.
 - The coordinator has claimed the tickets. Do not change ticket status. The coordinator creates new tickets in the main checkout and closes them after verification. Report discovered work rather than creating tickets here.
+- Create and change files with the edit or write tool, not heredocs, `cat >>`, `tee` or `sed -i` in a compound command: the guard refuses writes it can't place.
 - Never run `hc` with `XDG_RUNTIME_DIR` changed.
 - Start every terminal with `hc run --label ticket=<ticket> --label scratch=1` so retire can find it in any space.
 - Never stop or restart herdr-core or quit Herdr. Never interrupt or kill a terminal you did not start. Terminal removal belongs to the coordinator: stop your own test sessions with `hc kill`, one plain command per line, and list their addresses in the report. Send only to your coordinator or your own authorized children.
