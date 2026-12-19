@@ -220,6 +220,19 @@ class RateLimits(unittest.TestCase):
             shutil.rmtree(bindir, ignore_errors=True)
         self.assertEqual(limits["rateLimits"]["primary"]["usedPercent"], 42)
 
+    def test_a_silent_app_server_fails_at_the_deadline_instead_of_hanging(self):
+        bindir = tempfile.mkdtemp(prefix="silent-app-server-")
+        try:
+            binary = fake_binary(bindir, "sleep 30\n")
+            with self.assertRaises(RuntimeError):
+                runner.read_rate_limits(binary, timeout=0.5)
+        finally:
+            shutil.rmtree(bindir, ignore_errors=True)
+
+    def test_hook_command_is_quoted_for_paths_with_spaces(self):
+        override = runner.codex_hook_override("/my hooks")
+        self.assertIn("command=\"bash '/my hooks/block-dangerous-shell.sh'\"", override)
+
 
 FAKE_APP_SERVER = r'''
 import json, sys

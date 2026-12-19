@@ -21,11 +21,14 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
+import signal
 import stat
 import subprocess
 import sys
 import tempfile
+import threading
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -120,8 +123,8 @@ def codex_hook_override(hooks_dir):
     sk-q-c5273307309a3435). Edits are not hooked: Codex sends apply_patch text, not a file path, so the edit
     guard cannot judge them; the read-only sandbox stops writes instead.
     """
-    command = "bash %s" % os.path.join(hooks_dir, "block-dangerous-shell.sh")
-    return 'hooks.PreToolUse=[{matcher="^Bash$",hooks=[{type="command",command="%s",timeout=30}]}]' % command
+    command = "bash %s" % shlex.quote(os.path.join(hooks_dir, "block-dangerous-shell.sh"))
+    return 'hooks.PreToolUse=[{matcher="^Bash$",hooks=[{type="command",command=%s,timeout=30}]}]' % json.dumps(command)
 
 
 def exec_argv(codex_bin, repo, prompt, hooks_dir=HOOKS_DIR, model=None, config=()):
@@ -177,12 +180,20 @@ def read_rate_limits(codex_bin, timeout=60):
         {"jsonrpc": "2.0", "id": 1, "method": "account/rateLimits/read", "params": None},
     ]
     with subprocess.Popen([codex_bin, "app-server"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                          stderr=subprocess.DEVNULL, universal_newlines=True) as proc:
+                          stderr=subprocess.DEVNULL, universal_newlines=True, start_new_session=True) as proc:
+        def stop():  # the whole group, so no child keeps the pipe open
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        deadline = threading.Timer(timeout, stop)  # a silent app-server ends the read instead of hanging it
+        deadline.start()
         try:
             return _rate_limits_exchange(proc, requests)
         finally:
-            proc.kill()
-            proc.wait(timeout=timeout)
+            deadline.cancel()
+            stop()
+            proc.wait()
 
 
 def _rate_limits_exchange(proc, requests):
