@@ -2,13 +2,13 @@
 
 - Build name: oneask
 - Tickets: sk-4wr.4
-- Worktree: /home/rpmessner/dev/utils/oneask
+- Worktree: ~/dev/utils/oneask
 - Branch: feat/sk-4wr.4-one-ask
 - Base SHA: 3cf1a5554677fbb079008be4f261988574206150
 - Coordinator: t75
 - Model: openai-codex/gpt-6.3-astra
-- Brief: /home/rpmessner/dev/utils/skills/builds/sk-4wr.4/brief.md
-- Report: /home/rpmessner/dev/utils/skills/builds/sk-4wr.4/report.md
+- Brief: ~/dev/utils/skills/builds/sk-4wr.4/brief.md
+- Report: ~/dev/utils/skills/builds/sk-4wr.4/report.md
 - Fix rounds: 0
 - Design: None: nothing a user sees changes.
 - Launch: attempted

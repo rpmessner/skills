@@ -180,7 +180,9 @@ PublishGates ==
   /\ UNCHANGED <<kind, tree, launched, visible, pr, approval, builds>>
 
 \* closeout.py publish, push and pull_request. Not taking this step is a
-\* publish that failed after its gates passed.
+\* publish that failed after its gates passed. A base that moved during the
+\* gates is merged and the gates rerun inside this step; the rerun logs
+\* nothing (gates skips factory_step once a.moved is set).
 PublishPost ==
   /\ Idle /\ tree /\ pos = "publishing"
   /\ pr' = "open" /\ approval' = FALSE

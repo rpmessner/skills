@@ -5,7 +5,8 @@ Each read of something that can change is a yield point: before it answers, the
 explorer in check.py may let the world change. What each fake answers is copied from:
   gh pr list / gh pr view     GitHub: one open or closed pull request with one head
   docket pull show            docket crates/docket-cli/src/pull.rs `lookup` and `show`,
-                              crates/docket-core/src/pull/receipt/store.rs `check`
+                              crates/docket-core/src/pull/receipt/store.rs `check`,
+                              `merge_verdict` and `allows_records` (docket-0my)
   gh pr merge --match-head-commit   GitHub merges only an open pull request whose head is the pin
 """
 import importlib.util
@@ -37,23 +38,26 @@ class Unmodelled(Exception):
 
 
 class Start(tuple):
-    """live head, open, base, approved heads, green heads, gates.json tip."""
+    """live head, open, base, approved heads, green heads, gates.json tip, records-only heads.
+    A records-only head changes nothing outside records; a push cannot change what a commit holds."""
     __slots__ = ()
-    live, open, base, receipts, green, gates = (property(lambda s, i=i: s[i]) for i in range(6))
+    live, open, base, receipts, green, gates, records = (property(lambda s, i=i: s[i]) for i in range(7))
 
     def words(self):
         def names(heads):
             return ', '.join(NAME[h] for h in sorted(heads)) or 'none'
         return (f"start: head {NAME[self.live]}, {'open' if self.open else 'closed'} into {self.base}; "
                 f"owner approved: {names(self.receipts)}; checks pass on: {names(self.green)}; "
-                f"gates.json: {'passing at ' + NAME[self.gates] if self.gates else 'absent'}")
+                f"gates.json: {'passing at ' + NAME[self.gates] if self.gates else 'absent'}; "
+                f"records only: {names(self.records)}")
 
 
 def starts():
     subsets = [frozenset(s) for s in ((), (A,), (B,), HEADS)]
-    return [Start((A, is_open, base, receipts, green, gates))
+    return [Start((A, is_open, base, receipts, green, gates, records))
             for is_open in (True, False) for base in (BASE, 'release')
-            for receipts in subsets for green in subsets for gates in (None, A, B)]
+            for receipts in subsets for green in subsets for gates in (None, A, B)
+            for records in subsets[:3]]
 
 
 class World:
@@ -61,14 +65,14 @@ class World:
         self.folder = folder
         self.pick, self.budget = pick, budget
         self.live, self.open, self.base = start.live, start.open, start.base
-        self.receipts, self.green = set(start.receipts), set(start.green)
+        self.receipts, self.green, self.records = set(start.receipts), set(start.green), start.records
         self.gates = None
         self.merged = None
         self.trace = [start.words()]
         self.changes = 0
         self.reads = 0
         # Facts that were true at some moment. A pin is judged against these.
-        self.was_green, self.was_gated, self.was_head = set(), set(), set()
+        self.was_green, self.was_gated, self.was_head, self.was_records = set(), set(), set(), set()
         self.docket_answer = self.gates_text = self.view_edit = None
         self.set_gates(start.gates)
         self.note()
@@ -79,6 +83,9 @@ class World:
             self.was_gated.add(self.gates)
         if self.open and self.base == BASE:
             self.was_head.add(self.live)
+            # BASE stands for the work branch of a project with records_merge on.
+            if self.live in self.records and self.live in self.green:
+                self.was_records.add(self.live)
 
     on_disk = None  # (folder, text) last written, to skip rewriting the same file
 
@@ -161,7 +168,7 @@ class World:
                 raise self.docket_answer
             return self.docket_answer
         self.read('docket pull show (live head)')
-        head, state = self.live, self.state()
+        head, state, base, green = self.live, self.state(), self.base, self.live in self.green
         say = self.read('docket pull show (approval records)')
         if state != 'OPEN':
             reason = 'closed'
@@ -169,10 +176,13 @@ class World:
             reason = 'owner_approved'
         else:
             reason = 'stale' if self.receipts else 'missing'
+            # allows_records: the owner refusal gives way only into the work branch, for a
+            # pull changing only records, and then the required checks decide.
+            if base == BASE and head in self.records:
+                reason = 'records_only' if green else 'checks_pending'
         say(f'head {NAME[head]}, {reason}')
-        approved = reason == 'owner_approved'
-        return json.dumps(dict(version=1, pull=URL, head=head, approved=approved,
-                               approved_at=AT if approved else None, reason=reason)).encode()
+        return json.dumps(dict(version=1, pull=URL, head=head, approved=reason in ('owner_approved', 'records_only'),
+                               approved_at=AT if reason == 'owner_approved' else None, reason=reason)).encode()
 
     def merge(self, pin):
         say = self.read(f'gh pr merge --match-head-commit {NAME.get(pin, pin)}')

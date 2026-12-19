@@ -282,6 +282,12 @@ else:
 ''')
             stub.chmod(0o755)
 
+    def worker_body(self):
+        return re.fullmatch(r'(?s)---\n.*?\n---\n(.*)', (self.factory/'workers/builder/worker.md').read_text())[1].strip()
+
+    def prompt(self, brief):
+        return f'{self.worker_body()}\n\nRead {brief} and do what it says.'
+
     def git(self, *args, cwd=None):
         return subprocess.check_output(['git', *args], cwd=cwd or self.repo, text=True).strip()
 
@@ -380,7 +386,7 @@ else:
         self.assertEqual(after.split('## Read first')[1], before.split('## Read first')[1])
         self.assertEqual(after.split('## Goal')[1].split('## This round')[0],
                          before.split('## Goal')[1].split('## Read first')[0])
-        self.assertIn(['hc', 'send', 't9', f'Read {brief} and do what it says.'], self.calls)
+        self.assertIn(['hc', 'send', 't9', self.prompt(brief)], self.calls)
 
         (self.repo/'sent').unlink()  # The fake build is idle again.
         (self.docs/'report-r2.md').write_text('second report')
@@ -479,7 +485,7 @@ else:
         self.unchanged('start', 'already attempted')
         self.assertFalse(any(c[:2] == ['docket', 'update'] for c in self.calls))
         self.assertEqual([c for c in self.calls if c[:2] in (['hc', 'send'], ['hc', 'run'])],
-                         [['hc', 'send', 't9', f'Read {self.brief} and do what it says.']])
+                         [['hc', 'send', 't9', self.prompt(self.brief)]])
         loop = self.loop.read_text()
         for line in ('Terminal: t9', 'Fix rounds: 1', f'Report: {self.docs}/report-r2.md',
                      'Startup: state=live status=working turn=4'):
@@ -521,7 +527,7 @@ else:
         self.brief = self.docs/'brief-r2.md'
         self.assertEqual(self.cli('round', 'demo-1'), str(self.brief))
         text = self.brief.read_text()
-        self.assertIn('hc send t76', text)
+        self.assertIn('- Coordinator: Herdr terminal t76\n', text)
         self.assertIn(f'## Read first\n- {self.docs}/report.md', text)
         self.assertIn(str(self.docs/'report-r2.md'), text)
         self.assertIn('## This round\n<<FILL: This round>>', text)
@@ -1153,7 +1159,7 @@ else:
         source.write_text('## This round\nFix again.')
         self.cli('round', 'demo-1', '--from', source)
         self.assertEqual(self.typed_texts(), ['/model anthropic/claude-fable-5-2'])
-        self.assertIn(['hc', 'send', 't9', f'Read {self.docs/"brief-r2.md"} and do what it says.'], self.calls)
+        self.assertIn(['hc', 'send', 't9', self.prompt(self.docs/"brief-r2.md")], self.calls)
         self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
 
     def test_round_below_three_fix_rounds_keeps_the_live_model(self):
@@ -1164,7 +1170,7 @@ else:
         source.write_text('## This round\nFix again.')
         self.cli('round', 'demo-1', '--from', source)
         self.assertEqual(self.typed_texts(), [])
-        self.assertIn(['hc', 'send', 't9', f'Read {self.docs/"brief-r2.md"} and do what it says.'], self.calls)
+        self.assertIn(['hc', 'send', 't9', self.prompt(self.docs/"brief-r2.md")], self.calls)
 
     def test_stuck_review_refuses_without_a_listed_fable(self):
         self.park()
@@ -1213,7 +1219,22 @@ else:
         self.assertIn(f'- Model: {expected}\n', self.loop.read_text())
         self.assertNotIn('<<FILL:', self.brief.read_text())
         run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
-        self.assertEqual(run[-3:], ['--model', expected, f'Read {self.brief} and do what it says.'])
+        self.assertEqual(run[-3:], ['--model', expected, self.prompt(self.brief)])
+
+    def test_first_prompt_starts_with_worker_body_then_brief_without_repeating_rules(self):
+        self.assert_go_launches('first/model', '--model', 'first/model')
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        prompt = run[-1]
+        body = self.worker_body()
+        self.assertTrue(prompt.startswith(body + '\n\nRead '))
+        brief = self.brief.read_text()
+        self.assertIn('## This build\n- Ticket: demo-1\n', brief)
+        for rule in re.findall(r'(?m)^- (.{40,})$', body):
+            self.assertNotIn(rule, brief)
+            self.assertEqual(prompt.count(rule), 1)
+        self.assertNotIn('## Standing rules', brief)
+        self.assertNotIn('## Build loop', brief)
+        self.assertNotIn('## Report back', brief)
 
     def test_go_checks_provider_before_prepare(self):
         for listing in ('', 'No models matching "missing"', 'provider model\nother missing-model'):
@@ -1382,19 +1403,21 @@ else:
 
     def test_brief_stops_only_own_processes_by_pid(self):
         self.prepare()
-        self.assertIn('- Stop only processes you started, by the PID you recorded when starting them. Never `pkill -f`, `killall` or a name pattern: it can kill another session\'s gate run.', self.brief.read_text().splitlines())
+        self.assertNotIn('Stop only', self.brief.read_text())
+        self.assertIn('- Stop only processes you started, by the PID you recorded when starting them. Never `pkill -f`, `killall` or a name pattern: it can kill another session\'s gate run.', self.worker_body().splitlines())
 
     def test_two_ticket_start(self):
         self.prepare('--also', 'demo-2', '--model', 'provider/test')
         self.assertIn('demo-2', self.brief.read_text())
         self.assertNotIn('docket update', self.brief.read_text())
-        self.assertIn('Do not change ticket status', self.brief.read_text())
+        self.assertIn('Do not change ticket status', self.worker_body())
+        self.assertNotIn('Do not change ticket status', self.brief.read_text())
         self.fill()
         self.assertIn('t9', self.cli('start', 'demo-1'))
         self.assertIn(['hc', 'run', '--bg', '--outlive-parent', '--json', '--name', 'demo-build',
                        '--cwd', str(self.tree), '--label', 'ticket=demo-1', '--label', 'herdr.space=demo-build',
                        '--', 'env', 'DEVSERVE_OWNER=demo-build', 'pi', '--model', 'provider/test',
-                       f'Read {self.brief} and do what it says.'], self.calls)
+                       self.prompt(self.brief)], self.calls)
         self.assertIn(['docket', 'hold', 'demo-2', '--reason', 'Built in the same build as demo-1',
                        '--waits-on', 'demo-1'], self.calls)
         self.assertIn('Terminal: t9', self.loop.read_text())
@@ -1579,8 +1602,9 @@ else:
     def test_design_round_brief_names_evidence_path(self):
         self.prepare()
         text = self.brief.read_text()
-        self.assertIn(f'{self.repo}/builds/demo-1/evidence/design-pack.md', text)
-        self.assertNotIn(f'under {self.repo}/builds/demo-1/ ', text)
+        self.assertIn(f'- Main checkout (ticket repo): {self.repo}\n', text)
+        self.assertIn('`<main checkout>/builds/<ticket>/evidence/design-pack.md`', self.worker_body())
+        self.assertNotIn('under <main checkout>/builds/<ticket>/ ', self.worker_body())
 
     def test_round_requires_all_labels(self):
         self.env['MARKED'] = 'demo-1'
@@ -1828,6 +1852,22 @@ else:
                     self.assertIn(advice, error)
         self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
 
+    def test_granted_slot_starts_while_ready_says_waiting(self):
+        # docket-nwi.11: capacity grants on read; ready --go can still say waiting_for_slot.
+        self.prepare()
+        self.fill()
+        self.env['READY'] = '[{"id":"demo-1","pickup":"waiting_for_slot"}]'
+        self.env['CAPACITY'] = '{"status":"limit reached","running":4,"remaining":0,"next":["demo-1"]}'
+        self.assertIn('t9', self.cli('start', 'demo-1'))
+
+    def test_waiting_without_grant_still_refused(self):
+        self.prepare()
+        self.fill()
+        self.env['READY'] = '[{"id":"demo-1","pickup":"waiting_for_slot"}]'
+        self.env['CAPACITY'] = '{"status":"available","running":3,"remaining":1,"next":["demo-11"]}'
+        self.assertIn('not unclaimed in docket ready --go', self.cli('start', 'demo-1', code=2))
+        self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
+
     def test_legacy_capacity_uses_next(self):
         self.prepare()
         self.fill()
@@ -1891,7 +1931,7 @@ else:
         (self.tree/'.pi/session').touch()
         self.assertEqual(self.cli('restart', 'demo-1', '--model', 'second/model'), 't10')
         run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
-        self.assertEqual(run[-3:], ['--model', 'second/model', f'Read {self.brief} and do what it says.'])
+        self.assertEqual(run[-3:], ['--model', 'second/model', self.prompt(self.brief)])
         text = self.loop.read_text()
         self.assertTrue(text.startswith(before))
         self.assertIn('- Model: first/model', before)
@@ -2165,12 +2205,15 @@ else:
         self.assertEqual(self.git('branch', '--show-current', cwd=self.tree), 'feat/demo-1-launch')
         text = self.brief.read_text()
         self.assertIn('## Design\n<<FILL: Design>>\n\n## Done when', text)
-        self.assertIn('beyond the Design section, stop', text)
+        self.assertIn('beyond the Design section, stop', self.worker_body())
+        self.assertNotIn('beyond the Design section, stop', text)
         done = text.split('## Done when')[1].split('## Report back')[0]
         self.assertIn(f'cd "{self.repo}"', done)
         self.assertIn('closeout.py gate demo-1 --gate', done)
-        for item in ('hc send t75', 'hc kill', 'guard refuses', 'docket hold', '<<FILL: Goal>>',
-                     'pi --model anthropic/claude-haiku-5-5 --tools read --no-mcp --no-skills --no-context-files --no-session',
+        for rule in ('hc kill', 'guard refuses', 'docket hold', '--tools read --no-mcp --no-skills'):
+            self.assertIn(rule, self.worker_body())
+            self.assertNotIn(rule, text)
+        for item in ('- Coordinator: Herdr terminal t75\n', '<<FILL: Goal>>', '- Test-session model: anthropic/claude-haiku-5-5\n',
                      str(self.repo), str(self.tree), str(self.docs / 'report.md'), self.git('rev-parse', 'HEAD')):
             self.assertIn(item, text)
         self.assertNotIn('{model}', text)
@@ -2195,7 +2238,7 @@ else:
     def test_brief_pins_model_on_test_sessions(self):
         self.prepare('--model', 'first/model')
         first = self.brief.read_text()
-        self.assertIn('pi --model first/model --tools read --no-mcp --no-skills --no-context-files --no-session', first)
+        self.assertIn('- Test-session model: first/model\n', first)
         self.assertNotIn('{model}', first)
         self.assertIn('- Model: first/model\n', self.loop.read_text())
 
@@ -2211,7 +2254,7 @@ else:
                         CAPACITY='{"running":1,"next":[],"remaining":0,"status":"limit reached"}')
         self.loop.write_text(self.loop.read_text() + '- Restart model: second/model\n')
         second = Path(self.cli('round', 'demo-1')).read_text()
-        self.assertIn('pi --model second/model --tools read --no-mcp --no-skills --no-context-files --no-session', second)
+        self.assertIn('- Test-session model: second/model\n', second)
         self.assertNotIn('--model first/model', second)
         self.assertNotIn('{model}', second)
 
@@ -2244,12 +2287,12 @@ else:
         self.assertIn('/.agents/hooks.json', exclude_path.read_text().splitlines())
         self.assertNotIn('.agents/', exclude_path.read_text().splitlines())
         # Brief's read-only pi test session keeps a valid Pi model, not the agy model id.
-        self.assertIn('pi --model google-ai-ultra/gemini-4-neon --tools read', self.brief.read_text())
+        self.assertIn('- Test-session model: google-ai-ultra/gemini-4-neon\n', self.brief.read_text())
         run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
         agy_args = run[run.index('agy') + 1:]
         self.assertEqual(agy_args[:2], ['--settings', json.dumps({'trustedWorkspaces': [str(self.tree)]}, separators=(',', ':'))])
         self.assertEqual(agy_args[2:], ['--model', 'gemini-4-neon-medium', '--dangerously-skip-permissions',
-                                        '-i', f'Read {self.brief} and do what it says.'])
+                                        '-i', self.prompt(self.brief)])
         self.assertNotIn('-p', agy_args)
         self.assertNotIn('--print', agy_args)
 

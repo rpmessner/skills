@@ -99,6 +99,16 @@ def catalog(harnesses=None):
     return listed
 
 
+def worker_body():
+    """The builder worker file's body: the fixed builder rules that open every build prompt."""
+    base = Path(os.getenv('DISPATCH_FACTORY_DIR') or FACTORY_DIR)
+    text = (base/'workers/builder/worker.md').read_text().replace('\r\n', '\n')
+    match = re.match(r'---\n.*?\n---\n(.*)\Z', text, re.S)
+    if not match or not match[1].strip():
+        raise ValueError('factory: builder worker.md needs a body with the builder rules')
+    return match[1].strip()
+
+
 def house():
     """Read the builder model and x-house model rules from the factory, refusing a broken factory."""
     base = Path(os.getenv('DISPATCH_FACTORY_DIR') or FACTORY_DIR)
