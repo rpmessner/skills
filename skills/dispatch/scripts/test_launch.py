@@ -88,6 +88,23 @@ import json, os, sys
 from pathlib import Path
 name = Path(sys.argv[0]).name
 args = sys.argv[1:]
+
+def loop_doc(path, ticket):
+    # docket's loop states from the record: Author coordinator; else round (Round HEAD) and launched (Launch or Terminal).
+    import re
+    text = path.read_text()
+    found = dict(re.findall(r'^- ([\\w ]+): (.+)$', text, re.M))
+    if found.get('Author') == 'coordinator':
+        state = 'coordinator'
+    else:
+        state = ('round ' if 'Round HEAD' in found else '') + ('launched' if 'Launch' in found or 'Terminal' in found else 'prepared')
+    data = dict(ticket=ticket, tickets=found.get('Tickets', '').split(), state=state,
+                design=re.findall(r'^- Design: (.*)$', text, re.M),
+                fix_rounds=int(found['Fix rounds']) if 'Fix rounds' in found else None)
+    for label in ('Build name', 'Worktree', 'Branch', 'Base SHA', 'Coordinator', 'Author', 'Model', 'Brief',
+                  'Report', 'Round HEAD', 'Previous terminal', 'Terminal', 'Retiring design tip'):
+        data[label.lower().replace(' ', '_')] = found.get(label)
+    return data
 with open(os.environ['LOG'], 'a') as log:
     print(json.dumps([name, *args]), file=log)
 if os.getenv('CHECK_LOCK') and (args[0] in ('capacity', 'ready', 'run', '--list-models')
@@ -135,6 +152,8 @@ elif name == 'docket' and args == ['branch', '--json']:
         print('{"work_branch":"integration","default_branch":"main"}')
     else:
         print(os.environ['BRANCHES'])
+elif name == 'docket' and args[:3] == ['doc', 'show', 'loop'] and args[4:] == ['--json'] and os.getenv('DOCKET_LOOP'):
+    print(json.dumps(loop_doc(Path.cwd() / 'builds' / args[3] / 'loop.md', args[3])))
 elif name == 'docket' and args[:3] == ['doc', 'show', 'loop'] and args[4:] == ['--json']:
     if 'LOOP' not in os.environ:
         print('error: unknown command show', file=sys.stderr)
@@ -1390,6 +1409,66 @@ else:
         self.assertFalse(self.brief.exists())
 
     def test_brief_refuses_a_build_that_was_not_self(self):
+        self.prepare()
+        before = self.loop.read_bytes()
+        self.assertIn('not a --self build', self.cli('brief', 'demo-1', '--from', self.brief_source(), code=2))
+        self.assertEqual(self.loop.read_bytes(), before)
+
+    def docket_loops(self):
+        # Read loop state as docket does (DOCKET_LOOP), not the legacy parse.
+        self.env['DOCKET_LOOP'] = '1'
+
+    def test_brief_self_build_under_docket_coordinator_state(self):
+        self.docket_loops()
+        before = self.self_wip()
+        self.cli('brief', 'demo-1', '--from', self.brief_source(), '--model', 'anthropic/claude-haiku-5-5')
+        self.assertEqual(self.cli('start', 'demo-1'), 't9')
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertEqual(run[run.index('--cwd') + 1], str(self.tree))
+        self.assertNotIn('Author: coordinator', self.loop.read_text())
+        self.assertEqual(self.git('rev-parse', 'HEAD', cwd=self.tree), before['head'])
+        self.assertEqual(self.git('status', '--porcelain', cwd=self.tree), before['status'])
+        self.assertEqual(self.git('diff', cwd=self.tree), before['diff'])
+
+    def test_brief_self_build_keeps_earlier_documents_as_earlier_rounds(self):
+        # docket's --next names the next free pair after an earlier brief and report (-r2).
+        self.docket_loops()
+        self.self_wip()
+        self.brief.write_text('earlier brief\n')
+        earlier_report = self.docs / 'report.md'
+        earlier_report.write_text('earlier report\n')
+        self.env.update(BRIEF_SUFFIX='-r2', REPORT_SUFFIX='-r2')
+        before = (self.brief.read_bytes(), earlier_report.read_bytes())
+        next_brief = self.docs / 'brief-r2.md'
+        self.assertEqual(self.cli('brief', 'demo-1', '--from', self.brief_source(),
+                                  '--model', 'anthropic/claude-haiku-5-5'), str(next_brief))
+        self.assertEqual(self.cli('start', 'demo-1'), 't9')
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertTrue(any(str(next_brief) in arg for arg in run))
+        self.assertEqual((self.brief.read_bytes(), earlier_report.read_bytes()), before)
+        loop = self.loop.read_text()
+        self.assertIn(f'- Brief: {next_brief}\n', loop)
+        self.assertIn(f'- Report: {self.docs / "report-r2.md"}\n', loop)
+
+    def test_brief_refuses_when_docket_names_an_existing_document(self):
+        # Guard: if docket ever hands back a name already on disk, nothing is written.
+        self.docket_loops()
+        self.self_wip()
+        self.brief.write_text('earlier brief\n')
+        before = self.loop.read_bytes()
+        self.assertIn('existing build documents', self.cli('brief', 'demo-1', '--from', self.brief_source(),
+                                                          '--model', 'anthropic/claude-haiku-5-5', code=2))
+        self.assertEqual(self.loop.read_bytes(), before)
+        self.assertEqual(self.brief.read_text(), 'earlier brief\n')
+
+    def test_docket_state_plain_self_build_still_refuses_start(self):
+        self.docket_loops()
+        self.self_wip()
+        self.assertIn('coordinator change: no build brief', self.cli('start', 'demo-1', code=2))
+        self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
+
+    def test_docket_state_brief_refuses_a_build_that_was_not_self(self):
+        self.docket_loops()
         self.prepare()
         before = self.loop.read_bytes()
         self.assertIn('not a --self build', self.cli('brief', 'demo-1', '--from', self.brief_source(), code=2))
