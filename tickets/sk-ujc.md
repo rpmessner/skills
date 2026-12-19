@@ -2,7 +2,7 @@
 id: sk-ujc
 title: "closeout publish: retry on a moved base instead of failing after its gates"
 type: task
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-19
+close_reason: "Merged in PR 227: publish merges a base that moved during its gates and reruns them once; conflicts, a second move and design builds still stop. Follow-ups: sk-nrl (mutant drift), sk-fbr (index lock)."
+stage: "end"
 ---
 
 ## For you
