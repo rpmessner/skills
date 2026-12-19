@@ -816,9 +816,12 @@ def replace_design(record, text, old, lines):
 
 
 # Recheck ownership at both round and start; a build can exit between them.
+# Phases are docket's loop states (prepared, launched, round prepared, round launched,
+# coordinator); the checking phases exist only inside one locked call.
 LIFECYCLE = {
     ('prepared', 'fill'): ('prepared', 'fill'),
     ('prepared', 'adopt'): ('prepared', 'adopt'),
+    ('coordinator', 'adopt'): ('coordinator', 'adopt'),
     ('prepared', 'start'): ('launched', 'launch'),
     ('launched', 'fallback'): ('launched', 'switch'),
     ('round launched', 'fallback'): ('round launched', 'switch'),

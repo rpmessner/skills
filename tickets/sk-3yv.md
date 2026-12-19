@@ -2,7 +2,7 @@
 id: sk-3yv
 title: "dispatch: record a coordinator takeover with docket doc takeover"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-18
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-18
+close_reason: "Merged in PR 198: closeout.md and recovery.md tell the coordinator to run docket doc takeover <ticket> before doing a gone build's work itself (sent-back fix, publish conflict after the build ended, stopped build's close-out)."
+stage: "end"
 ---
 
 ## For you

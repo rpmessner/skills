@@ -277,6 +277,44 @@ symlinkSync(join(metadata, "docket/approvals/sub"), join(repo, "deep"));
 await verdict("block", "write", { path: "deep/../record", content: "{}" }, approval);
 expect("block", "touch metadata/docket/approvals/pr", repo, approval);
 
+// New home for owner records: <data>/docket/records/<repo>-<hash>/ (docket-sh3.7). Approvals keep their
+// refusal text; every other record gets the owner-record refusal. Legacy paths above stay refused.
+const ownerRefusal = "are written only by docket";
+const ownerRoot = join(process.env.XDG_DATA_HOME!, "docket/records");
+const store = join(ownerRoot, "repo-1234abcd");
+const goMark = join(store, "go/demo-1");
+const approvalRecord = join(store, "approvals/demo/42/head.json");
+expect("block", `touch "${approvalRecord}"`, linked, approval);
+expect("block", `echo x > "${goMark}"`, linked, ownerRefusal);
+expect("block", `cp x "${goMark}"`, linked, ownerRefusal);
+expect("block", `/usr/bin/rm -f "${goMark}"`, linked, ownerRefusal);
+expect("block", `mkdir -p "${store}/approvals"`, linked, approval);
+expect("block", `cd "${store}" && touch approvals/pr`, linked, approval);
+expect("block", `cd "${store}/go" && echo x > demo-1`, linked, ownerRefusal);
+expect("block", `bash -c "touch '${goMark}'"`, linked, ownerRefusal);
+expect("block", `bash -c "touch '${approvalRecord}'"`, linked, approval);
+expect("block", `touch "$XDG_DATA_HOME/docket/records/repo-1234abcd/go/demo-1"`, linked, ownerRefusal);
+expect("block", `touch "$NOT_SET_HERE/docket/records/repo-1234abcd/go/demo-1"`, linked, ownerRefusal);
+expect("block", `touch "$NOT_SET_HERE/docket/records/repo-1234abcd/approvals/pr"`, linked, approval);
+expect("block", `touch "$(git rev-parse --git-common-dir)/../../../docket/records/x/go/y"`, linked, ownerRefusal);
+expect("block", `/usr/bin/rm -rf "${ownerRoot}"`, linked, ownerRefusal);
+expect("block", `python3 -c 'open("${goMark}", "w")'`, linked, ownerRefusal);
+expect("block", `python <<'PY'\nopen("${goMark}", "w")\nPY`, linked, ownerRefusal);
+expect("block", `cp -t"${store}/go" x`, linked, ownerRefusal);
+expect("allow", `cat ${goMark}`, linked);
+expect("allow", `ls "${store}"`, linked);
+expect("allow", `echo x > "${ownerRoot}-old"`, linked);
+expect("allow", `echo x > "${join(process.env.XDG_DATA_HOME!, "docket/cache.json")}"`, linked);
+expect("allow", `echo x > "${join(process.env.XDG_DATA_HOME!, "docket/notes/n.md")}"`, linked);
+expect("allow", "echo ok > notes.md", linked);
+for (const tool of ["write", "edit"] as const) {
+	const body = tool === "write" ? { path: goMark, content: "{}" } : { path: goMark, edits: [] };
+	await verdict("block", tool, body, ownerRefusal, { cwd: linked });
+	await verdict("block", tool, { ...body, path: approvalRecord }, approval, { cwd: linked });
+	await verdict("block", tool, { ...body, path: ownerRoot }, ownerRefusal, { cwd: linked });
+}
+await verdict("allow", "write", { path: join(process.env.XDG_DATA_HOME!, "docket/cache.json"), content: "{}" }, "", { cwd: linked });
+
 // Hide the API on a copy: deleting it from posixpath breaks 3.14's own realpath.
 const olderPython = `import os, runpy, sys, types
 os.path = types.SimpleNamespace(**vars(os.path))
@@ -428,7 +466,8 @@ await lint("allow", "new member inherits exactly");
 commit();
 for (const path of ["clippy.toml", ".clippy.toml", "rustfmt.toml", ".rustfmt.toml", "deny.toml", "rust-toolchain",
 	"rust-toolchain.toml", "mise.toml", ".mise.toml", ".cargo/config.toml", "guard/lints.floor.toml",
-	"guard/text-baseline.toml", "scripts/sub/check", ".github/workflows/test.yml"]) {
+	"guard/text-baseline.toml", "scripts/gate.sh", "scripts/lint_floor.py", "scripts/guard-text.sh",
+	"scripts/guard_text.py", ".github/workflows/test.yml"]) {
 	add(path, "x=true");
 	await lint("block", `add ${path}`);
 	commit();
@@ -439,6 +478,16 @@ for (const path of ["clippy.toml", ".clippy.toml", "rustfmt.toml", ".rustfmt.tom
 	await lint("block", `delete ${path}`);
 	commit();
 }
+// Only the four gate scripts above are lint approval paths (dot-78e). Other scripts stay ordinary.
+add("scripts/sub/check", "x=true");
+await lint("allow", "add scripts/sub/check");
+commit();
+add("scripts/sub/check", "x=false");
+await lint("allow", "edit scripts/sub/check");
+commit();
+run("rm", "-q", "--", "scripts/sub/check");
+await lint("allow", "delete scripts/sub/check");
+commit();
 add("clippy.toml", "x=true");
 commit();
 run("mv", "clippy.toml", "ordinary");
