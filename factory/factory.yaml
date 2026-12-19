@@ -149,6 +149,14 @@ blueprint:
       to: end
 
 x-house:
+  runnerWorkers:
+    - reviewer
+    - briefer
+    - writer
+    - answerer
+    - recovery
+    - follow-up
+    - presenter
   models:
     fallback:
       - harness: pi

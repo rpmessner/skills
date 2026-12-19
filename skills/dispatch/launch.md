@@ -2,6 +2,8 @@
 
 `launch.py` logs the factory stage changes and events it causes, including the real build's return from a design round (`SKILL.md` → **Factory**).
 
+The runner uses `launch.py worker NAME TICKET [--round N] [--packet FILE]` in the ticket repo's main checkout. The call starts a child in the caller's space and prints a JSON launch receipt; its initial message starts with the worker prompt and names the absolute packet path. Keep the packet file until the agent ends.
+
 A `ticket=<id>` terminal with `role=issue-chat` is a conversation, not a build or evidence of a claim. Exclude it when checking pickup, ownership or recovery.
 
 From the coordinator’s Herdr terminal in the main checkout, launch sequentially. Every build launch, relaunch, resume, fix round or harness change (Pi or `agy:`) goes **only** through `launch.py` (`go`, `restart [--model <provider/model|agy:model>]`, `resume`, `round`, `fallback`), never a bare `hc run`. Each build keeps its own Herdr space (`herdr.space=<build name>`, folder = its worktree), nested under the repo in the Herdr sidebar; never launch builds as tabs in the coordinator’s space. Pick one:

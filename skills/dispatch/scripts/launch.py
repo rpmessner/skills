@@ -584,6 +584,75 @@ def restart_model(ticket, recorded):
     return chosen
 
 
+def launch_worker(name, ticket, round_number, packet):
+    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9.-]*', ticket) or round_number < 1:
+        raise ValueError('worker requires a valid ticket and positive round')
+    parent = os.environ.get('HC_TERMINAL_ID')
+    if not parent:
+        raise ValueError('run worker from its parent Herdr terminal')
+    tree = Path.cwd()
+    if tree != main_checkout(tree):
+        raise ValueError('run from the ticket repo main checkout')
+
+    factory = repo_factory.factory_dir()
+    checker = repo_factory.check_factory
+    manifest = checker.parse_yaml_mapping((factory / 'factory.yaml').read_text(encoding='utf-8'))
+    if name not in checker.runner_worker_names(manifest):
+        raise ValueError(f'unknown runner worker {name!r}')
+    text = (factory / 'workers' / name / 'worker.md').read_text(encoding='utf-8')
+    fm = checker.parse_frontmatter(text)
+    errors = checker.check_runner_worker(name, fm)
+    if errors:
+        raise ValueError(errors[0])
+    _, _, prompt = text.strip().partition('\n---\n')
+    if not prompt.strip():
+        raise ValueError(f'{name} worker.md needs a prompt body')
+    prompt = prompt.strip()
+    if packet is not None:
+        packet = packet.resolve(strict=True)
+        if not packet.is_file():
+            raise ValueError(f'expected a regular packet file: {packet}')
+        prompt += f'\n\nRead the runner packet at {json.dumps(str(packet), ensure_ascii=False)} and do what it says.'
+
+    harness = fm['harness']['type']
+    model = fm['harness']['model']
+    effort = fm['harness']['reasoningLevel']
+    selected = fallback.format_spec(harness, model)
+    if not fallback.valid(selected) or fallback.parse(selected) != (harness, model):
+        raise ValueError(f'{name}: invalid {harness} model {model!r}')
+    marks = fallback.limits()
+    if selected in marks:
+        rules = fallback.house()
+        prefer = rules['complex_fallback'] if selected == rules['complex'] else None
+        entries = rules['fallback'] + ([prefer] if prefer else [])
+        compatible = {kind for kind, levels in checker.RUNNER_REASONING.items() if effort in levels}
+        harnesses = sorted({fallback.parse(entry)[0] for entry in entries} & compatible)
+        selected = fallback.choose(ticket, fallback.catalog(harnesses), marks, selected, prefer=prefer)
+        harness, model = fallback.parse(selected)
+
+    if harness == 'agy':
+        hooks = tree / '.agents' / 'hooks.json'
+        if hooks.is_file() and hooks.read_text(encoding='utf-8') != agy_guard_payload():
+            raise ValueError(f'refusing to replace existing agy hooks at {hooks}')
+        install_agy_guard(tree)
+        settings = json.dumps({'trustedWorkspaces': [str(tree)]}, separators=(',', ':'))
+        run = ['agy', '--settings', settings, '--model', model, '--effort', effort,
+               '--dangerously-skip-permissions', '-i', prompt]
+    else:
+        guard = AGY_HOOK.with_name('index.ts')
+        if not guard.is_file():
+            raise ValueError(f'refusing unguarded Pi worker launch: missing {guard}')
+        run = ['pi', '--model', model, '--thinking', effort, '-e', str(guard), prompt]
+    result = json.loads(output('hc', 'run', '--bg', '--json', '--parent', parent, '--cwd', tree,
+                               '--label', f'ticket={ticket}', '--label', f'runner.worker={name}',
+                               '--label', f'runner.round={round_number}', '--', 'env', *run, timeout=60))
+    address = result['address']
+    if not isinstance(address, str) or not address.strip():
+        raise ValueError('missing hc run address')
+    print(json.dumps(dict(address=address, worker=name, harness=harness, model=model,
+                          round=round_number, timeout_seconds=fm['x-house']['timeoutSeconds'])))
+
+
 # Where each dispatch procedure moves a build in the factory (factory/factory.yaml):
 # (procedure, last logged stage) -> stages to log in order; '*' is any other stage.
 # Whether a step is allowed comes from the factory graph through loop_record, never from here.
@@ -1955,6 +2024,11 @@ def prepare_build(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
+    worker = commands.add_parser('worker', help='start a factory runner worker as a child of the caller')
+    worker.add_argument('worker')
+    worker.add_argument('ticket')
+    worker.add_argument('--round', type=int, default=1)
+    worker.add_argument('--packet', type=Path, help='file for the worker to read in its first turn')
     model = commands.add_parser('model', help='manage the host default for new builds')
     actions = model.add_subparsers(dest='action')
     actions.add_parser('show', help='show default and live build launch models')
@@ -1998,6 +2072,8 @@ def main():
     for command in (fill_cmd, design_cmd, start_cmd, restart_cmd, resume_cmd, round_cmd, fallback_cmd):
         command.add_argument('ticket')
     args = parser.parse_args()
+    if args.command == 'worker':
+        return launch_worker(args.worker, args.ticket, args.round, args.packet)
     if args.command == 'model':
         if args.action == 'set':
             raise ValueError('model set is gone: change harness.model in factory/workers/builder/worker.md; '

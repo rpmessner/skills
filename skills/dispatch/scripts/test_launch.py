@@ -328,6 +328,87 @@ else:
         self.stdout = result.stdout
         return result.stdout.strip() if not code else result.stderr
 
+    def test_worker_launches_reviewer_as_caller_child(self):
+        packet = self.root / 'review packet.md'
+        packet.write_text('Packet evidence\n' * 10000)
+        receipt = json.loads(self.cli('worker', 'reviewer', 'sk-x', '--round', '2', '--packet', packet))
+        self.assertEqual(receipt, dict(address='t9', worker='reviewer', harness='pi',
+                                       model='anthropic/claude-opus-5-5', round=2, timeout_seconds=1800))
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertEqual(run[:-1], ['hc', 'run', '--bg', '--json', '--parent', 't75', '--cwd', str(self.repo),
+                                    '--label', 'ticket=sk-x', '--label', 'runner.worker=reviewer',
+                                    '--label', 'runner.round=2', '--', 'env', 'pi', '--model',
+                                    'anthropic/claude-opus-5-5', '--thinking', 'high', '-e',
+                                    str(SCRIPT.parents[3]/'pi/house-guard/index.ts')])
+        body = (self.factory/'workers/reviewer/worker.md').read_text().split('---\n', 2)[2].strip()
+        self.assertEqual(run[-1], f'{body}\n\nRead the runner packet at {json.dumps(str(packet))} and do what it says.')
+        self.assertFalse(any(c[:2] == ['hc', 'send'] for c in self.calls))
+
+    def test_worker_model_edit_changes_only_model_argv(self):
+        self.cli('worker', 'reviewer', 'sk-x')
+        first, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.log.write_text('')
+        worker = self.factory/'workers/reviewer/worker.md'
+        worker.write_text(worker.read_text().replace('model: anthropic/claude-opus-5-5',
+                                                    'model: openai-codex/gpt-6.3-astra'))
+        self.cli('worker', 'reviewer', 'sk-x')
+        second, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertEqual(second, ['openai-codex/gpt-6.3-astra' if arg == 'anthropic/claude-opus-5-5'
+                                  else arg for arg in first])
+
+    def test_each_registered_worker_starts_with_its_tier(self):
+        for worker, model in (
+            ('reviewer', 'anthropic/claude-opus-5-5'), ('briefer', 'anthropic/claude-opus-5-5'),
+            ('writer', 'anthropic/claude-haiku-5-5'), ('answerer', 'anthropic/claude-opus-5-5'),
+            ('recovery', 'anthropic/claude-opus-5-5'), ('follow-up', 'anthropic/claude-opus-5-5'),
+            ('presenter', 'anthropic/claude-haiku-5-5'),
+        ):
+            with self.subTest(worker=worker):
+                self.log.write_text('')
+                receipt = json.loads(self.cli('worker', worker, 'sk-x'))
+                run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+                self.assertIn(f'runner.worker={worker}', run)
+                self.assertIn('runner.round=1', run)
+                self.assertEqual(run[run.index('--model') + 1], model)
+                self.assertEqual(receipt['worker'], worker)
+
+    def test_limited_reviewer_uses_complex_fallback_and_keeps_reasoning_level(self):
+        state = self.root/'state/dispatch'
+        state.mkdir(parents=True)
+        (state/'limited.json').write_text(json.dumps({'anthropic/claude-opus-5-5': {'until': None}}))
+        self.env['MODELS'] = GPT_LISTING
+        receipt = json.loads(self.cli('worker', 'reviewer', 'sk-x'))
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertEqual(run[run.index('--model') + 1], 'openai-codex/gpt-6.3-astra')
+        self.assertEqual(run[run.index('--thinking') + 1], 'high')
+        self.assertEqual(receipt['model'], 'openai-codex/gpt-6.3-astra')
+
+    def set_writer_to_agy(self):
+        worker = self.factory/'workers/writer/worker.md'
+        worker.write_text(worker.read_text().replace('type: pi', 'type: agy').replace(
+            'model: anthropic/claude-haiku-5-5', 'model: gemini-4-carbon-medium'))
+
+    def test_agy_worker_launch_installs_guard_and_uses_configured_effort(self):
+        self.set_writer_to_agy()
+        receipt = json.loads(self.cli('worker', 'writer', 'sk-x'))
+        self.assertEqual(receipt['harness'], 'agy')
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertEqual(run[run.index('agy') + 3:-1], ['--model', 'gemini-4-carbon-medium',
+                                                       '--effort', 'medium', '--dangerously-skip-permissions', '-i'])
+        hooks = json.loads((self.repo/'.agents/hooks.json').read_text())
+        command = hooks['house-guard']['PreToolUse'][0]['hooks'][0]['command']
+        self.assertEqual(command, str(SCRIPT.parents[3]/'pi/house-guard/agy-hook.py'))
+
+    def test_worker_refuses_to_overwrite_local_agy_hooks(self):
+        self.set_writer_to_agy()
+        hooks = self.repo/'.agents/hooks.json'
+        hooks.parent.mkdir()
+        hooks.write_text('{"existing": true}\n')
+        error = self.cli('worker', 'writer', 'sk-x', code=2)
+        self.assertIn('existing', error)
+        self.assertEqual(hooks.read_text(), '{"existing": true}\n')
+        self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
+
     def prepare(self, *args, branch='feat/demo-1-launch', **kwargs):
         return self.cli('prepare', 'demo-1', '--name', 'demo-build', '--branch', branch, *args, **kwargs)
 
