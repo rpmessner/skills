@@ -7,18 +7,9 @@ NoFaults | FixRoundTracked | build is fixing | log says publish
 NoFaults | PublishTracked | build is publishing | log says integrate
 NoFaults | StartTracked | build is building | log says integrate
 NoFaults | StartTracked | build is building | log says publish
-OneFault | ApprovedTracked | build is approved | log says prepare
 OneFault | AwaitingTracked | build is awaiting | log says integrate
-OneFault | AwaitingTracked | build is awaiting | log says prepare
-OneFault | EndTracked | build is ended | log says prepare
 OneFault | FixRoundTracked | build is fixing | log says integrate
 OneFault | FixRoundTracked | build is fixing | log says publish
-OneFault | MergedTracked | build is merged | log says prepare
-OneFault | OnGraph | build is design | logs prepare -> select
-OneFault | OnGraph | build is prepared | logs prepare -> select
 OneFault | PublishTracked | build is publishing | log says integrate
-OneFault | PublishTracked | build is publishing | log says prepare
 OneFault | StartTracked | build is building | log says integrate
-OneFault | StartTracked | build is building | log says prepare
 OneFault | StartTracked | build is building | log says publish
-OneFault | StartTracked | build is design | log says prepare
