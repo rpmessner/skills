@@ -2,7 +2,7 @@
 id: sk-i4k.4
 title: "SkillOpt Phase 0a: hook proof and a runner that refuses unsafe starts, without a model"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: sk-i4k
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-19
+close_reason: "Merged in PR 212: hook proof plants an edit at the approvals store; spec check 2 wording flagged for the owner"
+stage: "end"
 ---
 
 ## For you

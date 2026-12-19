@@ -44,19 +44,33 @@ MUTANTS = (
 )
 
 
+def retry_off():
+    saved = launch.RETRY_UNLOGGED
+    launch.RETRY_UNLOGGED = False
+    return lambda: setattr(launch, 'RETRY_UNLOGGED', saved)
+
+
+# A dropped retry shows only after a failed write, so these are checked in OneFault.
+FAULT_MUTANTS = (
+    ('StartTracked', 'launch.py no longer retries the stages a --self prepare left unlogged', retry_off),
+)
+
+
 def main():
     known = check.known_findings()
     missed = 0
+    cases = [('NoFaults', rule, what, apply) for rule, what, apply in MUTANTS]
+    cases += [('OneFault', rule, what, apply) for rule, what, apply in FAULT_MUTANTS]
     try:
-        for rule, what, apply in MUTANTS:
+        for config, rule, what, apply in cases:
             restore = apply()
             try:
                 seen = check.collect(show=lambda line: None)
             finally:
                 restore()
-            caught = [line for line in seen - known if line.startswith(f'NoFaults | {rule} |')]
+            caught = [line for line in seen - known if line.startswith(f'{config} | {rule} |')]
             missed += not caught
-            print(f"{'caught' if caught else 'MISSED'}  {rule}: {what}")
+            print(f"{'caught' if caught else 'MISSED'}  {config} {rule}: {what}")
             if caught:
                 print(f'        {sorted(caught)[0]}')
     finally:

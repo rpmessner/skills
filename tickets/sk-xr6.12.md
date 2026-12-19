@@ -2,7 +2,7 @@
 id: sk-xr6.12
 title: "factory: a send-back before approval logs review -> build, but after approval review -> correct"
 type: task
-status: in_progress
+status: closed
 priority: 3
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-19
+close_reason: "Merged in PR 216: send-back correct stage in the stage log"
+stage: "end"
 ---
 
 ## For you

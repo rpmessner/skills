@@ -41,6 +41,8 @@ def render():
         '',
         'Wildcard == {' + ', '.join(quote(to) for to in sorted(graph.wildcard)) + '}',
         '',
+        'RetryUnlogged == ' + ('TRUE' if launch.RETRY_UNLOGGED else 'FALSE'),
+        '',
         'StepRows ==',
         ' @@\n'.join(f'  ({tuple_(key)} :> {tuple_(stages)})' for key, stages in rows),
         '====',

@@ -2,7 +2,7 @@
 id: sk-i4k.5
 title: "SkillOpt Phase 0a: audit SkillOpt at the pinned commit, then install it from source"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: sk-i4k
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-19
+close_reason: "Merged in PR 214: SkillOpt research results"
+stage: "end"
 ---
 
 ## For you

@@ -2,7 +2,7 @@
 id: sk-myi
 title: "Measure and cut the time builds wait on the coordinator and the owner"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "correct"
+closed: 2026-12-19
+close_reason: "Merged in PR 217: build wait time split recorded"
+stage: "end"
 ---
 
 ## For you

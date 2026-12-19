@@ -2,6 +2,7 @@
 """Prepare a docket build, then start it after the coordinator fills the brief."""
 
 import argparse
+import atexit
 from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 import fcntl
@@ -629,32 +630,116 @@ def logged_stage(ticket):
     return loop_record.current_stage(loop_record.parse_stage_log(text)), True
 
 
-def _log_failed(ticket, args, exc):
-    command = ' '.join(shlex.quote(str(a)) for a in args)
-    print(f'stage log not written for {ticket}: {exc}; log it by hand: '
-          f'python3 "$D/loop_record.py" {command}', file=sys.stderr, flush=True)
+def _log_failed(ticket, commands, exc):
+    """Print the loop_record.py command for each stage a procedure still had to log, in order.
+    Each command's `from` is read from the log when it runs, so running them in order is on-graph."""
+    print(f'stage log not written for {ticket}: {exc}; log these by hand, in order: ',
+          file=sys.stderr, flush=True)
+    for args in commands:
+        command = ' '.join(shlex.quote(str(a)) for a in args)
+        print(f'python3 "$D/loop_record.py" {command}', file=sys.stderr, flush=True)
+
+
+# tables.py renders this for the verify model; mutants.py switches it off to show the model sees a dropped retry.
+RETRY_UNLOGGED = True
+_UNLOGGED = {}  # ticket -> stage entries this process has not logged yet, in order
+_REPORT = []    # the exit report is registered once
+
+
+def _stage_args(ticket, entry):
+    return ['stage', ticket, '--to', entry['to'], '--reason', entry['reason'], '--evidence', entry['evidence'],
+            '--foreman', entry['foreman'] or 'ADDR']
+
+
+def report_unlogged():
+    """At exit: the recovery for every stage this process still could not log."""
+    for ticket, entries in _UNLOGGED.items():
+        if entries:
+            _log_failed(ticket, [_stage_args(ticket, entry) for entry in entries], entries[0]['error'])
+    _UNLOGGED.clear()
+
+
+def _keep_unlogged(ticket, entries):
+    if entries:
+        _UNLOGGED[ticket] = entries
+        if not _REPORT:
+            _REPORT.append(True)
+            atexit.register(report_unlogged)
+    else:
+        _UNLOGGED.pop(ticket, None)
+
+
+def _entries(stages, error, reason, evidence, foreman):
+    return [dict(to=to, reason=reason, evidence=evidence, foreman=foreman, error=str(error)) for to in stages]
+
+
+def _warn_unlogged(ticket, to, exc):
+    """Right when a write fails, so the warning survives a killed process: it names the stage and prints
+    no command (the retry may log it, and a printed command would then log it twice)."""
+    print(f'stage log not written for {ticket}: {exc}; stage {to} is not in the log yet. This process retries '
+          f'it at its next stage-log step; the exit report lists it if it is still unlogged.',
+          file=sys.stderr, flush=True)
+
+
+def _retry_unlogged(ticket, pending):
+    """Retry the stages an earlier procedure in this process could not log: each once, in order.
+    Stops at the first failure; the rest stay pending."""
+    remaining = list(pending)
+    while remaining:
+        entry = remaining[0]
+        try:
+            logged = loop_record.record_stage(ticket, entry['to'], reason=entry['reason'],
+                                              evidence=entry['evidence'], foreman=entry['foreman'])
+        except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
+            entry['error'] = str(exc)
+            _warn_unlogged(ticket, entry['to'], exc)
+            break
+        remaining.pop(0)
+        mark = ' (off-graph)' if logged['graph'] == 'off-graph' else ''
+        print(f"stage {ticket}: {logged['from']} -> {logged['to']}{mark} (retried)", file=sys.stderr, flush=True)
+    return remaining
 
 
 def factory_step(ticket, procedure, *, reason, evidence):
-    """Log the stage changes a procedure made. Phase 1 refuses nothing: a failure only warns."""
+    """Log the stage changes a procedure made. Phase 1 refuses nothing: a failure only warns.
+    A stage this process could not log is retried by the next factory_step in the same process; what is
+    still unlogged when the process exits is printed as recovery commands."""
     foreman = os.environ.get('HC_TERMINAL_ID', '')
     try:
         current, recorded = logged_stage(ticket)
     except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
         print(f'stage log not read for {ticket}: {exc}', file=sys.stderr, flush=True)
         return
-    if not recorded or (current is None and procedure != 'prepare'):
+    if not recorded:
         return  # Only builds prepared under the factory have a stage log to extend.
-    stages = FACTORY_STEPS.get((procedure, current), FACTORY_STEPS.get((procedure, '*'), ()))
-    for to in stages:
+    pending = _UNLOGGED.get(ticket, [])
+    if pending and RETRY_UNLOGGED:
+        pending = _retry_unlogged(ticket, pending)
+        _keep_unlogged(ticket, pending)
+        if pending:
+            # The log cannot take this procedure's steps yet: plan them behind the pending stages.
+            stages = _steps_after(procedure, pending[-1]['to'])
+            _keep_unlogged(ticket, pending + _entries(stages, 'an earlier stage is still unlogged',
+                                                      reason, evidence, foreman))
+            return
+        current, recorded = logged_stage(ticket)
+    if current is None and procedure != 'prepare':
+        return  # A build with an empty log is only ever extended by prepare.
+    stages = _steps_after(procedure, current)
+    for index, to in enumerate(stages):
         try:
             entry = loop_record.record_stage(ticket, to, reason=reason, evidence=evidence, foreman=foreman)
         except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
-            _log_failed(ticket, ['stage', ticket, '--to', to, '--reason', reason, '--evidence', evidence,
-                                 '--foreman', foreman or 'ADDR'], exc)
+            # The failed stage and every stage after it: none of them is in the log yet.
+            _keep_unlogged(ticket, pending + _entries(stages[index:], exc, reason, evidence, foreman))
+            _warn_unlogged(ticket, to, exc)
             return
         mark = ' (off-graph)' if entry['graph'] == 'off-graph' else ''
         print(f"stage {ticket}: {entry['from']} -> {entry['to']}{mark}", file=sys.stderr, flush=True)
+
+
+def _steps_after(procedure, current):
+    return FACTORY_STEPS.get((procedure, current), FACTORY_STEPS.get((procedure, '*'), ()))
 
 
 def factory_event(ticket, event, *, reason, evidence):
@@ -665,8 +750,8 @@ def factory_event(ticket, event, *, reason, evidence):
             return  # No stage log: never launched, or launched before the factory.
         entry = loop_record.record_event(ticket, event, reason=reason, evidence=evidence, foreman=foreman)
     except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
-        _log_failed(ticket, ['event', ticket, '--event', event, '--reason', reason, '--evidence', evidence,
-                             '--foreman', foreman or 'ADDR'], exc)
+        _log_failed(ticket, [['event', ticket, '--event', event, '--reason', reason, '--evidence', evidence,
+                              '--foreman', foreman or 'ADDR']], exc)
         return
     print(f"event {ticket}: {event} at {entry['stage']}", file=sys.stderr, flush=True)
 
