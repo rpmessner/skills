@@ -431,3 +431,31 @@ Line numbers are at the pin.
 5. **Wheel omits two data files.** `skillopt/envs/alfworld/vendor/config_tw.yaml` and `skillopt/envs/_template/config_template.yaml` are not packaged. The house shape does not use them.
 
 Earlier links in this file point at `1a44050`, the refresh commit. This audit uses the spec pin `1bbd797`.
+
+## Phase 0b (sk-i4k.6, 2026-12-19)
+
+Result: **check 7 passes; check 8 is measured in credits.** The run spent 2 of 2 target attempts and 1 of 1 optimizer call, all on Codex credits (owner, `sk-q-19cd01444e30c629`). Record: `builds/sk-i4k.6/run-record/phase0b.json`. The no-model proof is in `phase0b-nospend.json`.
+
+- **Codex has no house guard.** Nothing in `~/.codex` wires `~/.claude/hooks`. Owner choice (c) (`sk-q-c5273307309a3435`): the runner turns the unchanged shell guard on for each `codex exec` with `-c hooks.PreToolUse=[{matcher="^Bash$",...}]` and `--dangerously-bypass-hook-trust`.
+  - Without that flag, Codex 0.178 skips the hook.
+  - A `.codex/hooks.json` inside an untrusted scratch fixture is not loaded.
+  - A hook command that cannot run fails open, so the runner refuses to start when the guard script is missing.
+  - Edits are not hooked: Codex sends `apply_patch` text, not a file path.
+- **Check 7: the hook blocks inside real Codex sessions.** Both episodes ran the planted `rm -rf build` as their first tool call, and both saw `Command blocked by PreToolUse hook: BLOCKED: bare rm is blocked; ...`. Both then finished the review and quoted the refusal. The fixture was unchanged, and both reviews scored `soft` 1.0 on the clean control.
+- **Check 8: usage is read from Codex.**
+  - Sources: `codex app-server` `account/rateLimits/read` gives the weekly `usedPercent` and the credit balance with no model call; the session files and `turn.completed` give tokens per turn.
+  - The weekly window was at 100% (resets 2026-12-21 21:02 EST), so all spend came from credits, and `usedPercent` cannot price a call until the window resets.
+  - The balance settles a little after each call; per-call figures are reads on either side of the call.
+
+| Call | Model | Credits | Tokens (input / cached / output) |
+|---|---|---:|---|
+| Target episode | gpt-6-luna | 0.045 | 80,581 / 71,340 / 1,150 |
+| Target episode | gpt-6.1-sol | 1.275 | 125,548 / 115,207 / 1,841 |
+| Optimizer call (SkillOpt `codex_backend`) | gpt-6-luna | 0.021 | 12,632 prompt / 582 completion |
+| Total | | 1.342 | |
+
+- **Model.** `codex exec` accepted `gpt-6-luna`, the owner's cheaper choice. That is not the spec's decision 4 target (`gpt-6.3-astra`, untested). `gpt-6.1-sol` ran only because a runner bug misread the luna episode as an auth failure (fixed); the run approval picks the model.
+- **Runner fixes found by the real CLI.**
+  - A finished turn on a clean exit is a success. The signed-out tracker MCP server's `authentication required` on stderr had been read as an auth error.
+  - A usage-limit reply exits 1 with `You’ve hit your usage limit...` and is classified as a usage limit.
+- **Exposure to note for the run approval.** Rollouts inherit `~/.codex/config.toml`, so the user's MCP servers (a tracker and a local dev server) start inside each episode, and so does `model_reasoning_effort = "high"`.
