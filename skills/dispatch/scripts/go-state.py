@@ -42,8 +42,9 @@ from launch import coordinator_scope, owned_ids, scope_flags
 # Legacy docket: stalled returned only tickets and skipped notes.
 STOPPED = {'turn_ended', 'build_blocked', 'build_error'}
 # in_review: an open pull request with no build terminal; the pull request is the ask.
-PICKUPS = {'unclaimed', 'building', 'held', 'waiting_on_you', 'waiting_for_slot', 'needs_design', 'in_review',
-           'waiting_for_undo', 'map', *STOPPED}
+# granted: docket-nwi.13 holds a slot for this job; launch.py starts or sends it now.
+PICKUPS = {'unclaimed', 'building', 'held', 'waiting_on_you', 'waiting_for_slot', 'granted', 'needs_design',
+           'in_review', 'waiting_for_undo', 'map', *STOPPED}
 
 
 def read(command, cwd=None):
@@ -381,7 +382,7 @@ def main():
         holds = active_holds()
         attention, skipped, accounted = stopped_builds(report)
         work = (bool(needs_design or attention or skipped) or "unclaimed" in queued.values()
-                or not ready.issubset(queued))
+                or "granted" in queued.values() or not ready.issubset(queued))
         outside = []
         for ticket in tickets:
             if ticket["status"] not in ("open", "deferred") or ticket["type"] == "epic" or is_map(ticket):

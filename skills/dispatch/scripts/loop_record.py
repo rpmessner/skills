@@ -390,9 +390,17 @@ def _append_entry(ticket, make_entry):
     return entry
 
 
-def record_stage(ticket, to, *, reason, evidence, foreman):
-    """Log a stage change. A step the factory does not allow is logged as off-graph, not refused."""
+# The moves that say "the gate passed" and "the review is clean" for the branch head they were made at
+# (docs/specs/merge-types.md, decision 10). Only these carry `head`; an entry without it still parses.
+HEAD_MOVES = frozenset({('build', 'review'), ('review', 'publish')})
+
+
+def record_stage(ticket, to, *, reason, evidence, foreman, head=None):
+    """Log a stage change. A step the factory does not allow is logged as off-graph, not refused.
+    `head` is the full SHA of the build branch at the move; only HEAD_MOVES record it."""
     _ticket(ticket)
+    if head is not None and not re.fullmatch(r'[0-9a-f]{40}', head):
+        raise ValueError('head must be a full 40-character commit SHA')
     graph = stage_graph()
     if to != 'end' and to not in graph.stages:
         raise ValueError(f'unknown stage {to!r}')
@@ -402,8 +410,11 @@ def record_stage(ticket, to, *, reason, evidence, foreman):
     def make(current):
         # A ticket's loop keeps every build's log; a stage after end starts its next build.
         frm = 'start' if current in (None, 'end') else current
-        return {'at': utc_now(), 'kind': 'stage', 'from': frm, 'to': to, 'graph': classify(graph, frm, to),
-                'reason': reason, 'evidence': evidence, 'foreman': foreman}
+        entry = {'at': utc_now(), 'kind': 'stage', 'from': frm, 'to': to, 'graph': classify(graph, frm, to),
+                 'reason': reason, 'evidence': evidence, 'foreman': foreman}
+        if head is not None and (frm, to) in HEAD_MOVES:
+            entry['head'] = head
+        return entry
     return _append_entry(ticket, make)
 
 
@@ -475,6 +486,7 @@ def main():
     stg.add_argument('--reason', required=True)
     stg.add_argument('--evidence', required=True)
     stg.add_argument('--foreman', required=True, help='live hc address of the foreman')
+    stg.add_argument('--head', help='full SHA of the build branch; only for build -> review and review -> publish')
     evt = commands.add_parser('event', help='log a fallback, recovery, hold or needs-coordinator event')
     evt.add_argument('ticket')
     evt.add_argument('--event', required=True)
@@ -491,7 +503,7 @@ def main():
                recovery=args.recovery, terminal=args.terminal)
     elif args.command == 'stage':
         entry = record_stage(args.ticket, args.to, reason=args.reason, evidence=args.evidence,
-                             foreman=args.foreman)
+                             foreman=args.foreman, head=args.head)
         print(f"{args.ticket}: {entry['from']} -> {entry['to']} ({entry['graph']})")
     elif args.command == 'event':
         entry = record_event(args.ticket, args.event, reason=args.reason, evidence=args.evidence,
