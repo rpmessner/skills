@@ -106,7 +106,11 @@ blueprint:
       inputs: Reviewed branch head, recorded gates, and PR body per the pr skill.
       outputs: Open pull request URL at the published head SHA.
       prompt: Write pr.md and run closeout.py publish with every required gate in brief order per dispatch/closeout.md.
-      to: merge-approval
+      to:
+        - stage: merge-approval
+          when: Gates pass and the pull request is posted at the published head.
+        - stage: review
+          when: Review findings arrive before the pull request is posted.
 
     merge-approval:
       worker: coordinator
