@@ -1564,6 +1564,13 @@ def remove_scratch(a):
     return removed
 
 
+def release_self_slot(a):
+    # A self build holds its slot until retire. docket may have freed it already; then the release is a no-op.
+    loop = document(a.ticket, 'loop')
+    if loop.exists() and loop_record.fields(loop.read_text()).get('Author') == 'coordinator':
+        LAUNCH['release_slot'](a.ticket)
+
+
 def remove_tree(a):
     if os.path.lexists(a.tree):
         for runtime in clean(a):
@@ -1576,6 +1583,7 @@ def remove_tree(a):
 
 
 def remove_branch(a):
+    release_self_slot(a)  # Before the branch goes: the loop record is still there.
     delete_branch(a)
     # Retire's last step: the build has left the factory. A design round waits at design for the pick.
     if not a.mockups:
