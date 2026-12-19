@@ -2,7 +2,7 @@
 id: sk-xr6.10
 title: "factory_step: one failed stage-log write silences the rest of the build's log"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "integrate"
+closed: 2026-12-19
+close_reason: "Merged in PR 218: a failed stage-log write loses only that entry; immediate warning on failure; stage-log checker reports no rule breaks"
+stage: "end"
 ---
 
 ## For you
