@@ -1406,6 +1406,13 @@ else:
         self.assertNotIn('Stop only', self.brief.read_text())
         self.assertIn('- Stop only processes you started, by the PID you recorded when starting them. Never `pkill -f`, `killall` or a name pattern: it can kill another session\'s gate run.', self.worker_body().splitlines())
 
+    def test_edit_tool_rule_is_in_worker_body_once(self):
+        self.prepare()
+        rule = ('- Create and change files with the edit or write tool, not heredocs, `cat >>`, `tee` or `sed -i` '
+                'in a compound command: the guard refuses writes it can\'t place.')
+        self.assertEqual(self.worker_body().splitlines().count(rule), 1)
+        self.assertNotIn('Create and change files', self.brief.read_text())
+
     def test_two_ticket_start(self):
         self.prepare('--also', 'demo-2', '--model', 'provider/test')
         self.assertIn('demo-2', self.brief.read_text())
