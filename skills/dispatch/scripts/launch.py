@@ -1417,7 +1417,8 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
             if not ((resuming or restart or adopted) and capacity.get('status') == 'available' and type(remaining) is int and remaining > 0):
                 raise ValueError(f'{ticket} not in docket capacity next')
 
-        prompt = f'Read {brief} and do what it says.'
+        # The worker file holds the fixed builder rules; the brief holds only this build's task.
+        prompt = f'{fallback.worker_body()}\n\nRead {brief} and do what it says.'
         if harness == 'agy':
             settings = json.dumps({'trustedWorkspaces': [str(tree)]}, separators=(',', ':'))
             run_cmd = ['agy', '--settings', settings, '--model', model_name,

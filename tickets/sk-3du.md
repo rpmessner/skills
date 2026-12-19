@@ -2,7 +2,7 @@
 id: sk-3du
 title: "Scrub the home path from build documents already committed, and gate against it"
 type: chore
-status: in_progress
+status: closed
 priority: 1
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-19
+close_reason: "Merged in PR 229: home prefix rewritten to ~ in 227 tracked records (227 → 0); check.py fails on the home path in tracked records; closeout.md notes the rewrite for other repos. History not rewritten."
+stage: "end"
 ---
 
 ## For you

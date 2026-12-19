@@ -316,7 +316,7 @@ class CloseoutTest(unittest.TestCase):
         self.assertEqual(p.returncode, code, output)
         if code == 2:
             self.assertIn('refused', output.lower())
-            self.assertNotIn('hc kill', self.calls.read_text())
+            self.assertNotIn('hc kill', [line[:7] for line in self.calls.read_text().splitlines()])
             self.assertEqual(self.status.read_text(), 'in_progress')
         return output
 
@@ -2771,7 +2771,7 @@ fi
         self.env['FAIL_PREVIEW'] = '1'
         self.assertIn('remaining', self.cli(*RETIRE, code=1))
         self.assertEqual(self.status.read_text(), 'closed')
-        self.assertNotIn('hc kill', self.calls.read_text())
+        self.assertNotIn('hc kill', [line[:7] for line in self.calls.read_text().splitlines()])
         del self.env['FAIL_PREVIEW']
         self.cli(*RETIRE)
         self.assertFalse(self.tree.exists())
@@ -2827,7 +2827,7 @@ fi
         self.assertNotIn('accepted local merge', out)
         self.assertEqual(self.git(self.tree, 'rev-parse', 'HEAD'), tip)
         self.assertEqual(self.status.read_text(), 'in_progress')
-        self.assertNotIn('hc kill', self.calls.read_text())
+        self.assertNotIn('hc kill', [line[:7] for line in self.calls.read_text().splitlines()])
 
     def test_retire_local_file_change(self):
         self.merge_published()
@@ -2867,7 +2867,7 @@ fi
         self.git(self.tree, 'commit', '-q', '--allow-empty', '-m', 'not merged')
         self.assertIn('not merged', self.cli(*RETIRE, code=1))
         self.assertEqual(self.status.read_text(), 'in_progress')
-        self.assertNotIn('hc kill', self.calls.read_text())
+        self.assertNotIn('hc kill', [line[:7] for line in self.calls.read_text().splitlines()])
         self.assertTrue(self.tree.exists())
 
     def test_merge_conflict_stays_in_tree(self):
@@ -2893,7 +2893,7 @@ fi
         (self.repo/'code').write_text('local')
         self.assertIn('failed at sync_main', self.cli(*RETIRE, code=1))
         self.assertEqual(self.status.read_text(), 'in_progress')
-        self.assertNotIn('hc kill', self.calls.read_text())
+        self.assertNotIn('hc kill', [line[:7] for line in self.calls.read_text().splitlines()])
 
     def test_records_scrub_and_sync(self):
         files = ['questions/q', 'steps/s.json', 'tickets/x-1.md', 'builds/x-1/report.md']
