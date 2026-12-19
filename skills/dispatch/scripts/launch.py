@@ -594,6 +594,7 @@ FACTORY_STEPS = {
     ('round', 'review'): ('correct',),
     ('round', 'try-it'): ('build',),
     ('round', 'merge-approval'): ('review', 'build'),  # Sent back: the head changes.
+    ('round', 'integrate'): ('review', 'correct'),  # Sent back after approval: the merge is not made.
     ('publish', 'build'): ('review', 'publish'),
     ('publish', 'correct'): ('review', 'publish'),
     ('publish', 'review'): ('publish',),
@@ -604,6 +605,8 @@ FACTORY_STEPS = {
     ('publish visible', 'review'): ('try-it', 'publish'),
     ('publish visible', 'try-it'): ('publish',),
     ('publish visible', 'merge-approval'): ('review', 'try-it', 'publish'),
+    ('publish', 'integrate'): ('review', 'publish'),  # A republish after a failed merge changes the head.
+    ('publish visible', 'integrate'): ('review', 'try-it', 'publish'),
     ('published', 'publish'): ('merge-approval',),
     ('approved', 'merge-approval'): ('integrate',),
     ('merged', 'merge-approval'): ('integrate', 'close-out'),  # Merged through the queue or a hand-over.

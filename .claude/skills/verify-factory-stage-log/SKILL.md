@@ -65,7 +65,7 @@ About 2 seconds. It rewrites `V/FactoryTables.tla` from the code, runs TLC 1.7.4
 - `KNOWN`: listed in `V/known-findings.txt`; these are the findings below, already reported.
 - `NEW`: your change, or drift, broke a rule somewhere it held before.
 - `GONE`: a known finding no longer occurs.
-- Exit 0 only when no rule breaks at all. `check: only the known findings` with exit 1 is the baseline today.
+- Exit 0 when every finding is `KNOWN` and no known finding is `GONE` (`check: only the known findings`). Exit 1 on any `NEW` or `GONE` line, and on a TLC error. A `GONE` line fails the check so a fixed finding is removed from `known-findings.txt` in the same change.
 - `TLC did not finish` is an error in the model or toolchain, never a finding.
 
 ## Read a NEW line
@@ -99,9 +99,9 @@ About 2 seconds. It rewrites `V/FactoryTables.tla` from the code, runs TLC 1.7.4
 
 ## Known findings at the sync commit
 
-All three were replayed on the real code with `replay.py`. They are open; the code was not changed.
+Findings B and C were replayed on the real code with `replay.py`. They are open; the code was not changed for them.
 
-- **A. After `approved`, a republish or fix round is not logged.** `closeout.py approved <ticket>` logs `integrate`. If the printed `gh pr merge` then fails and the build is published again (closeout.md: "trial failed; resolve and publish again") or sent back as a fix round, `FACTORY_STEPS` has no row for `publish`, `publish visible`, `published` or `round` at `integrate`, so nothing is logged. The log and docket say `integrate` while the pull request waits for a new Approve; the finished log reads `merge-approval → integrate → close-out` with the second publish and approval missing. `factory.yaml` has no edge out of `integrate` except `close-out`, so the fix needs a factory decision, not only table rows. Replay: `prepare launch publish published approved publish published`.
+- **A. Fixed by sk-xr6.8.** A republish or a send-back round after `approved` was not logged. `factory.yaml` now has the edge `integrate → review` (a failed merge or a sent-back pull request needs review and a fresh Approve). `FACTORY_STEPS` logs `publish`, `publish visible` and `round` from `integrate` along that edge. Replay `prepare launch publish published approved publish published` now logs `integrate → review → publish → merge-approval`. Its lines were removed from `known-findings.txt`.
 - **B. A fix round after publish's gates pass but before the pull request is posted is not logged.** No `('round', 'publish')` row, and no edge from `publish` back to `build`. The log says `publish` while the builder is fixing. Replay: `prepare launch publish round`.
 - **C. One failed log write silences the rest of the build's log.** `factory_step` returns at the first failed write and prints a command for that one stage; the later stages of the same procedure are dropped. After the coordinator runs the printed command as `SKILL.md` says, the log is one or more stages behind, every later procedure finds no row for that stage and logs nothing, and the ticket's next `prepare` logs an off-graph step such as `select → select`. Replay: `FAIL prepare hand:select launch publish published approved merged retired prepare`.
 
