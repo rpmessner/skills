@@ -1243,7 +1243,7 @@ else:
         source = self.sol_round(1)
         self.cli('round', 'demo-1', '--from', source)
         self.assertEqual(self.typed_texts(), ['/model openai-codex/gpt-6.3-astra'])
-        self.assertIn(['hc', 'send', 't9', f'Read {self.docs/"brief-r2.md"} and do what it says.'], self.calls)
+        self.assertIn(['hc', 'send', 't9', self.prompt(self.docs/"brief-r2.md")], self.calls)
         self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
         import loop_record
         self.assertEqual(loop_record.fields(self.loop.read_text())['Model'], 'openai-codex/gpt-6.3-astra')
@@ -1252,7 +1252,7 @@ else:
         source = self.sol_round(0)
         self.cli('round', 'demo-1', '--from', source)
         self.assertEqual(self.typed_texts(), [])
-        self.assertIn(['hc', 'send', 't9', f'Read {self.docs/"brief-r2.md"} and do what it says.'], self.calls)
+        self.assertIn(['hc', 'send', 't9', self.prompt(self.docs/"brief-r2.md")], self.calls)
 
     def test_stopped_sol_build_second_fix_round_launches_on_astra(self):
         source = self.sol_round(1, live=False)
@@ -1267,7 +1267,7 @@ else:
         (state/'limited.json').write_text(json.dumps({'openai-codex/gpt-6.3-astra': {'reason': 'Error: 429', 'until': None}}))
         self.cli('round', 'demo-1', '--from', source)
         self.assertEqual(self.typed_texts(), [])
-        self.assertIn(['hc', 'send', 't9', f'Read {self.docs/"brief-r2.md"} and do what it says.'], self.calls)
+        self.assertIn(['hc', 'send', 't9', self.prompt(self.docs/"brief-r2.md")], self.calls)
 
     def test_model_show_prints_fallback_complex_and_step_up(self):
         self.env.update(TERMINALS='[]')
