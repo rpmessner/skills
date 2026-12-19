@@ -14,13 +14,15 @@ For `docket ready` and `docket stalled` throughout dispatch, use `--scope <epic>
 
 ## Build
 
-Build without asking again. Run `docket capacity --json` in-repo before and after each launch. Start only `unclaimed` IDs in `next`, and `granted` ones (a held slot), except for design rounds with available capacity per `launch.md`. Null `remaining` grants no slots. Null `running`: Herdr unreadable, retry. Never set Go or limits.
+Build without asking again. Check Slots before launching. Never set Go or limits.
 
 - `map` pickups (Go'd `wayfinder:*` tickets and their map epics) are worked by the map session: don't launch, hold or count them. Until docket-pvj ships, hold one with `--waits-on <map id>`, never `--waits-on owner`, which files a meaningless owner step.
 
 ### Slots
 
-Leave capacity waits (`waiting_for_slot`) to docket; no hold or owner step. `global limit unset`: tell Ryan once in one line nothing can launch until he sets a build limit.
+Run `docket capacity --json` in the repo before and after each launch. Start only a ticket with an unexpired entry in `granted` for the job you are starting (including design rounds and work sent to a live build). Follow [Launch → Checks and recovery](launch.md#checks-and-recovery) for job names and retries.
+
+Leave slot waits to docket: wait for `[docket] Slot granted`, not a hold or owner step. If `running` is null, Herdr is unreadable; retry. If `status` is `global limit unset`, tell Ryan once that nothing can launch until he sets a build limit.
 
 ### Hold
 
