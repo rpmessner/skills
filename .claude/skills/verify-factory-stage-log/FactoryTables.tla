@@ -10,6 +10,7 @@ Edges == {
   <<"design", "build">>,
   <<"design", "design">>,
   <<"integrate", "close-out">>,
+  <<"integrate", "review">>,
   <<"merge-approval", "integrate">>,
   <<"merge-approval", "review">>,
   <<"prepare", "build">>,
@@ -41,11 +42,13 @@ StepRows ==
   (<<"prepare", "design">> :> <<>>) @@
   (<<"publish", "build">> :> <<"review", "publish">>) @@
   (<<"publish", "correct">> :> <<"review", "publish">>) @@
+  (<<"publish", "integrate">> :> <<"review", "publish">>) @@
   (<<"publish", "merge-approval">> :> <<"review", "publish">>) @@
   (<<"publish", "review">> :> <<"publish">>) @@
   (<<"publish", "try-it">> :> <<"publish">>) @@
   (<<"publish visible", "build">> :> <<"review", "try-it", "publish">>) @@
   (<<"publish visible", "correct">> :> <<"review", "try-it", "publish">>) @@
+  (<<"publish visible", "integrate">> :> <<"review", "try-it", "publish">>) @@
   (<<"publish visible", "merge-approval">> :> <<"review", "try-it", "publish">>) @@
   (<<"publish visible", "review">> :> <<"try-it", "publish">>) @@
   (<<"publish visible", "try-it">> :> <<"publish">>) @@
@@ -53,6 +56,7 @@ StepRows ==
   (<<"retired", "close-out">> :> <<"end">>) @@
   (<<"round", "build">> :> <<"review", "correct">>) @@
   (<<"round", "correct">> :> <<"review", "correct">>) @@
+  (<<"round", "integrate">> :> <<"review", "correct">>) @@
   (<<"round", "merge-approval">> :> <<"review", "build">>) @@
   (<<"round", "review">> :> <<"correct">>) @@
   (<<"round", "try-it">> :> <<"build">>)

@@ -2,7 +2,7 @@
 id: sk-xr6.11
 title: "Formal check: nothing integrates without the owner's Approve on the current head"
 type: task
-status: open
+status: closed
 priority: 3
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-19
+close_reason: "Merged in PR 204: verify-merge-approval runs the real closeout.py approved and merge guard against a fake world under every order of changes (ApprovedMerge, VerifiedPin, ExactRecord, ExactGates, ChecksPass); 19 mutants caught."
+stage: "end"
 ---
 
 ## For you
