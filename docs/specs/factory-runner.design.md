@@ -63,7 +63,7 @@ erDiagram
   }
   REPO_IMPORT {
     text differences "x-house notes by stage"
-    text mode "+ x-house.runner watch or drive (if D2 A)"
+    text mode "+ x-house.runner watch or drive, missing means watch"
   }
 ```
 
@@ -75,7 +75,7 @@ erDiagram
 | Review document front matter | The fixed-shape verdict | yes | none. Earlier review documents have no front matter, and the runner never reads them | none read |
 | `factory.yaml` + `x-runner` | Runner states per stage and rows | yes | none | n/a |
 | 7 new worker files | Harness, model and reasoning level per agent job | yes | none | n/a |
-| Repo import + `x-house.runner` | Mode per repo (only if the owner picks D2 A) | yes | none | n/a |
+| Repo import + `x-house.runner` | Mode per repo, changed by a PR the owner Approves (spec decision 35). A missing key means `watch` | yes | none | n/a |
 
 Example lines (proposed shapes; key names beyond those listed are left to the builder):
 
@@ -206,7 +206,9 @@ The chart hides some steps:
   and to build otherwise.
 
 Events added: every row in spec decision 20. Guards:
-- Go, slot free, unclaimed (row 1);
+- Go, slot free, unclaimed, and the live blueprint digest equals the compiled one (row 1, spec
+  decision 34). The model leaves out the digest guard: it can only stop a select, never add a step,
+  so the rules below hold with it;
 - visible and picked (rows 3, 4, 17, 18);
 - Approve names the current head (row 27);
 - regate result (rows 29, 30);
@@ -281,7 +283,10 @@ stateDiagram-v2
 ```
 
 The chart hides the owner's and a coordinator's changes (they change no chart state until the runner
-reads them), claimed build steps and watch lines.
+reads them), claimed build steps and watch lines. "The owner sets drive" or "watch" is a merged pull
+request that changes the repo's `x-house.runner` key, and the runner rereads it on every poll (spec
+decision 35). The model starts in `watch`, which is what a missing key means. So the owner's answer
+changes no state, event or rule, and the TLC run stands.
 
 Rules checked (TLC, `Repo.cfg`: 40 states). All hold:
 - `DriveOnlyWhenClear`: the runner takes a build step only when the repo is set to drive, is not
@@ -292,9 +297,9 @@ Rules checked (TLC, `Repo.cfg`: 40 states). All hold:
 The mutant drops the fresh read before a step (it trusts the cached state). It breaks
 `DriveOnlyWhenClear` in 5 steps:
 1. The repo coordinator ends.
-2. The owner sets drive.
+2. The owner sets drive (a pull request to the mode key is merged).
 3. The runner reads the records and drives.
-4. The owner sets watch again.
+4. The owner sets watch again (the change is merged).
 5. The runner takes a step.
 
 That is why every claimed row has the `clear` guard.

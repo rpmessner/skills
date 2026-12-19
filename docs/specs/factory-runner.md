@@ -5,7 +5,7 @@ Status: draft for owner approval, 2026-12-19. Ticket: sk-xr6.7 (epic sk-xr6). Pa
 sk-xr6.7, answered by the owner in docket. No build tickets are filed until the owner approves this spec.
 
 Marks: **(owner, question ID)** is an owner answer; **(agent call)** is the spec writer's choice, with its
-reason. Open product choices are under **Decisions for the owner**.
+reason. The draft's six open product choices were answered by the owner and are decisions 34 to 39.
 
 ## Goal
 
@@ -209,7 +209,7 @@ What moves to the runner, from that evidence:
     - It regenerates the machine and compares it.
     - It runs the model check of the generated table (decision 15).
     - At runtime, the runner compares the digest of the skills main checkout's live `factory.yaml` with
-      its compiled digest. What it does on a difference is owner decision D1.
+      its compiled digest. What it does on a difference is decision 34.
 
     A skills pull request that changes the blueprint is followed by a runner pull request that bumps
     the pin.
@@ -233,7 +233,7 @@ What moves to the runner, from that evidence:
 
     | Worker | Role | Started at | Writes | Tier | Why separate |
     | --- | --- | --- | --- | --- | --- |
-    | `reviewer` | review | review, design mockup check | review document with the verdict (decision 21) | strong | judgment; read-only, so it never writes to the branch |
+    | `reviewer` | review | review, design mockup check | review document with the verdict (decision 21) | strong: pi at high reasoning (decision 37) | judgment; read-only, so it never writes to the branch |
     | `briefer` | spec | prepare; design → build | fills file for `launch.py fill` | strong | the brief decides what gets built |
     | `writer` | custom | publish (PR title and body, `pr` skill); design (pictured question); close-out (evidence text) | one text file per job | cheap | short, shaped text from records; a cheap tier saves money (efficiency option 3) |
     | `answerer` | triage | a build question | answer with a citation, or a filed docket question | strong | must not answer what the records do not settle |
@@ -285,7 +285,7 @@ What moves to the runner, from that evidence:
 
     | # | From | Event (source) | Guard | To | Effects |
     | --- | --- | --- | --- | --- | --- |
-    | 1 | waiting | go_ready (world) | Go on the ticket or its epic, unclaimed, slot free | briefing | `launch.py prepare`; start briefer |
+    | 1 | waiting | go_ready (world) | Go on the ticket or its epic, unclaimed, slot free, live blueprint digest equals the compiled one (decision 34) | briefing | `launch.py prepare`; start briefer |
     | 2 | briefing | brief_written (agent) | | launching | `launch.py fill`, `launch.py start` |
     | 3 | launching | started (runner) | no visible change, or one already picked or specified | building | |
     | 4 | launching | started (runner) | visible and not yet picked | designing | |
@@ -354,7 +354,7 @@ What moves to the runner, from that evidence:
     added:
     - `cause`: `missing-rule`, `timeout`, `result-unknown`, `agent-failed` (an agent or the build ended
       without its result file or report), `launch-failed`, `install-failed`, `usage-limit`, `rebuild`,
-      `factory-changed` (only if the owner picks D1 B) or `owner`;
+      or `owner`;
     - `state`: the runner state;
     - `fact`: the event and its source;
     - `recovery`: the recovery agent's address.
@@ -393,8 +393,8 @@ What moves to the runner, from that evidence:
     (docket park). The repo drives only when its mode is drive, it is not parked and no repo coordinator
     is live. The runner checks this again before every claimed step. A coordinator started by hand
     moves the repo back to watching: that is the fallback, and it needs no handover. Model-checked in
-    the pack; without the fresh read, a mode change between read and step breaks the rule. How the mode
-    is set is owner decision D2.
+    the pack; without the fresh read, a mode change between read and step breaks the rule. The mode
+    is set as decision 35 says.
 27. **(owner, sk-q-64efa2104e0b3e09, Q10 #5; the default played back with Q8,
     sk-q-f4d219a1113ec930)** One runner per machine covers every tracked repo: a supervisor
     per repo and a state machine per build. It replaces the global coordinator. (agent call) The
@@ -402,7 +402,7 @@ What moves to the runner, from that evidence:
     role and follows `global.md` for repos it does not drive:
     - it forwards notices to a live repo coordinator;
     - it handles records-only merges with `closeout.py approved --pull`;
-    - it reports a covered repo per D5.
+    - it reports a covered repo as decision 38 says.
 
     Before phase S, the runner has no role label and only polls.
 28. **(agent call) Repo differences.** A repo's `.factory/imports/house.yaml` notes are prose tied to a
@@ -427,16 +427,25 @@ What moves to the runner, from that evidence:
       from build. This closes phase-1 gaps 1 and 2 before the runner drives anything.
     - **Phase S (drive skills).** The runner runs skills builds itself. The other repos move after the
       runner has run 5 skills builds from select to end with no hold for a missing rule.
-    - **Phase R (the rest).** docket, dotfiles and form-engine move. They have no watch phase; their
-      by-hand coordinators are the fallback.
+    - **Phase R (the rest).** docket and dotfiles move, and form-engine when it returns from parked
+      (decision 36). They have no watch phase; their by-hand coordinators are the fallback.
+
+    (owner, sk-q-a63ce45e1b0f6714; sk-q-9c758ac40537f025) Rollout order before phase W. Two things
+    must both happen before the first runner build ticket starts, in either order:
+    - the owner approves onboarding the foreman repo to docket, in that repo's main checkout
+      (decision 39);
+    - sk-k6c retires the old foreman and frees the repo.
+
+    Each repo moves from watching to driving through decision 35's mode key, once its bar is met.
 
     (agent call) "Agree" is judged on what the table decides, not on what agents decide. The verdict
     a coordinator reached is an input, read from its next stage (correct means findings). The runner
     agrees when its row for that input and the guards it can read gives the same next stage. It
     disagrees when no row matches.
-30. **(owner, sk-q-64efa2104e0b3e09, Q10 #8 and #10)** Phase 2 is done when skills, docket,
-    dotfiles and form-engine have each had a build run from select to end by the runner, and the last
-    5 runner builds across them had no hold for a missing rule. form-engine is parked today (sk-xr6 notes): see D3.
+30. **(owner, sk-q-64efa2104e0b3e09, Q10 #8 and #10; narrowed by sk-q-8720a367463d706a)** Phase 2
+    is done when each tracked repo that is not parked (skills, docket and dotfiles today) has had a
+    build run from select to end by the runner, and the last 5 runner builds across them had no hold
+    for a missing rule. form-engine is parked, so it is not part of the bar (decision 36).
 
 ### Non-negotiables (owner, sk-q-7e3bedf127a31a55, pick 9; lessons from old foreman's worst bugs)
 
@@ -477,6 +486,34 @@ What moves to the runner, from that evidence:
     | 9 | Resume the builder for a sent-back round | Skip in phase 2; `launch.py round` already reuses a live builder |
     | 10 to 17 | Jev, routers, batch, best-of-N, compression, fan-out, plan caching, merge queue | Skip |
 
+### Owner answers to the draft's open decisions
+
+34. **(owner, sk-q-c404f9d27eae12d2, D1: A) The factory changes under a running runner.** The live
+    blueprint digest can differ from the compiled one. When it does, the runner finishes in-flight
+    builds on the compiled machine and starts no new ones. It prints one line and selects nothing until
+    a runner with the new pin runs. Why: in-flight builds keep the graph they started on, and nothing
+    new runs on a graph people no longer see.
+35. **(owner, sk-q-46302318f74f1c8b, D2: A) How a repo changes mode.** The mode is the
+    `x-house.runner: watch | drive` key in the repo's `.factory/imports/house.yaml`. It changes by a
+    pull request that the owner Approves, and the runner rereads it on every poll. A missing key means
+    `watch`. The owner's Approve is the gate, the change is in git, and coordinators see the mode in the
+    same file as the repo's differences.
+36. **(owner, sk-q-8720a367463d706a, D3: B) form-engine is parked.** Phase 2 is done over the repos
+    that are not parked (decision 30). form-engine's first runner build is its own ticket, for when it
+    returns.
+37. **(owner, sk-q-b2c2b95c77fbcfac, D4: A) The reviewer's model.** The `reviewer` worker starts on pi
+    with a strong model at high reasoning, on the metered API. Its cost is unknown (efficiency note,
+    unknown 2). Tokens per review are measured from the `agent` lines before this is revisited. A change
+    stays a one-line edit (decision 17).
+38. **(owner, sk-q-849f577131bcf441, D5: A) Covered-repo notices.** Once the runner replaces the
+    global coordinator (decision 27), the runner sends what the global coordinator told the owner in
+    chat in two places: a docket Inbox message (`docket message`) and a line in the runner terminal.
+39. **(owner, sk-q-a63ce45e1b0f6714, D6: A) Where runner build tickets live.** The foreman repo is
+    onboarded to docket, with its own prefix and coordinator. Its epic is linked from sk-xr6. Runner
+    code, its gate and its pull requests live there. Onboarding needs the owner's approval in that
+    repo's main checkout. It comes before the first runner build ticket, which sk-k6c also blocks
+    (decision 29's rollout order).
+
 ## Acceptance checks
 
 General (before phase W):
@@ -501,48 +538,59 @@ General (before phase W):
    push.
 8. `docket park --owner` stops every claimed step in that repo within one poll interval, and
    `docket unpark --owner` resumes them. In-flight builds in other repos are unaffected.
+9. Decision 34 (factory changed) is tested in a scratch repo with two builds, one in flight and one
+   ready with Go. Editing an edge in the live `factory.yaml` while the runner runs prints one line.
+   The in-flight build still reaches `end` on the compiled machine, and the ready build is not
+   selected. Restarting with a runner pinned to the new digest selects it.
+10. Decision 35 (mode key) is tested in a scratch repo. With no `x-house.runner` key, or with `watch`,
+    the repo only gets `watch` lines. Merging a change to `drive` makes the runner drive it by the next
+    poll. Merging `watch` back stops claimed steps by the next poll.
 
 Phase W (watch skills):
 
-9. Every coordinator stage change in a followed skills build has a `watch` line in its `loop.md`.
-10. `foreman tally` reports 10 followed skills builds from select to end, with every stage change in the
+11. Every coordinator stage change in a followed skills build has a `watch` line in its `loop.md`.
+12. `foreman tally` reports 10 followed skills builds from select to end, with every stage change in the
     last 5 agreed.
-11. A seeded disagreement in the scratch repo (a step the table has no row for) writes `agree: false`,
+13. A seeded disagreement in the scratch repo (a step the table has no row for) writes `agree: false`,
     files a docket ticket and resets the count.
-12. In the last 5 watched builds, each review has its own entry time, and no review exit shares a second
+14. In the last 5 watched builds, each review has its own entry time, and no review exit shares a second
     with review entry. Today that happens in 33 of 38 skills review exits. Each recovery, fallback or
     hold that happens is logged.
 
 Phase S (drive skills):
 
-13. A skills build runs from select to end with no coordinator. The owner acts only at Go, the design
+15. A skills build runs from select to end with no coordinator. The owner acts only at Go, the design
     pick (if visible), Approve and any question. Every stage-log line names the runner's address. Every
-    `agent` line's harness and model match its worker file.
-14. Changing the reviewer's model in its worker file changes the next reviewer's argv in `hc get`, with
+    `agent` line's harness and model match its worker file. The reviewer's lines show pi and the
+    strong model at high reasoning (decision 37), with tokens per review recorded.
+16. Changing the reviewer's model in its worker file changes the next reviewer's argv in `hc get`, with
     no other edit.
-15. A build question that the brief settles gets an answer citing the brief. One it does not settle
+17. A build question that the brief settles gets an answer citing the brief. One it does not settle
     becomes a docket question, and the owner's answer reaches the build (`hc read` on the build).
-16. A fact with no row (for example a pull request closed without merge) holds the build with cause
+18. A fact with no row (for example a pull request closed without merge) holds the build with cause
     `missing-rule`. Docket shows the hold, and a recovery agent starts with the build's record. A resume
     continues on a blueprint edge.
-17. `coordinator-start` in skills while the runner drives moves skills to watching within one poll
+19. `coordinator-start` in skills while the runner drives moves skills to watching within one poll
     interval, with no step taken twice.
-18. `foreman tally` reports 5 runner skills builds from select to end with no `missing-rule` hold.
+20. `foreman tally` reports 5 runner skills builds from select to end with no `missing-rule` hold.
 
 Phase R (other repos):
 
-19. `docket coordinator --json` names the runner as the global coordinator, and a notice for a covered
-    repo reaches it.
-20. docket, dotfiles and form-engine (per D3) each have a runner build from select to end. Each repo's
-    differences are honoured: docket's Mac check runs at the exact head on work_mac.
-21. The last 5 runner builds across those repos have no `missing-rule` hold. Done (decision 30).
+21. `docket coordinator --json` names the runner as the global coordinator. A notice for a covered
+    repo reaches it. The owner gets it both as a docket Inbox message and as a runner terminal line
+    (decision 38).
+22. docket and dotfiles each have a runner build from select to end. Each repo's differences are
+    honoured: docket's Mac check runs at the exact head on work_mac. form-engine is parked and not
+    required; its first runner build is its own ticket (decision 36).
+23. The last 5 runner builds across the repos that are not parked have no `missing-rule` hold. Done
+    (decision 30).
 
 ## Verification plan
 
 - Seams, highest first:
   - the runner against stub scripts: a fake dispatch folder whose commands return recorded exit codes
     and JSON, in a scratch repo with a scratch docket project and scratch Herdr terminals. This covers
-    checks 4 to 8, 11 and 16;
+    checks 4 to 10, 13 and 18;
   - the pure `step` (ExUnit, plus property tests over random event sequences);
   - the generator (golden files);
   - the TLC model of the generated table.
@@ -556,7 +604,7 @@ Phase R (other repos):
 
 ## Ask-first boundaries
 
-- Driving any repo before its bar (decision 29) is met and its mode is set (D2).
+- Driving any repo before its bar (decision 29) is met and its mode is set to `drive` (decision 35).
 - Any docket code change, or a change to how a dispatch script behaves for coordinators beyond decision
   7's additions.
 - Any merge path that does not pass the house hooks, or any owner gate taken by the runner.
@@ -567,51 +615,7 @@ Phase R (other repos):
 
 ## Decisions for the owner
 
-The coordinator files each as a docket question on sk-xr6.7.
-
-- **D1. The factory changes under a running runner** (the live blueprint digest differs from the
-  compiled one).
-  - A: Finish in-flight builds on the compiled machine and start no new ones. Print one line, and
-    select nothing until a runner with the new pin runs.
-  - B: Stop every step in every repo until the runner is updated.
-  - C: Keep running on the compiled machine with a warning (the old fork's choice).
-
-  Recommended: A. In-flight builds keep the graph they started on, and nothing new runs on a graph
-  humans no longer see.
-- **D2. How a repo changes mode (watch → drive, and back).**
-  - A: An `x-house.runner: watch | drive` key in the repo's `.factory/imports/house.yaml`, changed by a
-    pull request that the owner Approves. The runner reads it on each poll.
-  - B: Automatic when the bar is met.
-  - C: A runner command the owner types.
-
-  Recommended: A. The owner's Approve is the gate, the change is in git, and coordinators see the mode
-  in the same file as the repo's differences.
-- **D3. form-engine is parked, and the done bar (Q10 #10) needs a form-engine runner build.**
-  - A: Keep the bar. Phase 2 stays open until form-engine returns.
-  - B: Phase 2 is done over the repos that are not parked. form-engine's first runner build becomes its
-    own ticket for when it returns.
-
-  Recommended: B. The parked repo should not hold the epic open, and the bar still covers three repos.
-- **D4. The reviewer's default model and the account that pays for it.** No reviewer agent exists yet,
-  so its cost is unknown (efficiency note, unknown 2).
-  - A: pi with a strong model at high reasoning, on the metered API.
-  - B: Claude Code headless on the subscription, after a check of Anthropic's terms for automated use.
-
-  Recommended: A for phase W and S. Measure tokens per review from the `agent` lines, then decide. Either
-  way it stays a one-line edit (Q10 #7).
-- **D5. Where a covered repo's notice goes once the global coordinator is replaced.** Today the global
-  coordinator tells the owner once in chat.
-  - A: A docket Inbox message (`docket message`), plus a line in the runner terminal.
-  - B: The runner terminal line only.
-
-  Recommended: A. The owner reads docket. The terminal line alone is easy to miss.
-- **D6. Where runner build tickets live.**
-  - A: Onboard the foreman repo to docket (its own prefix and coordinator), with the epic linked from
-    sk-xr6.
-  - B: All tickets in skills under sk-xr6, with builds targeting the foreman repo.
-
-  Recommended: A. Runner code, its gate and its pull requests live there. Onboarding needs the owner's
-  approval in that repo's main checkout.
+None open. The owner answered all six (D1 to D6), and they are decisions 34 to 39.
 
 ## Left to the builder
 
