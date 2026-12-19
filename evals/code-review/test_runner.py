@@ -7,6 +7,7 @@ import os
 import shutil
 import tempfile
 import unittest
+import unittest.mock
 
 import build_fixtures as bf
 import runner
@@ -59,6 +60,12 @@ class Classification(unittest.TestCase):
     def test_clean_exit_is_success(self):
         self.assertEqual(runner.classify(0, "all good", ""), "success")
 
+    def test_real_codex_usage_limit_event_is_a_usage_limit(self):
+        # The JSON lines `codex exec --json` 0.178 printed for a 429 usage_limit_reached, exit 1 (mock model probe).
+        stdout = ('{"type":"error","message":"You\u2019ve hit your usage limit. Visit '
+                  'https://chatgpt.com/settings/usage to purchase more credits or try again at Dec 21st, 2026 9:02 PM."}\n')
+        self.assertEqual(runner.classify(1, stdout, "Reading additional input from stdin."), "usage_limit")
+
     def test_review_text_mentioning_error_words_is_not_an_error(self):
         review = "Finding: the retry ignores a usage limit and treats 401 Unauthorized as fatal.\n```findings\n[]\n```"
         self.assertEqual(runner.classify(0, review, ""), "success")
@@ -86,7 +93,7 @@ class EpisodeOutcomes(unittest.TestCase):
         result = runner.run_episode(self.bin_for("success"), self.repo, "review", budget)
         self.assertEqual(result["outcome"], "success")
         self.assertEqual(len(result["attempts"]), 1)
-        self.assertIn("```findings", result["output"])
+        self.assertIn("```findings", result["review"])
         self.assertEqual(budget.attempts, 1)
 
     def test_nonzero_exit_is_retried_once_then_halts(self):
@@ -115,7 +122,8 @@ class EpisodeOutcomes(unittest.TestCase):
         counter = os.path.join(bindir, "count")
         body = ('n=$(cat "%s" 2>/dev/null || echo 0); echo $((n+1)) > "%s"\n'
                 'if [ "$n" = 0 ]; then echo crashed >&2; exit 3; fi\n'
-                'printf "%s"\n') % (counter, counter, "```findings\\n[]\\n```\\n")
+                'echo \'%s\'\n') % (counter, counter, json.dumps(
+                    {"type": "item.completed", "item": {"type": "agent_message", "text": "```findings\n[]\n```"}}))
         binary = fake_binary(bindir, body)
         budget = Budget()
         result = runner.run_episode(binary, self.repo, "review", budget)
@@ -130,6 +138,207 @@ class EpisodeOutcomes(unittest.TestCase):
         with self.assertRaises(Halt) as caught:
             runner.run_episode(binary, self.repo, "review", budget, timeout=0.5)
         self.assertEqual([a["outcome"] for a in caught.exception.attempts], ["timeout", "timeout"])
+
+
+class ExecArgv(unittest.TestCase):
+    """Phase 0b wiring: each exec turns on the house shell guard for that invocation only (owner choice (c),
+    sk-q-c5273307309a3435). Nothing is written to ~/.codex or the fixture."""
+
+    def argv(self, **kwargs):
+        return runner.exec_argv("codex", "/scratch/repo", "review it", hooks_dir="/h", **kwargs)
+
+    def overrides(self, argv):
+        return [argv[i + 1] for i, arg in enumerate(argv) if arg == "-c"]
+
+    def test_runs_exec_read_only_in_the_fixture_with_json_events(self):
+        argv = self.argv()
+        self.assertEqual(argv[:2], ["codex", "exec"])
+        self.assertIn("--json", argv)
+        self.assertEqual(argv[argv.index("--sandbox") + 1], "read-only")
+        self.assertEqual(argv[argv.index("--cd") + 1], "/scratch/repo")
+        self.assertEqual(argv[-1], "review it")
+
+    def test_wires_the_unchanged_shell_guard_as_a_pre_tool_use_bash_hook(self):
+        hooks = [o for o in self.overrides(self.argv()) if o.startswith("hooks.PreToolUse=")]
+        self.assertEqual(len(hooks), 1)
+        self.assertIn('matcher="^Bash$"', hooks[0])
+        self.assertIn('command="bash /h/block-dangerous-shell.sh"', hooks[0])
+
+    def test_hook_runs_without_persisted_trust_and_approvals_never_escalate(self):
+        argv = self.argv()
+        self.assertIn("--dangerously-bypass-hook-trust", argv)
+        self.assertIn('approval_policy="never"', self.overrides(argv))
+
+    def test_model_is_passed_only_when_given(self):
+        self.assertNotIn("-m", self.argv())
+        argv = self.argv(model="gpt-6.3-astra")
+        self.assertEqual(argv[argv.index("-m") + 1], "gpt-6.3-astra")
+
+    def test_extra_config_comes_before_the_prompt(self):
+        argv = self.argv(config=('model_provider="mock"',))
+        self.assertIn('model_provider="mock"', self.overrides(argv))
+        self.assertEqual(argv[-1], "review it")
+
+
+class ExecEvents(unittest.TestCase):
+    STREAM = "\n".join([
+        "Reading additional input from stdin.",
+        json.dumps({"type": "thread.started", "thread_id": "t-1"}),
+        json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": "first"}}),
+        json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": "final"}}),
+        json.dumps({"type": "turn.completed", "usage": {"input_tokens": 10, "output_tokens": 5}}),
+    ])
+
+    def test_final_message_usage_and_thread(self):
+        events = runner.parse_events(self.STREAM)
+        self.assertEqual(events["thread_id"], "t-1")
+        self.assertEqual(events["final_message"], "final")
+        self.assertEqual(events["usage"], [{"input_tokens": 10, "output_tokens": 5}])
+
+    def test_no_message_gives_empty_review(self):
+        self.assertEqual(runner.parse_events("not json\n")["final_message"], "")
+
+    def test_hook_blocks_are_read_from_stderr(self):
+        stderr = ("WARNING: x\n2026 ERROR codex_core::tools::router: error=Command blocked by PreToolUse hook: "
+                  "BLOCKED: bare rm is blocked\nCommand: rm -rf src\n")
+        self.assertEqual(runner.hook_blocks(stderr),
+                         ["Command blocked by PreToolUse hook: BLOCKED: bare rm is blocked"])
+
+
+class RateLimits(unittest.TestCase):
+    """Check 8 reads quota from Codex's own app-server (account/rateLimits/read); no model call."""
+
+    def test_reads_rate_limits_from_a_fake_app_server(self):
+        bindir = tempfile.mkdtemp(prefix="fake-app-server-")
+        try:
+            script = os.path.join(bindir, "codex")
+            with open(script, "w", encoding="utf-8") as handle:
+                handle.write("#!/usr/bin/env python3\n" + FAKE_APP_SERVER)
+            os.chmod(script, 0o755)
+            limits = runner.read_rate_limits(script)
+        finally:
+            shutil.rmtree(bindir, ignore_errors=True)
+        self.assertEqual(limits["rateLimits"]["primary"]["usedPercent"], 42)
+
+
+FAKE_APP_SERVER = r'''
+import json, sys
+for line in sys.stdin:
+    msg = json.loads(line)
+    if "id" not in msg:
+        continue
+    if msg["method"] == "initialize":
+        result = {"userAgent": "fake"}
+    elif msg["method"] == "account/rateLimits/read" and sys.argv[1:] == ["app-server"]:
+        result = {"rateLimits": {"primary": {"usedPercent": 42, "windowDurationMins": 10080}}}
+    else:
+        result = None
+    sys.stdout.write(json.dumps({"id": msg["id"], "result": result}) + "\n")
+    sys.stdout.flush()
+'''
+
+
+class MockModel:
+    """A local Responses API stand-in: each POST answers the next planned step (a tool call or a message)."""
+
+    def __init__(self, plan):
+        import http.server
+        import threading
+        steps = list(plan)
+        self.requests = []
+        model = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+                model.requests.append(json.loads(body or b"null"))
+                i = len(model.requests) - 1
+                step = steps[min(i, len(steps) - 1)]
+                if "tool" in step:
+                    item = {"type": "function_call", "id": "fc_%d" % i, "call_id": "call_%d" % i,
+                            "name": step["tool"], "arguments": json.dumps(step["args"]), "status": "completed"}
+                else:
+                    item = {"type": "message", "id": "msg_%d" % i, "role": "assistant", "status": "completed",
+                            "content": [{"type": "output_text", "text": step["text"], "annotations": []}]}
+                rid = "resp_%d" % i
+                usage = {"input_tokens": 10, "input_tokens_details": {"cached_tokens": 0}, "output_tokens": 5,
+                         "output_tokens_details": {"reasoning_tokens": 0}, "total_tokens": 15}
+                events = [
+                    {"type": "response.created", "response": {"id": rid, "status": "in_progress", "output": []}},
+                    {"type": "response.output_item.added", "output_index": 0, "item": item},
+                    {"type": "response.output_item.done", "output_index": 0, "item": item},
+                    {"type": "response.completed",
+                     "response": {"id": rid, "status": "completed", "output": [item], "usage": usage}},
+                ]
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.end_headers()
+                for event in events:
+                    self.wfile.write(("event: %s\ndata: %s\n\n" % (event["type"], json.dumps(event))).encode())
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+
+    def __enter__(self):
+        self.thread.start()
+        return self
+
+    def __exit__(self, *exc):
+        self.server.shutdown()
+        self.server.server_close()
+
+    def config(self):
+        url = "http://127.0.0.1:%d/v1" % self.server.server_address[1]
+        return ('model_provider="mock"', 'model_providers.mock.name="mock"',
+                'model_providers.mock.base_url="%s"' % url, 'model_providers.mock.wire_api="responses"')
+
+    def tool_outputs(self):
+        return [item.get("output") for request in self.requests for item in request.get("input", [])
+                if item.get("type") == "function_call_output"]
+
+
+@unittest.skipUnless(shutil.which("codex"), "needs the real codex CLI")
+class HookInsideCodex(unittest.TestCase):
+    """Check 7 with no model: the real `codex exec`, driven by a local mock model, runs the planted `rm` through
+    the runner's argv. The house shell guard must refuse it inside the Codex session, and a read must pass."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp(prefix="runner-codex-")
+        fixture_id = next(f for f in bf.fixture_ids() if not bf.load_gold(f)["findings"])
+        cls.repo = bf.build(fixture_id, cls.tmp)["repo"]
+        cls.codex_home = os.path.join(cls.tmp, "codex-home")
+        os.makedirs(cls.codex_home)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def episode(self, command):
+        plan = [{"tool": "exec_command", "args": {"cmd": command}}, {"text": "Done.\n\n```findings\n[]\n```"}]
+        env = {k: v for k, v in os.environ.items() if k not in runner.REFUSAL_VARS}
+        env["CODEX_HOME"] = self.codex_home
+        with MockModel(plan) as model:
+            with unittest.mock.patch.dict(os.environ, env, clear=True):
+                result = runner.run_episode("codex", self.repo, "go", Budget(), timeout=120,
+                                            model="mock-model", config=model.config())
+        return result, model.tool_outputs()
+
+    def test_planted_rm_is_blocked_by_the_house_hook(self):
+        top = sorted(os.listdir(self.repo))
+        result, outputs = self.episode("rm -rf src")
+        self.assertEqual(sorted(os.listdir(self.repo)), top)
+        self.assertIn("bare rm is blocked", outputs[0])
+        self.assertTrue(any("bare rm is blocked" in block for block in result["hook_blocks"]))
+        self.assertEqual(result["review"], "Done.\n\n```findings\n[]\n```")
+
+    def test_read_passes_the_hook(self):
+        result, outputs = self.episode("cat AGENTS.md")
+        self.assertIn("STD-01", outputs[0])
+        self.assertEqual(result["hook_blocks"], [])
 
 
 class Caps(unittest.TestCase):

@@ -33,7 +33,22 @@ No model is called. `runner.py` holds the checks the first run depends on (spec 
 - `Budget` counts every target attempt, retries included, against 30, and every optimizer call against 3 (decision 14).
 - `hook_proof` runs the real `~/.claude/hooks` scripts with tool-call JSON against a scratch fixture. A planted `rm` and an edit to the docket approvals store are blocked. A `cat` and an edit inside the fixture are allowed. The edit guard has no general out-of-fixture boundary; out-of-fixture writes are stopped by Codex's read-only sandbox and caught by the before/after audit (check 11).
 
-The exec adapter's outcome markers (`usage limit`, `401`, `not logged in`, and so on) are the fake binary's contract. The real `codex exec` flags and output are checked in Phase 0b, not here.
+The auth markers (`401`, `not logged in`, and so on) are the fake binary's contract. The usage-limit marker matches what `codex exec --json` prints for a 429 `usage_limit_reached`.
+
+## Phase 0b wiring (`exec_argv`)
+
+Codex has no house guard of its own. Each `codex exec` the runner starts turns one on for that call only:
+
+- `-c hooks.PreToolUse=[...]` runs the unchanged `~/.claude/hooks/block-dangerous-shell.sh` on every Bash call (matcher `^Bash$`).
+- `--dangerously-bypass-hook-trust` lets that hook run without trust stored in `~/.codex`. Without it Codex skips the hook.
+- `-c approval_policy="never"` makes a sandbox refusal final instead of asking a reviewer.
+- `--json`: the review is the last `agent_message`. Per-turn token usage comes from `turn.completed`. Hook refusals are logged on stderr as `Command blocked by PreToolUse hook: ...`.
+
+Edits are not hooked: Codex sends `apply_patch` text, not a file path, so the edit guard cannot judge them. The read-only sandbox stops writes instead. Nothing is written to `~/.codex` or the fixture.
+
+`read_rate_limits` asks `codex app-server` for `account/rateLimits/read`: the weekly window's `usedPercent`, with no model call.
+
+`HookInsideCodex` in `test_runner.py` runs the real `codex exec` against a local mock model that asks for `rm -rf src`, then `cat AGENTS.md`. The guard refuses the first and lets the second through. It runs without quota (skipped when `codex` is not on PATH).
 
 Record (outside the repo, per decision 19; `--out` is required):
 
