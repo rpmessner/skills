@@ -1001,7 +1001,12 @@ def passing(check):
     return check.get('state') == 'SUCCESS'
 
 
+RECORDS_ONLY = 'records_only'
+
+
 def require_approval(a, url, *, listed_head=None):
+    """Return the pinned merge command and the approval: the owner's approved_at (parsed for queue),
+    or RECORDS_ONLY when docket allowed the head without an owner."""
     pull = re.fullmatch(r'https://github\.com/([A-Za-z0-9_-]+)/([A-Za-z0-9_.-]+)/pull/([1-9][0-9]*)', url)
     require(pull and pull[2] not in ('.', '..') and int(pull[3]) < 2**64, 'invalid pull request URL')
     target = query('pull', 'checkout', url)
@@ -1041,13 +1046,20 @@ def require_approval(a, url, *, listed_head=None):
             and record.get('reason') in ('missing', 'stale') and record.get('pull') == url):
         return None, None
     required = {'version', 'pull', 'head', 'approved', 'reason'}
+    # docket-0my: records_only allows a pull changing only records into the work branch of a
+    # project with records_merge on, once its required checks pass. No owner time applies.
+    # Only `approved` takes it; hand-over and queue still need the owner's Approve.
+    allowed = ('owner_approved', RECORDS_ONLY) if a.command == 'approved' else ('owner_approved',)
     require(isinstance(record, dict) and record.keys() - {'approved_at'} == required
             and type(record['version']) is int and record['version'] == 1 and record['pull'] == url
             and isinstance(record['head'], str) and re.fullmatch('[0-9a-f]{40}', record['head'])
             and record['head'] == view['headRefOid']
-            and record['approved'] is True and record['reason'] == 'owner_approved', need)
+            and record['approved'] is True and record['reason'] in allowed, need)
     at = record.get('approved_at')
-    if a.command == 'queue' or at is not None:
+    if record['reason'] == RECORDS_ONLY:
+        require(at is None, need)
+        at = RECORDS_ONLY
+    elif a.command == 'queue' or at is not None:
         at = merge_queue.parse_approved_at(url, at)
     if a.command == 'queue':
         require(checks_pass, f'{url}: PR checks missing, pending or failed')
@@ -1095,8 +1107,9 @@ def approved(a):
         if pr['state'] == 'MERGED':
             print(f'already merged {url}')
             return
-        command, _ = require_approval(a, url, listed_head=pr['headRefOid'])
-        LAUNCH['factory_step'](a.ticket, 'approved', reason='owner approved this head',
+        command, at = require_approval(a, url, listed_head=pr['headRefOid'])
+        reason = 'docket allowed this head as records only' if at == RECORDS_ONLY else 'owner approved this head'
+        LAUNCH['factory_step'](a.ticket, 'approved', reason=reason,
                                evidence=f"{url} at {pr['headRefOid']}")
     print(f'approved {url}')
     print(command)
