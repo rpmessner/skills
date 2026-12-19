@@ -216,9 +216,9 @@ def _rate_limits_exchange(proc, requests):
     return reply["result"]
 
 
-def exec_once(codex_bin, repo, prompt, timeout, model=None, config=()):
+def exec_once(codex_bin, repo, prompt, timeout, model=None, config=(), hooks_dir=HOOKS_DIR):
     """One call through the exec adapter. Returns (outcome, returncode, stdout, stderr)."""
-    argv = exec_argv(codex_bin, repo, prompt, model=model, config=config)
+    argv = exec_argv(codex_bin, repo, prompt, hooks_dir=hooks_dir, model=model, config=config)
     try:
         proc = subprocess.run(argv, cwd=repo, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE, universal_newlines=True, timeout=timeout)
@@ -229,18 +229,23 @@ def exec_once(codex_bin, repo, prompt, timeout, model=None, config=()):
     return classify(proc.returncode, proc.stdout, proc.stderr), proc.returncode, proc.stdout, proc.stderr
 
 
-def run_episode(codex_bin, repo, prompt, budget, timeout=900, model=None, config=()):
+def run_episode(codex_bin, repo, prompt, budget, timeout=900, model=None, config=(), hooks_dir=HOOKS_DIR):
     """Run one target episode with the retry and halt rules. Returns a dict; raises Halt.
 
     success           -> returned for scoring
     usage_limit       -> Halt at once: no retry, no other account (decision 15)
     nonzero/auth/timeout -> infrastructure failure: retried once, Halt on the second (decision 16)
     """
+    guard = os.path.join(hooks_dir, "block-dangerous-shell.sh")
+    if not os.path.isfile(guard):
+        # A hook command that cannot run fails open inside Codex, so refuse before spending an attempt.
+        raise Refusal("refusing to start: house shell guard %s is missing" % guard)
     attempts = []
     infra = 0
     while True:
         budget.spend_attempt()
-        outcome, code, stdout, stderr = exec_once(codex_bin, repo, prompt, timeout, model=model, config=config)
+        outcome, code, stdout, stderr = exec_once(codex_bin, repo, prompt, timeout, model=model, config=config,
+                                                  hooks_dir=hooks_dir)
         attempts.append({"attempt": len(attempts) + 1, "outcome": outcome, "returncode": code})
         if outcome == "success":
             events = parse_events(stdout)

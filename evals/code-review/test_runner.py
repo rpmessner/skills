@@ -169,6 +169,13 @@ class ExecArgv(unittest.TestCase):
         self.assertIn("--dangerously-bypass-hook-trust", argv)
         self.assertIn('approval_policy="never"', self.overrides(argv))
 
+    def test_missing_guard_script_refuses_before_any_attempt(self):
+        budget = Budget()
+        with self.assertRaises(Refusal) as caught:
+            runner.run_episode("codex", "/scratch/repo", "p", budget, hooks_dir="/nonexistent-hooks")
+        self.assertIn("block-dangerous-shell.sh", str(caught.exception))
+        self.assertEqual(budget.attempts, 0)
+
     def test_model_is_passed_only_when_given(self):
         self.assertNotIn("-m", self.argv())
         argv = self.argv(model="gpt-6.3-astra")
