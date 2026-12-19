@@ -1242,8 +1242,8 @@ def merged_pull(a):
 
 
 def sync_main(a):
-    if not a.separate:  # checkout_base already fetched and pinned the work tip.
-        run(sys.executable, SCRIPTS/'sync-main.py', Path.cwd())
+    # The main checkout holds the base (work branch or default), so it follows the merge either way.
+    run(sys.executable, SCRIPTS/'sync-main.py', Path.cwd())
 
 
 def local_base_merges(pr, tip, base):

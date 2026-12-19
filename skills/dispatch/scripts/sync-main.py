@@ -96,6 +96,18 @@ def locked_project(*, records=False, expected=None):
         yield current
 
 
+def require_checkout(branch, names):
+    # The main checkout holds the work branch when it differs from the default; never switch silently.
+    default, work = names or (branch, branch)
+    if work == default:
+        if line('branch', '--show-current') != branch:
+            raise Refused(f'expected default branch {branch}')
+        return
+    current = line('branch', '--show-current')
+    if current != work:
+        raise Refused(f'expected work branch {work}; main checkout is on {current or "a detached HEAD"}')
+
+
 def checkout_base(names, *, linked, dry_run=False):
     if any(os.environ.get(key) for key in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE')):
         raise Refused('explicit Git directory, worktree or index override')
@@ -107,8 +119,7 @@ def checkout_base(names, *, linked, dry_run=False):
     if not head.startswith('ref: refs/heads/'):
         raise Refused('cannot determine origin default branch')
     branch = head.split('/', 2)[2].split('\t')[0]
-    if line('branch', '--show-current') != branch:
-        raise Refused(f'expected default branch {branch}')
+    require_checkout(branch, names)
     if not dry_run:
         git('fetch', '-q', '--prune', 'origin')
         if not linked and names:
@@ -116,6 +127,7 @@ def checkout_base(names, *, linked, dry_run=False):
             code, names = project()
             if code:
                 raise Refused('code_repo changed during fetch; retry')
+            require_checkout(branch, names)
     default, work = names or (branch, branch)
     if default != branch:
         raise Refused('docket default branch differs from origin HEAD')
@@ -297,16 +309,7 @@ def main():
 
 
 def sync_checkout(args, names, code):
-    default, branch, target = checkout_base(names, linked=bool(code), dry_run=args.dry_run)
-    if branch != default:
-        # Dropping a copy normally means advancing the index underneath it.
-        # Leave both intact here; records excludes copies already on this tip.
-        if not args.dry_run and not code:
-            _, identical = local_records(target)
-            for path in identical:
-                print(f'already on origin/{branch}; skipped by records: {path}')
-        print(f'origin/{branch} {target}; main checkout and local records unchanged')
-        return
+    _, branch, target = checkout_base(names, linked=bool(code), dry_run=args.dry_run)
     scratch = Path(tempfile.mkdtemp(prefix='sync-main-')).resolve()
     try:
         if scratch.is_relative_to(Path.cwd()):
