@@ -99,7 +99,7 @@ def removed(args):
     if name == 'mv':
         return set(range(1, len(args) - 1))
     if name == 'find' and '-delete' in args:
-        end = next((i for i, a in enumerate(args) if i and a[:1] and a[0] in '-!('), len(args))
+        end = next((i for i, a in enumerate(args) if i and a[:1] in ('-', '!', '(')), len(args))
         return set(range(1, end))
     return set()
 
