@@ -24,6 +24,7 @@ import loop_record
 import instruct
 import docket_query
 import model_fallback as fallback
+import repo_factory
 
 
 SYNC = runpy.run_path(str(Path(__file__).resolve().with_name('sync-main.py')))
@@ -674,6 +675,8 @@ def prepare(args, project):
     repo = Path.cwd()
     if not re.fullmatch(r'[a-z0-9]+(-[a-z0-9]+)*', args.name):
         raise ValueError('expected a kebab-case build name')
+    # A broken repo factory file stops the launch; a repo without one runs on the shared factory alone.
+    repo_factory.load(repo)
     checkout = project[0] or repo
     target = args.worktree or checkout.parent / args.name
     if target.is_symlink():

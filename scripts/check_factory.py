@@ -37,6 +37,23 @@ HARNESS_AUTH_KEYS = frozenset({"source", "secretName"})
 WORKER_ROLES = frozenset({"foreman", "triage", "spec", "implement", "review", "verify", "custom", None})
 RESERVED_STAGES = frozenset({"start", "end", "foreman"})
 
+# A tracked repo's factory file: an OFS 0.2.0 import file (schemas/import.schema.json) at
+# REPO_FILE in the repo's main checkout, selecting the shared factory, plus x-house differences.
+# docs/specs/factory.md, decision 2's resolution.
+REPO_FILE = os.path.join(".factory", "imports", "house.yaml")
+SHARED_SOURCE = ("rpmessner", "skills")
+SHARED_PATH = "factory"
+IMPORT_SELECTORS = frozenset({
+    "blueprints", "workers", "settings", "runners", "automations", "scorers", "routers", "skills",
+})
+IMPORT_KEYS = frozenset({"source", "path", "bundles"}) | IMPORT_SELECTORS
+IMPORT_SOURCE_KEYS = frozenset({"owner", "repo", "codeForge", "ref"})
+SELECTOR_KEYS = frozenset({"include", "exclude"})
+HOUSE_REPO_FILE_KEYS = frozenset({"repo", "differences"})
+HOUSE_REPO_KEYS = frozenset({"owner", "name"})
+DIFFERENCE_KEYS = frozenset({"stage", "note"})
+SOURCE_SHORTHAND_RE = re.compile(r"^\s*([^\s:@/]+\s*:\s*)?[^@/:\s][^@:]*/[^@/:]+(@[^@]+)?$")
+
 
 def _check_unknown_keys(mapping, allowed, label, errors):
     for key in mapping:
@@ -543,6 +560,125 @@ def inspect_factory(factory_dir):
 def check_factory(factory_dir):
     errors, _, _ = inspect_factory(factory_dir)
     return errors
+
+
+def _nonempty(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _import_source(source, where, errors):
+    """Return (owner, repo, ref) from an OFS import source, or None after recording why not."""
+    if isinstance(source, str):
+        if not SOURCE_SHORTHAND_RE.match(source):
+            errors.append(f"factory: {where}: source must be [<host>:]<owner>/<repo>[@<ref>], got {source!r}")
+            return None
+        text = source.strip()
+        ref = None
+        if "@" in text:
+            text, ref = text.rsplit("@", 1)
+            ref = ref.strip()
+        if ":" in text.split("/", 1)[0]:
+            text = text.split(":", 1)[1]
+        owner, repo = text.strip().rsplit("/", 1)
+        return owner.strip(), repo.strip(), ref
+    if isinstance(source, dict):
+        _check_unknown_keys(source, IMPORT_SOURCE_KEYS, f"{where}: source", errors)
+        owner, repo = source.get("owner"), source.get("repo")
+        if not _nonempty(owner) or not _nonempty(repo):
+            errors.append(f"factory: {where}: source needs owner and repo")
+            return None
+        return owner, repo, source.get("ref")
+    errors.append(f"factory: {where}: source is required (shorthand <owner>/<repo> or a mapping)")
+    return None
+
+
+def _shared_stages(factory_dir):
+    with open(os.path.join(factory_dir, "factory.yaml"), encoding="utf-8") as handle:
+        manifest = parse_yaml_mapping(handle.read())
+    blueprint = manifest.get("blueprint")
+    stages = blueprint.get("stages") if isinstance(blueprint, dict) else None
+    return set(stages) if isinstance(stages, dict) else set()
+
+
+def check_repo_file(path, factory_dir):
+    """Validate a repo's factory file against the house subset of the OFS 0.2.0 import schema.
+
+    Returns (data, errors). data is the parsed mapping when it parsed, else None.
+    """
+    label = f"factory: {path}"
+    try:
+        with open(path, encoding="utf-8") as handle:
+            data = parse_yaml_mapping(handle.read())
+    except OSError as exc:
+        return None, [f"{label}: cannot read: {exc.strerror or exc}"]
+    except YamlError as exc:
+        return None, [f"{label}: {exc}"]
+    errors = []
+    try:
+        stages = _shared_stages(factory_dir)
+    except (OSError, YamlError) as exc:
+        return data, [f"{label}: cannot read the shared factory in {factory_dir}: {exc}"]
+
+    _check_unknown_keys(data, IMPORT_KEYS, path, errors)
+
+    source = _import_source(data.get("source"), path, errors)
+    if source is not None:
+        owner, repo, ref = source
+        if (owner, repo) != SHARED_SOURCE:
+            errors.append(f"{label}: source must be the shared factory {'/'.join(SHARED_SOURCE)}, got {owner}/{repo}")
+        if ref is not None:
+            errors.append(f"{label}: source pins ref {ref!r}; dispatch follows the skills checkout it runs from, "
+                          "so leave ref out")
+    if data.get("path") != SHARED_PATH:
+        errors.append(f"{label}: path must be '{SHARED_PATH}', got {data.get('path')!r}")
+
+    for key in sorted((IMPORT_SELECTORS | {"bundles"}) - {"workers"}):
+        if key in data:
+            errors.append(f"{label}: '{key}' is not exported; the shared factory exports workers only")
+    workers = data.get("workers")
+    if not isinstance(workers, dict):
+        errors.append(f"{label}: workers must be a selector mapping with include")
+    else:
+        _check_unknown_keys(workers, SELECTOR_KEYS, f"{path}: workers", errors)
+        include = workers.get("include")
+        if not isinstance(include, list) or not include:
+            errors.append(f"{label}: workers.include must list at least one worker")
+            include = []
+        exclude = workers.get("exclude", [])
+        if not isinstance(exclude, list):
+            errors.append(f"{label}: workers.exclude must be a list")
+            exclude = []
+        for name in [*include, *exclude]:
+            if not _nonempty(name) or any(ch in name for ch in "/\\:"):
+                errors.append(f"{label}: invalid worker selector {name!r}")
+            elif not os.path.isfile(os.path.join(factory_dir, "workers", name, "worker.md")):
+                errors.append(f"{label}: workers selects '{name}', which the shared factory does not have")
+
+    house = data.get("x-house")
+    if not isinstance(house, dict):
+        errors.append(f"{label}: x-house mapping is required (repo and differences)")
+        return data, errors
+    _check_unknown_keys(house, HOUSE_REPO_FILE_KEYS, f"{path}: x-house", errors)
+    repo = house.get("repo")
+    if not isinstance(repo, dict) or not all(_nonempty(repo.get(k)) for k in HOUSE_REPO_KEYS):
+        errors.append(f"{label}: x-house.repo needs owner and name")
+    else:
+        _check_unknown_keys(repo, HOUSE_REPO_KEYS, f"{path}: x-house.repo", errors)
+    differences = house.get("differences")
+    if not isinstance(differences, list):
+        errors.append(f"{label}: x-house.differences must be a list ([] when the repo has none)")
+        return data, errors
+    for idx, item in enumerate(differences):
+        where = f"{label}: x-house.differences[{idx}]"
+        if not isinstance(item, dict):
+            errors.append(f"{where} must be a mapping with stage and note")
+            continue
+        _check_unknown_keys(item, DIFFERENCE_KEYS, f"{path}: x-house.differences[{idx}]", errors)
+        if item.get("stage") not in stages:
+            errors.append(f"{where}: stage {item.get('stage')!r} is not a shared factory stage")
+        if not _nonempty(item.get("note")):
+            errors.append(f"{where}: note is required")
+    return data, errors
 
 
 def main(argv=None):
