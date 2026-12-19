@@ -130,9 +130,17 @@ if name == 'hc' and args == ['get',os.environ['HC_TERMINAL_ID'],'--json']:
 elif name == 'docket' and args[:1] == ['stage']:
     if os.getenv('STAGE_FAIL'):
         sys.exit(2)
+    failure = os.getenv('DESIGN_STAGE_FAILURE') if args[2] == 'design' else None
+    if failure:
+        calls = Path(os.environ['LOG']).read_text().splitlines()
+        attempt = calls.count(json.dumps([name, *args]))
+        if failure == 'always' or (failure in ('once', 'after-retry') and attempt == 1):
+            sys.exit(f'error: stage refusal {attempt}\\n  stage lock is busy\\nTry: docket stage --help')
     stages = json.loads(Path(os.environ['STAGES']).read_text()) if Path(os.environ['STAGES']).exists() else {}
-    stages[args[1]] = args[2]
+    stages[args[1]] = 'build' if failure == 'changed' else args[2]
     Path(os.environ['STAGES']).write_text(json.dumps(stages))
+    if failure in ('after-write', 'after-retry', 'changed'):
+        sys.exit('error: stage command exited after writing\\nTry: docket stage --help')
 elif name == 'hc' and args[0] == 'get' and 'DETAILS' in os.environ:
     details = json.loads(os.environ['DETAILS'])
     if args[1] not in details:
@@ -3310,14 +3318,71 @@ else:
         self.assertEqual({e['foreman'] for e in self.logged()}, {'t75'})
         self.assertEqual(self.docket_stage(), 'build')
 
-    def test_design_round_start_logs_design(self):
+    def start_design_round(self):
         self.env.update(MARKED='demo-1', READY=json.dumps([dict(id='demo-1', pickup='needs_design', why='missing')]),
                         CAPACITY=json.dumps(dict(running=0, next=[], status='available', remaining=1)))
         self.prepare()
         self.fill('Design round: mockups only')
-        self.cli('start', 'demo-1')
+        result = subprocess.run([sys.executable, SCRIPT, 'start', 'demo-1'], env=self.env, cwd=self.repo,
+                                capture_output=True, text=True, timeout=20)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stderr
+
+    def test_design_round_start_logs_design(self):
+        self.start_design_round()
         self.assertEqual([s[1] for s in self.stages()], ['select', 'prepare', 'design'])
         self.assertEqual(self.docket_stage(), 'design')
+
+    def test_design_stage_refused_once_is_logged_without_manual_recovery(self):
+        self.env['DESIGN_STAGE_FAILURE'] = 'once'
+        err = self.start_design_round()
+        self.assertEqual(self.stages()[-1], ('prepare', 'design', 'allowed'), err)
+        self.assertEqual([s[1] for s in self.stages()].count('design'), 1)
+        self.assertEqual(self.docket_stage(), 'design')
+        self.assertNotIn('log these by hand', err)
+        self.assertEqual(self.design_stage_attempts(), 2)
+
+    def design_stage_attempts(self):
+        calls = [json.loads(line) for line in self.log.read_text().splitlines()]
+        return calls.count(['docket', 'stage', 'demo-1', 'design'])
+
+    def test_design_stage_set_before_a_failed_exit_is_logged_without_another_write(self):
+        self.env['DESIGN_STAGE_FAILURE'] = 'after-write'
+        err = self.start_design_round()
+        self.assertEqual(self.stages()[-1], ('prepare', 'design', 'allowed'), err)
+        self.assertEqual(self.docket_stage(), 'design')
+        self.assertNotIn('log these by hand', err)
+        self.assertEqual(self.design_stage_attempts(), 1)
+
+    def test_design_stage_set_by_a_retry_that_exits_nonzero_is_logged(self):
+        self.env['DESIGN_STAGE_FAILURE'] = 'after-retry'
+        err = self.start_design_round()
+        self.assertEqual(self.stages()[-1], ('prepare', 'design', 'allowed'), err)
+        self.assertEqual(self.docket_stage(), 'design')
+        self.assertNotIn('log these by hand', err)
+        self.assertEqual(self.design_stage_attempts(), 2)
+
+    def test_design_stage_does_not_retry_over_a_different_stage(self):
+        self.env['DESIGN_STAGE_FAILURE'] = 'changed'
+        err = self.start_design_round()
+        self.assertEqual(self.stages()[-1], ('select', 'prepare', 'allowed'))
+        self.assertEqual(self.docket_stage(), 'build')
+        self.assertEqual(self.design_stage_attempts(), 1)
+        self.assertIn("docket stage changed from 'prepare' to 'build', not 'design'", err)
+
+    def test_design_stage_persistent_refusal_reports_docket_errors_before_recovery(self):
+        self.env['DESIGN_STAGE_FAILURE'] = 'always'
+        err = self.start_design_round()
+        self.assertEqual(self.stages()[-1], ('select', 'prepare', 'allowed'))
+        self.assertEqual(self.docket_stage(), 'prepare')
+        report = err.rsplit('stage log not written for demo-1:', 1)[-1]
+        separator = '\nlog these by hand, in order:\n'
+        self.assertIn(separator, report)
+        errors, commands = report.split(separator, 1)
+        for attempt in (1, 2):
+            self.assertIn(f'error: stage refusal {attempt}\n  stage lock is busy\nTry: docket stage --help', errors)
+        self.assertIn('loop_record.py" stage demo-1 --to design', commands)
+        self.assertEqual(self.design_stage_attempts(), 2)
 
     def test_go_self_logs_select_prepare_build(self):
         self.go('--self', '--design', 'none')

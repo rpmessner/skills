@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 from typing import NamedTuple
 
 _SCRIPTS = str(Path(__file__).resolve().parent)
@@ -348,7 +349,8 @@ def _ticket(ticket):
 def _docket(*args):
     proc = subprocess.run(['docket', *args], text=True, capture_output=True, timeout=15)
     if proc.returncode:
-        raise ValueError(f'docket {args[0]} failed: {(proc.stderr or proc.stdout).strip()}')
+        detail = (proc.stderr or proc.stdout).rstrip('\n')
+        raise ValueError(f'docket {args[0]} failed: {detail}')
     return proc.stdout
 
 
@@ -356,9 +358,34 @@ def _docket_stage(ticket):
     return json.loads(_docket('show', ticket, '--json')).get('stage')
 
 
+def _set_docket_stage(ticket, before, target):
+    errors = []
+    for attempt in range(2):
+        try:
+            _docket('stage', ticket, target)
+            return
+        except (OSError, subprocess.SubprocessError, ValueError) as exc:
+            errors.append(str(exc))
+            if not isinstance(exc, ValueError):
+                break
+        try:
+            observed = _docket_stage(ticket)
+        except (OSError, subprocess.SubprocessError, ValueError, AttributeError) as exc:
+            errors.append(f'could not read docket stage back: {exc}')
+            break
+        if observed == target:
+            return
+        if observed != before:
+            errors.append(f'docket stage changed from {before!r} to {observed!r}, not {target!r}')
+            break
+        if attempt == 0:
+            time.sleep(2)
+    raise ValueError('\n'.join(errors))
+
+
 def _append_entry(ticket, make_entry):
     """Append one stage log entry under the loop lock. A stage entry sets the docket stage first,
-    so a failed docket call leaves the record unchanged; the append only ever adds to the end.
+    so an unconfirmed stage change leaves the record unchanged; the append only adds to the end.
     If the append failed after docket's stage was set, docket is one stage ahead: retrying that
     same change appends it without setting docket again, and anything else names the retry."""
     loop = Path(_docket('doc', 'path', 'loop', ticket).strip())
@@ -382,7 +409,7 @@ def _append_entry(ticket, make_entry):
                         f'loop_record.py stage {ticket} --to {docket_stage} --reason R --evidence E --foreman ADDR')
             raise ValueError(f'docket stage {docket_stage!r} does not match last logged stage {current!r}{hint}')
         if entry['kind'] == 'stage' and not (entries and half_written):
-            _docket('stage', ticket, entry['to'])
+            _set_docket_stage(ticket, docket_stage, entry['to'])
         if text and not text.endswith('\n'):
             record.write('\n')
         record.write(STAGE_LOG_PREFIX + json.dumps(entry) + '\n')

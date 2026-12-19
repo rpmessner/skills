@@ -637,7 +637,7 @@ def logged_stage(ticket):
 def _log_failed(ticket, commands, exc):
     """Print the loop_record.py command for each stage a procedure still had to log, in order.
     Each command's `from` is read from the log when it runs, so running them in order is on-graph."""
-    print(f'stage log not written for {ticket}: {exc}; log these by hand, in order: ',
+    print(f'stage log not written for {ticket}: {exc}\nlog these by hand, in order:',
           file=sys.stderr, flush=True)
     for args in commands:
         command = ' '.join(shlex.quote(str(a)) for a in args)
