@@ -2,7 +2,7 @@
 id: sk-xr6.5
 title: "Docket, dotfiles and form-engine run on the shared factory"
 type: task
-status: open
+status: in_progress
 priority: 2
 parent: sk-xr6
 blocked_by: ["sk-xr6.4"]
@@ -13,6 +13,7 @@ labels: []
 created: 2026-12-18
 closed: null
 close_reason: null
+stage: "build"
 ---
 
 ## For you
@@ -38,3 +39,9 @@ No
 
 ## Details
 Decisions 2 and 4 of the spec.
+
+## Notes
+- 2026-12-18 user: Clean factory builds since sk-xr6.4 merged: 1 (sk-3yv, PR 198).
+- 2026-12-19 user: Clean factory builds since sk-xr6.4 merged: 3 (sk-3yv PR 198, sk-em2 PR 199, sk-m5k PR 200).
+- 2026-12-19 user: Clean factory builds since sk-xr6.4 merged: 4 (sk-3yv, sk-em2, sk-m5k, sk-i4k.1 PR 201).
+- 2026-12-19 user: Clean factory builds since sk-xr6.4 merged: 5 (sk-3yv, sk-em2, sk-m5k, sk-i4k.1, sk-d4n PR 203). Condition met; building the skills side and drafts for the other repos.
