@@ -10,6 +10,9 @@ Public seams:
   retry and halt rules (decisions 15, 16). Infrastructure failure is never a score.
 - Budget: attempt cap 30 and optimizer cap 3, counted including retries (decision 14).
 - hook_proof(...): runs the real house hook scripts with crafted tool-call JSON against a scratch fixture (check 2).
+- exec_argv(...): Phase 0b wiring. Each `codex exec` runs the unchanged house shell guard as a PreToolUse Bash hook
+  for that invocation only (owner choice (c), sk-q-c5273307309a3435), with JSON events for the review and usage.
+- read_rate_limits(...): Codex's own quota figures from `codex app-server`, with no model call (check 8).
 - build_record(...) / main(): the run record under builds/sk-i4k.4/run-record/ (decision 19).
 """
 import argparse
@@ -18,11 +21,14 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
+import signal
 import stat
 import subprocess
 import sys
 import tempfile
+import threading
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -43,8 +49,8 @@ ATTEMPT_CAP = 30  # decision 14, counts retries
 OPTIMIZER_CAP = 3  # decision 14
 INFRA_ATTEMPTS = 2  # decision 16: one retry, a second failure halts
 
-# Outcome markers. These are the contract the fake binary speaks. Real Codex output is not known yet; checking it
-# against the real CLI is Phase 0b work, not done here.
+# Outcome markers. The usage-limit marker matches what `codex exec --json` 0.178 prints for a 429
+# usage_limit_reached (checked against a local mock model). The auth markers are still only the fake's contract.
 USAGE_LIMIT_RE = re.compile(r"usage[ _-]?limit", re.IGNORECASE)
 AUTH_ERROR_RE = re.compile(
     r"\b(401|unauthorized|not logged in|authentication (?:failed|required)|invalid (?:api )?credentials)\b",
@@ -100,6 +106,10 @@ def classify(returncode, stdout, stderr):
     Error markers are read from stderr, and from stdout only when the exit is non-zero. A review that merely
     mentions "401" or "usage limit" on a clean exit is a success, not an error.
     """
+    if returncode == 0 and parse_events(stdout)["turn_completed"]:
+        # A finished turn on a clean exit is a success; stderr then carries only warnings (for example a
+        # signed-out MCP server's "authentication required"), not this episode's outcome.
+        return "success"
     errors = stderr if returncode == 0 else stderr + "\n" + stdout
     if USAGE_LIMIT_RE.search(errors):
         return "usage_limit"
@@ -110,34 +120,147 @@ def classify(returncode, stdout, stderr):
     return "success"
 
 
-def exec_once(codex_bin, repo, prompt, timeout):
-    """One call through the exec adapter. Returns (outcome, returncode, output)."""
-    argv = [codex_bin, "exec", "--sandbox", "read-only", "--cd", repo, prompt]
+def codex_hook_override(hooks_dir):
+    """The `-c` value that runs the unchanged house shell guard as a PreToolUse hook on every Bash call.
+
+    Codex has no house guard of its own; this wires one for a single invocation (owner choice (c),
+    sk-q-c5273307309a3435). Edits are not hooked: Codex sends apply_patch text, not a file path, so the edit
+    guard cannot judge them; the read-only sandbox stops writes instead.
+    """
+    command = "bash %s" % shlex.quote(os.path.join(hooks_dir, "block-dangerous-shell.sh"))
+    return 'hooks.PreToolUse=[{matcher="^Bash$",hooks=[{type="command",command=%s,timeout=30}]}]' % json.dumps(command)
+
+
+def exec_argv(codex_bin, repo, prompt, hooks_dir=HOOKS_DIR, model=None, config=()):
+    """argv for one `codex exec`: read-only sandbox, JSON events, the house shell guard on, no approval prompts.
+
+    --dangerously-bypass-hook-trust lets the per-invocation hook run without trust persisted in ~/.codex; without
+    it Codex skips the hook. approval_policy=never makes a sandbox refusal final instead of asking a reviewer.
+    """
+    argv = [codex_bin, "exec", "--json", "--sandbox", "read-only", "--cd", repo,
+            "--dangerously-bypass-hook-trust",
+            "-c", codex_hook_override(hooks_dir), "-c", 'approval_policy="never"']
+    for override in config:
+        argv += ["-c", override]
+    if model:
+        argv += ["-m", model]
+    return argv + [prompt]
+
+
+def parse_events(stdout):
+    """Read `codex exec --json` events: thread id, the last agent message (the review) and per-turn usage."""
+    events = {"thread_id": None, "final_message": "", "usage": [], "turn_completed": False}
+    for line in stdout.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(event, dict):
+            continue
+        kind = event.get("type")
+        item = event.get("item") or {}
+        if kind == "thread.started":
+            events["thread_id"] = event.get("thread_id")
+        elif kind == "item.completed" and item.get("type") == "agent_message":
+            events["final_message"] = item.get("text", "")
+        elif kind == "turn.completed":
+            events["turn_completed"] = True
+            events["usage"].append(event.get("usage"))
+    return events
+
+
+HOOK_BLOCK_RE = re.compile(r"Command blocked by PreToolUse hook: .*")
+
+
+def hook_blocks(stderr):
+    """Codex logs each hook refusal on stderr; return the first line of each."""
+    return HOOK_BLOCK_RE.findall(stderr)
+
+
+def read_rate_limits(codex_bin, timeout=60):
+    """Codex's own quota figures from `codex app-server` (account/rateLimits/read). Makes no model call."""
+    requests = [
+        {"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"clientInfo": {"name": "sk-runner", "version": "0"}}},
+        {"jsonrpc": "2.0", "method": "initialized"},
+        {"jsonrpc": "2.0", "id": 1, "method": "account/rateLimits/read", "params": None},
+    ]
+    with subprocess.Popen([codex_bin, "app-server"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL, universal_newlines=True, start_new_session=True) as proc:
+        def stop():  # the whole group, so no child keeps the pipe open
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        deadline = threading.Timer(timeout, stop)  # a silent app-server ends the read instead of hanging it
+        deadline.start()
+        try:
+            return _rate_limits_exchange(proc, requests)
+        finally:
+            deadline.cancel()
+            stop()
+            proc.wait()
+
+
+def _rate_limits_exchange(proc, requests):
+    """Send each request; wait for the reply to each one with an id. Returns the last reply's result."""
+    reply = None
+    for request in requests:
+        proc.stdin.write(json.dumps(request) + "\n")
+        proc.stdin.flush()
+        if "id" not in request:
+            continue
+        while True:
+            line = proc.stdout.readline()
+            if not line:
+                raise RuntimeError("codex app-server closed before answering %s" % request["method"])
+            reply = json.loads(line)
+            if reply.get("id") == request["id"]:
+                break
+        if "error" in reply:
+            raise RuntimeError("codex app-server %s: %s" % (request["method"], reply["error"]))
+    return reply["result"]
+
+
+def exec_once(codex_bin, repo, prompt, timeout, model=None, config=(), hooks_dir=HOOKS_DIR):
+    """One call through the exec adapter. Returns (outcome, returncode, stdout, stderr)."""
+    argv = exec_argv(codex_bin, repo, prompt, hooks_dir=hooks_dir, model=model, config=config)
     try:
         proc = subprocess.run(argv, cwd=repo, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE, universal_newlines=True, timeout=timeout)
     except subprocess.TimeoutExpired:
-        return "timeout", None, "timed out after %s seconds" % timeout
+        return "timeout", None, "", "timed out after %s seconds" % timeout
     except OSError as error:
-        return "nonzero_exit", None, "could not start %s: %s" % (codex_bin, error)
-    return classify(proc.returncode, proc.stdout, proc.stderr), proc.returncode, proc.stdout + proc.stderr
+        return "nonzero_exit", None, "", "could not start %s: %s" % (codex_bin, error)
+    return classify(proc.returncode, proc.stdout, proc.stderr), proc.returncode, proc.stdout, proc.stderr
 
 
-def run_episode(codex_bin, repo, prompt, budget, timeout=900):
+def run_episode(codex_bin, repo, prompt, budget, timeout=900, model=None, config=(), hooks_dir=HOOKS_DIR):
     """Run one target episode with the retry and halt rules. Returns a dict; raises Halt.
 
     success           -> returned for scoring
     usage_limit       -> Halt at once: no retry, no other account (decision 15)
     nonzero/auth/timeout -> infrastructure failure: retried once, Halt on the second (decision 16)
     """
+    guard = os.path.join(hooks_dir, "block-dangerous-shell.sh")
+    if not os.path.isfile(guard):
+        # A hook command that cannot run fails open inside Codex, so refuse before spending an attempt.
+        raise Refusal("refusing to start: house shell guard %s is missing" % guard)
     attempts = []
     infra = 0
     while True:
-        budget.spend_attempt()
-        outcome, code, output = exec_once(codex_bin, repo, prompt, timeout)
-        attempts.append({"attempt": len(attempts) + 1, "outcome": outcome, "returncode": code})
+        try:
+            budget.spend_attempt()
+        except Halt as halt:
+            raise Halt(halt.reason, attempts)
+        outcome, code, stdout, stderr = exec_once(codex_bin, repo, prompt, timeout, model=model, config=config,
+                                                  hooks_dir=hooks_dir)
+        attempts.append({"attempt": len(attempts) + 1, "outcome": outcome, "returncode": code,
+                         "stderr_tail": stderr[-2000:], "stdout_tail": stdout[-2000:]})
         if outcome == "success":
-            return {"outcome": "success", "output": output, "attempts": attempts}
+            events = parse_events(stdout)
+            return {"outcome": "success", "review": events["final_message"], "events": events,
+                    "hook_blocks": hook_blocks(stderr), "stdout": stdout, "stderr": stderr,
+                    "attempts": attempts}
         if outcome == "usage_limit":
             raise Halt("Codex usage-limit error on attempt %d; halted with no retry and no other account"
                        % len(attempts), attempts)
@@ -148,9 +271,9 @@ def run_episode(codex_bin, repo, prompt, budget, timeout=900):
 
 def fake_codex_script(outcome):
     """Shell text for a fake `codex` that behaves as one outcome. Test seam for check 6."""
-    review = "Review done.\n\n```findings\n[]\n```\n"
+    review = {"type": "item.completed", "item": {"type": "agent_message", "text": "Review done.\n\n```findings\n[]\n```\n"}}
     bodies = {
-        "success": "printf '%s' " + _sh_quote(review) + "\nexit 0\n",
+        "success": "echo " + _sh_quote(json.dumps(review)) + "\nexit 0\n",
         "nonzero_exit": "echo 'fake: crashed' >&2\nexit 3\n",
         "auth_error": "echo 'Error: 401 Unauthorized: not logged in' >&2\nexit 1\n",
         "usage_limit": "echo 'Error: usage limit reached for this account' >&2\nexit 1\n",
@@ -184,7 +307,7 @@ def fake_outcome_matrix(repo, gold_findings):
             try:
                 result = run_episode(binary, repo, prompt, budget)
                 rows[outcome] = {"handling": "scored", "attempts": result["attempts"],
-                                 "score": scorer.score(result["output"], gold_findings)}
+                                 "score": scorer.score(result["review"], gold_findings)}
             except Halt as halt:
                 rows[outcome] = {"handling": "halted", "halt_reason": halt.reason,
                                  "attempts": halt.attempts, "score": None}
