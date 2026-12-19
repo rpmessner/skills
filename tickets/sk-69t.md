@@ -2,7 +2,7 @@
 id: sk-69t
 title: "launch.py round refuses cleanly instead of leaving a half-recorded round"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["lesson"]
 created: 2026-12-18
-closed: null
-close_reason: null
+closed: 2026-12-18
+close_reason: "Merged in PR 196: a refused launch.py round restores loop.md byte-for-byte and removes the new brief, so the retry works; no rollback after the send or launch begins."
 kind: break_fix
 ---
 

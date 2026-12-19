@@ -594,6 +594,22 @@ else:
         self.assertEqual(self.logged()[-1]['to'], 'select')
         self.assertEqual(self.docket_stage(), 'review')
 
+    def test_retrying_a_half_written_change_finishes_it(self):
+        # docket stage succeeded, then the append failed: docket is one stage ahead of the log.
+        self.stage_cmd('select')
+        self.stage_file.write_text('prepare')
+        err = self.event_cmd('hold', code=2)
+        self.assertIn('stage demo-1 --to prepare', err)
+        self.log.write_text('')
+        self.stage_cmd('prepare', reason='retry')
+        entry = self.logged()[-1]
+        self.assertEqual((entry['from'], entry['to'], entry['graph']), ('select', 'prepare', 'allowed'))
+        self.assertEqual(self.docket_stage(), 'prepare')
+        calls = [json.loads(line) for line in self.log.read_text().splitlines()]
+        self.assertNotIn(['docket', 'stage', 'demo-1', 'prepare'], calls)
+        self.stage_cmd('build')
+        self.assertEqual(self.docket_stage(), 'build')
+
     def test_docket_failure_appends_nothing(self):
         self.stage_cmd('select')
         before = self.loop.read_text()
@@ -623,6 +639,23 @@ else:
         entry = self.logged()[-1]
         self.assertEqual((entry['from'], entry['to'], entry['graph']), ('select', 'end', 'allowed'))
         self.assertEqual(self.docket_stage(), 'end')
+
+    def test_a_stage_after_end_starts_a_new_build_from_start(self):
+        self.stage_cmd('select')
+        self.stage_cmd('end', reason='owner abandoned')
+        self.stage_cmd('select', reason='built again')
+        entry = self.logged()[-1]
+        self.assertEqual((entry['from'], entry['to'], entry['graph']), ('start', 'select', 'allowed'))
+        self.stage_cmd('end', reason='abandoned again')
+        self.stage_cmd('build', reason='skipped select by hand')
+        entry = self.logged()[-1]
+        self.assertEqual((entry['from'], entry['to'], entry['graph']), ('start', 'build', 'off-graph'))
+
+    def test_tally_counts_a_ticket_file_with_two_builds_once(self):
+        steps = _steps(FULL_FLOW) + [('close-out', 'end')] + _steps(FULL_FLOW)
+        _write_build(self.repo, 'demo-2', 1, steps)
+        summary = loop_record.tally([self.repo / 'builds/demo-2/loop.md'])
+        self.assertEqual((summary['builds'], summary['whole_flow'], summary['off_graph_steps']), (1, 1, 0))
 
     def test_tally_command_reports_bar_progress(self):
         _write_build(self.repo, 'demo-2', 1, _steps(FULL_FLOW))

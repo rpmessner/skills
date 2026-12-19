@@ -159,6 +159,10 @@ elif tool == 'docket':
         design = json.loads(os.environ['DESIGN'])
         if (root/'reopened').exists(): design['design_approved'] = False
         print(json.dumps(design))
+    elif args[0] == 'stage':
+        stages = json.loads((root/'stages').read_text()) if (root/'stages').exists() else {}
+        stages[args[1]] = args[2]
+        (root/'stages').write_text(json.dumps(stages))
     elif args[0] == 'show':
         if args[1] == 'x-404': sys.exit('ticket not found')
         if args[1].startswith('y-'):
@@ -173,7 +177,9 @@ elif tool == 'docket':
         print(json.dumps(dict(id=args[1], labels=labels, status=status, parent=os.getenv('EPIC'),
                               visual='specified' if specified else 'yes' if labels else 'no',
                               visual_quote='Align left.\\nKeep it blue.' if specified else None,
-                              body=(root/'notes').read_text() if (root/'notes').exists() else '')))
+                              body=(root/'notes').read_text() if (root/'notes').exists() else '',
+                              **({'stage': json.loads((root/'stages').read_text()).get(args[1])}
+                                 if (root/'stages').exists() else {}))))
     elif args == ['ls', '--json'] and os.getenv('BOARD_TEST'): print('[]')
     elif args == ['ls', '--json']:
         if os.getenv('FAIL_LS'): sys.exit(96)
@@ -220,7 +226,8 @@ elif tool == 'hc':
     elif args[0] == 'run':
         path.write_text(os.environ['TERMS'])
         print('{"address":"t1"}')
-    elif args == ['get', 't9', '--json']: print('{"labels":{"role":"coordinator"}}')
+    elif args == ['get', 't9', '--json']:
+        print('{"labels":{"role":"coordinator"},"address":"t9","state":"live"}')
     elif args[0] == 'get': print(json.dumps(next(t for t in terms if t['address']==args[1])))
     else:
         t = next(t for t in terms if t['address']==args[1])
@@ -920,7 +927,8 @@ class CloseoutTest(unittest.TestCase):
         self.git(self.tree, 'push', '-q', 'origin', 'HEAD:main')
         out = subprocess.check_output([sys.executable, SCRIPT.with_name('sync-main.py'), '.'],
                                       cwd=self.repo, env=self.env, text=True)
-        self.assertNotIn('kept ', out)
+        # The loop record stays local for the records pull request.
+        self.assertEqual([line for line in out.splitlines() if line.startswith('kept ')], ['kept builds/x-1/loop.md'])
         self.assertIn('~/build', current.read_text())
         self.assertEqual(self.git(self.repo, 'diff', '--name-only'), '')
         self.cli(*RETIRE)
@@ -936,7 +944,7 @@ class CloseoutTest(unittest.TestCase):
         self.git(self.repo, 'push', '-q', 'origin', 'main')
         self.assertIn(URL, self.publish())
         self.assertEqual(self.git(self.remote, 'ls-tree', '-r', '--name-only', 'feat/demo').splitlines(),
-                         ['builds/x-1/loop.md', 'builds/x-1/pr.md', 'builds/x-1/report.md', 'code'])
+                         ['builds/x-1/pr.md', 'builds/x-1/report.md', 'code'])  # loop.md rides records.
         self.assertEqual(self.git(self.remote, 'show', 'feat/demo:code'), 'new')
         self.assertIn('Co-Authored-By:', self.git(self.remote, 'log', '-1', '--format=%B', 'feat/demo'))
         self.assertEqual(self.calls.read_text().count('gh pr create'), 1)
@@ -1176,7 +1184,8 @@ class CloseoutTest(unittest.TestCase):
         self.assertIn(URL, self.cli(*PUBLISH, '--gate', 'test -f builds/x-1/pr.md'))
         self.git(self.tree, 'push', '-q', 'origin', 'HEAD:main')
         self.cli(*RETIRE)
-        self.assertEqual([line for line in self.calls.read_text().splitlines() if line.startswith('hc ')],
+        self.assertEqual([line for line in self.calls.read_text().splitlines()
+                          if line.startswith('hc ') and line != 'hc get t9 --json'],  # The stage log's foreman.
                          ['hc ls --all --label role=issue-chat --label ticket=x-1 --json'])
         self.assertFalse(self.tree.exists())
         self.assertEqual(self.status.read_text(), 'closed')
@@ -1625,12 +1634,15 @@ No'''
             'gates feat/demo: ok', 'push feat/demo: ok',
             f'Commits made in {self.tree} after this point are not in the pull request.',
             'pull_request feat/demo: ok',
-            URL, f'Review in docket’s Pull requests screen: {URL}'])
+            URL, f'Review in docket’s Pull requests screen: {URL}',
+            'stage x-1: build -> review', 'stage x-1: review -> publish', 'stage x-1: publish -> merge-approval'])
         self.git(self.tree, 'push', '-q', 'origin', 'HEAD:main')
         self.assertEqual(self.cli(*RETIRE).splitlines(), [
             'check_retire x-1: ok', 'sync_main main: ok', 'verify_merged feat/demo: ok',
             'ticket x-1: closed', 'build_previews build: ok', 'try_it_previews try-it-x-1: ok',
-            f'remove_tree {self.tree}: ok', 'remove_branch feat/demo: ok'])
+            f'remove_tree {self.tree}: ok', 'remove_branch feat/demo: ok',
+            'stage x-1: merge-approval -> integrate', 'stage x-1: integrate -> close-out',
+            'stage x-1: close-out -> end'])
 
     def test_failed_gate_diagnostics(self):
         self.prepare('--self')
@@ -2885,3 +2897,88 @@ fi
         self.git(self.tree, 'commit', '-qm', 'next', '--allow-empty')
         self.cli(*PUBLISH, '--gate', command, '--gate', 'true')
         self.assertEqual((self.root/'runs').read_text().splitlines(), ['ran'] * 3)
+
+
+class FactoryStageTest(CloseoutTest):
+    """closeout.py logs the factory stage changes of publish, approval and retirement itself."""
+
+    def stages(self):
+        prefix = '- Stage log: '
+        return [(e['from'], e['to'], e['graph'])
+                for e in (json.loads(line[len(prefix):]) for line in (self.docs/'loop.md').read_text().splitlines()
+                          if line.startswith(prefix)) if e['kind'] == 'stage']
+
+    def by_hand(self, *stages):
+        for to in stages:
+            subprocess.run([sys.executable, SCRIPT.with_name('loop_record.py'), 'stage', 'x-1', '--to', to,
+                            '--reason', 'test', '--evidence', 'test', '--foreman', 't9'],
+                           cwd=self.repo, env=self.env, check=True, capture_output=True)
+
+    def test_publish_logs_review_publish_and_merge_approval(self):
+        self.prepare('--self')
+        self.assertEqual([s[:2] for s in self.stages()], [('start', 'select'), ('select', 'prepare'),
+                                                          ('prepare', 'build')])
+        self.cli(*PUBLISH, '--gate', 'true')
+        self.assertEqual([s[:2] for s in self.stages()[3:]],
+                         [('build', 'review'), ('review', 'publish'), ('publish', 'merge-approval')])
+        self.assertTrue(all(s[2] == 'allowed' for s in self.stages()))
+        self.assertEqual(json.loads((self.root/'stages').read_text())['x-1'], 'merge-approval')
+
+    def test_build_pull_request_never_carries_the_loop_record(self):
+        self.prepare('--self')
+        self.cli(*PUBLISH, '--gate', 'true')
+        files = self.git(self.remote, 'ls-tree', '-r', '--name-only', 'feat/demo').splitlines()
+        self.assertIn('builds/x-1/pr.md', files)
+        self.assertNotIn('builds/x-1/loop.md', files)
+
+    def test_failed_gate_leaves_the_stage_for_the_fix(self):
+        self.prepare('--self')
+        self.cli(*PUBLISH, '--gate', 'false', code=1)
+        self.assertEqual(self.stages()[-1][:2], ('prepare', 'build'))  # A failed gate publishes nothing.
+        self.cli(*PUBLISH, '--gate', 'true')
+        self.assertEqual([s[1] for s in self.stages()[3:]], ['review', 'publish', 'merge-approval'])
+
+    def test_approved_merge_logs_integrate(self):
+        self.approval_build()
+        self.by_hand('review', 'publish', 'merge-approval')
+        self.assertIn('gh pr merge', self.cli('approved', 'x-1'))
+        self.assertEqual(self.stages()[-1], ('merge-approval', 'integrate', 'allowed'))
+        self.cli('approved', 'x-1')
+        self.assertEqual(self.stages()[-1][:2], ('merge-approval', 'integrate'))  # A rerun logs nothing new.
+
+    def retire_merged(self):
+        self.prepare('--self')
+        self.cli(*PUBLISH, '--gate', 'true')
+        self.git(self.remote, 'update-ref', 'refs/heads/main', 'feat/demo')
+        self.git(self.tree, 'branch', '--unset-upstream')
+        self.cli(*RETIRE)
+
+    def test_retire_after_merge_logs_integrate_close_out_and_end(self):
+        self.retire_merged()
+        self.assertEqual([s[:2] for s in self.stages()[-3:]],
+                         [('merge-approval', 'integrate'), ('integrate', 'close-out'), ('close-out', 'end')])
+        self.assertTrue(all(s[2] == 'allowed' for s in self.stages()))
+        self.assertEqual(json.loads((self.root/'stages').read_text())['x-1'], 'end')
+
+    def test_records_pull_request_carries_the_loop_record_with_its_log(self):
+        self.retire_merged()
+        self.cli(*RECORDS)
+        loop = self.git(self.remote, 'show', 'chore/x-1-records:builds/x-1/loop.md')
+        self.assertIn('"from": "close-out"', loop)
+        self.assertIn('"to": "end"', loop)
+
+    def test_retiring_an_unchanged_build_logs_abandon_to_end(self):
+        self.prepare('--self')
+        self.cli(*RETIRE)
+        self.assertEqual(self.stages()[-1], ('build', 'end', 'allowed'))
+
+    def test_design_round_retire_leaves_the_stage_at_design(self):
+        self.mockups()
+        self.assertEqual(self.stages()[-1][1], 'design')
+        self.cli('retire', 'x-1', '--design-round', '--discard-design-branch')
+        self.assertEqual(self.stages()[-1][1], 'design')
+
+
+# FactoryStageTest reuses CloseoutTest's fixtures; run only its own tests.
+for _name in [n for n in vars(CloseoutTest) if n.startswith('test_')]:
+    setattr(FactoryStageTest, _name, None)

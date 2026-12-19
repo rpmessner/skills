@@ -672,6 +672,10 @@ def build_records(a, closed):
             relative = path.relative_to(Path.cwd())
             if relative == a.pr.parent/'gates.json':
                 continue  # The live receipt follows the commit; never commit it into itself.
+            if relative == folder/'loop.md':
+                # Its stage log runs on past this pull request's Approve (merge, close-out); a push
+                # would void that Approve. The loop record rides the records pull request instead.
+                continue
             if SYNC['managed'](relative) and (path.is_symlink() or not path.is_dir()):
                 require(safe_path(Path.cwd(), relative).is_file(), f'not a record file: {path}')
                 files.add(relative)
@@ -775,11 +779,15 @@ def gates(a):
         require(git(a.tree, 'rev-parse', 'HEAD') == a.head, 'commit changed before reuse')
         if a.command == 'publish':
             carry_pass(a, a.head)
-        return
-    record = safe_path(Path.cwd(), a.pr.parent/'gates.json')
-    record.unlink(missing_ok=True)  # A failed rerun must not leave a green receipt.
-    results = run_gates(a, a.tree, a.branch, a.head)
-    save_record(record, dict(base=a.target, tip=a.head, gates=results))
+    else:
+        record = safe_path(Path.cwd(), a.pr.parent/'gates.json')
+        record.unlink(missing_ok=True)  # A failed rerun must not leave a green receipt.
+        results = run_gates(a, a.tree, a.branch, a.head)
+        save_record(record, dict(base=a.target, tip=a.head, gates=results))
+    if a.command == 'publish':
+        # A failed gate leaves the build where review found it, so its fix round reads as findings.
+        LAUNCH['factory_step'](a.ticket, 'publish visible' if a.marked else 'publish',
+                               reason='review passed and the gates pass; publishing', evidence=f'head {a.head}')
 
 
 class GateFailure(ValueError):
@@ -921,6 +929,8 @@ def post_pull_request(a):
             for target in a.tickets:
                 if target not in holds:
                     run('docket', 'hold', target, '--reason', 'Review the pull request', '--waits-on', url)
+        LAUNCH['factory_step'](a.ticket, 'published', reason='pull request open for the owner\'s Approve',
+                               evidence=f'{url} at {a.head}')
 
 
 def owner_line(a):
@@ -1086,6 +1096,8 @@ def approved(a):
             print(f'already merged {url}')
             return
         command, _ = require_approval(a, url, listed_head=pr['headRefOid'])
+        LAUNCH['factory_step'](a.ticket, 'approved', reason='owner approved this head',
+                               evidence=f"{url} at {pr['headRefOid']}")
     print(f'approved {url}')
     print(command)
 
@@ -1360,6 +1372,9 @@ def owner_ask(a, target, *, preflight=False):
 
 
 def ticket(a):
+    if not a.mockups and not a.unchanged:
+        LAUNCH['factory_step'](a.ticket, 'merged', reason='merge verified on the base branch',
+                               evidence=a.merged_url)
     parents = set()
     targets = [a.ticket] if a.only_primary else a.tickets
     if not a.mockups and not a.unchanged:
@@ -1515,6 +1530,15 @@ def remove_tree(a):
 
 
 def remove_branch(a):
+    delete_branch(a)
+    # Retire's last step: the build has left the factory. A design round waits at design for the pick.
+    if not a.mockups:
+        LAUNCH['factory_step'](a.ticket, 'abandoned' if a.unchanged else 'retired',
+                               reason='retired without a pull request' if a.unchanged else 'build retired',
+                               evidence=f"retire --close {a.close}" if a.close else f'retire --keep {a.keep}')
+
+
+def delete_branch(a):
     if git('.', 'branch', '--list', a.branch):
         local_tip = getattr(a, 'local_merge_tip', None)
         if a.mockups or a.separate or local_tip:
