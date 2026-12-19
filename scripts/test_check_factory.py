@@ -93,7 +93,12 @@ class CheckFactoryCliTest(unittest.TestCase):
         self.assertIn("2 workers", result.stdout)
 
     def test_missing_approval_kind_fails_by_name(self):
-        broken = VALID_FACTORY.replace("x-approval: design", "x-note: design")
+        broken = VALID_FACTORY.replace(textwrap.indent(textwrap.dedent("""\
+            design-question:
+              prompt: Pick a design.
+              outputs: picked or revise
+              x-approval: design
+        """), "        "), "")
         root = self.make_factory(manifest=broken)
         result = self.run_cli(str(root))
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
@@ -110,7 +115,26 @@ class CheckFactoryCliTest(unittest.TestCase):
         self.assertIn("approval kind 'go' must map to exactly one gate, found 2", result.stdout)
         self.assertIn("select.gates.go", result.stdout)
 
-    def test_gate_without_or_with_unknown_kind_fails(self):
+    def test_nested_gate_also_counts_toward_kind(self):
+        nested = textwrap.indent(textwrap.dedent("""\
+            stages:
+              nested:
+                worker: builder
+                prompt: Build nested work.
+                gates:
+                  go-again:
+                    prompt: Confirm again.
+                    outputs: go
+                    x-approval: go
+                to: end
+        """), "      ")
+        root = self.make_factory(manifest=VALID_FACTORY + nested)
+        result = self.run_cli(str(root))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("approval kind 'go' must map to exactly one gate, found 2", result.stdout)
+        self.assertIn("build.stages.nested.gates.go-again", result.stdout)
+
+    def test_gate_with_unknown_kind_fails(self):
         broken = VALID_FACTORY.replace("x-approval: pull-approve", "x-approval: merge")
         root = self.make_factory(manifest=broken)
         result = self.run_cli(str(root))

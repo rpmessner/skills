@@ -488,15 +488,20 @@ def _check_approval_kinds(blueprint, errors):
     if not isinstance(stages, dict):
         return
     by_kind = {kind: [] for kind in APPROVAL_KINDS}
-    for sname, stage in stages.items():
-        gates = stage.get("gates") if isinstance(stage, dict) else None
+    pending = list(stages.items())
+    while pending:
+        path, stage = pending.pop()
+        if not isinstance(stage, dict):
+            continue
+        nested = stage.get("stages")
+        if isinstance(nested, dict):
+            pending.extend((f"{path}.stages.{name}", child) for name, child in nested.items())
+        gates = stage.get("gates")
         if not isinstance(gates, dict):
             continue
-        for gname, gate in gates.items():
-            if not isinstance(gate, dict):
-                continue  # Reported by the graph check.
-            label = f"{sname}.gates.{gname}"
-            kind = gate.get("x-approval")
+        for name, gate in gates.items():
+            label = f"{path}.gates.{name}"
+            kind = gate.get("x-approval") if isinstance(gate, dict) else None
             if kind is None:
                 errors.append(f"factory: gate '{label}' has no x-approval kind (one of {', '.join(APPROVAL_KINDS)})")
             elif kind not in APPROVAL_KINDS:
