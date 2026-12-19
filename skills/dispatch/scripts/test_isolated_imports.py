@@ -17,6 +17,7 @@ IMPORTERS = {
     'skills/dispatch/scripts/go-state.py': [],
     'skills/dispatch/scripts/launch.py': ['--help'],
     'skills/dispatch/scripts/closeout.py': ['--help'],
+    'skills/dispatch/scripts/scores.py': [],
     'skills/devserve/scripts/devserve': ['--help'],
     'scripts/check.py': [],
     'scripts/sync.py': ['--help'],
