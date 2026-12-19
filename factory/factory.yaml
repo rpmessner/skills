@@ -148,6 +148,341 @@ blueprint:
       prompt: Retire the build with closeout.py retire, close completed tickets or epics, and publish the records PR carrying the loop record and stage log.
       to: end
 
+# Per-build machine: docs/specs/factory-runner.md, decision 20. Rows are in spec order.
+x-runner:
+  initial: waiting
+  stages:
+    select: [] # launch_prepare logs select and prepare together; select holds no state.
+    prepare:
+      - briefing
+      - launching
+    design:
+      - designing
+      - design_review
+      - design_pick
+      - rebriefing
+      - relaunching
+    build:
+      - building
+    review:
+      - reviewing
+    correct:
+      - correcting
+    try-it:
+      - trying
+    publish:
+      - writing_pr
+      - publishing
+    merge-approval:
+      - awaiting_approve
+    integrate:
+      - merging
+    close-out:
+      - closing
+  end_states:
+    - done
+    - abandoned
+  # On entry save the interrupted state; when already interrupted, keep its return_to.
+  interrupts:
+    asked: return_to
+    held: return_to
+  # Lists in from/event mean alternatives; a list in guard means all must pass.
+  rows:
+    # 1: launch_prepare traverses both start -> select and select -> prepare.
+    - from: waiting
+      event: go_ready
+      source: world
+      guard: go_unclaimed_slot_free_and_digest_matches
+      via: select
+      to: briefing
+      effects:
+        - launch_prepare
+        - start_briefer
+    - from: briefing
+      event: brief_written
+      source: agent
+      to: launching
+      effects:
+        - launch_fill
+        - launch_start
+    - from: launching
+      event: started
+      source: runner
+      guard:
+        - clear
+        - not_visible_or_picked_or_specified
+      to: building
+      effects: []
+    - from: launching
+      event: started
+      source: runner
+      guard:
+        - clear
+        - visible_and_not_picked
+      to: designing
+      effects: []
+    - from: designing
+      event: images # build message
+      source: world
+      to: designing
+      effects:
+        - start_presenter_for_images
+    - from: designing
+      event: reported
+      source: world
+      to: design_review
+      effects:
+        - start_mockup_reviewer
+    - from: design_review
+      event: verdict_pass
+      source: agent
+      to: design_pick
+      effects:
+        - retire_design_round
+        - start_design_question_writer
+    - from: design_review
+      event: verdict_findings
+      source: agent
+      to: designing
+      effects:
+        - launch_round
+    - from: design_pick
+      event: picked
+      source: owner
+      to: rebriefing
+      effects:
+        - start_build_briefer
+    - from: design_pick
+      event: revise
+      source: owner
+      reenter: true # Takes the explicit design -> design edge, not just an internal move.
+      to: designing
+      effects:
+        - launch_design_round
+    - from: rebriefing
+      event: brief_written
+      source: agent
+      to: relaunching
+      effects:
+        - launch_prepare
+        - launch_fill
+        - launch_start
+    - from: relaunching
+      event: started
+      source: runner
+      guard: clear
+      to: building
+      effects: []
+    - from: building
+      event: reported # build message and report file
+      source: world
+      to: reviewing
+      effects:
+        - log_review
+        - start_reviewer
+    # 14-16: a question and its answers stay in the interrupted stage.
+    - from:
+        - designing
+        - building
+        - correcting
+      event: question # build message
+      source: world
+      to: asked
+      effects:
+        - start_answerer
+    - from: asked
+      event: answered # with a citation
+      source: agent
+      to: return_to
+      effects:
+        - relay_answer
+    - from: asked
+      event: owner_answered
+      source: owner
+      to: return_to
+      effects:
+        - relay_answer
+    - from: reviewing
+      event: verdict_pass
+      source: agent
+      guard: visible
+      to: trying
+      effects:
+        - log_try_it
+        - start_presenter
+    - from: reviewing
+      event: verdict_pass
+      source: agent
+      guard: not_visible
+      to: writing_pr
+      effects:
+        - log_publish
+        - start_pr_writer
+    - from: reviewing
+      event: verdict_findings
+      source: agent
+      to: correcting
+      effects:
+        - launch_fix_round_with_stuck_review_model_policy
+    - from: reviewing
+      event: verdict_sent_back
+      source: agent
+      to: building
+      effects:
+        - launch_sent_back_round
+    - from: correcting
+      event: reported
+      source: world
+      to: reviewing
+      effects:
+        - log_review
+        - start_reviewer
+    - from: trying
+      event: presented
+      source: agent
+      to: writing_pr
+      effects:
+        - log_publish
+    - from: trying
+      event: try_failed
+      source: agent
+      to: building
+      effects:
+        - launch_round
+    - from: writing_pr
+      event: pr_written
+      source: agent
+      to: publishing
+      effects:
+        - publish_with_brief_gates
+    - from: publishing
+      event: published # exit 0 and PR at head
+      source: runner
+      guard: clear
+      to: awaiting_approve
+      effects:
+        - print_pr_line
+    - from: publishing
+      event:
+        - gate_failed
+        - conflict
+      source: runner
+      guard: clear
+      to: reviewing
+      effects:
+        - log_review
+        - start_reviewer_with_log
+    - from: awaiting_approve
+      event: approved
+      source: owner
+      guard: approve_names_current_head
+      to: merging
+      effects:
+        - approved
+        - run_guarded_merge
+    - from: awaiting_approve
+      event:
+        - head_changed
+        - sent_back
+      source: world
+      to: reviewing
+      effects:
+        - log_review
+        - start_reviewer
+    - from: merging
+      event: merge_failed
+      source: runner
+      guard:
+        - clear
+        - regate_passes
+      to: merging
+      effects:
+        - regate
+        - approved
+    - from: merging
+      event: merge_failed
+      source: runner
+      guard:
+        - clear
+        - regate_fails
+      to: reviewing
+      effects:
+        - log_review
+        - start_reviewer
+    - from: merging
+      event: merge_verified
+      source: runner
+      guard: clear
+      to: closing
+      effects:
+        - sync_main
+        - install
+    - from: closing
+      event: evidence_written
+      source: agent
+      to: closing
+      effects:
+        - retire_close
+        - start_follow_up
+        - publish_records_pr
+    - from: closing
+      event: retired
+      source: runner
+      guard: clear
+      to: done
+      effects: []
+    # 34-36: '*' includes interrupts but excludes the initial and end states.
+    - from: "*"
+      event: abandoned
+      source: owner
+      to: abandoned
+      effects:
+        - log_end
+        - retire_keep
+    - from: "*"
+      # Fault observations can hold the build even when runner effects are not clear to run.
+      event:
+        - no_row
+        - timeout
+        - result_unknown
+        - agent_failed
+        - launch_failed
+        - install_failed
+        - usage_limit
+      source: world
+      to: held
+      effects:
+        - log_hold
+        - docket_hold
+        - start_recovery
+    - from: "*"
+      event: owner_hold
+      source: owner
+      to: held
+      effects: []
+    - from: held
+      event: recovery_resume
+      source: agent
+      guard: return_to_or_edge # target is return_to or on an edge from its stage.
+      to: target
+      effects:
+        - docket_release
+        - log_recovery
+    - from: held
+      event: recovery_owner # filed a question or step
+      source: agent
+      to: held
+      effects:
+        - wait
+    - from: held
+      event:
+        - owner_released
+        - owner_answered
+      source: owner
+      to: return_to
+      effects:
+        - log_recovery
+
 x-house:
   models:
     fallback:
