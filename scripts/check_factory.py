@@ -569,6 +569,54 @@ def _check_workers_and_refs(factory_dir, blueprint, workers, errors):
                 errors.append(f"factory: stage '{name}': prompt file '{rel}' does not exist inside factory root")
 
 
+MERGE_TYPE_KEYS = frozenset({"owner_approve", "review", "gate"})
+MERGE_GATES = frozenset({"full", "builds-and-tests"})
+MERGE_TYPES_KEYS = frozenset({"types", "protectedPaths"})
+# Always production, whatever the type (docs/specs/merge-types.md, decision 6).
+REQUIRED_PROTECTED_PATHS = ("agents/claude-hooks/", "pi/house-guard/", "factory/", ".factory/")
+
+
+def _check_merge_types(manifest, errors):
+    """x-house.merge-types: the named merge rules and the always-protected paths. Checked whenever
+    the manifest carries x-house, so the house factory cannot lose the table."""
+    house = manifest.get("x-house")
+    if house is None:
+        return
+    label = "factory: factory.yaml: x-house.merge-types"
+    table = house.get("merge-types") if isinstance(house, dict) else None
+    if not isinstance(table, dict):
+        errors.append(f"{label} mapping is required (types and protectedPaths)")
+        return
+    _check_unknown_keys(table, MERGE_TYPES_KEYS, "x-house.merge-types", errors)
+    types = table.get("types")
+    if not isinstance(types, dict) or not types:
+        errors.append(f"{label}.types must be a mapping of type name to rule")
+    else:
+        if "production" not in types:
+            errors.append(f"{label}.types: production is required (a project with no type is production)")
+        for name, rule in types.items():
+            where = f"{label}.types.{name}"
+            if not isinstance(rule, dict):
+                errors.append(f"{where} must be a mapping")
+                continue
+            _check_unknown_keys(rule, MERGE_TYPE_KEYS, f"x-house.merge-types.types.{name}", errors)
+            for field in ("owner_approve", "review"):
+                if not isinstance(rule.get(field), bool):
+                    errors.append(f"{where}.{field} is required and must be true or false")
+            if rule.get("gate") not in MERGE_GATES:
+                errors.append(f"{where}.gate is required: one of {', '.join(sorted(MERGE_GATES))}")
+        production = types.get("production")
+        if isinstance(production, dict) and production.get("owner_approve") is not True:
+            errors.append(f"{label}.types.production.owner_approve must be true")
+    paths = table.get("protectedPaths")
+    if not isinstance(paths, list) or not all(isinstance(p, str) and p.strip() for p in paths):
+        errors.append(f"{label}.protectedPaths must be a list of paths")
+        return
+    for required in REQUIRED_PROTECTED_PATHS:
+        if required not in paths:
+            errors.append(f"{label}.protectedPaths must include {required}")
+
+
 def inspect_factory(factory_dir):
     errors = []
     manifest_path = os.path.join(factory_dir, "factory.yaml")
@@ -583,6 +631,7 @@ def inspect_factory(factory_dir):
         return errors, 0, 0
 
     _check_manifest_structure(manifest, errors)
+    _check_merge_types(manifest, errors)
     workers = load_workers(factory_dir, errors)
     blueprint = manifest.get("blueprint")
     if isinstance(blueprint, dict):

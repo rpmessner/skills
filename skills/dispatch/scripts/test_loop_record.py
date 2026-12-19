@@ -555,6 +555,33 @@ else:
         self.assertRegex(entries[1]['at'], r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$')
         self.assertEqual(self.docket_stage(), 'prepare')
 
+    def test_head_is_recorded_on_build_to_review_and_review_to_publish_only(self):
+        sha = 'a1b2c3d4e5f6a7b8c9d0a1b2c3d4e5f6a7b8c9d0'
+        for to in ('select', 'prepare', 'build'):
+            self.stage_cmd(to)
+        self.cli('stage', 'demo-1', '--to', 'review', '--reason', 'r', '--evidence', 'e',
+                 '--foreman', 't88', '--head', sha)
+        self.cli('stage', 'demo-1', '--to', 'publish', '--reason', 'r', '--evidence', 'e',
+                 '--foreman', 't88', '--head', sha)
+        self.cli('stage', 'demo-1', '--to', 'merge-approval', '--reason', 'r', '--evidence', 'e',
+                 '--foreman', 't88', '--head', sha)  # not a head move: the head is not recorded
+        entries = self.logged()
+        self.assertEqual([e.get('head') for e in entries], [None, None, None, sha, sha, None])
+
+    def test_head_must_be_a_full_sha(self):
+        for to in ('select', 'prepare', 'build'):
+            self.stage_cmd(to)
+        out = self.cli('stage', 'demo-1', '--to', 'review', '--reason', 'r', '--evidence', 'e',
+                       '--foreman', 't88', '--head', 'abc123', code=2)
+        self.assertIn('40-character', out)
+        self.assertEqual(self.logged()[-1]['to'], 'build')
+
+    def test_entries_without_head_still_parse(self):
+        self.stage_cmd('select')
+        self.stage_cmd('prepare')
+        self.assertTrue(all('head' not in e for e in self.logged()))
+        self.assertEqual(loop_record.current_stage(self.logged()), 'prepare')
+
     def test_off_graph_change_is_still_recorded_with_reason(self):
         self.stage_cmd('select')
         self.stage_cmd('build', reason='prepare skipped by hand')
