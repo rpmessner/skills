@@ -26,7 +26,7 @@ Tickets: sk-sij
   - `test_round_on_loop_with_previous_terminal_writes_one` passes.
   - `test_refused_round_at_start_rolls_back_with_rerun_hint` passes: stdout empty, the reason and the rerun command on stderr, loop.md byte-identical, no brief-r2, no `hc` or `docket stage` calls.
   - `test_resume_parked_build` had encoded the bug by expecting `['t9', 't10']`. It now expects `['t10']`.
-- Dispatch suite: 679 tests OK under the current Python and 3.9. `python3 scripts/check.py`: 0 errors. `verify-factory-stage-log` is gated at publish after merging main.
+- Dispatch suite: 679 tests OK under the current Python and 3.9. `python3 scripts/check.py`: 0 errors. `verify-factory-stage-log` passes as a gate after merging main (exit 0 on the known baseline since sk-xr6.8).
 
 Not verified: the real docket-sh3.7 round. The docket coordinator reruns it after merge.
 
