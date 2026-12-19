@@ -122,6 +122,80 @@ class CheckFactoryCliTest(unittest.TestCase):
         self.assertIn("bogusKey", result.stdout)
         self.assertIn("notAllowed", result.stdout)
 
+    MERGE_TYPES = textwrap.dedent("""\
+        x-house:
+          merge-types:
+            protectedPaths:
+              - agents/claude-hooks/
+              - pi/house-guard/
+              - factory/
+              - .factory/
+            types:
+              production:
+                owner_approve: true
+                review: true
+                gate: full
+              personal:
+                owner_approve: false
+                review: true
+                gate: full
+    """)
+
+    def merge_types_result(self, table):
+        return self.run_cli(str(self.make_factory(manifest=VALID_FACTORY + table)))
+
+    def test_merge_types_table_passes(self):
+        result = self.merge_types_result(self.MERGE_TYPES)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_real_factory_has_merge_types(self):
+        text = (ROOT / "factory" / "factory.yaml").read_text(encoding="utf-8")
+        for name in ("production", "personal", "prototyping"):
+            self.assertIn(f"      {name}:\n", text)
+
+    def test_house_without_merge_types_fails(self):
+        result = self.merge_types_result("x-house:\n  stageEvents:\n    - hold\n")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("merge-types", result.stdout)
+
+    def test_type_missing_a_field_fails(self):
+        for field in ("owner_approve", "review", "gate"):
+            with self.subTest(field=field):
+                table = "\n".join(
+                    line for line in self.MERGE_TYPES.splitlines()
+                    if not line.strip().startswith(field + ":")
+                ) + "\n"
+                result = self.merge_types_result(table)
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn(field, result.stdout)
+
+    def test_bad_field_values_fail(self):
+        result = self.merge_types_result(self.MERGE_TYPES.replace("gate: full", "gate: nope", 1))
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("gate", result.stdout)
+        result = self.merge_types_result(self.MERGE_TYPES.replace("review: true", "review: maybe", 1))
+        self.assertEqual(result.returncode, 1, result.stdout)
+
+    def test_missing_production_type_fails(self):
+        result = self.merge_types_result(self.MERGE_TYPES.replace("  production:", "  other:"))
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("production", result.stdout)
+
+    def test_production_must_need_owner_approve(self):
+        result = self.merge_types_result(self.MERGE_TYPES.replace("owner_approve: true", "owner_approve: false"))
+        self.assertEqual(result.returncode, 1, result.stdout)
+
+    def test_factory_must_be_protected(self):
+        for path in ("factory/", ".factory/", "agents/claude-hooks/", "pi/house-guard/"):
+            with self.subTest(path=path):
+                result = self.merge_types_result(self.MERGE_TYPES.replace(f"      - {path}\n", ""))
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn(path, result.stdout)
+
+    def test_unknown_type_key_fails(self):
+        result = self.merge_types_result(self.MERGE_TYPES.replace("gate: full", "gate: full\n        extra: 1", 1))
+        self.assertEqual(result.returncode, 1, result.stdout)
+
     def test_x_prefixed_extension_keys_pass(self):
         extended = VALID_FACTORY + "x-extra:\n  note: allowed\n"
         ext_worker = BUILDER_MD.replace("workerRole: implement", "workerRole: implement\nx-note: ok")
