@@ -88,6 +88,29 @@ def protect(path):
                 sys.exit(REFUSAL)
 
 
+# Commands whose operands are deleted (mv: its sources; find: its start paths, with -delete).
+REMOVERS = {'rm', 'rmdir', 'unlink', 'shred', 'trash', 'trash-put'}
+
+
+def removed(args):
+    name = os.path.basename(args[0])
+    if name in REMOVERS:
+        return set(range(1, len(args)))
+    if name == 'mv':
+        return set(range(1, len(args) - 1))
+    if name == 'find' and '-delete' in args:
+        end = next((i for i, a in enumerate(args) if i and a[:1] in ('-', '!', '(')), len(args))
+        return set(range(1, end))
+    return set()
+
+
+def holds_store(path):
+    # A path that contains a docket store (or is one) would delete its owner records or approvals.
+    stores = [data / RECORDS, data / STORE]
+    stores += [resolve(store) for store in stores]
+    return any(store.is_relative_to(target) for target in targets(path) for store in stores)
+
+
 def word(parts):
     text = ''
     for part in parts:
@@ -120,16 +143,20 @@ def shell(command, cwd):
 
     directories = {cwd}
 
-    def operand(value):
+    def operand(value, removing=False):
         if not value:
             return
         if '$' in value and owned(value):
             sys.exit(owned(value))
-        if value.startswith('~/'):
+        if value == '~':
+            value = str(Path.home())
+        elif value.startswith('~/'):
             value = str(Path.home() / value[2:])
         for directory in directories:
             try:
                 protect(directory / value)
+                if removing and holds_store(directory / value):
+                    sys.exit(OWNER_REFUSAL)
             except OSError as error:
                 # Arguments include prose and programs which cannot be pathnames.
                 if error.errno not in (errno.ENAMETOOLONG, errno.ENOTDIR) or owned(value):
@@ -162,6 +189,7 @@ def shell(command, cwd):
                 raise ValueError
             return node
         shells = {'sh', 'bash', 'zsh', 'dash', 'ksh'}
+        doomed = removed(args)
         for index, arg in enumerate(args[1:], 1):
             if (re.fullmatch('-[a-zA-Z]*c', args[index - 1])
                     and any(os.path.basename(a) in shells for a in args[:index - 1])):
@@ -174,7 +202,7 @@ def shell(command, cwd):
                 operand(arg[2:])
             if '=' in arg:
                 operand(arg.split('=', 1)[1])
-            operand(arg)
+            operand(arg, index in doomed)
         return node
 
     if json.loads(tree, object_hook=visit).get('Type') != 'File':

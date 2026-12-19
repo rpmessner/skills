@@ -134,7 +134,11 @@ blueprint:
       inputs: Pinned merge command from closeout.py approved or merge queue.
       outputs: Verified merge commit on the base branch and synced main checkout.
       prompt: Run the pinned gh pr merge --match-head-commit command printed by closeout.py approved, verify the merge, sync main, and run any repo install hook.
-      to: close-out
+      to:
+        - stage: review
+          when: The merge fails or the pull request is sent back after approval; a new head needs review and a fresh Approve.
+        - stage: close-out
+          when: The merge is verified on the base branch.
 
     close-out:
       worker: coordinator
