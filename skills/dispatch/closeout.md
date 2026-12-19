@@ -2,8 +2,8 @@
 
 On a `sent back` wake-up, first run `docket pull sent-back <url> --json`. Match the notice’s short SHA to the record and compare its head with the current PR branch head. If the record is missing or stale, say so and stop. Handle every recorded reason:
 
-- **checks failed:** Read the failing check logs. Send the findings to the original build as a fix round with a new report path (below). If its terminal is gone, follow `recovery.md` and use `launch.py round <ticket>` per `launch.md`. Never replace an active loop.
-- **conflicts with BASE:** Merge BASE into the PR branch (`closeout.py publish` does this). Resolve a small conflict yourself; send a large one back to the build as a fix round.
+- **checks failed:** Read the failing check logs. Send the findings to the original build as a fix round with a new report path (below). If its terminal is gone, follow `recovery.md` and use `launch.py round <ticket>` per `launch.md`. Never replace an active loop. If you fix it yourself instead, run the takeover first (see **Takeover** below).
+- **conflicts with BASE:** Merge BASE into the PR branch (`closeout.py publish` does this). Resolve a small conflict yourself (run the takeover first if the build terminal is gone); send a large one back to the build as a fix round.
 
 `launch.py round` logs the send-back. Repeat close-out and push the fix with `closeout.py publish` (step 6). A send-back is neither approval nor a request to merge. Never file a question about it. After any push the old approval no longer counts. Tell Ryan once with the PR link to press Approve again on docket’s Pull requests tab. Wait for fresh approval and passing checks on the new head, then follow step 6.
 
@@ -12,6 +12,8 @@ On a `sent back` wake-up, first run `docket pull sent-back <url> --json`. Match 
 These are the procedures the factory's stages name: each stage's `prompt` points to its step here. Which stage comes next, and its gate, is the factory's (`SKILL.md` → **Factory**). `launch.py round`, `publish`, `approved` and `retire` log the stage changes they cause.
 
 Code and records PRs target the repo’s base (`docket branch`: the work branch, else the default branch). Use the primary ticket’s `loop.md` throughout. For each fix round on a live terminal, update `- Report:` to the absolute path from `docket doc path report <ticket> --next`. With the terminal gone, `launch.py round <ticket>` updates it for you. For `--self`, review your own diff against the loop’s base SHA and skip terminal steps; skip the report except for design rounds.
+
+**Takeover:** when you do a build’s work yourself (a sent-back fix, a publish conflict after the build ended, or a stopped build’s close-out) and its build terminal is gone, run `docket doc takeover <ticket>` once, before the first step, from your coordinator terminal (`HC_TERMINAL_ID` set). It appends `- Taken over:` to `builds/<ticket>/loop.md` and docket then shows the ticket as your build. Never run it for a live build, from a build terminal, or for a `--self` build (no build terminal). It refuses unless the terminal is a live coordinator, the ticket is in_progress, the loop exists and the ticket is not already taken over. Read a refusal; do not retry blindly. Dispatch scripts never write that line.
 
 **Design round, before the report:** On `[<ticket> images]` (or yourself for `--self`), inspect each option. Copy only the reviewed PNGs from `.pi/design/` into the same `TICKET/NAME/FILE.png` paths on the orphan `pr-assets` branch per `pr`. Coordinator alone commits, pushes and checks the images. Return the full commit SHA to the builder. Require option and change names and one `Image: URL` line per image in the report (same-repo pinned form per `to-tickets`).
 

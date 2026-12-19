@@ -4,7 +4,7 @@
 
 **Coordinator or chat tab is a bare shell:** `hc server` restarts reopen kept terminals as shells that keep their labels. Docket and `coordinator-start` count a coordinator or owner-chat only while a Herdr agent status is reported and that app is in the foreground. `coordinator-start` closes an idle labelled shell (it holds the terminal name), resumes its `session` label unless `--fresh`, and refuses if anything else runs there.
 
-**Stopped without a report:** inspect `hc get` and `hc read`, then raise it. After startup confirmation, a stopped/idle build with no report follows the needs-coordinator fallback even if a trust prompt never says blocked. An explicit error or exit is failed. Never infer success from screen prose or an old report. If a report message names a missing file, keep the build in needs coordinator. Only the current round's message plus existing file admits it to reported.
+**Stopped without a report:** inspect `hc get` and `hc read`, then raise it. After startup confirmation, a stopped/idle build with no report follows the needs-coordinator fallback even if a trust prompt never says blocked. An explicit error or exit is failed. Never infer success from screen prose or an old report. If a report message names a missing file, keep the build in needs coordinator. Only the current round's message plus existing file admits it to reported. If you then finish that stopped build’s close-out yourself, run `docket doc takeover <ticket>` first (`closeout.md` → **Takeover**).
 
 **Parked build with a report:** once you verify ownership and the terminal has finished or gone, run `python3 "$D/launch.py" round <ticket>` in the main checkout, then `fill` and `start` per `launch.md`.
 
