@@ -2,7 +2,7 @@
 id: sk-u5k
 title: "Copy the foreman fork's factory spec, design pack and Herdr comparison into skills"
 type: task
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-19
+close_reason: "Merged in PR 228: the foreman fork's factory spec, design pack and Herdr comparison copied to docs/specs/foreman-fork/ from daf21da, scrubbed for the public repo (private repo name and link, paths, owner's name, work IDs). TLA+ model files were never committed in the fork."
+stage: "end"
 ---
 
 ## For you
