@@ -128,6 +128,27 @@ from = ["example:{name}"]
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("stage 'deploy' is not a shared factory stage", result.stdout)
 
+    def test_home_path_in_tracked_record_fails_gate(self):
+        self.sources_present()
+        (self.script.parent.parent / 'builds/sk-1').mkdir(parents=True)
+        planted = self.script.parent.parent / 'builds/sk-1/brief.md'
+        planted.write_text(f'Read {self.home}/dev/x and ~/dev/y\n')
+        subprocess.run(['git', 'init', '-q', str(self.script.parent.parent)], check=True)
+        subprocess.run(['git', '-C', str(self.script.parent.parent), 'add', 'builds'], check=True)
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('FAIL home path in builds/sk-1/brief.md', result.stdout)
+        self.assertEqual(result.stdout.count('home path in'), 1, result.stdout)
+
+    def test_tilde_home_in_tracked_record_passes_gate(self):
+        self.sources_present()
+        (self.script.parent.parent / 'builds/sk-1').mkdir(parents=True)
+        (self.script.parent.parent / 'builds/sk-1/brief.md').write_text('Read ~/dev/x\n')
+        subprocess.run(['git', 'init', '-q', str(self.script.parent.parent)], check=True)
+        subprocess.run(['git', '-C', str(self.script.parent.parent), 'add', 'builds'], check=True)
+        result = self.check()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_repo_factory_file_must_name_skills(self):
         self.sources_present()
         self.repo_file.write_text(REPO_FILE.replace('name: skills', 'name: docket'))
