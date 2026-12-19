@@ -1,4 +1,4 @@
-# Rule breaks found in the code at the sync commit in SKILL.md (Findings A, B and C there).
+# Rule breaks found in the code at the sync commit in SKILL.md (Findings B and C there; A fixed by sk-xr6.8).
 # check.py marks these KNOWN. Delete a line only when a code fix makes it GONE;
 # never add a line to quiet a NEW finding without reporting it.
 NoFaults | FixRoundTracked | build is fixing | log says publish
