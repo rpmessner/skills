@@ -452,6 +452,8 @@ def show_models():
     print(f'Default: {house["builder"]}')
     print(f'Source: {house["source"]}')
     print(f'Fallback: {", ".join(house["fallback"])}')
+    print(f'Complex: {house["complex"]}, fallback {house["complex_fallback"]}')
+    print(f'Step-up: {house["step_from"]} -> {house["step_to"]} at fix round {house["step_at"]}')
     for name in ('model', 'fallback'):
         stale = fallback.STATE / name
         if stale.exists():
@@ -567,8 +569,10 @@ def launch_model(ticket, complex_slice=False):
     marks = fallback.limits()
     if preferred not in marks:
         return preferred
-    harnesses = {fallback.parse(entry)[0] for entry in [preferred, *house['fallback']] if fallback.valid(entry)}
-    return fallback.choose(ticket, fallback.catalog(harnesses), marks, preferred)
+    prefer = house['complex_fallback'] if complex_slice else None
+    harnesses = {fallback.parse(entry)[0] for entry in [preferred, prefer, *house['fallback']]
+                 if entry and fallback.valid(entry)}
+    return fallback.choose(ticket, fallback.catalog(harnesses), marks, preferred, prefer=prefer)
 
 
 def restart_model(ticket, recorded):
@@ -1357,6 +1361,15 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
         stuck = resuming and model is None and int(fields['Fix rounds']) > house['stuck_after']
         if stuck:
             selected = fallback.newest_fable(fallback.fable_models(house['fable_query']), house['fable_query'])
+        # Step-up: a build on the cheaper tier moves up on its second fix round instead of spending more there.
+        step_up = (resuming and model is None and not stuck and recorded_spec == house['step_from']
+                   and int(fields['Fix rounds']) >= house['step_at'])
+        if step_up and house['step_to'] in fallback.limits():
+            print(f'launch: step-up target {house["step_to"]} is limited; round stays on {selected}', file=sys.stderr)
+            step_up = False
+        if step_up:
+            selected = house['step_to']
+        moving = stuck or step_up
         # A build pinned by an explicit --model keeps its pin unless limited; then the factory picks.
         if restart and model is None and policy not in ('default', 'complex'):
             chosen = restart_model(ticket, selected)
@@ -1438,9 +1451,10 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
                    '--', 'env', f'DEVSERVE_OWNER={name}', *run_cmd]
         approved = check_approval(design, tickets, launching=not resuming, records=False)
         live_model = None
-        if effect == 'send' and stuck:
+        if effect == 'send' and moving:
             if recorded_harness != 'pi' or harness != 'pi':
-                raise ValueError(f'{ticket}: stuck round needs {selected}; a {recorded_harness} build cannot '
+                kind = 'stuck' if stuck else 'step-up'
+                raise ValueError(f'{ticket}: {kind} round needs {selected}; a {recorded_harness} build cannot '
                                  'switch harness in place; ask Ryan')
             live_model = fallback.screen(live, fallback.catalog())[0]
         instruct.check_stops(tickets)  # Do not change Design on a refused start.
@@ -1478,7 +1492,7 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
             round_guard['committed'] = True  # From here a refusal must persist for the retry.
             print(round_guard['brief'], flush=True)  # Announce the brief only once it is committed.
         if effect == 'send':
-            if stuck and live_model != selected:
+            if moving and live_model != selected:
                 switch_live_model(live, selected)
             send_to_build(live, prompt, harness=harness)
         # A refused send is retryable; even a failed run can leave a live terminal.
@@ -1787,7 +1801,10 @@ def switch(ticket):
             record.write('\n')
         note(record, 'Usage limit', f'{ticket} {address} {old}: {error}')
         note(record, 'Fallback attempt', event)
-        target = fallback.choose(ticket, listed, marks, old, harness='pi')
+        # A complex slice falls back to its own tier, not the general list.
+        policy = loop_record.fields(text).get('Model policy')
+        prefer = fallback.house()['complex_fallback'] if policy == 'complex' else None
+        target = fallback.choose(ticket, listed, marks, old, harness='pi', prefer=prefer)
 
         def send(command):
             if guard() != (turn, app):

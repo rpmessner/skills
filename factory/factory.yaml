@@ -156,13 +156,25 @@ x-house:
       - harness: pi
         model: anthropic/claude-sonnet-5-5
       - harness: pi
-        model: openai-codex/gpt-6.3-astra
-      - harness: pi
         model: anthropic/claude-opus-5-5
+      - harness: pi
+        model: openai-codex/gpt-6.2-sol
     complexSlice:
       harness: pi
       model: anthropic/claude-opus-5-5
+      fallback:
+        harness: pi
+        model: openai-codex/gpt-6.3-astra
       when: Open design, state machine design, migrations on shared data, unknown-cause bugs across layers, permissions or brand scope, or money or metric logic.
+    stepUp:
+      from:
+        harness: pi
+        model: openai-codex/gpt-6.2-sol
+      to:
+        harness: pi
+        model: openai-codex/gpt-6.3-astra
+      atFixRound: 2
+      note: A build on the cheaper tier moves up on its second fix round rather than spending more rounds there.
     stuckReview:
       afterFixRounds: 3
       harness: pi
