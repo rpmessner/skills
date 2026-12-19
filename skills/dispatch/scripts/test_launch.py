@@ -862,6 +862,98 @@ else:
         self.assertIn('demo-1 t9 openai-codex/gpt-6.3-astra -> anthropic/claude-opus-5-5: Error: 429 Too Many Requests', self.loop.read_text())
         self.assertIn('- Fallback model: anthropic/claude-opus-5-5', self.loop.read_text())
 
+    def finished_pi_build(self, error):
+        self.env['MODELS'] = GPT_LISTING
+        self.prepare('--model', 'anthropic/claude-opus-5-5')
+        self.fill()
+        self.cli('start', 'demo-1')
+        old = dict(address='t9', name='demo-build', state='finished', cwd=str(self.tree),
+                   argv=['env', 'DEVSERVE_OWNER=demo-build', 'pi', '--model', 'anthropic/claude-opus-5-5'],
+                   labels={'ticket': 'demo-1'}, turn=4, status=None)
+        self.env.update(ADDRESS='t10', TERMINALS=json.dumps([old]), SLOT='1',
+                        DETAILS=json.dumps({'t9': old, 't10': dict(state='live', turn=0,
+                                                                  status=dict(app='pi', state='idle'))}),
+                        READ_SCREEN='To resume this session: pi --session saved-pi-session')
+        encoded = '--' + str(self.tree).lstrip('/').replace('/', '-') + '--'
+        sdir = self.root/'.pi'/'agent'/'sessions'/encoded
+        sdir.mkdir(parents=True)
+        self.pi_session = sdir/'2026-12-19T00-00-00-000Z_saved-pi-session.jsonl'
+        entries = [dict(type='session', version=3, id='saved-pi-session', cwd=str(self.tree)),
+                   dict(type='message', id='error-msg', parentId=None,
+                        message=dict(role='assistant', stopReason='error', errorMessage=error,
+                                     provider='anthropic', model='claude-opus-5-5'))]
+        self.pi_session.write_text(''.join(json.dumps(entry) + '\n' for entry in entries))
+        self.log.write_text('')
+
+    def test_fallback_resumes_finished_pi_build_on_credit_error(self):
+        self.finished_pi_build(CREDIT_ERROR)
+        self.git('-c', 'user.name=Test', '-c', 'user.email=test@example.org',
+                 'commit', '-qm', 'already worked', '--allow-empty', cwd=self.tree)
+        work = self.tree/'in-progress.txt'
+        work.write_text('keep this work')
+        head = self.git('rev-parse', 'HEAD', cwd=self.tree)
+        branch = self.git('branch', '--show-current', cwd=self.tree)
+        self.cli('fallback', 'demo-1')
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertEqual(run[run.index('--cwd') + 1], str(self.tree))
+        self.assertEqual(run[run.index('pi'):],
+                         ['pi', '--model', 'openai-codex/gpt-6.2-sol', '--session', 'saved-pi-session'])
+        self.assertEqual(self.typed_commands(), [])
+        self.assertEqual([c[2:] for c in self.calls if c[:2] == ['hc', 'send']],
+                         [['t10', 'Continue the interrupted build from where you stopped. Follow the same brief.']])
+        self.assertLess(self.calls.index(['docket', 'slot', 'ask', 'demo-1', 'resume', '--json']), self.calls.index(run))
+        self.assertEqual(self.git('rev-parse', 'HEAD', cwd=self.tree), head)
+        self.assertEqual(self.git('branch', '--show-current', cwd=self.tree), branch)
+        self.assertEqual(work.read_text(), 'keep this work')
+        self.assertIn('- Previous terminal: t9\n- Terminal: t10\n', self.loop.read_text())
+        self.assertIn('- Fallback model: openai-codex/gpt-6.2-sol\n', self.loop.read_text())
+        self.assertEqual(self.events(), [('fallback', 'build')])
+        marks = json.loads((self.root/'state/dispatch/limited.json').read_text())
+        self.assertEqual(set(marks), {'anthropic/claude-haiku-5-5', 'anthropic/claude-sonnet-5-5',
+                                      'anthropic/claude-opus-5-5'})
+        self.assertTrue(all(mark['until'] is None for mark in marks.values()))
+
+    def test_fallback_refuses_finished_pi_build_with_unrelated_error(self):
+        self.finished_pi_build('401 authentication failure')
+        before = self.loop.read_text()
+        self.assertIn('inspect stopped build: hc get t9', self.cli('fallback', 'demo-1', code=2))
+        self.assertFalse(any(c[:2] in (['hc', 'run'], ['hc', 'send'], ['hc', 'keys']) for c in self.calls))
+        self.assertEqual(self.loop.read_text(), before)
+        self.assertFalse((self.root/'state/dispatch/limited.json').exists())
+
+    def test_fallback_refuses_finished_pi_after_a_later_successful_response(self):
+        self.finished_pi_build(CREDIT_ERROR)
+        later = dict(type='message', id='success-msg', parentId='error-msg',
+                     message=dict(role='assistant', stopReason='stop', content=[]))
+        self.pi_session.write_text(self.pi_session.read_text() + json.dumps(later) + '\n')
+        self.assertIn('inspect stopped build: hc get t9', self.cli('fallback', 'demo-1', code=2))
+        self.assertFalse(any(c[:2] in (['hc', 'run'], ['hc', 'send'], ['hc', 'keys']) for c in self.calls))
+        self.assertFalse((self.root/'state/dispatch/limited.json').exists())
+
+    def test_fallback_waits_for_resume_slot_before_relaunching_stopped_pi(self):
+        self.finished_pi_build(CREDIT_ERROR)
+        self.env['SLOT_REPLY'] = '{"state":"waiting"}'
+        before = self.loop.read_text()
+        self.assertIn('waiting for a slot', self.cli('fallback', 'demo-1', code=2))
+        self.assertEqual(self.slot_calls(), [['ask', 'demo-1', 'resume', '--json']])
+        self.assertFalse(any(c[:2] in (['hc', 'run'], ['hc', 'send'], ['hc', 'keys']) for c in self.calls))
+        self.assertEqual(self.loop.read_text(), before)
+
+    def test_fallback_refuses_a_live_pi_build_with_a_current_report(self):
+        self.limited_build()
+        (self.docs/'report.md').write_text('Current report awaiting review')
+        self.assertIn('inspect stopped build: hc get t9', self.cli('fallback', 'demo-1', code=2))
+        self.assertFalse(any(c[:2] in (['hc', 'run'], ['hc', 'send'], ['hc', 'keys']) for c in self.calls))
+
+    def test_fallback_waits_for_resume_slot_before_switching_live_pi(self):
+        self.limited_build()
+        self.env.update(SLOT='1', SLOT_REPLY='{"state":"waiting"}')
+        before = self.loop.read_text()
+        self.assertIn('waiting for a slot', self.cli('fallback', 'demo-1', code=2))
+        self.assertEqual(self.slot_calls(), [['ask', 'demo-1', 'resume', '--json']])
+        self.assertFalse(any(c[:2] in (['hc', 'run'], ['hc', 'send'], ['hc', 'keys']) for c in self.calls))
+        self.assertEqual(self.loop.read_text(), before)
+
     def test_fallback_new_build_uses_first_listed_unlimited_then_reset_restores_default(self):
         self.limited_build()
         directory = self.root/'state'/'dispatch'
@@ -2980,6 +3072,27 @@ else:
         loop = self.loop.read_text()
         self.assertIn('- Previous terminal: t9\n- Terminal: t10\n', loop)
         self.assertEqual(sum(1 for line in loop.splitlines() if line.startswith('- Terminal: ')), 1)
+
+    def test_resume_skips_limited_model_and_logs_fallback(self):
+        old = 'anthropic/claude-opus-5-5'
+        target = 'openai-codex/gpt-6.2-sol'
+        self.set_fallback(old, 'anthropic/claude-sonnet-5-5', target, 'anthropic/claude-haiku-5-5')
+        self.env['MODELS'] = GPT_LISTING
+        self.prepare('--model', old)
+        self.fill()
+        self.cli('start', 'demo-1')
+        state = self.root/'state'/'dispatch'
+        state.mkdir(parents=True)
+        (state/'limited.json').write_text(json.dumps({model: {'until': None} for model in
+                                                     (old, 'anthropic/claude-sonnet-5-5')}))
+        self.env.update(ADDRESS='t10', READ_SCREEN='To resume this session: pi --session saved-pi-session',
+                        GET='{"state":"live","status":{"app":"pi","state":"idle"},"turn":0}')
+        self.log.write_text('')
+        self.assertEqual(self.cli('resume', 'demo-1'), 't10')
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertEqual(run[run.index('pi'):], ['pi', '--model', target, '--session', 'saved-pi-session'])
+        self.assertIn(f'- Fallback model: {target}\n', self.loop.read_text())
+        self.assertIn(('fallback', 'build'), self.events())
 
     def test_resume_agy_build_installs_guard_and_resumes_conversation(self):
         self.prepare('--model', 'agy:gemini-4-neon-medium')

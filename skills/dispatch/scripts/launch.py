@@ -1668,17 +1668,78 @@ def switch_live_model(address, target):
         settled(lambda current, tokens: current == target and 'Bifrost · pinned' in tokens)
 
 
-def find_session_id(harness, previous, tree):
+def terminal_session_id(harness, previous, *, exit_hint=False):
     pattern = (r'agy\s+--conversation(?:=|\s+)([A-Za-z0-9][A-Za-z0-9._-]*)'
                if harness == 'agy'
                else r'pi\s+--session(?:=|\s+)([A-Za-z0-9][A-Za-z0-9._-]*)')
+    if exit_hint:
+        pattern = r'(?m)^\s*To resume this session:\s*' + pattern + r'\s*$'
     try:
         screen = output('hc', 'read', '--lines', '100', previous, stderr=subprocess.PIPE, timeout=10)
     except (OSError, subprocess.SubprocessError):
         screen = ''
     matches = re.findall(pattern, screen)
-    if matches:
-        return matches[-1]
+    return matches[-1] if matches else None
+
+
+def pi_session_files(tree):
+    base = Path(os.environ.get('PI_CODING_AGENT_SESSION_DIR')
+                or (Path(os.environ.get('PI_CODING_AGENT_DIR') or Path.home() / '.pi' / 'agent') / 'sessions'))
+    encoded = '--' + str(tree.resolve()).lstrip('/').replace('/', '-') + '--'
+    sdir = base / encoded
+    for path in sorted(sdir.glob('*.jsonl'), key=lambda p: (p.stat().st_mtime, p.name), reverse=True):
+        try:
+            with path.open() as handle:
+                header = json.loads(handle.readline())
+        except (OSError, ValueError):
+            continue
+        sid = header.get('id') if isinstance(header, dict) else None
+        cwd = header.get('cwd') if isinstance(header, dict) else None
+        if (isinstance(header, dict) and header.get('type') == 'session'
+                and isinstance(sid, str) and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]*', sid)
+                and isinstance(cwd, str) and Path(cwd).resolve() == tree.resolve()):
+            yield sid, path
+
+
+def finished_pi_limit(address, tree):
+    # Herdr clears native status on process exit. Use the terminal's session, not an older session in the worktree.
+    session_id = terminal_session_id('pi', address, exit_hint=True)
+    if not session_id:
+        return None
+    paths = [path for sid, path in pi_session_files(tree) if sid == session_id]
+    if len(paths) != 1:
+        return None
+    latest = {}
+    try:
+        with paths[0].open() as file:
+            next(file, None)  # header
+            for line in file:
+                entry = json.loads(line)
+                if not isinstance(entry, dict):
+                    return None
+                if entry.get('type') != 'message':
+                    continue
+                message = entry.get('message')
+                if not isinstance(message, dict):
+                    return None
+                if message.get('role') in ('assistant', 'user'):
+                    latest = message
+    except (OSError, ValueError):
+        return None
+    if latest.get('role') != 'assistant' or latest.get('stopReason') != 'error':
+        return None
+    provider, name = latest.get('provider'), latest.get('model')
+    if not isinstance(provider, str) or not isinstance(name, str):
+        return None
+    error = fallback.native_refusal(latest.get('errorMessage'))
+    model = f'{provider}/{name}'
+    if error and fallback.valid(model):
+        return session_id, model, ' '.join(error.splitlines())
+
+
+def find_session_id(harness, previous, tree):
+    if session_id := terminal_session_id(harness, previous):
+        return session_id
     if harness == 'agy':
         db = Path.home() / '.gemini' / 'antigravity-cli' / 'conversation_summaries.db'
         if db.is_file():
@@ -1705,24 +1766,8 @@ def find_session_id(harness, previous, tree):
                 if isinstance(uris, list) and target_uri in uris:
                     return conv_id
     else:
-        base = Path(os.environ.get('PI_CODING_AGENT_SESSION_DIR')
-                    or (Path(os.environ.get('PI_CODING_AGENT_DIR') or Path.home() / '.pi' / 'agent') / 'sessions'))
-        encoded = '--' + str(tree.resolve()).lstrip('/').replace('/', '-') + '--'
-        sdir = base / encoded
-        if sdir.is_dir():
-            files = sorted(sdir.glob('*.jsonl'), key=lambda p: (p.stat().st_mtime, p.name), reverse=True)
-            for path in files:
-                try:
-                    with path.open() as handle:
-                        header = json.loads(handle.readline())
-                except (OSError, ValueError):
-                    continue
-                sid = header.get('id') if isinstance(header, dict) else None
-                cwd = header.get('cwd') if isinstance(header, dict) else None
-                if (isinstance(header, dict) and header.get('type') == 'session'
-                        and isinstance(sid, str) and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]*', sid)
-                        and isinstance(cwd, str) and Path(cwd).resolve() == tree.resolve()):
-                    return sid
+        for sid, _ in pi_session_files(tree):
+            return sid
     raise ValueError(f'no {harness} session id found for {previous}')
 
 
@@ -1749,12 +1794,50 @@ def confirm_resume(address, record, deadline):
     raise ValueError(f'startup unconfirmed for {address}: {last}')
 
 
+def resume_session(record, fields, text, scope, model_name, registration, *, switched=None, session_id=None):
+    name = fields['Build name']
+    tickets = fields['Tickets'].split()
+    tree = Path(fields['Worktree'])
+    previous = fields['Terminal'].split()[0]
+    harness = fields.get('Harness', 'pi')
+    session_id = session_id or find_session_id(harness, previous, tree)
+    if harness == 'agy':
+        install_agy_guard(tree)
+        settings = json.dumps({'trustedWorkspaces': [str(tree)]}, separators=(',', ':'))
+        run_cmd = ['agy', '--settings', settings, '--model', model_name,
+                   '--conversation', session_id, '--dangerously-skip-permissions']
+    else:
+        run_cmd = ['pi', '--model', model_name, '--session', session_id]
+    command = ['hc', 'run', '--bg', '--outlive-parent', '--json', '--name', name,
+               '--cwd', tree, '--label', f'ticket={tickets[0]}', '--label', f'herdr.space={name}',
+               *(['--label', f'scope={scope}'] if scope else []),
+               '--', 'env', f'DEVSERVE_OWNER={name}', *run_cmd]
+    instruct.check_stops(tickets)
+    deadline = time.monotonic() + 60
+    try:
+        address = json.loads(output(*command, timeout=60))['address']
+        if not isinstance(address, str) or not address.strip():
+            raise ValueError('missing hc run address')
+        loop_record.record_terminal(record, text, previous, address)
+        if switched:
+            note(record, 'Fallback', switched)
+            note(record, 'Fallback model', model_name)
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
+        return launch_error(record, exc), None
+    registration.close()
+    try:
+        print(address, flush=True)
+        confirm_resume(address, record, deadline)
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
+        return launch_error(record, exc), address
+    return None, address
+
+
 def resume(ticket):
     with ExitStack() as build, ExitStack() as registration:
         registration.enter_context(ask.git_lock())
         registration.enter_context(instruct.checkout_lock())
         record, fields, _, loop_text, _ = build.enter_context(prepared(ticket, 'resume'))
-        name = fields['Build name']
         tickets = fields['Tickets'].split()
         tree = Path(fields['Worktree'])
         if not tree.is_dir() or tree.resolve() != tree:
@@ -1771,42 +1854,28 @@ def resume(ticket):
         instruct.check_stops(tickets)
         previous = fields['Terminal'].split()[0]
         harness = fields.get('Harness', 'pi')
+        recorded = fallback.format_spec(harness, fields['Model'])
+        marks = fallback.limits()
         model_name = fields['Model']
-        session_id = find_session_id(harness, previous, tree)
-        if harness == 'agy':
-            install_agy_guard(tree)
-            settings = json.dumps({'trustedWorkspaces': [str(tree)]}, separators=(',', ':'))
-            run_cmd = ['agy', '--settings', settings, '--model', model_name,
-                       '--conversation', session_id, '--dangerously-skip-permissions']
-        else:
-            run_cmd = ['pi', '--model', model_name, '--session', session_id]
-        command = ['hc', 'run', '--bg', '--outlive-parent', '--json', '--name', name,
-                   '--cwd', tree, '--label', f'ticket={ticket}', '--label', f'herdr.space={name}',
-                   *(['--label', f'scope={own}'] if own else []),
-                   '--', 'env', f'DEVSERVE_OWNER={name}', *run_cmd]
-        instruct.check_stops(tickets)
-        deadline = time.monotonic() + 60
-        try:
-            address = json.loads(output(*command, timeout=60))['address']
-            if not isinstance(address, str) or not address.strip():
-                raise ValueError('missing hc run address')
-            loop_record.record_terminal(record, loop_text, previous, address)
-        except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
-            return launch_error(record, exc), None
-        registration.close()
-        try:
-            print(address, flush=True)
-            confirm_resume(address, record, deadline)
-        except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
-            return launch_error(record, exc), address
-    return None, address
+        switched = None
+        if recorded in marks:
+            policy = loop_record.fields(loop_text).get('Model policy')
+            prefer = fallback.house()['complex_fallback'] if policy == 'complex' else None
+            target = fallback.choose(ticket, fallback.catalog([harness]), marks, recorded,
+                                     harness=harness, prefer=prefer)
+            _, model_name = fallback.parse(target)
+            switched = f'{previous} {recorded} -> {target}: recorded model is limited'
+        code, address = resume_session(record, fields, loop_text, own, model_name, registration, switched=switched)
+    return code, address, switched if not code else None
 
 
 def switch(ticket):
-    with ask.git_lock(), instruct.checkout_lock(), prepared(ticket, 'fallback') as build:
-        record, fields, _, text, _ = build
+    with ExitStack() as build, ExitStack() as registration:
+        registration.enter_context(ask.git_lock())
+        registration.enter_context(instruct.checkout_lock())
+        record, fields, _, text, _ = build.enter_context(prepared(ticket, 'fallback'))
         tickets = fields['Tickets'].split()
-        check_scope(tickets)
+        own, _ = check_scope(tickets)
         address = fields['Terminal'].split()[0]
         if not re.fullmatch(r't[0-9a-z]+', address):
             raise ValueError('invalid recorded terminal')
@@ -1815,9 +1884,17 @@ def switch(ticket):
             row = json.loads(output('hc', 'get', address, '--json'))
             status = row.get('status') or {}
             labels = row.get('labels') or {}
-            allowed_states = ('error', 'blocked', 'idle', 'done') if status.get('app') == 'antigravity' else ('error', 'idle', 'done')
-            if (row.get('state') != 'live' or status.get('app') not in ('pi', 'antigravity')
-                    or status.get('state') not in allowed_states
+            app = status.get('app')
+            if row.get('state') == 'finished':
+                action = 'resume' if fields.get('Harness', 'pi') == 'pi' else None
+            elif row.get('state') == 'live':
+                action = {
+                    'pi': dict.fromkeys(('error', 'idle', 'done'), 'switch'),
+                    'antigravity': dict.fromkeys(('error', 'blocked', 'idle', 'done'), 'mark'),
+                }.get(app, {}).get(status.get('state'))
+            else:
+                action = None
+            if (action is None
                     or labels.get('ticket') != ticket or row.get('name') != fields['Build name']
                     or Path(row.get('cwd', '')).resolve() != Path(fields['Worktree'])
                     or os.path.lexists(fields['Report'])):
@@ -1832,7 +1909,7 @@ def switch(ticket):
             instruct.check_stops(tickets)
             if type(row.get('turn')) is not int or row['turn'] < 0:
                 raise ValueError('invalid build turn')
-            return row['turn'], status.get('app')
+            return row['turn'], action
 
         def wait_screen(check):
             deadline = time.monotonic() + float(os.getenv('DISPATCH_SWITCH_WAIT', '5'))
@@ -1847,16 +1924,17 @@ def switch(ticket):
                     return None, None
                 time.sleep(min(0.25, max(0, deadline - time.monotonic())))
 
-        turn, app = guard()
+        snapshot = guard()
+        turn, action = snapshot
         event = f'{address} turn {turn}'
         if f'- Fallback attempt: {event}\n' in text:
             raise ValueError('fallback already attempted; inspect terminal before retrying')
-        if app == 'antigravity':
+        if action == 'mark':
             model_map = fallback.agy_models()
             old, body = fallback.agy_screen(address, model_map)
             status = json.loads(output('hc', 'get', address, '--json')).get('status') or {}
             error = fallback.refusal(body, status.get('msg') if status.get('state') == 'error' else None)
-            if guard() != (turn, app):
+            if guard() != snapshot:
                 raise ValueError('build turn changed; inspect before recording a limit')
             marks = fallback.update(old, error)
             if not text.endswith('\n'):
@@ -1869,26 +1947,56 @@ def switch(ticket):
             return (f'{address} {old} marked limited: {error}',
                     f'marked {old} limited; new launches will use {target}; '
                     f'running agy build {address} cannot switch harnesses in place')
-        listed = fallback.catalog()
-        old, bifrost, body = fallback.screen(address, listed)
-        status = json.loads(output('hc', 'get', address, '--json')).get('status') or {}
-        error = fallback.refusal(body, status.get('msg') if status.get('state') == 'error' else None)
-        if guard() != (turn, app):
+        if action == 'resume':
+            tree = Path(fields['Worktree'])
+            evidence = finished_pi_limit(address, tree)
+            if not evidence:
+                raise ValueError(f'inspect stopped build: hc get {address}')
+            session_id, old, error = evidence
+            check_branch(tree, fields['Branch'], SYNC['project']())
+            check_tree(tree, fields['Branch'])
+            if loop_record.fields(text).get('Coordinator scope') != own:
+                raise ValueError(f'{ticket}: coordinator scope changed since prepare')
+            _, live = available(fields['Build name'], tickets, tree, previous=address)
+            if live:
+                raise ValueError(f'recorded terminal {live} is still live')
+        else:
+            listed = fallback.catalog()
+            old, bifrost, body = fallback.screen(address, listed)
+            status = json.loads(output('hc', 'get', address, '--json')).get('status') or {}
+            error = fallback.refusal(body, status.get('msg') if status.get('state') == 'error' else None)
+        slot_ask(ticket, 'resume')
+        if guard() != snapshot:
             raise ValueError('build turn changed; inspect before recording a limit')
         marks = fallback.update(old, error)
         if not text.endswith('\n'):
             record.write('\n')
         note(record, 'Usage limit', f'{ticket} {address} {old}: {error}')
         note(record, 'Fallback attempt', event)
+        if action == 'resume':
+            listed = fallback.catalog()
         # A complex slice falls back to its own tier, not the general list.
         policy = loop_record.fields(text).get('Model policy')
         prefer = fallback.house()['complex_fallback'] if policy == 'complex' else None
         target = fallback.choose(ticket, listed, marks, old, harness='pi', prefer=prefer)
 
+        continuation = 'Continue the interrupted build from where you stopped. Follow the same brief.'
+        if action == 'resume':
+            record.seek(0)
+            text = record.read()
+            evidence = f'{address} {old} -> {target}: {error}'
+            code, resumed = resume_session(record, fields, text, own, target, registration,
+                                           switched=evidence, session_id=session_id)
+            if code:
+                return None, f'fallback restart unconfirmed; inspect {record.name}'
+            instruct.check_stops(tickets)
+            send_to_build(resumed, continuation, harness='pi')
+            return f'{address} -> {resumed} {old} -> {target}: {error}', None
+
         def send(command):
-            if guard() != (turn, app):
+            if guard() != snapshot:
                 raise ValueError('build turn changed; inspect before continuing')
-            send_to_build(address, command, harness='agy' if app == 'antigravity' else 'pi')
+            send_to_build(address, command, harness='pi')
 
         send('/model ' + target)
         current, status = wait_screen(lambda m, _: m == target)
@@ -1901,7 +2009,7 @@ def switch(ticket):
             current, status = wait_screen(lambda m, s: m == target and 'Bifrost · pinned' in s)
             if current != target or 'Bifrost · pinned' not in status:
                 raise ValueError(f'unconfirmed pinned model; inspect {address}')
-        send('Continue the interrupted build from where you stopped. Follow the same brief.')
+        send(continuation)
         print(f'{ticket} {address}: {old} -> {target}; continuation sent')
         return f'{address} {old} -> {target}: {error}', None
 
@@ -2033,7 +2141,8 @@ def main():
         return adopt(args.ticket, args.source, args.model)
     elif args.command == 'fallback':
         switched, message = switch(args.ticket)
-        factory_event(args.ticket, 'fallback', reason='provider usage limit', evidence=switched)
+        if switched:
+            factory_event(args.ticket, 'fallback', reason='provider usage limit', evidence=switched)
         if message:
             raise ValueError(message)
     elif args.command == 'hold-limit':
@@ -2044,7 +2153,9 @@ def main():
     elif args.command == 'restart':
         return start(args.ticket, restart=True, model=args.model)
     elif args.command == 'resume':
-        code, address = resume(args.ticket)
+        code, address, switched = resume(args.ticket)
+        if switched:
+            factory_event(args.ticket, 'fallback', reason='recorded model is limited', evidence=switched)
         if address and not code:
             factory_event(args.ticket, 'recovery', reason='reopened the finished build session',
                           evidence=f'launch.py resume: {address}')
