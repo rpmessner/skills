@@ -589,6 +589,23 @@ record(noApproval);
 for (const cmd of spellings) expect("block", cmd, repo, absent);
 record(approved);
 for (const cmd of spellings) expect("allow", cmd, repo);
+// docket-0my: a records-only verdict allows the same pinned merge; it carries no owner time.
+const recordsOnly = { ...approved, approved_at: null, reason: "records_only" };
+const { approved_at: _, ...recordsNoTime } = recordsOnly;
+for (const value of [recordsOnly, recordsNoTime]) {
+	record(value);
+	for (const cmd of spellings) expect("allow", cmd, repo);
+	expect("block", merge.replace(head, moved), repo, `Wrong head pin for ${url}`);
+	expect("block", `${merge} --auto`, repo, "Remove --auto");
+}
+for (const [changes, reason] of [
+	[{ approved: false }, absent], [{ head: moved }, `Wrong head pin for ${url}`],
+	[{ approved_at: "2026-12-17T14:32:00Z" }, unexpected], [{ reason: "records" }, absent],
+] as const) {
+	record({ ...recordsOnly, ...changes });
+	expect("block", merge, repo, reason);
+}
+record(approved);
 expect("allow", `cd ${repo} && gh pr merge 42 ${pin}`);
 expect("block", "gh pr merge", repo);
 expect("block", "gh pr merge 42 --squash", repo, "Require --match-head-commit");
