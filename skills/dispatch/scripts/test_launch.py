@@ -1559,7 +1559,7 @@ else:
         self.fill()
         text = self.brief.read_text()
         path = self.tree / 'builds/demo-1/question.md'
-        self.assertEqual(text.count(f'"[demo-1 question] {path}"'), 1)
+        self.assertEqual(text.count(f'send only `[demo-1 question] {path}`'), 1)
         self.assertIn(f'write the question to `{path}`', text)
         self.assertIn('For a refused question send, follow the fallback in Build loop instead.', text)
         self.assertIn('If the path-only send is refused too, stop and wait.', text)

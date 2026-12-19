@@ -49,7 +49,7 @@ For an unregistered app, use separate ports and a database unique to this worktr
 
 ## Build loop
 Send material blockers to the coordinator with `hc send`.
-If `hc send` refuses a question before delivery, write the question to `{worktree}/builds/{ticket}/question.md`, send only its path with `hc send {coordinator} "[{ticket} question] {worktree}/builds/{ticket}/question.md"`, and wait for the answer. If the path-only send is refused too, stop and wait.
+If `hc send` refuses a question before delivery, write the question to `{worktree}/builds/{ticket}/question.md`, send only `[{ticket} question] {worktree}/builds/{ticket}/question.md` to the coordinator, and wait for the answer. If the path-only send is refused too, stop and wait.
 
 Work until every done criterion holds. Hand off early only near the context limit (above about 85%), at a clean, green point, with a precise list of what remains; a table without its executor is not a stopping point. A partial report must say partial.
 
