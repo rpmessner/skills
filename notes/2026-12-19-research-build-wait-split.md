@@ -7,7 +7,7 @@ Ticket: sk-myi. Date: 2026-12-19. Historical pass only: no builds re-run, no mod
 - Across 23 merged stage-logged builds (1,672 wall minutes), **owner approval is 16.5%** and **coordinator-side time is 7.5%** (review 6.0%, publish 1.2%, merge 0.3%). Building is 72.4%.
 - Medians are small. The owner's Approve has a median of 3.8 min after the PR is posted, but the spread is 1.3–22.8 min (IQR) with a max of 52.1 min. Most of the owner time is in one batch: eight approvals between 05:58 and 06:15 on 12-19 waited 1.2–52.1 min (223 min total).
 - Coordinator reaction is already fast. Report to review start is 0.4 min (median). Review to publish is 0 min for most builds, with a tail of 16–39 min in 4 builds. Publish to PR posted is 0.1 min median and 17.8 min in one build.
-- Base-moved republishes, corrected: **two on 2026-12-19, not three** (sk-i4k.2 at 07:33:53Z, sk-sij at 07:36:00Z). The brief's "sk-sij twice" is wrong: sk-sij's earlier 07:16 publish failed on a gate, not on the base. Source: the coordinator transcript (see Base-moved republishes). The build records never record republishes.
+- Base-moved republishes, corrected: **two on 2026-12-19, not three** (sk-i4k.2 at 07:33:53Z, sk-sij at 07:36:00Z). sk-sij had one base-moved failure on 12-19; its earlier 07:16 publish failed on a gate, not on the base. Source: the coordinator transcript (see Base-moved republishes). The build records never record republishes.
 - **Owner question → answer:** median 4.9 min over the 6 answered questions created on 12-19 about cohort tickets (IQR 1.2–8.5, range 0.2–15.2). Two are still open at read time. Build-to-coordinator questions can't be split out: no question's asker is a build terminal (see Owner question → answer).
 
 ## Data
