@@ -58,6 +58,10 @@ REAL_AGY_QUOTA_SCREEN = (
 )
 
 
+EDIT_TOOL_RULE = ('- Create and change files with the edit or write tool, not heredocs, `cat >>`, `tee` or `sed -i` '
+                  'in a compound command: the guard refuses writes it can\'t place.\n')
+
+
 class LaunchTest(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -2138,6 +2142,7 @@ else:
         text = self.brief.read_text()
         self.assertIn('## Design\n<<FILL: Design>>\n\n## Done when', text)
         self.assertIn('beyond the Design section, stop', text)
+        self.assertEqual(text.count(EDIT_TOOL_RULE), 1)
         done = text.split('## Done when')[1].split('## Report back')[0]
         self.assertIn(f'cd "{self.repo}"', done)
         self.assertIn('closeout.py gate demo-1 --gate', done)
