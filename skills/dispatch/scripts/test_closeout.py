@@ -55,6 +55,10 @@ if 'QUEUE' in os.environ:
             verdict = dict(version=1, pull=args[2], head=pr['headRefOid'], approved=approved,
                            reason='owner_approved' if approved else 'missing')
             times = json.loads(os.environ['APPROVED_AT'])
+            if args[2] == os.getenv('RECORDS_ONLY'):
+                verdict['reason'] = 'records_only'
+                print(json.dumps(verdict))
+                sys.exit()
             if approved and (root/'reapproved').exists():
                 verdict['approved_at'] = '2026-12-17T01:00:01Z'
             elif args[2] in times:
@@ -2176,6 +2180,21 @@ fi
         self.assertNotIn('hc send t6', calls)
         self.assertEqual(calls.count('hc send t5 '), 2)
 
+    def test_hand_over_and_queue_refuse_records_only(self):
+        # docket-0my: only `approved` takes records_only; hand-over and queue still need Approve.
+        one, _, own = self.queue_builds()
+        self.env['RECORDS_ONLY'] = one['url']
+        self.env['HC_TERMINAL_ID'] = 't3'
+        error = self.cli('hand-over', 'x-1', code=2)
+        self.assertIn(f"{one['url']}: owner must press Approve", error)
+        self.env['HC_TERMINAL_ID'] = 't5'
+        self.env['RECORDS_ONLY'] = own['url']
+        for args in (('queue',), ('queue', '--gate')):
+            with self.subTest(args=args):
+                error = self.cli(*args, code=2)
+                self.assertIn(f"{own['url']}: owner must press Approve", error)
+                self.assertNotIn('gh pr merge', error)
+
     def test_queue_order_and_pins(self):
         one, two, own = self.queue_builds()
         self.assertNotIn(one['url'], self.cli('queue'))
@@ -2306,6 +2325,27 @@ fi
                 self.assertIn('approved_at', output)
                 self.assertIn(PULL, output)
                 self.assertNotIn('gh pr merge', output)
+
+    def test_approved_records_only(self):
+        # docket-0my: docket allows a tickets-only pull into the work branch without Approve.
+        self.approval_build()
+        records = dict(json.loads(RECORD), reason='records_only', approved_at=None)
+        merge = f'gh pr merge 7 --merge --repo demo/alpha --match-head-commit {HEAD}\n'
+        for record in (records, {k: v for k, v in records.items() if k != 'approved_at'}):
+            for target in (('x-1',), ('--pull', PULL)):
+                with self.subTest(record=record, target=target):
+                    self.env['RECORD'] = json.dumps(record)
+                    self.assertEqual(self.cli('approved', *target), f'approved {PULL}\n{merge}')
+        for change in (dict(approved_at='2026-12-17T14:32:00Z'), dict(head='b' * 40), dict(approved=False),
+                       dict(reason='records'), dict(reason='Records_only'), dict(approved=1)):
+            with self.subTest(change=change):
+                self.env['RECORD'] = json.dumps(dict(records, **change))
+                error = self.cli('approved', 'x-1', code=2)
+                self.assertIn("press Approve on docket's Pull requests tab for the current head", error)
+                self.assertNotIn('gh pr merge', error)
+        self.env['RECORD'] = json.dumps(records)
+        self.env['VIEW'] = json.dumps(dict(self.view, headRefOid='b' * 40))
+        self.assertNotIn('gh pr merge', self.cli('approved', '--pull', PULL, code=2))
 
     def test_approved_refusals(self):
         self.approval_build()
@@ -2945,6 +2985,14 @@ class FactoryStageTest(CloseoutTest):
         self.assertEqual(self.stages()[-1], ('merge-approval', 'integrate', 'allowed'))
         self.cli('approved', 'x-1')
         self.assertEqual(self.stages()[-1][:2], ('merge-approval', 'integrate'))  # A rerun logs nothing new.
+
+    def test_records_only_merge_logs_integrate(self):
+        self.approval_build()
+        self.by_hand('review', 'publish', 'merge-approval')
+        self.env['RECORD'] = json.dumps(dict(json.loads(RECORD), reason='records_only', approved_at=None))
+        self.assertIn('gh pr merge', self.cli('approved', 'x-1'))
+        self.assertEqual(self.stages()[-1], ('merge-approval', 'integrate', 'allowed'))
+        self.assertIn('"reason": "docket allowed this head as records only"', (self.docs/'loop.md').read_text())
 
     def test_republish_after_approval_logs_integrate_back_through_review(self):
         self.approval_build()

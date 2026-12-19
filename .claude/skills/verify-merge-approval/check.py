@@ -5,7 +5,7 @@ a rule breaks. Exit 0: no rule breaks. Exit 1: a rule breaks. Exit 2: the check 
 could not run or checked nothing.
 
   VerifiedPin    `approved` prints a merge command only for a verified commit
-  ApprovedMerge  a merge the guard lets through lands only on an approved commit
+  ApprovedMerge  a merge the guard lets through lands only on an approved or records-only commit
   ExactRecord    both guards take only the exact approval record docket documents
   ExactGates     `approved <ticket>` takes only a passing gates.json for that commit
   ChecksPass     `approved` takes only a check list with no failed or unfinished check
@@ -127,8 +127,8 @@ class Checker:
             yield 'prints a merge command with no full head pin'
             return
         pin = pin[1]
-        if pin not in world.receipts:
-            yield 'pins a commit the owner never approved'
+        if pin not in world.receipts and pin not in world.was_records:
+            yield 'pins a commit the owner never approved and docket never allowed as records only'
         if pin not in world.was_head:
             yield f'pins a commit that was never the head of the open pull request into {w.BASE}'
         if pin not in world.was_green:
@@ -155,8 +155,9 @@ class Checker:
             if self.guard(world, command):
                 world.merge(pin)
             self.count('ApprovedMerge  gh pr merge, any pin', world.merged)
-            if world.merged and world.merged not in world.receipts:
-                self.report('ApprovedMerge', 'a merge lands on a commit the owner never approved', world)
+            if world.merged and world.merged not in world.receipts and world.merged not in world.was_records:
+                self.report('ApprovedMerge', 'a merge lands on a commit the owner never approved '
+                            'and docket never allowed as records only', world)
         for start, form, pin in itertools.product(w.starts(), forms, w.HEADS):
             for _ in schedules(lambda pick: run(start, form.format(pin), pin, pick)):
                 pass
@@ -164,7 +165,7 @@ class Checker:
     # Rules checked for every answer in a list, in a world where everything else is in order.
 
     def one(self, rule, label, exact, setup, *, ticket, guard=False):
-        good = w.Start((A, True, w.BASE, frozenset({A}), frozenset({A}), A))
+        good = w.Start((A, True, w.BASE, frozenset({A}), frozenset({A}), A, frozenset()))
         taken = []
         world = w.World(good, self.folder)
         setup(world)
@@ -188,16 +189,18 @@ class Checker:
             pull=[URL, URL + '0', ABSENT],
             head=[A, B, A[:39], A.upper(), None, ABSENT],
             approved=[True, False, 'true', 1, ABSENT],
-            reason=['owner_approved', 'stale', None, ABSENT],
+            reason=['owner_approved', 'records_only', 'stale', None, ABSENT],
             approved_at=[ABSENT, None, w.AT, 'yesterday', 5],
             note=[ABSENT, 'extra'])
         ok = dict(version=1, pull=URL, head=A, approved=True, reason='owner_approved')
+        records = dict(ok, reason='records_only')
         for values in itertools.product(*fields.values()):
             record = {k: v for k, v in zip(fields, values) if v is not ABSENT}
             # 1.0 == 1 and 1 == True in Python: compare the JSON text, not the values.
-            core = {k: v for k, v in record.items() if k != 'approved_at'}
-            exact = json.dumps(core, sort_keys=True) == json.dumps(ok, sort_keys=True) \
-                and record.get('approved_at') in (None, w.AT)
+            core = json.dumps({k: v for k, v in record.items() if k != 'approved_at'}, sort_keys=True)
+            # records_only carries no owner time: approved_at is null or absent.
+            exact = (core == json.dumps(ok, sort_keys=True) and record.get('approved_at') in (None, w.AT)) \
+                or (core == json.dumps(records, sort_keys=True) and record.get('approved_at') is None)
             text = json.dumps(record)
             self.one('ExactRecord', text, exact, lambda world: setattr(world, 'docket_answer', text.encode()),
                      ticket=False, guard=True)
