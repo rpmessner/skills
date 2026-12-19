@@ -34,9 +34,7 @@ OneFault | PublishTracked | build is publishing | log says prepare
 OneFault | PublishTracked | build is publishing | log says review
 OneFault | PublishTracked | build is publishing | log says select
 OneFault | PublishTracked | build is publishing | log says try-it
-OneFault | StartTracked | build is building | log says correct
 OneFault | StartTracked | build is building | log says prepare
-OneFault | StartTracked | build is building | log says review
 OneFault | StartTracked | build is building | log says select
 OneFault | StartTracked | build is design | log says prepare
 OneFault | StartTracked | build is design | log says select
