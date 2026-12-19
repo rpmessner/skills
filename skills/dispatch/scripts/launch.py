@@ -452,6 +452,8 @@ def show_models():
     print(f'Default: {house["builder"]}')
     print(f'Source: {house["source"]}')
     print(f'Fallback: {", ".join(house["fallback"])}')
+    print(f'Complex: {house["complex"]}, fallback {house["complex_fallback"]}')
+    print(f'Step-up: {house["step_from"]} -> {house["step_to"]} at fix round {house["step_at"]}')
     for name in ('model', 'fallback'):
         stale = fallback.STATE / name
         if stale.exists():
@@ -567,8 +569,10 @@ def launch_model(ticket, complex_slice=False):
     marks = fallback.limits()
     if preferred not in marks:
         return preferred
-    harnesses = {fallback.parse(entry)[0] for entry in [preferred, *house['fallback']] if fallback.valid(entry)}
-    return fallback.choose(ticket, fallback.catalog(harnesses), marks, preferred)
+    prefer = house['complex_fallback'] if complex_slice else None
+    harnesses = {fallback.parse(entry)[0] for entry in [preferred, prefer, *house['fallback']]
+                 if entry and fallback.valid(entry)}
+    return fallback.choose(ticket, fallback.catalog(harnesses), marks, preferred, prefer=prefer)
 
 
 def restart_model(ticket, recorded):
@@ -647,8 +651,11 @@ _REPORT = []    # the exit report is registered once
 
 
 def _stage_args(ticket, entry):
-    return ['stage', ticket, '--to', entry['to'], '--reason', entry['reason'], '--evidence', entry['evidence'],
+    args = ['stage', ticket, '--to', entry['to'], '--reason', entry['reason'], '--evidence', entry['evidence'],
             '--foreman', entry['foreman'] or 'ADDR']
+    if entry.get('head'):
+        args += ['--head', entry['head']]
+    return args
 
 
 def report_unlogged():
@@ -669,8 +676,16 @@ def _keep_unlogged(ticket, entries):
         _UNLOGGED.pop(ticket, None)
 
 
-def _entries(stages, error, reason, evidence, foreman):
-    return [dict(to=to, reason=reason, evidence=evidence, foreman=foreman, error=str(error)) for to in stages]
+def _entries(stages, error, reason, evidence, foreman, prev=None, head=None):
+    """Pending stage entries; `prev` is the stage before the first one, so each entry knows its move's head."""
+    entries = []
+    for to in stages:
+        entry = dict(to=to, reason=reason, evidence=evidence, foreman=foreman, error=str(error))
+        if (prev, to) in loop_record.HEAD_MOVES and head:
+            entry['head'] = head
+        entries.append(entry)
+        prev = to
+    return entries
 
 
 def _warn_unlogged(ticket, to, exc):
@@ -689,7 +704,8 @@ def _retry_unlogged(ticket, pending):
         entry = remaining[0]
         try:
             logged = loop_record.record_stage(ticket, entry['to'], reason=entry['reason'],
-                                              evidence=entry['evidence'], foreman=entry['foreman'])
+                                              evidence=entry['evidence'], foreman=entry['foreman'],
+                                              head=entry.get('head'))
         except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
             entry['error'] = str(exc)
             _warn_unlogged(ticket, entry['to'], exc)
@@ -700,10 +716,11 @@ def _retry_unlogged(ticket, pending):
     return remaining
 
 
-def factory_step(ticket, procedure, *, reason, evidence):
+def factory_step(ticket, procedure, *, reason, evidence, head=None):
     """Log the stage changes a procedure made. Phase 1 refuses nothing: a failure only warns.
     A stage this process could not log is retried by the next factory_step in the same process; what is
-    still unlogged when the process exits is printed as recovery commands."""
+    still unlogged when the process exits is printed as recovery commands.
+    `head` is the full SHA of the build branch; the build -> review and review -> publish moves record it."""
     foreman = os.environ.get('HC_TERMINAL_ID', '')
     try:
         current, recorded = logged_stage(ticket)
@@ -720,22 +737,29 @@ def factory_step(ticket, procedure, *, reason, evidence):
             # The log cannot take this procedure's steps yet: plan them behind the pending stages.
             stages = _steps_after(procedure, pending[-1]['to'])
             _keep_unlogged(ticket, pending + _entries(stages, 'an earlier stage is still unlogged',
-                                                      reason, evidence, foreman))
+                                                      reason, evidence, foreman, pending[-1]['to'], head))
             return
         current, recorded = logged_stage(ticket)
     if current is None and procedure != 'prepare':
         return  # A build with an empty log is only ever extended by prepare.
     stages = _steps_after(procedure, current)
+    prev = current
     for index, to in enumerate(stages):
+        move_head = head if (prev, to) in loop_record.HEAD_MOVES else None
+        if (prev, to) in loop_record.HEAD_MOVES and not head:
+            print(f'stage log for {ticket}: no head given for {prev} -> {to}; logged without one',
+                  file=sys.stderr, flush=True)
         try:
-            entry = loop_record.record_stage(ticket, to, reason=reason, evidence=evidence, foreman=foreman)
+            entry = loop_record.record_stage(ticket, to, reason=reason, evidence=evidence, foreman=foreman,
+                                             head=move_head)
         except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
             # The failed stage and every stage after it: none of them is in the log yet.
-            _keep_unlogged(ticket, pending + _entries(stages[index:], exc, reason, evidence, foreman))
+            _keep_unlogged(ticket, pending + _entries(stages[index:], exc, reason, evidence, foreman, prev, head))
             _warn_unlogged(ticket, to, exc)
             return
         mark = ' (off-graph)' if entry['graph'] == 'off-graph' else ''
         print(f"stage {ticket}: {entry['from']} -> {entry['to']}{mark}", file=sys.stderr, flush=True)
+        prev = to
 
 
 def _steps_after(procedure, current):
@@ -1114,7 +1138,8 @@ def prepare_round(ticket, source=None):
                                repo=Path.cwd(), report=report, previous_report=fields['Report'],
                                base=fields['Base SHA'], name=fields['Build name'], model=test_model)
         if source:
-            body = render(body, source, previous)
+            # The loop's Design lines are the one source of the pick; a fills file may not carry another.
+            body = render(body, source, previous, design=fields['Design'] or None)
         updates = {'Coordinator': coordinator, 'Brief': brief, 'Report': report,
                    'Fix rounds': int(fields['Fix rounds']) + 1, 'Round HEAD': head}
         if own:
@@ -1138,7 +1163,7 @@ MARKER = re.compile(r'^<<FILL: (.+?)>>(\r?\n|\Z)', re.MULTILINE)
 HEADING = re.compile(r'^## ([^\r\n]+)\r?\n?', re.MULTILINE)
 
 
-def render(text, source, previous=None):
+def render(text, source, previous=None, design=None):
     parts = HEADING.split(source.read_bytes().decode())
     sections = {}
     errors = []
@@ -1148,6 +1173,12 @@ def render(text, source, previous=None):
         if name in sections:
             errors.append(f'duplicate: {name}')
         sections[name] = body
+    if design:
+        # Quote lines under Specified are refreshed from docket at start, so they do not count here.
+        given = [line for line in sections.get('Design', '').splitlines() if line.strip() and not line.startswith('> ')]
+        if 'Design' in sections and given != design:
+            errors.append('Design: fills disagree with loop.md; leave ## Design out of the findings file')
+        sections['Design'] = '\n'.join(design) + '\n'
 
     if previous:
         if not sections.get('This round', '').strip():
@@ -1263,7 +1294,60 @@ def stopped_advice(ticket, flags):
     return f'find the build with {lookup}, then hc read <address>'
 
 
-def check_round_pickup(ticket, ready, shown, stalled, live):
+def slots_supported():
+    """docket-nwi.13 adds `docket slot`. Before it, slot calls are skipped and jobs run as before."""
+    try:
+        return subprocess.run(['docket', 'slot', '--help'], capture_output=True, timeout=30).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def slot_ask(ticket, kind):
+    """Ask docket for a slot for a finishing job. Returns only on a grant; nothing may be sent before this."""
+    if not slots_supported():
+        return
+    capacity = json.loads(output('docket', 'capacity', '--json'))
+    granted = capacity.get('granted') if isinstance(capacity, dict) else None
+    if any(isinstance(row, dict) and row.get('ticket') == ticket for row in granted or []):
+        return  # A rerun after the grant: a ticket has one job at a time, and its grant is already held.
+    result = subprocess.run(['docket', 'slot', 'ask', ticket, kind, '--json'],
+                            capture_output=True, text=True, timeout=60)
+    if result.returncode == 2:
+        raise ValueError(f'{ticket}: docket refused the {kind} slot ask: {result.stderr.strip() or result.stdout.strip()}')
+    if result.returncode:
+        raise ValueError(f'docket slot ask {ticket} {kind} exited {result.returncode}: {result.stderr.strip()}')
+    reply = json.loads(result.stdout)
+    state = reply.get('state') if isinstance(reply, dict) else None
+    if state == 'granted':
+        return
+    if state == 'waiting':
+        raise ValueError(f'{ticket}: waiting for a slot; nothing sent; rerun on the grant')
+    raise ValueError(f'{ticket}: {kind} slot ask returned {state}; nothing sent')
+
+
+def slot_self(ticket):
+    result = subprocess.run(['docket', 'slot', 'self', ticket, '--json'], capture_output=True, text=True, timeout=60)
+    if result.returncode:
+        raise ValueError(f'{ticket}: docket refused the self slot: {result.stderr.strip() or result.stdout.strip()}')
+
+
+def release_slot(ticket):
+    """Give back a self build's slot. Best effort: docket may have freed it already, and retire must not fail on that."""
+    if not slots_supported():
+        return
+    result = subprocess.run(['docket', 'slot', 'release', ticket, '--json'], capture_output=True, text=True, timeout=60)
+    if result.returncode:
+        print(f'launch: slot release {ticket} skipped: {result.stderr.strip() or result.stdout.strip()}', file=sys.stderr)
+
+
+def after_pick(ticket):
+    """True when the ticket's build went through a design stage, so its real build follows the owner's pick."""
+    loop = document(ticket, 'loop')
+    return loop.exists() and any(entry.get('kind') == 'stage' and entry.get('to') == 'design'
+                                 for entry in loop_record.parse_stage_log(loop.read_text()))
+
+
+def check_round_pickup(ticket, ready, shown, stalled, live, in_next):
     if ready is None:
         raise ValueError(f"{ticket} absent from docket ready --go; docket show: {shown['status']}")
     pickup = ready['pickup']
@@ -1275,13 +1359,16 @@ def check_round_pickup(ticket, ready, shown, stalled, live):
     # ready --go accounts for inherited Go and closed dependencies. Only hc can
     # confirm a stale claim has no writer, so start still checks every ticket.
     allowed = {'unclaimed': True, 'building': bool(live) or ready.get('stale_claim') is True,
-               'turn_ended': bool(live)}
+               'turn_ended': bool(live), 'granted': bool(live) or in_next,
+               'waiting_for_slot': bool(live) and in_next}
     if not allowed.get(pickup):
         raise ValueError(f'{ticket}: cannot resume pickup {pickup}; inspect docket ready --go')
     if live and stalled and stalled['accounted'].get('terminal') not in (None, live):
         raise ValueError(f'{ticket}: terminal mismatch; inspect docket stalled')
     if live and kind == 'turn_ended':
         return
+    if pickup in ('granted', 'waiting_for_slot') and kind in (None, 'waiting_for_slot'):
+        return  # docket granted it, or it is next with a live build; allowed above
     if kind in ('turn_ended', 'build_blocked', 'build_error', 'waiting_on_you', 'asked',
                 'in_review', 'needs_design', 'waiting_for_slot'):
         raise ValueError(f'{ticket}: inspect docket stalled ({kind})')
@@ -1300,7 +1387,7 @@ def restore_round(ticket, original, brief):
     brief.unlink(missing_ok=True)
 
 
-def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=None):
+def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=None, slot_kind=None):
     event = 'restart' if restart else 'start'
     with ExitStack() as build, ExitStack() as registration:
         registration.enter_context(ask.git_lock())
@@ -1350,6 +1437,15 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
         stuck = resuming and model is None and int(fields['Fix rounds']) > house['stuck_after']
         if stuck:
             selected = fallback.newest_fable(fallback.fable_models(house['fable_query']), house['fable_query'])
+        # Step-up: a build on the cheaper tier moves up on its second fix round instead of spending more there.
+        step_up = (resuming and model is None and not stuck and recorded_spec == house['step_from']
+                   and int(fields['Fix rounds']) >= house['step_at'])
+        if step_up and house['step_to'] in fallback.limits():
+            print(f'launch: step-up target {house["step_to"]} is limited; round stays on {selected}', file=sys.stderr)
+            step_up = False
+        if step_up:
+            selected = house['step_to']
+        moving = stuck or step_up
         # A build pinned by an explicit --model keeps its pin unless limited; then the factory picks.
         if restart and model is None and policy not in ('default', 'complex'):
             chosen = restart_model(ticket, selected)
@@ -1405,10 +1501,10 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
             shown = json.loads(output('docket', 'show', ticket, '--json')) if not rows else None
             stalled = json.loads(output('docket', 'stalled', *flags, '--json'))['tickets'] if rows else []
             accounted = next((row for row in stalled if row['id'] == ticket), None)
-            check_round_pickup(ticket, rows[0] if rows else None, shown, accounted, live)
+            check_round_pickup(ticket, rows[0] if rows else None, shown, accounted, live, in_next)
         # Docket capacity grants slots on read (docket-nwi.11) while ready --go still ranks per read
         # (until docket-nwi.17), so a granted ticket can show waiting_for_slot there.
-        elif not proposal and pickups != ['unclaimed'] and not (in_next and pickups == ['waiting_for_slot']):
+        elif not proposal and pickups != ['unclaimed'] and not (in_next and pickups in (['waiting_for_slot'], ['granted'])):
             raise ValueError(f'{ticket} not unclaimed in docket ready --go')
         if not resuming and not restart:
             available(name, tickets, tree)
@@ -1417,7 +1513,8 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
             if not ((resuming or restart or adopted) and capacity.get('status') == 'available' and type(remaining) is int and remaining > 0):
                 raise ValueError(f'{ticket} not in docket capacity next')
 
-        prompt = f'Read {brief} and do what it says.'
+        # The worker file holds the fixed builder rules; the brief holds only this build's task.
+        prompt = f'{fallback.worker_body()}\n\nRead {brief} and do what it says.'
         if harness == 'agy':
             settings = json.dumps({'trustedWorkspaces': [str(tree)]}, separators=(',', ':'))
             run_cmd = ['agy', '--settings', settings, '--model', model_name,
@@ -1430,11 +1527,14 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
                    '--', 'env', f'DEVSERVE_OWNER={name}', *run_cmd]
         approved = check_approval(design, tickets, launching=not resuming, records=False)
         live_model = None
-        if effect == 'send' and stuck:
+        if effect == 'send' and moving:
             if recorded_harness != 'pi' or harness != 'pi':
-                raise ValueError(f'{ticket}: stuck round needs {selected}; a {recorded_harness} build cannot '
+                kind = 'stuck' if stuck else 'step-up'
+                raise ValueError(f'{ticket}: {kind} round needs {selected}; a {recorded_harness} build cannot '
                                  'switch harness in place; ask Ryan')
             live_model = fallback.screen(live, fallback.catalog())[0]
+        if slot_kind is not None:
+            slot_ask(ticket, 'step_up' if stuck else slot_kind)  # Only a grant may send the round.
         instruct.check_stops(tickets)  # Do not change Design on a refused start.
         if restart:
             if design != fields['Design']:
@@ -1470,7 +1570,7 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
             round_guard['committed'] = True  # From here a refusal must persist for the retry.
             print(round_guard['brief'], flush=True)  # Announce the brief only once it is committed.
         if effect == 'send':
-            if stuck and live_model != selected:
+            if moving and live_model != selected:
                 switch_live_model(live, selected)
             send_to_build(live, prompt, harness=harness)
         # A refused send is retryable; even a failed run can leave a live terminal.
@@ -1667,6 +1767,7 @@ def resume(ticket):
         capacity = json.loads(output('docket', 'capacity', '--json'))
         if isinstance(capacity, dict) and capacity.get('status') == 'parked':
             raise ValueError(f'{ticket}: this project is parked; only the owner brings it back')
+        slot_ask(ticket, 'resume')
         instruct.check_stops(tickets)
         previous = fields['Terminal'].split()[0]
         harness = fields.get('Harness', 'pi')
@@ -1779,7 +1880,10 @@ def switch(ticket):
             record.write('\n')
         note(record, 'Usage limit', f'{ticket} {address} {old}: {error}')
         note(record, 'Fallback attempt', event)
-        target = fallback.choose(ticket, listed, marks, old, harness='pi')
+        # A complex slice falls back to its own tier, not the general list.
+        policy = loop_record.fields(text).get('Model policy')
+        prefer = fallback.house()['complex_fallback'] if policy == 'complex' else None
+        target = fallback.choose(ticket, listed, marks, old, harness='pi', prefer=prefer)
 
         def send(command):
             if guard() != (turn, app):
@@ -1827,6 +1931,25 @@ def launch_error(record, exc):
     note(record, 'Check launch', exc)
     print(f'launch: {exc}; inspect {record.name}, do not relaunch', file=sys.stderr)
     return 1
+
+
+def prepare_build(args):
+    with SYNC['locked_project']() as project:
+        checked_model = prepare(args, project)
+    factory_step(args.ticket, 'prepare', reason='Go ticket selected; worktree, branch and loop record prepared',
+                 evidence=f'launch.py {args.command} --name {args.name} --branch {args.branch}')
+    if args.self:
+        round_ = (args.design or [None])[0] in ('round', DESIGN_ROUND)
+        factory_step(args.ticket, 'launch design round' if round_ else 'launch',
+                     reason='the coordinator builds its own change', evidence=f'--self worktree {args.name}')
+    if args.command == 'go' and args.self:
+        # The coordinator is the writer; without a claim the ticket reads as unworked Go.
+        ready = json.loads(output('docket', 'ready', '--go', '--json'))
+        unclaimed = {row['id'] for row in ready if row.get('pickup') == 'unclaimed'}
+        for target in [args.ticket, *args.also]:
+            if target in unclaimed:
+                output('docket', 'update', target, '--status', 'in_progress')
+    return checked_model
 
 
 def main():
@@ -1887,21 +2010,18 @@ def main():
     if args.command in ('prepare', 'go'):
         if args.command == 'go' and not args.self and not args.source:
             go.error('--from is required for a build')
-        with SYNC['locked_project']() as project:
-            checked_model = prepare(args, project)
-        factory_step(args.ticket, 'prepare', reason='Go ticket selected; worktree, branch and loop record prepared',
-                     evidence=f'launch.py {args.command} --name {args.name} --branch {args.branch}')
-        if args.self:
-            round_ = (args.design or [None])[0] in ('round', DESIGN_ROUND)
-            factory_step(args.ticket, 'launch design round' if round_ else 'launch',
-                         reason='the coordinator builds its own change', evidence=f'--self worktree {args.name}')
-        if args.command == 'go' and args.self:
-            # The coordinator is the writer; without a claim the ticket reads as unworked Go.
-            ready = json.loads(output('docket', 'ready', '--go', '--json'))
-            unclaimed = {row['id'] for row in ready if row.get('pickup') == 'unclaimed'}
-            for target in [args.ticket, *args.also]:
-                if target in unclaimed:
-                    output('docket', 'update', target, '--status', 'in_progress')
+        if args.command == 'go' and args.self and slots_supported():
+            slot_self(args.ticket)  # Held until retire; a failed prepare gives it back here.
+            try:
+                prepare_build(args)
+            except BaseException:
+                release_slot(args.ticket)
+                raise
+            checked_model = None
+        else:
+            if args.command == 'go' and not args.self and after_pick(args.ticket):
+                slot_ask(args.ticket, 'after_pick')  # Before any prepare writes: a waiting ask changes nothing.
+            checked_model = prepare_build(args)
         if args.command == 'go' and not args.self:
             try:
                 fill(args.ticket, args.source)
@@ -1934,7 +2054,13 @@ def main():
             original, brief = prepare_round(args.ticket, args.source)
 
         def log_round():
-            factory_step(args.ticket, 'round', reason='review findings sent as a fix round', evidence=str(brief))
+            # The build -> review move of a round was made at the head the round starts from.
+            try:
+                head = loop_record.read(args.ticket, document(args.ticket, 'loop').read_text()).get('Round HEAD')
+            except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
+                head = None
+            factory_step(args.ticket, 'round', reason='review findings sent as a fix round', evidence=str(brief),
+                         head=head)
 
         if not args.source:
             print(brief)
@@ -1944,7 +2070,7 @@ def main():
         # byte for byte, which would drop the entry after the docket stage had moved.
         guard = {'committed': False, 'brief': brief}
         try:
-            code = start(args.ticket, round_guard=guard)
+            code = start(args.ticket, round_guard=guard, slot_kind='fix_round')
         except BaseException as exc:
             if guard['committed']:
                 log_round()

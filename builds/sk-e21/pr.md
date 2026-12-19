@@ -40,6 +40,8 @@ A coordinator started with `--scope` keeps its label after a revert; stop it bef
 
 Every coordinator's go-state and launch now call `hc get` on their own terminal first. If that read fails, go-state reports unknown (exit 1) instead of an answer. Turn-end checks (dotfiles dot-zng) still read the whole repo: until dot-zng lands, a scoped coordinator can be held at turn end by another initiative's stalled ticket.
 
+**Merges with main:** sk-ap4 (restart) was merged by the build in a round: a restarted scoped build keeps `scope=<epic>` and uses the restart model (test `test_restart_scoped_build`). sk-dt7 (headless `--expect`) was merged at publish; one coordinator commit (7f2f794) makes lookup only read labels to sort by scope, so sk-dt7's contract refusal message stands.
+
 **Not verified:** a real initiative coordinator; none has been started. The docket window's Start for an initiative is the first caller.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)

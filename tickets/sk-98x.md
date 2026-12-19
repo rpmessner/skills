@@ -2,7 +2,7 @@
 id: sk-98x
 title: "Accept docket's records_only verdict: merge tickets-only PRs without Approve"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-19
+close_reason: "Merged in PR 223: closeout approved accepts docket's records_only verdict at the pinned head (approved_at null or absent); hand-over and queue still refuse it (follow-up sk-2vn). verify-merge-approval: no rule breaks, 22/22 mutants caught."
+stage: "end"
 ---
 
 ## For you

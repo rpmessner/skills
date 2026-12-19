@@ -444,6 +444,13 @@ else: sys.exit(2)
         self.assertEqual(out['needs_attention'], [])
         self.assertEqual(out['unreported'], [])
 
+    def test_granted_pickup_is_work_not_unknown(self):
+        result, out = self.run_script([ticket('a-1', 'open', go=GO)], queued=['a-1'],
+                                      pickup={'a-1': 'granted'})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(out['board'], 'work')
+        self.assertNotIn('unknown pickup', result.stderr)
+
     def test_waiting_for_undo_is_empty(self):
         board = dict(board='empty', stale_holds=[], finished_epics=[], go_outside_queue=[],
                      needs_design=[], needs_attention=[], skipped_builds=[], unreported=[])

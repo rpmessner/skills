@@ -1,6 +1,6 @@
 # Round 2 findings: sk-cj7
 
-Standing rules of your brief still apply. Report to /home/rpmessner/dev/utils/skills/builds/sk-cj7/report-r2.md and send its path.
+Standing rules of your brief still apply. Report to ~/dev/utils/skills/builds/sk-cj7/report-r2.md and send its path.
 
 Finding (Important, Risk): your report shows the records selector picks up gate-fail logs automatically (sync-main.py local_records). Gate output can hold local paths, host names and work repo names, and records pull requests here are public. A failed-gate log is a local diagnostic, not a record.
 

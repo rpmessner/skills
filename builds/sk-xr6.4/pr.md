@@ -22,6 +22,8 @@ Dispatch now follows the factory. The scripts write each build's stage log thems
   - A half-written stage change can be retried.
 - **Prose:** `SKILL.md` gains a Factory section: follow the current stage's `prompt`. The coordinator logs by hand only what no script sees, and never sets `docket stage` itself. `rg` for the old stage list hits only `factory/`, apart from the spec and that one `launch.py` table.
 
+- **Merge with sk-69t (coordinator):** a fix round's stage is logged only once the round is committed, meaning once it's sent or launched. sk-69t's rollback restores `loop.md` byte for byte on an earlier refusal, so logging first would drop the entry after docket's stage had already moved. The round tests from both changes pass.
+
 Tickets: sk-xr6.4
 
 ## Evidence
