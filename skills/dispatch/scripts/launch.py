@@ -1114,7 +1114,8 @@ def prepare_round(ticket, source=None):
                                repo=Path.cwd(), report=report, previous_report=fields['Report'],
                                base=fields['Base SHA'], name=fields['Build name'], model=test_model)
         if source:
-            body = render(body, source, previous)
+            # The loop's Design lines are the one source of the pick; a fills file may not carry another.
+            body = render(body, source, previous, design=fields['Design'] or None)
         updates = {'Coordinator': coordinator, 'Brief': brief, 'Report': report,
                    'Fix rounds': int(fields['Fix rounds']) + 1, 'Round HEAD': head}
         if own:
@@ -1138,7 +1139,7 @@ MARKER = re.compile(r'^<<FILL: (.+?)>>(\r?\n|\Z)', re.MULTILINE)
 HEADING = re.compile(r'^## ([^\r\n]+)\r?\n?', re.MULTILINE)
 
 
-def render(text, source, previous=None):
+def render(text, source, previous=None, design=None):
     parts = HEADING.split(source.read_bytes().decode())
     sections = {}
     errors = []
@@ -1148,6 +1149,12 @@ def render(text, source, previous=None):
         if name in sections:
             errors.append(f'duplicate: {name}')
         sections[name] = body
+    if design:
+        # Quote lines under Specified are refreshed from docket at start, so they do not count here.
+        given = [line for line in sections.get('Design', '').splitlines() if line.strip() and not line.startswith('> ')]
+        if 'Design' in sections and given != design:
+            errors.append('Design: fills disagree with loop.md; leave ## Design out of the findings file')
+        sections['Design'] = '\n'.join(design) + '\n'
 
     if previous:
         if not sections.get('This round', '').strip():

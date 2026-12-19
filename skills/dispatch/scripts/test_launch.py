@@ -335,8 +335,8 @@ else:
         self.env.update(ADDRESS='t10', HC_TERMINAL_ID='t76', READY=json.dumps([CLAIM]),
                         CAPACITY='{"running":0,"next":[],"remaining":1,"status":"available"}')
 
-    def live_build(self, status):
-        self.park()
+    def live_build(self, status, design=NONE):
+        self.park(design=design)
         row = dict(address='t9', name='demo-build', state='live', cwd=str(self.tree))
         self.env.update(ADDRESS='t9', LIVE=status, TERMINALS=json.dumps([row]),
                         READY='[{"id":"demo-1","pickup":"turn_ended"}]',
@@ -745,6 +745,34 @@ else:
         self.cli('start', 'demo-1')
         self.assertEqual(re.findall('^- Design: (.*)$', self.loop.read_text(), re.M), [LINE])
         self.assertIn('- Design replaced: no line recorded', self.loop.read_text())
+
+    def test_round_renders_the_recorded_pick(self):
+        """round writes brief-rN.md's Design from the loop's pick, not from the previous brief."""
+        self.env.update(MARKED='demo-1', QUESTION=json.dumps(QUESTION))
+        self.live_build('idle', design=LINE)
+        other = 'Other colour'
+        newer = f'demo-1 demo-q-1 {"c" * 64} {other}'
+        question = dict(QUESTION, proposal='c' * 64, approved_option=other, answer={'pick': [other]},
+                        options=[other], design_options={other: {'badge': [IMAGE]}})
+        self.env['QUESTION'] = json.dumps(question)
+        self.cli('design', 'demo-1', '--design', newer)
+        source = self.root / 'findings.md'
+        source.write_text('## This round\nFix the gate.')
+        self.assertEqual(self.cli('round', 'demo-1', '--from', source).splitlines()[-1], 't9')
+        after = (self.docs / 'brief-r2.md').read_text()
+        self.assertIn('## Design\n' + newer + '\n', after)
+        self.assertNotIn(LINE, after)
+        self.assertEqual(re.findall('^- Design: (.*)$', self.loop.read_text(), re.M), [newer])
+
+    def test_round_refuses_fills_that_disagree_with_the_recorded_pick(self):
+        self.env.update(MARKED='demo-1', QUESTION=json.dumps(QUESTION))
+        self.live_build('idle', design=LINE)
+        source = self.root / 'findings.md'
+        source.write_text(f'## This round\nFix the gate.\n## Design\n{NONE}')
+        before = self.loop.read_bytes()
+        self.assertIn('fills disagree with loop.md', self.cli('round', 'demo-1', '--from', source, code=2))
+        self.assertEqual(self.loop.read_bytes(), before)
+        self.assertFalse((self.docs / 'brief-r2.md').exists())
 
     def test_round_rechecks_head(self):
         self.park()
