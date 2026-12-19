@@ -2,7 +2,7 @@
 id: sk-xr6.8
 title: "factory: a republish or send-back after approved leaves the stage log at integrate"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-19
+close_reason: "Merged in PR 205: factory integrate -> review edge plus FACTORY_STEPS rows, so a republish or send-back after approval leaves integrate; verify-factory-stage-log Finding A gone and check.py exits 0 on the known baseline."
+stage: "end"
 ---
 
 ## For you
