@@ -57,7 +57,7 @@ No-model proof (`HookInsideCodex`, runs in the gate): the real `codex exec`, dri
 | Target episode | gpt-6-luna | 0.045329 | 81,731 total (input 80,581, cached 71,340, output 1,150, reasoning 391) |
 | Target episode | gpt-6.1-sol | 1.275301 | 127,389 total (input 125,548, cached 115,207, output 1,841, reasoning 209) |
 | Optimizer call (`skillopt.model.codex_backend.chat_with_model`, retries=1, read-only, empty cwd) | gpt-6-luna | 0.020999 | 12,632 prompt / 582 completion |
-| **Total** | | **1.341629** | balance 2500.0000000 → 2498.6583710 (settled; same value on two reads 70 s apart) |
+| **Total** | | **1.341629** | |
 
 **Caveat:** the balance settles a little after a call returns. Each per-call figure is the difference between the reads on either side of the call. The sol figure includes settlement that showed up before the optimizer call. The luna figure could be slightly low. The total is exact.
 
@@ -65,7 +65,7 @@ No-model proof (`HookInsideCodex`, runs in the gate): the real `codex exec`, dri
 
 ### Why both models ran
 
-Ryan's order was luna first. The luna episode finished (exit 0, `turn.completed`), but the runner classed it as an auth error. The cause was a line on stderr: `WARN codex_mcp_startup: MCP server unavailable server_name="linear" reason="authentication required; sign in to the MCP server"`. I reproduced this with no spend: mock model plus the real `~/.codex` config gave exit 0 classified as `auth_error`.
+Ryan's order was luna first. The luna episode finished (exit 0, `turn.completed`), but the runner classed it as an auth error. The cause was a line on stderr: `WARN codex_mcp_startup: MCP server unavailable server_name="tracker" reason="authentication required; sign in to the MCP server"`. I reproduced this with no spend: mock model plus the real `~/.codex` config gave exit 0 classified as `auth_error`.
 
 The driver allowed one attempt per model, so it moved on to gpt-6.1-sol, which was misclassified the same way. Both execs were real attempts, within the limit of 2. The failed-attempt output wasn't kept at the time, so the evidence comes from Codex's session files. The fix is `80ffcee`, with tests.
 
@@ -95,7 +95,7 @@ The driver allowed one attempt per model, so it moved on to gpt-6.1-sol, which w
 - Fixed (Important): a hook command that can't run fails open in Codex. The runner now refuses when the guard script is missing.
 - Fixed (Important): the stderr misclassification above spent the attempt budget.
 - Open (Important, for the run approval): rollouts inherit `~/.codex/config.toml`.
-  - The user's MCP servers start inside every episode. Linear has `save_issue` with `approval_mode = "approve"`; it was signed out this time. Tidewave is on localhost.
+  - The user's MCP servers start inside every episode. A tracker server has a write tool set to auto-approve; it was signed out this time. Another is a local dev server.
   - Reasoning effort is `high`.
   - This conflicts with the spec's "no real tracker" guardrail. Disabling MCP servers and pinning effort per invocation is not built yet. It is outside the Phase 0b checks, so I'm reporting it rather than building it here.
 - Open (Minor): `--dangerously-bypass-hook-trust` would also run any other enabled hook without trust. Today the only ones are project hooks under wow-addons paths; the fixtures live in /tmp.

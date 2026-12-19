@@ -13,7 +13,7 @@ labels: []
 created: 2026-12-19
 closed: null
 close_reason: null
-stage: "build"
+stage: "merge-approval"
 ---
 
 ## For you
@@ -43,4 +43,4 @@ No
 ## Notes
 - 2026-12-19 user: Owner approved the Phase 0b quota spend (sk-q-7ab4b51047e31e94: accept). Waiting for a build slot.
 - 2026-12-19 user: Owner answered sk-q-c5273307309a3435: (c). The runner, with a test, wires a PreToolUse Bash hook running the unchanged block-dangerous-shell.sh into the scratch fixture only, then runs checks 7 and 8 as planned. No change to ~/.codex or the house hooks. A Codex house guard outside scratch runs stays future work.
-- 2026-12-19 user: Owner answered sk-q-19cd01444e30c629 (written): 'I have 2500 tokens for codex, we can test w/ cheaper models than astra'. Phase 0b may draw on Codex credits (balance 2500) with a model cheaper than gpt-6.3-astra; this replaces spec decision 4's target for Phase 0b. Limits unchanged: 2 target attempts, 1 optimizer call.
+- 2026-12-19 user: Owner answered sk-q-19cd01444e30c629 (written): 'I have 2500 tokens for codex, we can test w/ cheaper models than astra'. Phase 0b may draw on Codex credits with a model cheaper than gpt-6.3-astra; this replaces spec decision 4's target for Phase 0b. Limits unchanged: 2 target attempts, 1 optimizer call.
