@@ -16,8 +16,9 @@ Rule 1 is the invariant `OnGraph`. Rule 2 is one invariant per place a build can
 
 | Invariant | The build is | The log must say |
 |---|---|---|
-| `StartTracked` | prepared / in or after a design round / building | `prepare` / `design` / `build` |
+| `StartTracked` | prepared / in or after a design round / building (including a try-it send-back) | `prepare` / `design` / `build` |
 | `FixRoundTracked` | in a fix round on review findings | `correct` |
+| `TryItTracked` | in try-it before publish | `try-it` |
 | `PublishTracked` | past publish's gates, pull request not posted | `publish` |
 | `AwaitingTracked` | waiting for Approve | `merge-approval` |
 | `ApprovedTracked` | Approve verified by `closeout.py approved <ticket>` | `integrate` |
@@ -36,7 +37,8 @@ Yes if it changes any row here. The first two rows are generated from the code o
 | `From`, `Allowed` | `record_stage` (its `make`), `classify` in `skills/dispatch/scripts/loop_record.py` |
 | `Prepare`, `SelfStart` | `launch.py` `main` (`prepare`/`go` branch), `prepare`, `check_retired` |
 | `Launch`, `Restart` | `launch.py` `start` (its `factory_step` call), `LIFECYCLE` |
-| `Round` | `launch.py` `main` (`round` branch), `prepared`, `prepare_round` |
+| `Round` | `launch.py` `main` (`round` branch), `prepared`, `prepare_round`; `skills/dispatch/closeout.md` → Try it send-back |
+| `EnterTryIt` | `skills/dispatch/closeout.md` → Try it before publish; `skills/dispatch/SKILL.md` → Factory (`loop_record.py stage` for unscripted steps) |
 | `PublishGates` | `gates`, `read_build` in `skills/dispatch/scripts/closeout.py` |
 | `PublishPost` | `closeout.py` `push`, `post_pull_request` |
 | `Approved` | `closeout.py` `approved`, `require_approval` |
@@ -94,7 +96,7 @@ About 2 seconds. It rewrites `V/FactoryTables.tla` from the code, runs TLC 1.7.4
   python3 .claude/skills/verify-factory-stage-log/mutants.py
   ```
 
-  `mutants.py` (about 20 seconds) breaks the code in memory once per rule and requires `check` to catch each break. A `MISSED` line means that rule can no longer fail: fix the model or the rule, or replace the mutant in `MUTANTS` if the row it removed no longer exists.
+  `mutants.py` (about 20 seconds) breaks the code in memory and requires `check` to catch each break. A `MISSED` line means the model did not catch that mutation: fix the model or the rule, or replace the mutant in `MUTANTS` if the row it removed no longer exists.
 - Move the sync commit above to the new commit only after you have read the diff of the covered files since the old one and confirmed each row of the table still describes the code.
 
 ## Known findings at the sync commit
@@ -107,10 +109,10 @@ No finding is open at this sync commit. Each was replayed on the real code with 
 
 ## Scope
 
-Checked: every order of the actions above for one ticket, up to 2 builds on it and at most 1 failed log write (302 and 1,530 states).
+Checked: every order of the actions above for one ticket, up to 2 builds on it and at most 1 failed log write (398 and 1,758 distinct states with zero and one failed write, respectively).
 
 Assumed, not checked:
-- The coordinator logs nothing by hand except the commands an exit report prints, and runs them, in order, before the next procedure.
+- For an explicitly logged try-it before publish, the coordinator records `review` and `try-it` in order. The model combines those successful manual writes in `EnterTryIt`; publishing can still fill both stages in lazily. Other manual writes only replay the commands from an exit report, in order before the next procedure.
 - A process that is killed never reaches its exit report. Its warning names the stage that failed; the coordinator checks that stage in the log before anything else. The model does not cover a kill, and the retry is per process: a later process does not retry what an earlier one left unlogged.
 - `approved <ticket>` runs only while the pull request waits for Approve or was already verified; no fix round or publish after the merge; a build is retired only after it launched.
 - Each action's guard matches its procedure's real checks. These are hand-written from the code in the table.

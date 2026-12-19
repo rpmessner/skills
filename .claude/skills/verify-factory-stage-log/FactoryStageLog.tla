@@ -160,16 +160,27 @@ Work ==
   /\ UNCHANGED <<pos, kind, tree, launched, visible, pr, approval, builds>>
 
 \* launch.py round: prepared() refuses --self builds and design rounds.
-\* Findings on a report are a fix round (the factory's correct stage). A build
-\* that was already published is sent back to the factory's build stage. Gates
-\* passed with no pull request yet (publishing) is a fix round: correct.
-\* sent back at merge-approval or integrate (before or after Approve) is a fix
-\* round too: correct (FACTORY_STEPS).
+\* Review findings go to correct, including after publish's gates or PR post.
+\* A recording failure or owner problem at try-it goes back to build instead
+\* (factory.yaml, closeout.md Try it). Decide from pos, not from FACTORY_STEPS.
 Round ==
   /\ Idle /\ tree /\ launched /\ kind = "build" /\ pr # "merged"
-  /\ pos' = "fixing"
+  /\ pos' = IF pos = "try-it" THEN "building" ELSE "fixing"
   /\ Log("round")
   /\ UNCHANGED <<kind, tree, launched, commits, visible, pr, approval, builds>>
+
+\* closeout.md Try it before publish; dispatch/SKILL.md lets the coordinator
+\* record unscripted steps with loop_record.py stage. Combine the successful
+\* review and try-it commands; publish may still log both lazily without this
+\* action. A specified visible change can try it without a design pick.
+EnterTryIt ==
+  /\ Idle /\ tree /\ launched /\ commits /\ kind \notin Rounds /\ pr # "merged"
+  /\ pos \in {"building", "fixing", "awaiting", "approved"}
+  /\ pos' = "try-it"
+  /\ LET seq == <<"review", "try-it">> IN
+       /\ stage' = Last(stage, seq)
+       /\ logged' = Entries(stage, seq)
+  /\ UNCHANGED <<kind, tree, launched, commits, visible, pr, approval, builds, faults, unlogged, repair>>
 
 \* closeout.py publish through its gates step; read_build refuses design rounds.
 PublishGates ==
@@ -255,7 +266,7 @@ Finished == ~tree /\ builds = MaxBuilds /\ Idle /\ UNCHANGED vars
 
 Next ==
   \/ \E k \in {"build", "self", "round", "selfround"}, v \in BOOLEAN : Prepare(k, v)
-  \/ SelfStart \/ Launch \/ Restart \/ Work \/ Round
+  \/ SelfStart \/ Launch \/ Restart \/ Work \/ Round \/ EnterTryIt
   \/ PublishGates \/ PublishPost \/ OwnerApproves \/ Approved \/ Merge
   \/ RetireTicket \/ RetireBranch \/ RetireUnchanged \/ RetireDesign
   \/ Exit \/ RunPrintedCommand \/ Finished
@@ -277,6 +288,7 @@ At(p, stages) == (Settled /\ pos = p) => stage \in stages
 StartTracked    == /\ At("none", {"none"}) /\ At("prepared", {"prepare"})
                    /\ At("design", {"design"}) /\ At("building", {"build"})
 FixRoundTracked == At("fixing", {"correct"})
+TryItTracked    == At("try-it", {"try-it"})
 PublishTracked  == At("publishing", {"publish"})
 AwaitingTracked == At("awaiting", {"merge-approval"})
 ApprovedTracked == At("approved", {"integrate"})
