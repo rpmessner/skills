@@ -63,5 +63,7 @@ StepRows ==
   (<<"round", "merge-approval">> :> <<"review", "correct">>) @@
   (<<"round", "publish">> :> <<"review", "correct">>) @@
   (<<"round", "review">> :> <<"correct">>) @@
-  (<<"round", "try-it">> :> <<"build">>)
+  (<<"round", "try-it">> :> <<"build">>) @@
+  (<<"startup design fallback", "prepare">> :> <<"design">>) @@
+  (<<"startup fallback", "prepare">> :> <<"build">>)
 ====
