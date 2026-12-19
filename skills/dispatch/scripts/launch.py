@@ -673,6 +673,14 @@ def _entries(stages, error, reason, evidence, foreman):
     return [dict(to=to, reason=reason, evidence=evidence, foreman=foreman, error=str(error)) for to in stages]
 
 
+def _warn_unlogged(ticket, to, exc):
+    """Right when a write fails, so the warning survives a killed process: it names the stage and prints
+    no command (the retry may log it, and a printed command would then log it twice)."""
+    print(f'stage log not written for {ticket}: {exc}; stage {to} is not in the log yet. This process retries '
+          f'it at its next stage-log step; the exit report lists it if it is still unlogged.',
+          file=sys.stderr, flush=True)
+
+
 def _retry_unlogged(ticket, pending):
     """Retry the stages an earlier procedure in this process could not log: each once, in order.
     Stops at the first failure; the rest stay pending."""
@@ -684,6 +692,7 @@ def _retry_unlogged(ticket, pending):
                                               evidence=entry['evidence'], foreman=entry['foreman'])
         except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
             entry['error'] = str(exc)
+            _warn_unlogged(ticket, entry['to'], exc)
             break
         remaining.pop(0)
         mark = ' (off-graph)' if logged['graph'] == 'off-graph' else ''
@@ -723,6 +732,7 @@ def factory_step(ticket, procedure, *, reason, evidence):
         except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
             # The failed stage and every stage after it: none of them is in the log yet.
             _keep_unlogged(ticket, pending + _entries(stages[index:], exc, reason, evidence, foreman))
+            _warn_unlogged(ticket, to, exc)
             return
         mark = ' (off-graph)' if entry['graph'] == 'off-graph' else ''
         print(f"stage {ticket}: {entry['from']} -> {entry['to']}{mark}", file=sys.stderr, flush=True)

@@ -149,6 +149,16 @@ class FactoryStepFailureTest(unittest.TestCase):
                          [('start', 'select'), ('select', 'prepare'), ('prepare', 'build')])
         self.assertTrue(all(e['graph'] == 'allowed' for e in self.entries()))
 
+    def test_failed_write_warns_at_once_naming_the_stage_without_a_command(self):
+        self.fail_write(2)
+        err = self.step('prepare')  # select is logged; the prepare write fails
+        self.assertIn('stage log not written for sk-replay', err)
+        self.assertIn('stage prepare is not in the log yet', err)
+        self.assertIn('retries it at its next stage-log step', err)
+        self.assertNotIn('loop_record.py', err)  # no command: the retry may log it
+        # A killed process never reaches its exit report, so the warning above is what the coordinator reads.
+        self.assertEqual(self.printed_stages(self.process_exit()), ['prepare'])
+
     def test_double_failure_prints_the_recovery_for_both_stages(self):
         self.fail_write(2)  # the prepare write
         self.fail_write(3)  # the launch retry of prepare
