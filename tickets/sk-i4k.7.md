@@ -2,7 +2,7 @@
 id: sk-i4k.7
 title: "SkillOpt runs: confine Codex rollouts (no user MCP servers, pinned reasoning effort)"
 type: task
-status: open
+status: closed
 priority: 2
 parent: sk-i4k
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: sk-i4k.6
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-19
+close_reason: "Merged in PR 235: Codex rollouts run with --ignore-user-config (no user MCP servers) and a pinned medium reasoning effort; proven with a stub MCP server against the mock model."
+stage: "end"
 ---
 
 ## For you
