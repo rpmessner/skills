@@ -2,7 +2,7 @@
 id: sk-rh5
 title: "Build brief: stop only your own processes by PID, never pkill -f or killall"
 type: chore
-status: in_progress
+status: closed
 priority: 3
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: ["lesson"]
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-19
+close_reason: "Merged in PR 215"
+stage: "end"
 ---
 
 ## For you
@@ -39,3 +39,4 @@ No
 
 ## Notes
 - 2026-12-19 docket: Backlog: Created without an approved epic
+- 2026-12-19 user: Enforcement filed in dotfiles as dot-5j1 (refuse pkill -f and killall in block-dangerous-shell.sh); Backlog for the owner's Go.
