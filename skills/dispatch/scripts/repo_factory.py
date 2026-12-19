@@ -37,13 +37,17 @@ def factory_dir():
     return Path(os.getenv('DISPATCH_FACTORY_DIR') or FACTORY_DIR)
 
 
-def origin(checkout):
-    """(owner, name) of the checkout's GitHub origin, or None when there is none to compare."""
+def remote_names(checkout):
+    """Repository names of the checkout's GitHub remotes (origin, upstream, ...); empty when none."""
     env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
-    result = subprocess.run(['git', '-C', str(checkout), 'remote', 'get-url', 'origin'],
+    result = subprocess.run(['git', '-C', str(checkout), 'config', '--get-regexp', r'^remote\..*\.url$'],
                             capture_output=True, text=True, env=env)
-    match = GITHUB_RE.match(result.stdout.strip()) if result.returncode == 0 else None
-    return (match.group(1), match.group(2)) if match else None
+    names = set()
+    for line in result.stdout.splitlines() if result.returncode == 0 else ():
+        match = GITHUB_RE.match(line.partition(' ')[2].strip())
+        if match:
+            names.add(match.group(2))
+    return names
 
 
 def read(path, *, checkout=None):
@@ -56,10 +60,11 @@ def read(path, *, checkout=None):
         raise ValueError(f'repo factory file {path} is invalid:\n  ' + '\n  '.join(errors))
     house = data['x-house']
     owner, name = house['repo']['owner'], house['repo']['name']
-    actual = origin(checkout) if checkout is not None else None
-    if actual is not None and actual != (owner, name):
+    # By name, not owner: a fork's origin (another owner, as on work_mac) still names the same repo.
+    remotes = remote_names(checkout) if checkout is not None else set()
+    if remotes and name not in remotes:
         raise ValueError(f'repo factory file {path} names {owner}/{name}, '
-                         f'but this checkout is {actual[0]}/{actual[1]}')
+                         f'but this checkout\'s GitHub remotes are {", ".join(sorted(remotes))}')
     differences = tuple((item['stage'], item['note']) for item in house['differences'])
     return RepoFactory(path, owner, name, differences)
 

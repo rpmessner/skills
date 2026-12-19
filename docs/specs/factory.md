@@ -45,7 +45,8 @@ recorded stage changes show which paths are routine enough to hand to a determin
    file is `.factory/imports/house.yaml` in its main checkout, an OFS 0.2.0 import file
    (`import.schema.json`): `source: rpmessner/skills`, `path: factory`, no `ref` (dispatch follows the
    skills checkout it runs from), and a `workers` selector naming shared workers. House keys sit under
-   `x-house`: `repo` (`owner`, `name`, matching the checkout's origin) and `differences`, a list of
+   `x-house`: `repo` (`owner`, `name`; `name` must match a GitHub remote, so forks pass) and
+   `differences`, a list of
    `stage` (a shared stage) and `note`. Why: OFS puts import files at `imports/<alias>.yaml` under a
    factory root, so `.factory/` can later hold a full repo factory that extends the shared one without
    moving the file. A root `factory.repo.yaml` has no OFS meaning, and `factory/` would mix skills' own

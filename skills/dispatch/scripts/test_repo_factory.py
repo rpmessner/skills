@@ -119,9 +119,17 @@ class RepoFactoryTest(unittest.TestCase):
 
     def test_refuses_a_file_naming_another_repo(self):
         self.refused(VALID.replace('name: demo', 'name: docket'), 'names rpmessner/docket',
-                     'this checkout is rpmessner/demo')
+                     "this checkout's GitHub remotes are demo")
         self.git('remote', 'set-url', 'origin', 'https://github.com/rpmessner/docket.git')
         self.assertEqual(repo_factory.load(self.checkout).name, 'docket')
+
+    def test_a_fork_matches_by_repo_name(self):
+        self.git('remote', 'set-url', 'origin', 'git@github.com:someone/demo.git')
+        self.write(VALID)
+        self.assertEqual(repo_factory.load(self.checkout).name, 'demo')
+        self.git('remote', 'set-url', 'origin', 'git@github.com:someone/fork-of-demo.git')
+        self.git('remote', 'add', 'upstream', 'ssh://git@github.com/rpmessner/demo')
+        self.assertEqual(repo_factory.load(self.checkout).name, 'demo')
 
     def test_without_an_origin_the_name_is_not_compared(self):
         self.git('remote', 'remove', 'origin')
