@@ -28,6 +28,10 @@ tool = Path(sys.argv[0]).name
 args = sys.argv[1:]
 if tool == 'gh' and 'CODE_CWD' in os.environ:
     assert os.getcwd() == os.environ['CODE_CWD']
+if tool == 'docket' and args[:1] == ['slot']:
+    with (root/'slot-calls').open('a') as calls:
+        print(' '.join(args), file=calls)
+    sys.exit(0 if os.getenv('SLOT') else 2) if args == ['--help'] else sys.exit(int(os.getenv('SLOT_RELEASE_EXIT', '0')))
 if tool == 'docket' and args == ['branch', '--json']:
     assert Path.cwd() == root/'demo'
     if os.getenv('PAUSE_BRANCH'):
@@ -3103,6 +3107,16 @@ class FactoryStageTest(CloseoutTest):
         self.git(self.remote, 'update-ref', 'refs/heads/main', 'feat/demo')
         self.git(self.tree, 'branch', '--unset-upstream')
         self.cli(*RETIRE)
+
+    def test_retire_releases_self_slot(self):
+        self.env.update(SLOT='1')
+        self.retire_merged()
+        self.assertIn('slot release x-1 --json', (self.root/'slot-calls').read_text())
+
+    def test_retire_succeeds_when_slot_already_freed(self):
+        self.env.update(SLOT='1', SLOT_RELEASE_EXIT='2')  # docket freed the slot when the ticket closed
+        self.retire_merged()
+        self.assertEqual(json.loads((self.root/'stages').read_text())['x-1'], 'end')
 
     def test_retire_after_merge_logs_integrate_close_out_and_end(self):
         self.retire_merged()
