@@ -14,13 +14,16 @@ For `docket ready` and `docket stalled` throughout dispatch, use `--scope <epic>
 
 ## Build
 
-Build without asking again. Run `docket capacity --json` in-repo before and after each launch. Start only `unclaimed` IDs in `next`, except for design rounds with available capacity per `launch.md`. Null `remaining` grants no slots. Null `running`: Herdr unreadable, retry. Never set Go or limits.
+Build without asking again. Run `docket capacity --json` in-repo before and after each launch. For first starts, require the ID in `next` and a pickup of `unclaimed` or `waiting_for_slot`; design rounds follow [launch.md](launch.md#checks-and-recovery). Null `remaining` grants no slots. Null `running`: Herdr unreadable, retry. Never set Go or limits.
 
 - `map` pickups (Go'd `wayfinder:*` tickets and their map epics) are worked by the map session: don't launch, hold or count them. Until docket-pvj ships, hold one with `--waits-on <map id>`, never `--waits-on owner`, which files a meaningless owner step.
 
 ### Slots
 
-Leave capacity waits (`waiting_for_slot`) to docket; no hold or owner step. `global limit unset`: tell Ryan once in one line nothing can launch until he sets a build limit.
+1. **Start granted builds first.** On each wake, follow `docket capacity --json` → `next`, not the ID in `[docket] ready:`. For a prepared build, run only `python3 "$D/launch.py" start <ticket>`, even if `ready --go` still says `waiting_for_slot`. Check the existing `loop.md` for the filled brief and worktree if the pickup has changed to `unclaimed`.
+2. **Prepare while waiting.** For each new delegated Go build with `waiting_for_slot` and no grant or preparation yet, write and review the fills and run the normal [`launch.py go … --from <fills file>`](launch.md#launch-a-build-or-fix-round) this wake. `limit reached` means the brief and worktree are ready; confirm `prepared: true` under `waiting_for_slot` in `go-state.py`. Leave them in place for the next grant. If a slot opens during preparation and `go` launches, verify the terminal instead.
+
+Capacity waits need no hold or owner step. `global limit unset`: tell Ryan once in one line nothing can launch until he sets a build limit.
 
 ### Hold
 
