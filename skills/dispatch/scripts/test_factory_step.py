@@ -1,5 +1,5 @@
-"""factory_step with one stage-log write that fails: the recovery names every skipped stage,
-and a later procedure logs on-graph from the stage the log really holds."""
+"""factory_step with stage-log writes that fail: the next factory_step in the same process retries
+what is unlogged, and the exit report names every stage still unlogged, in order."""
 import contextlib
 import io
 import json
@@ -26,8 +26,10 @@ class FactoryStepFailureTest(unittest.TestCase):
         self.loop = Path(temp.name) / 'loop.md'
         self.loop.write_text(f'# Loop: {TICKET}\n\n- Tickets: {TICKET}\n')
         self.calls = 0
-        self.fail_at = None  # record_stage call number that fails once
+        self.fail_calls = set()  # record_stage call numbers that fail
         self.docket_stage = None
+        launch._UNLOGGED.clear()
+        self.addCleanup(launch._UNLOGGED.clear)
 
         def fake_docket(*args):
             if args[:3] == ('doc', 'path', 'loop'):
@@ -43,7 +45,7 @@ class FactoryStepFailureTest(unittest.TestCase):
 
         def failing_record_stage(*args, **kwargs):
             self.calls += 1
-            if self.calls == self.fail_at:
+            if self.calls in self.fail_calls:
                 raise ValueError('docket stage timed out')
             return real_record_stage(*args, **kwargs)
 
@@ -69,10 +71,18 @@ class FactoryStepFailureTest(unittest.TestCase):
             launch.factory_step(TICKET, procedure, reason='r', evidence='e')
         return err.getvalue()
 
-    def fail_next_write(self, nth=1):
-        self.fail_at = self.calls + nth
+    def process_exit(self):
+        """The process ends: its recovery is printed. Returns the printed text."""
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            launch.report_unlogged()
+        return err.getvalue()
 
-    def printed_stages(self, text):
+    def fail_write(self, nth=1):
+        self.fail_calls.add(self.calls + nth)
+
+    @staticmethod
+    def printed_stages(text):
         """The --to stage of each printed recovery command, in print order."""
         stages = []
         for line in text.splitlines():
@@ -89,51 +99,65 @@ class FactoryStepFailureTest(unittest.TestCase):
                 loop_record.record_stage(TICKET, words[words.index('--to') + 1],
                                          reason='r', evidence='e', foreman='t1')
 
-    def test_failed_second_write_prints_every_remaining_stage_in_order(self):
+    def test_failed_second_write_leaves_every_remaining_stage_for_the_exit_report(self):
         self.step('prepare')
-        self.step('launch')  # the build is at build
-        self.fail_next_write(2)
-        err = self.step('publish visible')  # build -> review -> try-it -> publish; the second write fails
-        self.assertIn('stage log not written', err)
+        self.step('launch')
+        self.process_exit()
+        self.fail_write(2)
+        self.step('publish visible')  # build -> review -> try-it -> publish; the second write fails
         self.assertEqual(self.stage(), 'review')
-        self.assertEqual(self.printed_stages(err), ['try-it', 'publish'])
+        self.assertEqual(self.printed_stages(self.process_exit()), ['try-it', 'publish'])
 
-    def test_printed_recovery_logs_every_skipped_stage_on_graph(self):
-        self.fail_next_write(2)
-        err = self.step('prepare')  # select, then prepare fails
-        self.assertEqual(self.stage(), 'select')
-        self.assertEqual(self.printed_stages(err), ['prepare'])
-        self.run_printed(err)
-        self.assertEqual(self.stage(), 'prepare')
-        self.assertEqual(self.docket_stage, 'prepare')
+    def test_printed_recovery_run_in_order_brings_the_log_to_the_procedure_end(self):
+        self.step('prepare')
+        self.step('launch')
+        self.process_exit()
+        self.fail_write(2)
+        self.step('publish visible')
+        self.run_printed(self.process_exit())
+        self.assertEqual(self.stage(), 'publish')
+        self.assertEqual(self.docket_stage, 'publish')
+        self.step('published')  # a later procedure, in a new process, logs on-graph
+        self.assertEqual(self.stage(), 'merge-approval')
         self.assertTrue(all(e['graph'] == 'allowed' for e in self.entries()))
 
     def test_later_procedures_log_on_graph_after_a_failed_write(self):
-        self.fail_next_write(1)
-        err = self.step('prepare')  # the first write fails: both stages are printed
-        self.assertEqual(self.printed_stages(err), ['select', 'prepare'])
+        self.fail_write(1)
+        self.step('prepare')  # the first write fails: both stages are unlogged
+        self.assertEqual(self.printed_stages(self.process_exit()), ['select', 'prepare'])
         self.assertEqual(self.entries(), [])
-        self.run_printed(err)
+        self.run_printed('python3 "$D/loop_record.py" stage %s --to select --reason r --evidence e\n'
+                         'python3 "$D/loop_record.py" stage %s --to prepare --reason r --evidence e' % (TICKET, TICKET))
         self.step('launch')
         self.assertEqual(self.stage(), 'build')
         self.step('abandoned')
         self.step('prepare')  # a later prepare, after the build ended
-        self.assertEqual(self.stage(), 'prepare')
         self.assertEqual([(e['from'], e['to']) for e in self.entries()][-2:],
                          [('start', 'select'), ('select', 'prepare')])
         self.assertTrue(all(e['graph'] == 'allowed' for e in self.entries()))
 
-    def test_recovery_after_a_fault_on_publish_visible_matches_the_factory_path(self):
+    def test_failed_prepare_write_under_self_is_logged_by_launch_retry(self):
+        # go --self: prepare and launch run in one process, so the coordinator never runs a printed command between them.
+        self.fail_write(2)
+        self.step('prepare')  # select is logged; the prepare write fails
+        self.assertEqual(self.stage(), 'select')
+        self.step('launch')  # the retry logs prepare, then launch logs build
+        self.assertEqual(self.stage(), 'build')
+        self.assertEqual(self.docket_stage, 'build')
+        self.assertEqual(self.process_exit(), '')
+        self.assertEqual([(e['from'], e['to']) for e in self.entries()],
+                         [('start', 'select'), ('select', 'prepare'), ('prepare', 'build')])
+        self.assertTrue(all(e['graph'] == 'allowed' for e in self.entries()))
+
+    def test_double_failure_prints_the_recovery_for_both_stages(self):
+        self.fail_write(2)  # the prepare write
+        self.fail_write(3)  # the launch retry of prepare
         self.step('prepare')
         self.step('launch')
-        self.fail_next_write(2)
-        err = self.step('publish visible')
-        self.run_printed(err)
-        self.assertEqual(self.stage(), 'publish')
-        self.assertEqual(self.docket_stage, 'publish')
-        self.step('published')
-        self.assertEqual(self.stage(), 'merge-approval')
-        self.assertTrue(all(e['graph'] == 'allowed' for e in self.entries()))
+        self.assertEqual(self.stage(), 'select')
+        self.assertEqual(self.printed_stages(self.process_exit()), ['prepare', 'build'])
+        self.assertEqual(self.stage(), 'select')
+        self.assertFalse(any(e['graph'] == 'off-graph' for e in self.entries()))
 
 
 if __name__ == '__main__':
