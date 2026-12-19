@@ -2,7 +2,7 @@
 id: sk-xr6.7
 title: "Spec phase 2: the Elixir runner as foreman"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: ["sk-u5k","sk-xr6.1","sk-xr6.2","sk-xr6.3","sk-xr6.4","sk-xr6.5","sk-xr6.6"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-18
-closed: null
-close_reason: null
-stage: "correct"
+closed: 2026-12-19
+close_reason: "Merged in PR 234: phase-2 factory runner spec and design pack, with the owner's D1-D6 answers as decisions 34-39. Next: foreman repo onboarding (owner, in its main checkout), sk-k6c, then to-tickets for the runner build."
+stage: "close-out"
 ---
 
 ## For you

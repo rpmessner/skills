@@ -2,7 +2,7 @@
 id: sk-v2t
 title: "Factory fallback: out of Anthropic credits switches to cheaper GPT tiers"
 type: feature
-status: in_progress
+status: closed
 priority: 1
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-19
+close_reason: "Merged in PR 233: credit errors limit every anthropic/* model; fallback haiku → sonnet → opus → gpt-6.2-sol; complex slices fall back to gpt-6.3-astra; a Sol build's second fix round steps up to Astra."
+stage: "end"
 ---
 
 ## For you
