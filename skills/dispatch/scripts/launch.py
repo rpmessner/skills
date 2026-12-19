@@ -452,6 +452,8 @@ def show_models():
     print(f'Default: {house["builder"]}')
     print(f'Source: {house["source"]}')
     print(f'Fallback: {", ".join(house["fallback"])}')
+    print(f'Complex: {house["complex"]}, fallback {house["complex_fallback"]}')
+    print(f'Step-up: {house["step_from"]} -> {house["step_to"]} at fix round {house["step_at"]}')
     for name in ('model', 'fallback'):
         stale = fallback.STATE / name
         if stale.exists():
@@ -567,8 +569,10 @@ def launch_model(ticket, complex_slice=False):
     marks = fallback.limits()
     if preferred not in marks:
         return preferred
-    harnesses = {fallback.parse(entry)[0] for entry in [preferred, *house['fallback']] if fallback.valid(entry)}
-    return fallback.choose(ticket, fallback.catalog(harnesses), marks, preferred)
+    prefer = house['complex_fallback'] if complex_slice else None
+    harnesses = {fallback.parse(entry)[0] for entry in [preferred, prefer, *house['fallback']]
+                 if entry and fallback.valid(entry)}
+    return fallback.choose(ticket, fallback.catalog(harnesses), marks, preferred, prefer=prefer)
 
 
 def restart_model(ticket, recorded):
@@ -1114,7 +1118,8 @@ def prepare_round(ticket, source=None):
                                repo=Path.cwd(), report=report, previous_report=fields['Report'],
                                base=fields['Base SHA'], name=fields['Build name'], model=test_model)
         if source:
-            body = render(body, source, previous)
+            # The loop's Design lines are the one source of the pick; a fills file may not carry another.
+            body = render(body, source, previous, design=fields['Design'] or None)
         updates = {'Coordinator': coordinator, 'Brief': brief, 'Report': report,
                    'Fix rounds': int(fields['Fix rounds']) + 1, 'Round HEAD': head}
         if own:
@@ -1138,7 +1143,7 @@ MARKER = re.compile(r'^<<FILL: (.+?)>>(\r?\n|\Z)', re.MULTILINE)
 HEADING = re.compile(r'^## ([^\r\n]+)\r?\n?', re.MULTILINE)
 
 
-def render(text, source, previous=None):
+def render(text, source, previous=None, design=None):
     parts = HEADING.split(source.read_bytes().decode())
     sections = {}
     errors = []
@@ -1148,6 +1153,12 @@ def render(text, source, previous=None):
         if name in sections:
             errors.append(f'duplicate: {name}')
         sections[name] = body
+    if design:
+        # Quote lines under Specified are refreshed from docket at start, so they do not count here.
+        given = [line for line in sections.get('Design', '').splitlines() if line.strip() and not line.startswith('> ')]
+        if 'Design' in sections and given != design:
+            errors.append('Design: fills disagree with loop.md; leave ## Design out of the findings file')
+        sections['Design'] = '\n'.join(design) + '\n'
 
     if previous:
         if not sections.get('This round', '').strip():
@@ -1350,6 +1361,15 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
         stuck = resuming and model is None and int(fields['Fix rounds']) > house['stuck_after']
         if stuck:
             selected = fallback.newest_fable(fallback.fable_models(house['fable_query']), house['fable_query'])
+        # Step-up: a build on the cheaper tier moves up on its second fix round instead of spending more there.
+        step_up = (resuming and model is None and not stuck and recorded_spec == house['step_from']
+                   and int(fields['Fix rounds']) >= house['step_at'])
+        if step_up and house['step_to'] in fallback.limits():
+            print(f'launch: step-up target {house["step_to"]} is limited; round stays on {selected}', file=sys.stderr)
+            step_up = False
+        if step_up:
+            selected = house['step_to']
+        moving = stuck or step_up
         # A build pinned by an explicit --model keeps its pin unless limited; then the factory picks.
         if restart and model is None and policy not in ('default', 'complex'):
             chosen = restart_model(ticket, selected)
@@ -1406,7 +1426,9 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
             stalled = json.loads(output('docket', 'stalled', *flags, '--json'))['tickets'] if rows else []
             accounted = next((row for row in stalled if row['id'] == ticket), None)
             check_round_pickup(ticket, rows[0] if rows else None, shown, accounted, live)
-        elif not proposal and pickups != ['unclaimed']:
+        # Docket capacity grants slots on read (docket-nwi.11) while ready --go still ranks per read
+        # (until docket-nwi.17), so a granted ticket can show waiting_for_slot there.
+        elif not proposal and pickups != ['unclaimed'] and not (in_next and pickups == ['waiting_for_slot']):
             raise ValueError(f'{ticket} not unclaimed in docket ready --go')
         if not resuming and not restart:
             available(name, tickets, tree)
@@ -1415,7 +1437,8 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
             if not ((resuming or restart or adopted) and capacity.get('status') == 'available' and type(remaining) is int and remaining > 0):
                 raise ValueError(f'{ticket} not in docket capacity next')
 
-        prompt = f'Read {brief} and do what it says.'
+        # The worker file holds the fixed builder rules; the brief holds only this build's task.
+        prompt = f'{fallback.worker_body()}\n\nRead {brief} and do what it says.'
         if harness == 'agy':
             settings = json.dumps({'trustedWorkspaces': [str(tree)]}, separators=(',', ':'))
             run_cmd = ['agy', '--settings', settings, '--model', model_name,
@@ -1428,9 +1451,10 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
                    '--', 'env', f'DEVSERVE_OWNER={name}', *run_cmd]
         approved = check_approval(design, tickets, launching=not resuming, records=False)
         live_model = None
-        if effect == 'send' and stuck:
+        if effect == 'send' and moving:
             if recorded_harness != 'pi' or harness != 'pi':
-                raise ValueError(f'{ticket}: stuck round needs {selected}; a {recorded_harness} build cannot '
+                kind = 'stuck' if stuck else 'step-up'
+                raise ValueError(f'{ticket}: {kind} round needs {selected}; a {recorded_harness} build cannot '
                                  'switch harness in place; ask Ryan')
             live_model = fallback.screen(live, fallback.catalog())[0]
         instruct.check_stops(tickets)  # Do not change Design on a refused start.
@@ -1468,7 +1492,7 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
             round_guard['committed'] = True  # From here a refusal must persist for the retry.
             print(round_guard['brief'], flush=True)  # Announce the brief only once it is committed.
         if effect == 'send':
-            if stuck and live_model != selected:
+            if moving and live_model != selected:
                 switch_live_model(live, selected)
             send_to_build(live, prompt, harness=harness)
         # A refused send is retryable; even a failed run can leave a live terminal.
@@ -1777,7 +1801,10 @@ def switch(ticket):
             record.write('\n')
         note(record, 'Usage limit', f'{ticket} {address} {old}: {error}')
         note(record, 'Fallback attempt', event)
-        target = fallback.choose(ticket, listed, marks, old, harness='pi')
+        # A complex slice falls back to its own tier, not the general list.
+        policy = loop_record.fields(text).get('Model policy')
+        prefer = fallback.house()['complex_fallback'] if policy == 'complex' else None
+        target = fallback.choose(ticket, listed, marks, old, harness='pi', prefer=prefer)
 
         def send(command):
             if guard() != (turn, app):

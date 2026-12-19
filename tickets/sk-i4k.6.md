@@ -2,7 +2,7 @@
 id: sk-i4k.6
 title: "SkillOpt Phase 0b: hooks inside a Codex session, and quota per attempt"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: sk-i4k
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "merge-approval"
+closed: 2026-12-19
+close_reason: "Merged in PR 221: Phase 0b passed. House shell guard wired per codex exec blocked the planted rm in two real Codex sessions (check 7); usage measured in credits per call, 1.342 total (check 8). Model was luna/sol per owner, not astra; run approval decides model and ceiling. Follow-ups: sk-i4k.7, sk-uye."
+stage: "end"
 ---
 
 ## For you

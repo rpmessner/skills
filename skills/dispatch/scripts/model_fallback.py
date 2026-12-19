@@ -99,6 +99,16 @@ def catalog(harnesses=None):
     return listed
 
 
+def worker_body():
+    """The builder worker file's body: the fixed builder rules that open every build prompt."""
+    base = Path(os.getenv('DISPATCH_FACTORY_DIR') or FACTORY_DIR)
+    text = (base/'workers/builder/worker.md').read_text().replace('\r\n', '\n')
+    match = re.match(r'---\n.*?\n---\n(.*)\Z', text, re.S)
+    if not match or not match[1].strip():
+        raise ValueError('factory: builder worker.md needs a body with the builder rules')
+    return match[1].strip()
+
+
 def house():
     """Read the builder model and x-house model rules from the factory, refusing a broken factory."""
     base = Path(os.getenv('DISPATCH_FACTORY_DIR') or FACTORY_DIR)
@@ -125,6 +135,10 @@ def house():
     fallback = models.get('fallback')
     if not isinstance(fallback, list) or not fallback:
         raise ValueError('factory: x-house.models.fallback needs at least one entry')
+    complex_slice = models.get('complexSlice')
+    step = models.get('stepUp')
+    if not isinstance(step, dict) or type(step.get('atFixRound')) is not int or step['atFixRound'] < 1:
+        raise ValueError('factory: x-house.models.stepUp.atFixRound must be a positive integer')
     stuck = models.get('stuckReview')
     if not isinstance(stuck, dict) or type(stuck.get('afterFixRounds')) is not int or stuck['afterFixRounds'] < 1:
         raise ValueError('factory: x-house.models.stuckReview.afterFixRounds must be a positive integer')
@@ -136,7 +150,11 @@ def house():
                           model=(worker.get('harness') or {}).get('model')), 'builder worker harness'),
         source=base/'workers/builder/worker.md',
         fallback=list(dict.fromkeys(spec(entry, 'fallback entry') for entry in fallback)),
-        complex=spec(models.get('complexSlice'), 'x-house.models.complexSlice'),
+        complex=spec(complex_slice, 'x-house.models.complexSlice'),
+        complex_fallback=spec((complex_slice or {}).get('fallback'), 'x-house.models.complexSlice.fallback'),
+        step_from=spec(step.get('from'), 'x-house.models.stepUp.from'),
+        step_to=spec(step.get('to'), 'x-house.models.stepUp.to'),
+        step_at=step['atFixRound'],
         stuck_after=stuck['afterFixRounds'],
         fable_query=selector[1],
     )
@@ -221,15 +239,54 @@ def limits():
     return active
 
 
+def provider(spec):
+    """The Pi provider of a spec, or None for agy, whose models share no API account."""
+    harness, model = parse(spec)
+    return model.partition('/')[0] if harness == 'pi' else None
+
+
+def credit_error(reason):
+    return isinstance(reason, str) and bool(CREDIT.search(reason))
+
+
+def provider_models(spec):
+    """Every known Pi model of the spec's provider: the factory's entries and what Pi lists."""
+    name = provider(spec)
+    if name is None:
+        return [spec]
+    known = {spec}
+    try:
+        rules = house()
+        known.update([rules['builder'], rules['complex'], rules['complex_fallback'],
+                      rules['step_from'], rules['step_to'], *rules['fallback']])
+    except (OSError, ValueError):
+        pass
+    try:
+        known.update(pi_catalog())
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return sorted(item for item in known if valid(item) and provider(item) == name)
+
+
 def update(model, error=None, *, until=None):
     key = canonical(model)
+    # Out of credit is the provider's account, not one model: it limits them all until the owner tops up.
+    wide = provider_models(key) if credit_error(error) else None
     STATE.mkdir(parents=True, exist_ok=True)
     # Coordinators in different repos share marks, not their checkout locks.
     with (STATE/'limited.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         marks = limits()
         if error is None:
-            marks.pop(key, None)
+            cleared = marks.pop(key, None)
+            if cleared and credit_error(cleared.get('reason')) and provider(key):
+                for name in [name for name, mark in marks.items()
+                             if provider(name) == provider(key) and credit_error(mark.get('reason'))]:
+                    marks.pop(name)
+        elif wide:
+            reset = timestamp(until).isoformat() if until is not None else None
+            for name in wide:
+                marks[name] = dict(reason=error, until=reset)
         else:
             reset = timestamp(until).isoformat() if until is not None else reset_time(error)
             marks[key] = dict(reason=error, until=reset)
@@ -240,7 +297,8 @@ def update(model, error=None, *, until=None):
         return marks
 
 
-def choose(ticket, listed, marks, current=None, *, harness=None):
+def choose(ticket, listed, marks, current=None, *, harness=None, prefer=None):
+    """The next listed unlimited fallback after current; prefer (a complex slice's fallback) comes first."""
     entries = order()
     current_key = canonical(current) if current and valid(current) else current
     if current_key in entries:
@@ -254,6 +312,11 @@ def choose(ticket, listed, marks, current=None, *, harness=None):
             print(f'launch: skipping unlisted fallback {entry}', file=sys.stderr)
         elif entry != current_key and entry not in marks:
             candidates.append(entry)
+    if prefer is not None and (harness is None or parse(prefer)[0] == harness):
+        key = canonical(prefer)
+        if key in listed and key != current_key and key not in marks:
+            return key
+        print(f'launch: complex-slice fallback {key} unavailable; using the fallback list', file=sys.stderr)
     if candidates:
         return candidates[0]
     question = shlex.join(['docket', 'question', 'new', '--ticket', ticket, '--kind', 'choice',
@@ -267,7 +330,10 @@ def choose(ticket, listed, marks, current=None, *, harness=None):
 # Never search scrollback, prompts, command echoes or the launch argv for a model.
 FOOTER = re.compile(r'^(?:Current model: (\S+)|(?:.*\s{2,})?(?:\(([^() ]+)\) )?(\S+) • (?:off|minimal|low|medium|high|xhigh|max))$')
 AGY_FOOTER = re.compile(r'^(?:Current model: agy:(\S+)|(?:.*\s{2,})?(?:auto|plan|accept-edits|manual)\s+·\s+(.+?)\s+·\s+(none|low|medium|high|xhigh|max))$', re.I)
-LIMIT = re.compile(r"(?:HTTP(?:/\d[.\d]*)? )?429\b|(?:rate[ _-]?limit(?:ed|_error)?|too many requests)\b|"
+# Anthropic's out-of-credit refusal: HTTP 400 invalid_request_error. Pi renders the SDK message as
+# Error: 400 {"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low ..."},...}
+CREDIT = re.compile(r'credit balance is too low', re.I)
+LIMIT = re.compile(r"credit balance is too low|(?:HTTP(?:/\d[.\d]*)? )?429\b|(?:rate[ _-]?limit(?:ed|_error)?|too many requests)\b|"
                    r"(?:you(?:'ve| have)? (?:hit|reached|exceeded) (?:your |the |a )?)?(?:extra[ -])?usage[ _-]limit\b|"
                    r"extra[ -]usage (?:is )?(?:disabled|exhausted|not enabled)|"
                    r"(?:individual )?quota (?:reached|exceeded)\b", re.I)
@@ -388,6 +454,22 @@ def agy_screen(address, model_map):
 PI_HINT = re.compile(r'If this looks like a pi bug, use /bug\b.*', re.I)
 
 
+# A provider error with a JSON body, as Pi shows Anthropic API errors; long ones wrap over several lines.
+JSON_ERROR = re.compile(r'(?:Provider )?Error: \d{3} \{.*\}', re.I)
+EXAMPLE = re.compile(r'(?i)\b(?:example|quote|sample|fixture)\b|```')
+
+
+def wrapped_error(body, most=8):
+    """Rejoin the screen's last lines into one JSON-body error when the wrap starts at its Error: line."""
+    for start in range(len(body) - 2, max(len(body) - most, 0) - 1, -1):
+        if re.match(r'(?:Provider )?Error: ', body[start], re.I):
+            joined = ' '.join(body[start:])
+            if JSON_ERROR.fullmatch(joined) and not (start and EXAMPLE.search(body[start - 1])):
+                return joined
+            return None
+    return None
+
+
 def refusal(body, native=None):
     """Return the limit error from hc's native error message, else from the screen's last line."""
     # Pi's own error text is not screen prose, and a wrapped screen error is split across lines.
@@ -405,6 +487,9 @@ def refusal(body, native=None):
         match = re.fullmatch(r'(?:Provider )?Error: (.+)', error, re.I)
         if (match and LIMIT.search(match[1])) or AGY_QUOTA.search(error):
             return error
+    error = wrapped_error(body)
+    if error and LIMIT.search(error):
+        return error
     raise ValueError('no current provider limit error; inspect terminal')
 
 
