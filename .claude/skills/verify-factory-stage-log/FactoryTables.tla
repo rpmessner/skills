@@ -15,6 +15,7 @@ Edges == {
   <<"prepare", "build">>,
   <<"prepare", "design">>,
   <<"publish", "merge-approval">>,
+  <<"publish", "review">>,
   <<"review", "build">>,
   <<"review", "correct">>,
   <<"review", "publish">>,
@@ -54,6 +55,7 @@ StepRows ==
   (<<"round", "build">> :> <<"review", "correct">>) @@
   (<<"round", "correct">> :> <<"review", "correct">>) @@
   (<<"round", "merge-approval">> :> <<"review", "build">>) @@
+  (<<"round", "publish">> :> <<"review", "correct">>) @@
   (<<"round", "review">> :> <<"correct">>) @@
   (<<"round", "try-it">> :> <<"build">>)
 ====

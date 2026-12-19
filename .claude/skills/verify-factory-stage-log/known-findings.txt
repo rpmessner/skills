@@ -3,10 +3,8 @@
 # never add a line to quiet a NEW finding without reporting it.
 NoFaults | AwaitingTracked | build is awaiting | log says integrate
 NoFaults | FixRoundTracked | build is fixing | log says integrate
-NoFaults | FixRoundTracked | build is fixing | log says publish
 NoFaults | PublishTracked | build is publishing | log says integrate
 NoFaults | StartTracked | build is building | log says integrate
-NoFaults | StartTracked | build is building | log says publish
 OneFault | ApprovedTracked | build is approved | log says prepare
 OneFault | ApprovedTracked | build is approved | log says review
 OneFault | ApprovedTracked | build is approved | log says select
@@ -22,7 +20,6 @@ OneFault | EndTracked | build is ended | log says review
 OneFault | EndTracked | build is ended | log says select
 OneFault | EndTracked | build is ended | log says try-it
 OneFault | FixRoundTracked | build is fixing | log says integrate
-OneFault | FixRoundTracked | build is fixing | log says publish
 OneFault | FixRoundTracked | build is fixing | log says review
 OneFault | FixRoundTracked | build is fixing | log says select
 OneFault | MergedTracked | build is merged | log says integrate
@@ -45,7 +42,6 @@ OneFault | PublishTracked | build is publishing | log says try-it
 OneFault | StartTracked | build is building | log says correct
 OneFault | StartTracked | build is building | log says integrate
 OneFault | StartTracked | build is building | log says prepare
-OneFault | StartTracked | build is building | log says publish
 OneFault | StartTracked | build is building | log says review
 OneFault | StartTracked | build is building | log says select
 OneFault | StartTracked | build is design | log says prepare

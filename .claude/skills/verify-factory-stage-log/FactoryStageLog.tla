@@ -126,10 +126,11 @@ Work ==
 
 \* launch.py round: prepared() refuses --self builds and design rounds.
 \* Findings on a report are a fix round (the factory's correct stage). A build
-\* that was already published is sent back to the factory's build stage.
+\* that was already published is sent back to the factory's build stage. Gates
+\* passed with no pull request yet (publishing) is a fix round: correct.
 Round ==
   /\ Idle /\ tree /\ launched /\ kind = "build" /\ pr # "merged"
-  /\ pos' = IF pos \in {"publishing", "awaiting", "approved"} THEN "building" ELSE "fixing"
+  /\ pos' = IF pos \in {"awaiting", "approved"} THEN "building" ELSE "fixing"
   /\ Log("round")
   /\ UNCHANGED <<kind, tree, launched, commits, visible, pr, approval, builds>>
 
