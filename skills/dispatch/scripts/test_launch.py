@@ -206,8 +206,12 @@ elif name == 'docket' and args[0] == 'show' and args[2:] == ['--json']:
                           visual_quote='Align left.\\nKeep it blue.' if specified else None,
                           go=None, blocked_by=['demo-2'], **({'stage': stages[args[1]]} if args[1] in stages else {}))))
 elif name == 'docket' and args == ['slot', '--help']:
+    if os.getenv('FAIL_RELEASE_PROBE') and Path('self-slot-taken').exists():
+        sys.exit(1)
     sys.exit(int(os.getenv('SLOT_HELP_EXIT', '0' if os.getenv('SLOT') else '2')))
 elif name == 'docket' and args[:1] == ['slot']:
+    if args[1:2] == ['self'] and os.getenv('FAIL_RELEASE_PROBE'):
+        Path('self-slot-taken').touch()
     print(os.getenv('SLOT_REPLY', '{"state":"granted"}'))
     print(os.getenv('SLOT_ERR', ''), end='', file=sys.stderr)
     if args[1:2] == ['ask'] and 'GRANT_AFTER_ASK' in os.environ:
@@ -2200,6 +2204,14 @@ else:
         self.env['READY'] = 'not json'  # the claim read fails after prepare
         self.go('--self', '--design', 'none', code=2)
         self.assertEqual(self.slot_calls(), [['self', 'demo-1', '--json'], ['release', 'demo-1', '--json']])
+
+    def test_self_build_release_probe_failure_does_not_mask_failed_claim(self):
+        self.slots()
+        self.grants(('demo-1', 'new', '2099-01-01T00:00:00Z'))
+        self.env.update(READY='not json', FAIL_RELEASE_PROBE='1')
+        error = self.go('--self', '--design', 'none', code=2)
+        self.assertIn('slot release demo-1 skipped', error)
+        self.assertIn('Expecting value', error)
 
     def test_granted_slot_starts_while_ready_says_waiting(self):
         # docket-nwi.11: capacity grants on read; ready --go can still say waiting_for_slot.

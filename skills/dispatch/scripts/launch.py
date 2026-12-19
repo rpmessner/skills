@@ -1370,9 +1370,14 @@ def slot_self(ticket):
 
 def release_slot(ticket):
     """Give back a self build's slot. Best effort: docket may have freed it already, and retire must not fail on that."""
-    if not slots_supported():
+    try:
+        if not slots_supported():
+            return
+        result = subprocess.run(['docket', 'slot', 'release', ticket, '--json'],
+                                capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError, ValueError) as exc:
+        print(f'launch: slot release {ticket} skipped: {exc}', file=sys.stderr)
         return
-    result = subprocess.run(['docket', 'slot', 'release', ticket, '--json'], capture_output=True, text=True, timeout=60)
     if result.returncode:
         print(f'launch: slot release {ticket} skipped: {result.stderr.strip() or result.stdout.strip()}', file=sys.stderr)
 
