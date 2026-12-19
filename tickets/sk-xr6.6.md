@@ -2,7 +2,7 @@
 id: sk-xr6.6
 title: "Formal check: nothing integrates without Approve on the current head"
 type: task
-status: open
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: ["sk-xr6.4"]
@@ -11,8 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-18
-closed: null
-close_reason: null
+closed: 2026-12-19
+close_reason: "Merged in PR 202: verify-factory-stage-log (TLA+/TLC model of the dispatch stage log against factory.yaml; mutants caught; findings filed as sk-xr6.8-.10). Owner answer sk-q-0a5c823a822094b8 option A; the Approve-on-head check is sk-xr6.11."
+stage: "end"
 ---
 
 ## For you
