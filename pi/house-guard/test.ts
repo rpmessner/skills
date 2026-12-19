@@ -376,8 +376,13 @@ for (const command of [`echo x > "${docketHome}/requests.json"`, `rm "${docketHo
 	`/usr/bin/rm -rf "${join(dataHome, "other")}"`, "rm -rf notes", `mv "${docketHome}/requests.json" "${dataHome}"`]) cli({ command }, "allow");
 // Isolate Pi's path check from the installed dotfiles hook's own Python requirements.
 const compatibleHook = join(repo, "compatible.py");
-writeFileSync(compatibleHook, `def file_write(path, cwd):\n    assert path == cwd / 'notes.md'\n`);
+writeFileSync(compatibleHook, `def file_write(path, cwd):
+    if path.name == 'owner-refusal.md':
+        raise ValueError('ordinary owner refusal')
+    assert path == cwd / 'notes.md'
+`);
 cli({ path: "notes.md" }, "allow", compatibleHook);
+cli({ path: "owner-refusal.md" }, "Docket: ask the owner through a docket question.", compatibleHook);
 const brokenHook = join(repo, "broken.py");
 writeFileSync(brokenHook, `raise AttributeError("missing fixture API")\n`);
 cli({ path: "notes.md" }, "AttributeError: missing fixture API", brokenHook);
@@ -639,6 +644,33 @@ process.env.HOUSE_GUARD_HOOKS_DIR = bin;
 const scratch = await import(new URL("./index.ts?scratch", import.meta.url).href);
 if (previous === undefined) delete process.env.HOUSE_GUARD_HOOKS_DIR;
 else process.env.HOUSE_GUARD_HOOKS_DIR = previous;
+const timeoutMessage = "git did not answer within 2 seconds, so the guard could not tell whether this path is a docket record. Try again once git responds.";
+const queryMessage = "Check docket guard paths --json and run task docket:install if outdated.";
+writeFileSync(join(bin, "docket-owner.py"), `class QueryFailure(ValueError):
+    pass
+
+class GitTimeout(QueryFailure):
+    pass
+
+def file_write(path, cwd):
+    if path.name == 'git-timeout.md':
+        raise GitTimeout(${JSON.stringify(timeoutMessage)})
+    if path.name == 'query-failure.md':
+        raise QueryFailure(${JSON.stringify(queryMessage)})
+    raise ValueError('ordinary owner refusal')
+`);
+const scratchCall = register(scratch.default);
+for (const [path, reason] of [
+	["git-timeout.md", timeoutMessage],
+	["query-failure.md", queryMessage],
+	["owner-refusal.md", "Docket: ask the owner through a docket question."],
+]) {
+	assert.deepEqual(await scratchCall({ type: "tool_call", toolName: "write",
+		input: { path, content: "change" } }, { cwd: repo }),
+		{ block: true, reason: `BLOCKED: docket-owner.py: ${reason}` }, path);
+	console.log(`ok   scratch write refusal: ${path}`);
+}
+
 writeFileSync(join(bin, "block-sensitive-commit.sh"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
 const shellHook = join(bin, "block-dangerous-shell.sh");
 for (const status of [0, 2]) {
