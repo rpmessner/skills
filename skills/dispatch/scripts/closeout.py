@@ -813,7 +813,8 @@ def gates(a):
         # A failed gate leaves the build where review found it, so its fix round reads as findings.
         # A rerun after a moved base stays in publish, already logged.
         LAUNCH['factory_step'](a.ticket, 'publish visible' if a.marked else 'publish',
-                               reason='review passed and the gates pass; publishing', evidence=f'head {a.head}')
+                               reason='review passed and the gates pass; publishing', evidence=f'head {a.head}',
+                               head=a.head)
 
 
 class GateFailure(ValueError):

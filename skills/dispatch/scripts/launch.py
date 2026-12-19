@@ -651,8 +651,11 @@ _REPORT = []    # the exit report is registered once
 
 
 def _stage_args(ticket, entry):
-    return ['stage', ticket, '--to', entry['to'], '--reason', entry['reason'], '--evidence', entry['evidence'],
+    args = ['stage', ticket, '--to', entry['to'], '--reason', entry['reason'], '--evidence', entry['evidence'],
             '--foreman', entry['foreman'] or 'ADDR']
+    if entry.get('head'):
+        args += ['--head', entry['head']]
+    return args
 
 
 def report_unlogged():
@@ -673,8 +676,16 @@ def _keep_unlogged(ticket, entries):
         _UNLOGGED.pop(ticket, None)
 
 
-def _entries(stages, error, reason, evidence, foreman):
-    return [dict(to=to, reason=reason, evidence=evidence, foreman=foreman, error=str(error)) for to in stages]
+def _entries(stages, error, reason, evidence, foreman, prev=None, head=None):
+    """Pending stage entries; `prev` is the stage before the first one, so each entry knows its move's head."""
+    entries = []
+    for to in stages:
+        entry = dict(to=to, reason=reason, evidence=evidence, foreman=foreman, error=str(error))
+        if (prev, to) in loop_record.HEAD_MOVES and head:
+            entry['head'] = head
+        entries.append(entry)
+        prev = to
+    return entries
 
 
 def _warn_unlogged(ticket, to, exc):
@@ -693,7 +704,8 @@ def _retry_unlogged(ticket, pending):
         entry = remaining[0]
         try:
             logged = loop_record.record_stage(ticket, entry['to'], reason=entry['reason'],
-                                              evidence=entry['evidence'], foreman=entry['foreman'])
+                                              evidence=entry['evidence'], foreman=entry['foreman'],
+                                              head=entry.get('head'))
         except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
             entry['error'] = str(exc)
             _warn_unlogged(ticket, entry['to'], exc)
@@ -704,10 +716,11 @@ def _retry_unlogged(ticket, pending):
     return remaining
 
 
-def factory_step(ticket, procedure, *, reason, evidence):
+def factory_step(ticket, procedure, *, reason, evidence, head=None):
     """Log the stage changes a procedure made. Phase 1 refuses nothing: a failure only warns.
     A stage this process could not log is retried by the next factory_step in the same process; what is
-    still unlogged when the process exits is printed as recovery commands."""
+    still unlogged when the process exits is printed as recovery commands.
+    `head` is the full SHA of the build branch; the build -> review and review -> publish moves record it."""
     foreman = os.environ.get('HC_TERMINAL_ID', '')
     try:
         current, recorded = logged_stage(ticket)
@@ -724,22 +737,29 @@ def factory_step(ticket, procedure, *, reason, evidence):
             # The log cannot take this procedure's steps yet: plan them behind the pending stages.
             stages = _steps_after(procedure, pending[-1]['to'])
             _keep_unlogged(ticket, pending + _entries(stages, 'an earlier stage is still unlogged',
-                                                      reason, evidence, foreman))
+                                                      reason, evidence, foreman, pending[-1]['to'], head))
             return
         current, recorded = logged_stage(ticket)
     if current is None and procedure != 'prepare':
         return  # A build with an empty log is only ever extended by prepare.
     stages = _steps_after(procedure, current)
+    prev = current
     for index, to in enumerate(stages):
+        move_head = head if (prev, to) in loop_record.HEAD_MOVES else None
+        if (prev, to) in loop_record.HEAD_MOVES and not head:
+            print(f'stage log for {ticket}: no head given for {prev} -> {to}; logged without one',
+                  file=sys.stderr, flush=True)
         try:
-            entry = loop_record.record_stage(ticket, to, reason=reason, evidence=evidence, foreman=foreman)
+            entry = loop_record.record_stage(ticket, to, reason=reason, evidence=evidence, foreman=foreman,
+                                             head=move_head)
         except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
             # The failed stage and every stage after it: none of them is in the log yet.
-            _keep_unlogged(ticket, pending + _entries(stages[index:], exc, reason, evidence, foreman))
+            _keep_unlogged(ticket, pending + _entries(stages[index:], exc, reason, evidence, foreman, prev, head))
             _warn_unlogged(ticket, to, exc)
             return
         mark = ' (off-graph)' if entry['graph'] == 'off-graph' else ''
         print(f"stage {ticket}: {entry['from']} -> {entry['to']}{mark}", file=sys.stderr, flush=True)
+        prev = to
 
 
 def _steps_after(procedure, current):
@@ -2034,7 +2054,13 @@ def main():
             original, brief = prepare_round(args.ticket, args.source)
 
         def log_round():
-            factory_step(args.ticket, 'round', reason='review findings sent as a fix round', evidence=str(brief))
+            # The build -> review move of a round was made at the head the round starts from.
+            try:
+                head = loop_record.read(args.ticket, document(args.ticket, 'loop').read_text()).get('Round HEAD')
+            except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
+                head = None
+            factory_step(args.ticket, 'round', reason='review findings sent as a fix round', evidence=str(brief),
+                         head=head)
 
         if not args.source:
             print(brief)
