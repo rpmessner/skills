@@ -2,7 +2,7 @@
 id: sk-i4k.3
 title: "SkillOpt Phase 0a: code-review fixtures, gold labels and scorer"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: sk-i4k
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-19
+close_reason: "Merged in PR 210: evals/code-review fixtures (12, three splits), frozen gold labels and manifest, scorer; spec checks 1, 3 and 4 covered by 36 tests."
+stage: "end"
 ---
 
 ## For you

@@ -163,12 +163,11 @@ Work ==
 \* Findings on a report are a fix round (the factory's correct stage). A build
 \* that was already published is sent back to the factory's build stage. Gates
 \* passed with no pull request yet (publishing) is a fix round: correct.
-\* sent back to merge-approval or try-it goes to build (FACTORY_STEPS); one sent
-\* back after approved at integrate goes to correct.
+\* sent back at merge-approval or integrate (before or after Approve) is a fix
+\* round too: correct (FACTORY_STEPS).
 Round ==
   /\ Idle /\ tree /\ launched /\ kind = "build" /\ pr # "merged"
-  /\ pos' = IF pos = "approved" /\ stage = "integrate" THEN "fixing"
-            ELSE IF pos \in {"awaiting", "approved"} THEN "building" ELSE "fixing"
+  /\ pos' = "fixing"
   /\ Log("round")
   /\ UNCHANGED <<kind, tree, launched, commits, visible, pr, approval, builds>>
 

@@ -1352,6 +1352,10 @@ else:
         run, = [c for c in self.calls if c[:2] == ['hc','run']]
         self.assertFalse(any(arg.startswith('scope=') for arg in run))
 
+    def test_brief_stops_only_own_processes_by_pid(self):
+        self.prepare()
+        self.assertIn('- Stop only processes you started, by the PID you recorded when starting them. Never `pkill -f`, `killall` or a name pattern: it can kill another session\'s gate run.', self.brief.read_text().splitlines())
+
     def test_two_ticket_start(self):
         self.prepare('--also', 'demo-2', '--model', 'provider/test')
         self.assertIn('demo-2', self.brief.read_text())
@@ -3069,6 +3073,22 @@ else:
         source.write_text('## This round\nFix the gate.')
         self.cli('round', 'demo-1', '--from', source)
         self.assertEqual([s[:2] for s in self.stages()[-2:]], [('publish', 'review'), ('review', 'correct')])
+        self.assertTrue(all(s[2] == 'allowed' for s in self.stages()))
+        self.assertEqual(self.docket_stage(), 'correct')
+
+    def test_fix_round_at_merge_approval_logs_review_correct(self):
+        # Sent back before Approve: the pull request is open and the head changes, so it logs correct like integrate.
+        self.live_build('idle')
+        steps = [('build', 'review'), ('review', 'publish'), ('publish', 'merge-approval')]
+        self.loop.write_text(self.loop.read_text() + ''.join(
+            '- Stage log: ' + json.dumps(dict(at='2026-12-19T10:00:00Z', kind='stage', **{'from': f, 'to': t},
+                                              graph='allowed', reason='r', evidence='e', foreman='t1')) + '\n'
+            for f, t in steps))
+        (self.root/'stages.json').write_text(json.dumps({'demo-1': 'merge-approval'}))
+        source = self.root/'findings.md'
+        source.write_text('## This round\nFix the failed check.')
+        self.cli('round', 'demo-1', '--from', source)
+        self.assertEqual([s[:2] for s in self.stages()[-2:]], [('merge-approval', 'review'), ('review', 'correct')])
         self.assertTrue(all(s[2] == 'allowed' for s in self.stages()))
         self.assertEqual(self.docket_stage(), 'correct')
 
