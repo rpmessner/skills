@@ -2097,6 +2097,20 @@ else:
                      'Fix rounds: 0', self.git('rev-parse', 'HEAD')):
             self.assertIn(item, self.loop.read_text())
 
+    def test_prepare_reads_the_repo_factory_file(self):
+        own = self.repo / '.factory/imports/house.yaml'
+        own.parent.mkdir(parents=True)
+        good = (SCRIPT.parents[3] / '.factory/imports/house.yaml').read_text().replace('name: skills', 'name: demo')
+        own.write_text(good.replace('stage: build', 'stage: deploy', 1))
+        error = self.prepare(code=2)
+        self.assertIn(f'repo factory file {own} is invalid', error)
+        self.assertIn("stage 'deploy' is not a shared factory stage", error)
+        self.assertFalse(self.tree.exists())
+        self.assertFalse(self.loop.exists())
+
+        own.write_text(good)
+        self.assertEqual(self.prepare(), str(self.brief))
+
     def test_brief_pins_model_on_test_sessions(self):
         self.prepare('--model', 'first/model')
         first = self.brief.read_text()
