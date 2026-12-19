@@ -1294,6 +1294,7 @@ No'''
         self.launch('start', 'x-1')
         self.report.write_text('obsolete')
         self.terms.write_text('[]')
+        reviewed = self.git(self.tree, 'rev-parse', 'HEAD')
         brief = Path(self.launch('round', 'x-1'))
         self.assertEqual(brief, self.docs/'brief-r2.md')
         brief.write_text(NONVISUAL)
@@ -1301,6 +1302,13 @@ No'''
         (self.docs/'report-r2.md').write_text('verified')
         self.cli(*PUBLISH, '--gate', 'test -e builds/x-1/report.md')
         self.assertEqual(self.git(self.remote, 'show', 'feat/demo:builds/x-1/report-r2.md'), 'verified')
+        published = self.git(self.remote, 'rev-parse', 'feat/demo')
+        self.assertNotEqual(published, reviewed)
+        checks = [(e['check'], e['head'], e['result'], e['stage']) for e in self.stage_log()
+                  if e['kind'] == 'check']
+        self.assertEqual(checks, [('review', reviewed, 'findings', 'review'),
+                                  ('gate', published, 'pass', 'correct'),
+                                  ('review', published, 'pass', 'review')])
 
     def test_retire_rejects_invalid_docket_loop(self):
         self.env['LOOP'] = 'null'
