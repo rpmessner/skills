@@ -2,7 +2,7 @@
 id: sk-i4k.2
 title: "Spec: first SkillOpt experiment on one house skill"
 type: decision
-status: in_progress
+status: closed
 priority: 2
 parent: sk-i4k
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "publish"
+closed: 2026-12-19
+close_reason: "Merged in PR 206: approved spec docs/specs/skillopt-first-experiment.md with design pack (owner answer sk-q-afb9acc3ce26fd1e, all ten recommendations). Phase 0a tickets: sk-i4k.3, .4, .5."
+stage: "end"
 ---
 
 ## For you

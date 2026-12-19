@@ -2,7 +2,7 @@
 id: sk-xr6.9
 title: "factory: a fix round sent between publish's gates and its pull request is not logged"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-19
+close_reason: "Merged in PR 207: factory publish -> review edge and ('round','publish') row, so a fix round before the PR is posted logs review -> correct; Finding B gone."
+stage: "end"
 ---
 
 ## For you
