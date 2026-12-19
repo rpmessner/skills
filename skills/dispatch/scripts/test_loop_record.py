@@ -486,6 +486,22 @@ else:
         self.assertEqual(parsed['Model'], 'anthropic/claude-opus-5-5')
         self.assertEqual(parsed['Coordinator'], 't88')
 
+    @unittest.skipUnless(shutil.which('docket'), 'real docket binary required')
+    def test_docket_can_read_a_stage_entry_with_a_gate(self):
+        (self.repo / 'docket.toml').write_text('prefix = "demo"\n')
+        (self.repo / 'tickets').mkdir()
+        entry = {'at': '2026-12-18T10:00:00Z', 'kind': 'stage', 'from': 'design', 'to': 'build',
+                 'graph': 'allowed', 'gate': 'design-question'}
+        self.loop.write_text(BASE_LOOP + '- Stage log: ' + json.dumps(entry) + '\n')
+        result = subprocess.run(
+            [shutil.which('docket'), 'doc', 'show', 'loop', 'demo-1', '--json'],
+            cwd=self.repo, capture_output=True, text=True, timeout=10,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        logged, = json.loads(result.stdout)['stage_log']
+        self.assertEqual(logged['to'], 'build')
+        self.assertEqual(json.loads(logged['raw'])['gate'], 'design-question')
+
     def test_terminal_update_records_previous_and_current_terminal(self):
         terminals = {
             't88': {'address': 't88', 'state': 'live', 'cwd': '/tmp/demo-build',

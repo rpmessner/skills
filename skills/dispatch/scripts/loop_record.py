@@ -267,6 +267,7 @@ class StageGraph(NamedTuple):
     edges: dict
     wildcard: frozenset
     events: tuple
+    design_gates: dict
 
 
 def _targets(to):
@@ -297,13 +298,17 @@ def stage_graph(factory_dir=FACTORY_DIR):
     blueprint = manifest['blueprint']
     stages = blueprint['stages']
     edges = {'start': frozenset(_targets(blueprint['start']['to']))}
+    design_gates = {}
     for name, stage in stages.items():
         edges[name] = frozenset(_targets(stage.get('to')))
+        for gname, gate in (stage.get('gates') or {}).items():
+            if isinstance(gate, dict) and gate.get('x-approval') == 'design':
+                design_gates[name] = gname
     house = manifest.get('x-house') or {}
     abandon = house.get('abandon') or {}
     to = abandon.get('to')
     wildcard = frozenset([to]) if abandon.get('from') == '*' and isinstance(to, str) else frozenset()
-    return StageGraph(frozenset(stages), edges, wildcard, tuple(house.get('stageEvents') or ()))
+    return StageGraph(frozenset(stages), edges, wildcard, tuple(house.get('stageEvents') or ()), design_gates)
 
 
 def classify(graph, frm, to):
@@ -402,8 +407,11 @@ def record_stage(ticket, to, *, reason, evidence, foreman):
     def make(current):
         # A ticket's loop keeps every build's log; a stage after end starts its next build.
         frm = 'start' if current in (None, 'end') else current
-        return {'at': utc_now(), 'kind': 'stage', 'from': frm, 'to': to, 'graph': classify(graph, frm, to),
-                'reason': reason, 'evidence': evidence, 'foreman': foreman}
+        entry = {'at': utc_now(), 'kind': 'stage', 'from': frm, 'to': to, 'graph': classify(graph, frm, to),
+                 'reason': reason, 'evidence': evidence, 'foreman': foreman}
+        if to == 'build' and entry['graph'] == 'allowed' and frm in graph.design_gates:
+            entry['gate'] = graph.design_gates[frm]
+        return entry
     return _append_entry(ticket, make)
 
 

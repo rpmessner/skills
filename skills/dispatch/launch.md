@@ -1,6 +1,6 @@
 ## Launch a build or fix round
 
-`launch.py` logs the factory stage changes and events it causes, including the real build's return from a design round (`SKILL.md` → **Factory**).
+`launch.py` logs the factory stage changes and events it causes, including the real build's return from a design round (`SKILL.md` → **Factory**). The design → build entry carries `gate: design-question`, the gate whose approval kind is `design` (`factory/factory.yaml`, `x-approval`).
 
 A `ticket=<id>` terminal with `role=issue-chat` is a conversation, not a build or evidence of a claim. Exclude it when checking pickup, ownership or recovery.
 
