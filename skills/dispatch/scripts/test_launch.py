@@ -18,6 +18,13 @@ SPECIFIED = 'Specified: the owner described the look'
 CLAIM = dict(id='demo-1', pickup='building', status='in_progress', stale_claim=True)
 HOLD = dict(reason='waiting for launcher', waits_on='sk-etu', by='t1fx')
 PROPOSAL = 'a' * 64
+# Anthropic's out-of-credit refusal as Pi shows it (see test_model_fallback.CREDIT_ERROR), wrapped at 96 columns.
+CREDIT_ERROR = ('Error: 400 {"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance '
+                'is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase '
+                'credits."},"request_id":"req_011CWq9Xb7r4fGhNnYyZ1aBc"}')
+GPT_LISTING = ('provider model context\nanthropic claude-haiku-5-5 1M\nanthropic claude-sonnet-5-5 1M\n'
+               'anthropic claude-opus-5-5 1M\nopenai-codex gpt-6-luna 272K\nopenai-codex gpt-6.2-sol 500K\n'
+               'openai-codex gpt-6.3-astra 272K')
 FABLE_LISTING = ('provider model context\nanthropic claude-fable-5 1M\nanthropic claude-fable-5-1 1M\n'
                  'anthropic claude-fable-5-2 1M\nanthropic claude-sonnet-5-5 1M\n'
                  'openai-codex gpt-6.3-astra 128K\nanthropic claude-opus-5-5 1M')
@@ -1172,6 +1179,98 @@ else:
         self.assertEqual(self.typed_texts(), [])
         self.assertIn(['hc', 'send', 't9', self.prompt(self.docs/"brief-r2.md")], self.calls)
 
+    def credit_build(self, *prep):
+        self.prepare(*prep)
+        self.fill()
+        self.cli('start', 'demo-1')
+        self.log.write_text('')
+        model = re.search(r'^- Model: anthropic/(.+)$', self.loop.read_text(), re.M)[1]
+        import textwrap
+        self.env.update(GET=json.dumps(dict(state='live', status=dict(app='pi', state='error'), turn=4,
+                                            labels=dict(ticket='demo-1'), cwd=str(self.tree), name='demo-build')),
+                        MODELS=GPT_LISTING,
+                        SCREEN='\n'.join(textwrap.wrap(CREDIT_ERROR, 96))
+                        + '\nIf this looks like a pi bug, use /bug to send a report to the developers.'
+                        + f'\n───── /tmp ─\n─────\n49K (18.0%)    (anthropic) {model} • medium')
+
+    def test_credit_error_limits_all_anthropic_models_and_switches_to_sol(self):
+        self.credit_build()
+        self.env['AFTER_MODEL'] = '───── /tmp ─\n─────\nCurrent model: openai-codex/gpt-6.2-sol'
+        self.cli('fallback', 'demo-1')
+        self.assertEqual(self.typed_texts(), ['/model openai-codex/gpt-6.2-sol'])
+        marks = json.loads((self.root/'state/dispatch/limited.json').read_text())
+        self.assertEqual(sorted(marks), ['anthropic/claude-haiku-5-5', 'anthropic/claude-opus-5-5',
+                                         'anthropic/claude-sonnet-5-5'])
+        self.assertTrue(all(mark == dict(reason=CREDIT_ERROR, until=None) for mark in marks.values()))
+        self.assertIn('- Fallback model: openai-codex/gpt-6.2-sol\n', self.loop.read_text())
+        # New launches go on with Sol, and complex slices with Astra.
+        self.env.update(ADDRESS='t10', GET='{"state":"live","status":{"state":"working"},"turn":1}',
+                        READY='[{"id":"demo-2","pickup":"unclaimed"}]', CAPACITY='{"running":0,"next":["demo-2"]}')
+        self.cli('prepare', 'demo-2', '--name', 'next', '--branch', 'feat/next')
+        self.assertIn('- Model: openai-codex/gpt-6.2-sol\n', (self.repo/'builds/demo-2/loop.md').read_text())
+        self.cli('prepare', 'demo-3', '--name', 'hard', '--branch', 'feat/hard', '--complex')
+        self.assertIn('- Model: openai-codex/gpt-6.3-astra\n', (self.repo/'builds/demo-3/loop.md').read_text())
+
+    def test_credit_error_in_a_complex_build_switches_to_astra(self):
+        self.credit_build('--complex')
+        self.env['AFTER_MODEL'] = '───── /tmp ─\n─────\nCurrent model: openai-codex/gpt-6.3-astra'
+        self.cli('fallback', 'demo-1')
+        self.assertEqual(self.typed_texts(), ['/model openai-codex/gpt-6.3-astra'])
+        self.assertIn('- Fallback model: openai-codex/gpt-6.3-astra\n', self.loop.read_text())
+
+    def sol_round(self, fix_rounds, *, live=True):
+        self.set_builder('pi', 'openai-codex/gpt-6.2-sol')
+        if live:
+            self.live_build('idle')
+            self.env.update(SCREEN='───── /tmp ─\n─────\nCurrent model: openai-codex/gpt-6.2-sol',
+                            AFTER_MODEL='───── /tmp ─\n─────\nCurrent model: openai-codex/gpt-6.3-astra')
+        else:
+            self.park()
+            self.log.write_text('')
+        self.env['MODELS'] = GPT_LISTING
+        self.set_fix_rounds(fix_rounds)
+        source = self.root/'findings.md'
+        source.write_text('## This round\nFix again.')
+        return source
+
+    def test_sol_build_second_fix_round_switches_live_build_to_astra(self):
+        source = self.sol_round(1)
+        self.cli('round', 'demo-1', '--from', source)
+        self.assertEqual(self.typed_texts(), ['/model openai-codex/gpt-6.3-astra'])
+        self.assertIn(['hc', 'send', 't9', self.prompt(self.docs/"brief-r2.md")], self.calls)
+        self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
+        import loop_record
+        self.assertEqual(loop_record.fields(self.loop.read_text())['Model'], 'openai-codex/gpt-6.3-astra')
+
+    def test_sol_build_first_fix_round_stays_on_sol(self):
+        source = self.sol_round(0)
+        self.cli('round', 'demo-1', '--from', source)
+        self.assertEqual(self.typed_texts(), [])
+        self.assertIn(['hc', 'send', 't9', self.prompt(self.docs/"brief-r2.md")], self.calls)
+
+    def test_stopped_sol_build_second_fix_round_launches_on_astra(self):
+        source = self.sol_round(1, live=False)
+        self.assertEqual(self.cli('round', 'demo-1', '--from', source).splitlines()[-1], 't10')
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertEqual(run[run.index('--model') + 1], 'openai-codex/gpt-6.3-astra')
+
+    def test_sol_step_up_stays_on_sol_while_astra_is_limited(self):
+        source = self.sol_round(1)
+        state = self.root/'state'/'dispatch'
+        state.mkdir(parents=True)
+        (state/'limited.json').write_text(json.dumps({'openai-codex/gpt-6.3-astra': {'reason': 'Error: 429', 'until': None}}))
+        self.cli('round', 'demo-1', '--from', source)
+        self.assertEqual(self.typed_texts(), [])
+        self.assertIn(['hc', 'send', 't9', self.prompt(self.docs/"brief-r2.md")], self.calls)
+
+    def test_model_show_prints_fallback_complex_and_step_up(self):
+        self.env.update(TERMINALS='[]')
+        shown = self.cli('model', 'show')
+        self.assertIn('Fallback: anthropic/claude-haiku-5-5, anthropic/claude-sonnet-5-5, '
+                      'anthropic/claude-opus-5-5, openai-codex/gpt-6.2-sol\n', shown + '\n')
+        self.assertIn('Complex: anthropic/claude-opus-5-5, fallback openai-codex/gpt-6.3-astra', shown)
+        self.assertIn('Step-up: openai-codex/gpt-6.2-sol -> openai-codex/gpt-6.3-astra at fix round 2', shown)
+
     def test_stuck_review_refuses_without_a_listed_fable(self):
         self.park()
         self.env['MODELS'] = 'provider model context\nanthropic claude-sonnet-5-5 1M'
@@ -2266,7 +2365,7 @@ else:
         self.assertNotIn('{model}', second)
 
     def test_agy_launch_records_harness_and_falls_back_to_pi_on_neon_limit(self):
-        self.env['MODELS'] = 'provider model context\ngoogle-ai-ultra gemini-4-neon 128K\nopenai-codex gpt-6.3-astra 128K'
+        self.env['MODELS'] = 'provider model context\ngoogle-ai-ultra gemini-4-neon 128K\nopenai-codex gpt-6.2-sol 128K'
         self.set_builder('agy', 'gemini-4-neon-medium')
         self.assertIn('Default: agy:gemini-4-neon-medium', self.cli('model', 'show'))
         self.log.write_text('')
@@ -2320,7 +2419,7 @@ else:
         )
         err = self.cli('fallback', 'demo-1', code=2)
         self.assertIn('marked agy:gemini-4-neon-medium limited', err)
-        self.assertIn('openai-codex/gpt-6.3-astra', err)
+        self.assertIn('openai-codex/gpt-6.2-sol', err)
         self.assertFalse(any(c[:2] == ['hc', 'send'] for c in self.calls))
         self.assertIn('agy:gemini-4-neon-medium', json.loads((self.root/'state/dispatch/limited.json').read_text()))
 
@@ -2331,7 +2430,7 @@ else:
         self.cli('go', 'demo-2', '--name', 'next-pi', '--branch', 'feat/next-pi', '--from', source)
         next_loop = (self.repo/'builds/demo-2/loop.md').read_text()
         self.assertIn('- Harness: pi\n', next_loop)
-        self.assertIn('- Model: openai-codex/gpt-6.3-astra\n', next_loop)
+        self.assertIn('- Model: openai-codex/gpt-6.2-sol\n', next_loop)
         pi_run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
         self.assertIn('pi', pi_run)
         self.assertNotIn('agy', pi_run)
@@ -3003,7 +3102,7 @@ else:
         )
         self.cli('go', 'demo-2', '--name', 'b-next', '--branch', 'feat/next', '--from', source)
         run = [c for c in self.calls if c[:2] == ['hc', 'run']][-1]
-        self.assertEqual(run[run.index('--model') + 1], 'openai-codex/gpt-6.3-astra')
+        self.assertEqual(run[run.index('--model') + 1], 'anthropic/claude-opus-5-5')  # Anthropic entries come before GPT.
 
     def test_startup_screen_refusal_and_non_limit_error(self):
         template = (SCRIPT.parents[1] / 'brief-template.md').read_text()
