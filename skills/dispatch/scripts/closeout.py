@@ -448,6 +448,7 @@ def lock_build(a):
 
 def check_gate(a):
     lock_build(a)
+    a.moved = None
     instruct.check_stops(a.tickets)
     require(a.gate and all(g.strip() for g in a.gate), 'provide at least one --gate')
     clean(a)
@@ -518,6 +519,30 @@ def merge(a):
     if a.receipt:
         # A retry after a rejected documents commit starts at the clean merge.
         carry_pass(a, a.merged)
+
+
+class BaseMoved(ValueError):
+    """The base moved after publish's gates; execute merges it and reruns the gates once."""
+
+
+BASE_MOVED = 'base moved; sync and recapture'
+
+
+def merge_moved_base(a):
+    # A fresh gate run is required at the merged head; a reused or carried pass covered the old base.
+    a.receipt = None
+    a.target = a.moved
+    subject = f'chore({a.ticket}): merge {a.base} into {a.branch}'
+    merging = subprocess.run(['git', 'merge', '--no-ff', '-m', subject, a.target], cwd=a.tree, capture_output=True)
+    if merging.returncode:
+        # Leave the tree, and its gate pass, where the gates left them: the coordinator syncs and reruns.
+        if Path(git(a.tree, 'rev-parse', '--path-format=absolute', '--git-path', 'MERGE_HEAD')).exists():
+            run('git', 'merge', '--abort', cwd=a.tree)
+        require(git(a.tree, 'rev-parse', 'HEAD') == a.head, 'commit changed during merge')
+        detail = os.fsdecode(merging.stdout + merging.stderr).strip()
+        raise ValueError(f'{BASE_MOVED}\n{detail}' if detail else BASE_MOVED)
+    clean(a)
+    a.head = git(a.tree, 'rev-parse', 'HEAD')
 
 
 def check_copied_documents(a):
@@ -784,8 +809,9 @@ def gates(a):
         record.unlink(missing_ok=True)  # A failed rerun must not leave a green receipt.
         results = run_gates(a, a.tree, a.branch, a.head)
         save_record(record, dict(base=a.target, tip=a.head, gates=results))
-    if a.command == 'publish':
+    if a.command == 'publish' and not a.moved:
         # A failed gate leaves the build where review found it, so its fix round reads as findings.
+        # A rerun after a moved base stays in publish, already logged.
         LAUNCH['factory_step'](a.ticket, 'publish visible' if a.marked else 'publish',
                                reason='review passed and the gates pass; publishing', evidence=f'head {a.head}')
 
@@ -870,7 +896,14 @@ def submit(a, *args, cwd=None):
 def push(a):
     clean(a)
     require(git(a.tree, 'rev-parse', 'HEAD') == a.head, 'commit changed before push')
-    require(checkout_base(a, refresh=True) == (a.default, a.base, a.target), 'base moved; sync and recapture')
+    default, base, target = checkout_base(a, refresh=True)
+    if (default, base, target) != (a.default, a.base, a.target):
+        # One retry, only when the branch alone moved and the body names no base (Captured).
+        if (a.command == 'publish' and not a.moved and (default, base) == (a.default, a.base)
+                and not a.marked and not a.pictures):
+            a.moved = target
+            raise BaseMoved(f'base moved to {target}; merging it and rerunning the gates')
+        raise ValueError(BASE_MOVED)
     if a.command == 'publish' and a.design:
         approvals = LAUNCH['check_approval'](a.design, a.tickets)
         if approvals:
@@ -1857,7 +1890,7 @@ PLANS = {
 
 
 TARGETS = {
-    merge: 'base', sync_main: 'base', verify_merged: 'branch', gates: 'branch', push: 'branch',
+    merge: 'base', merge_moved_base: 'base', sync_main: 'base', verify_merged: 'branch', gates: 'branch', push: 'branch',
     pull_request: 'branch', build_previews: 'name', remove_terminals: 'terminal',
     records_tree: 'tree', records_commit: 'branch', remove_tree: 'tree', remove_branch: 'branch',
 }
@@ -1989,6 +2022,11 @@ def execute(a):
                 print(f'Commits made in {a.tree} after this point are not in the pull request.', flush=True)
             if effect is pull_request:
                 owner_line(a)
+        except BaseMoved as moved:
+            print(f'{effect.__name__} {target(a, effect)}: {moved}', flush=True)
+            # Merge, rerun the gates, then push again (push refuses a second move).
+            plan = plan[:index] + (merge_moved_base, gates) + plan[index:]
+            index -= 1
         except (ValueError, KeyError, TypeError, IndexError, OSError, subprocess.SubprocessError,
                 SYNC['Refused']) as exc:
             state, _ = step(plan, index, False)
