@@ -1352,6 +1352,10 @@ else:
         run, = [c for c in self.calls if c[:2] == ['hc','run']]
         self.assertFalse(any(arg.startswith('scope=') for arg in run))
 
+    def test_brief_stops_only_own_processes_by_pid(self):
+        self.prepare()
+        self.assertIn('- Stop only processes you started, by the PID you recorded when starting them. Never `pkill -f`, `killall` or a name pattern: it can kill another session\'s gate run.', self.brief.read_text().splitlines())
+
     def test_two_ticket_start(self):
         self.prepare('--also', 'demo-2', '--model', 'provider/test')
         self.assertIn('demo-2', self.brief.read_text())
