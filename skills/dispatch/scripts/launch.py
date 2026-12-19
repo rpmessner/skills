@@ -594,6 +594,8 @@ FACTORY_STEPS = {
     ('round', 'review'): ('correct',),
     ('round', 'try-it'): ('build',),
     ('round', 'merge-approval'): ('review', 'build'),  # Sent back: the head changes.
+    ('round', 'publish'): ('review', 'correct'),  # Gates passed, no pull request yet: findings still come back first.
+    ('round', 'integrate'): ('review', 'correct'),  # Sent back after approval: the merge is not made.
     ('publish', 'build'): ('review', 'publish'),
     ('publish', 'correct'): ('review', 'publish'),
     ('publish', 'review'): ('publish',),
@@ -604,6 +606,8 @@ FACTORY_STEPS = {
     ('publish visible', 'review'): ('try-it', 'publish'),
     ('publish visible', 'try-it'): ('publish',),
     ('publish visible', 'merge-approval'): ('review', 'try-it', 'publish'),
+    ('publish', 'integrate'): ('review', 'publish'),  # A republish after a failed merge changes the head.
+    ('publish visible', 'integrate'): ('review', 'try-it', 'publish'),
     ('published', 'publish'): ('merge-approval',),
     ('approved', 'merge-approval'): ('integrate',),
     ('merged', 'merge-approval'): ('integrate', 'close-out'),  # Merged through the queue or a hand-over.
@@ -1027,8 +1031,8 @@ def prepare_round(ticket, source=None):
                    'Fix rounds': int(fields['Fix rounds']) + 1, 'Round HEAD': head}
         if own:
             updates['Coordinator scope'] = own
-        kept = re.sub(r'^- (?:Coordinator|Coordinator scope|Brief|Report|Fix rounds|Round HEAD|Launch|Terminal): .*\n?',
-                      '', text, flags=re.M)
+        kept = re.sub(r'^- (?:Coordinator|Coordinator scope|Brief|Report|Fix rounds|Round HEAD|Launch|'
+                      r'Terminal|Previous terminal): .*\n?', '', text, flags=re.M)
         updates['Previous terminal'] = fields['Terminal'].split()[0]
         updated = kept.rstrip('\n') + '\n' + ''.join(f'- {key}: {value}\n' for key, value in updates.items())
         original = Path(record.name).read_bytes()
@@ -1039,7 +1043,6 @@ def prepare_round(ticket, source=None):
         except BaseException:
             brief.unlink(missing_ok=True)  # The brief must not outlive a loop that never recorded it.
             raise
-        print(brief)
         return original, brief
 
 
@@ -1375,6 +1378,7 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
         instruct.check_stops(tickets)
         if round_guard is not None:
             round_guard['committed'] = True  # From here a refusal must persist for the retry.
+            print(round_guard['brief'], flush=True)  # Announce the brief only once it is committed.
         if effect == 'send':
             if stuck and live_model != selected:
                 switch_live_model(live, selected)
@@ -1843,18 +1847,22 @@ def main():
             factory_step(args.ticket, 'round', reason='review findings sent as a fix round', evidence=str(brief))
 
         if not args.source:
+            print(brief)
             log_round()
             return None
         # Log only once the round is committed. A refusal before that restores loop.md
         # byte for byte, which would drop the entry after the docket stage had moved.
-        guard = {'committed': False}
+        guard = {'committed': False, 'brief': brief}
         try:
             code = start(args.ticket, round_guard=guard)
-        except BaseException:
+        except BaseException as exc:
             if guard['committed']:
                 log_round()
-            else:
-                restore_round(args.ticket, original, brief)
+                raise
+            restore_round(args.ticket, original, brief)
+            if isinstance(exc, ValueError):
+                raise ValueError(f'{exc}; round rolled back, loop.md unchanged; when the cause clears, rerun: '
+                                 f'launch.py round {args.ticket} --from {args.source}') from exc
             raise
         log_round()
         return code

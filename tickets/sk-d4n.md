@@ -2,7 +2,7 @@
 id: sk-d4n
 title: "house-guard: refuse deleting a folder that holds docket owner records (rm -rf <data>/docket)"
 type: task
-status: in_progress
+status: closed
 priority: 3
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-19
+close_reason: "Merged in PR 203: pi house-guard refuses rm/rmdir/unlink/shred/trash, mv sources and find -delete on any folder holding <data>/docket/records or <data>/docket/approvals; reads and non-record files stay allowed."
+stage: "end"
 ---
 
 ## For you
