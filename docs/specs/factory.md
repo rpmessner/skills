@@ -41,6 +41,18 @@ recorded stage changes show which paths are routine enough to hand to a determin
    (coordinator, builder, reviewer if review is a separate worker). Each tracked repo (skills, docket,
    dotfiles, form-engine) carries only a short file naming itself and its local differences (for
    example docket's Mac check on work_mac).
+   Resolution (agent call, sk-xr6.5): the shared factory is the `factory/` folder in skills. Each repo's
+   file is `.factory/imports/house.yaml` in its main checkout, an OFS 0.2.0 import file
+   (`import.schema.json`): `source: rpmessner/skills`, `path: factory`, no `ref` (dispatch follows the
+   skills checkout it runs from), and a `workers` selector naming shared workers. House keys sit under
+   `x-house`: `repo` (`owner`, `name`; `name` must match a GitHub remote, so forks pass) and
+   `differences`, a list of
+   `stage` (a shared stage) and `note`. Why: OFS puts import files at `imports/<alias>.yaml` under a
+   factory root, so `.factory/` can later hold a full repo factory that extends the shared one without
+   moving the file. A root `factory.repo.yaml` has no OFS meaning, and `factory/` would mix skills' own
+   file into the shared tree. A repo without the file runs on the shared factory alone; an invalid
+   file stops `launch.py prepare`. `scripts/check.py` checks skills' file;
+   `skills/dispatch/scripts/repo_factory.py` reads and checks any repo's.
 3. (user) Stage changes are recorded in docket's build records: an append-only stage log in each build's
    loop record (ticket, from stage, to stage, reason, evidence, time, foreman address). Docket's `stage`
    field shows the current stage. (agent call, correcting the interview) The log lives in the loop
@@ -128,7 +140,7 @@ and ticket filing stay conversational stages that come before Go.
 
 ## Left to the builder
 
-- Exact layout of the factory folder and the per-repo file's name.
+- Exact layout of the factory folder and the per-repo file's name. Settled in decision 2's resolution.
 - Stage-log line format inside the loop record, as long as it is append-only and machine-readable.
 - How the launcher reads the worker harness (parse frontmatter or a generated cache).
 - Whether review is a separate worker or an inline stage of the coordinator.

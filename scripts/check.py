@@ -177,11 +177,24 @@ def main():
         errors.append(f"budget: always-on ~{always_on} tokens exceeds {budget}")
 
     errors.extend(check_factory.check_factory(os.path.join(ROOT, "factory")))
+    errors.extend(check_own_repo_file())
 
     for e in errors:
         print("FAIL", e)
     print(f"{len(dirs)} skills, always-on ~{always_on}/{budget} tokens, {len(errors)} errors")
     return 1 if errors else 0
+
+
+def check_own_repo_file():
+    """Skills carries its own repo factory file, naming itself, like every tracked repo (decision 2)."""
+    path = os.path.join(ROOT, check_factory.REPO_FILE)
+    if not os.path.isfile(path):
+        return [f"factory: missing this repo's factory file {path}"]
+    data, errors = check_factory.check_repo_file(path, os.path.join(ROOT, "factory"))
+    repo = ((data or {}).get("x-house") or {}).get("repo")
+    if not errors and isinstance(repo, dict) and (repo.get("owner"), repo.get("name")) != check_factory.SHARED_SOURCE:
+        errors.append(f"factory: {path}: x-house.repo must name this repo, {'/'.join(check_factory.SHARED_SOURCE)}")
+    return errors
 
 
 if __name__ == "__main__":

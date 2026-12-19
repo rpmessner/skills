@@ -2,7 +2,7 @@
 id: sk-sij
 title: "launch.py round: a refused start leaves misleading output (removed brief path, docket usage text)"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: ["lesson"]
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "publish"
+closed: 2026-12-19
+close_reason: "Merged in PR 208: prepare_round strips Previous terminal so a resumed build keeps one; a refused round prints no brief path and says it was rolled back with the rerun command."
+stage: "end"
 ---
 
 ## For you

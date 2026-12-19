@@ -24,6 +24,8 @@ Never push a default branch. **Never file a question to merge or approve a PR**,
 
 The flow is [factory/factory.yaml](../../factory/factory.yaml): its stages, their order, when each is entered and left, and its gates (Go, design question, Approve). Dispatch keeps only the procedures those stages name. A build's stage is the last `Stage log` line in its `loop.md` (docket's `stage` field matches). Follow that stage's `prompt` and the `when` of its next edges.
 
+A repo's own differences live in its main checkout's `.factory/imports/house.yaml`: an OFS import of this factory, with `x-house` notes each tied to a stage. At startup run `python3 "$D/repo_factory.py"` there and apply each note at its stage. No file means the shared factory alone applies. `launch.py prepare` and `go` refuse while the file is invalid: fix it, checking with the same command.
+
 `launch.py` and `closeout.py` log every stage change and event they cause through `loop_record.py`. Log by hand only what no script sees, from the main checkout:
 
 - `python3 "$D/loop_record.py" event <ticket> --event needs-coordinator|hold|recovery --reason '<why>' --evidence '<what shows it>' --foreman "$HC_TERMINAL_ID"` when you raise a stopped build, hold a launched ticket with `docket hold`, or record a coordinator switch.
