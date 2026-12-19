@@ -47,13 +47,13 @@ exit 2
         self.git(self.origin, 'add', '.')
         self.git(self.origin, 'commit', '-qm', 'change')
 
-    def sync(self, *args, code=0):
+    def sync(self, *args, code=0, target=None):
         result = subprocess.run([sys.executable, SCRIPT, self.repo, *args], env=self.env,
                                 capture_output=True, text=True)
         self.assertEqual(result.returncode, code, result.stdout + result.stderr)
         if not code and '--dry-run' not in args:
             self.assertEqual(self.git(self.repo, 'rev-parse', 'HEAD'),
-                             self.git(self.origin, 'rev-parse', 'HEAD'))
+                             target or self.git(self.origin, 'rev-parse', 'HEAD'))
         return result.stdout + result.stderr
 
     def snapshot(self):
@@ -110,22 +110,48 @@ exit 2
         self.assertEqual((self.repo/'code').read_text(), 'new')
         self.assertFalse((tickets/'code').exists())
 
-    def test_work_branch(self):
+    def test_work_branch_needs_work_checkout(self):
         self.env['BRANCHES'] = '{"work_branch":"work","default_branch":"main"}'
         self.git(self.origin, 'switch', '-qc', 'work')
         self.publish({'questions/q': 'answered', 'code': 'new'})
-        target = self.git(self.origin, 'rev-parse', 'HEAD')
         self.git(self.origin, 'switch', '-q', 'main')
+        self.refused('expected work branch work')
+        self.git(self.repo, 'switch', '-q', '-c', 'feature')
+        self.refused('expected work branch work')
+
+    def test_work_branch_fast_forwards_checkout(self):
+        # Default production, work staging: the main checkout follows staging.
+        self.git(self.origin, 'branch', 'production')
+        base = self.git(self.repo, 'rev-parse', 'HEAD')
+        self.git(self.origin, 'switch', '-qc', 'staging')
+        self.publish({'questions/q': 'answered', 'code': 'new'})
+        target = self.git(self.origin, 'rev-parse', 'HEAD')
+        self.git(self.origin, 'symbolic-ref', 'HEAD', 'refs/heads/production')
+        self.env['BRANCHES'] = '{"work_branch":"staging","default_branch":"production"}'
+        self.git(self.repo, 'switch', '-q', '-c', 'staging', base)
         (self.repo/'questions/q').write_text('answered')
-        before = self.snapshot()
-        output = self.sync()
-        self.assertIn(target, output)
-        self.assertIn('skipped by records: questions/q', output)
-        self.assertEqual(self.git(self.repo, 'rev-parse', 'origin/work'), target)
-        self.assertEqual(self.snapshot(), before)
-        self.git(self.repo, 'config', 'remote.origin.fetch', '+refs/heads/main:refs/remotes/origin/main')
-        self.git(self.origin, 'branch', '-D', 'work')
-        self.refused('origin/work')
+        output = self.sync(target=target)
+        self.assertIn('dropped questions/q', output)
+        self.assertEqual(self.git(self.repo, 'branch', '--show-current'), 'staging')
+        self.assertEqual(self.git(self.repo, 'rev-parse', 'origin/staging'), target)
+        self.assertEqual((self.repo/'code').read_text(), 'new')
+        self.assertEqual(self.git(self.repo, 'status', '--porcelain'), '')
+
+    def test_work_branch_refuses_default_checkout(self):
+        self.git(self.origin, 'branch', 'production')
+        self.git(self.origin, 'switch', '-qc', 'staging')
+        self.publish({'code': 'new'})
+        self.git(self.origin, 'symbolic-ref', 'HEAD', 'refs/heads/production')
+        self.env['BRANCHES'] = '{"work_branch":"staging","default_branch":"production"}'
+        self.git(self.repo, 'switch', '-q', 'main')
+        self.refused('expected work branch staging; main checkout is on main')
+        self.git(self.repo, 'switch', '-q', '--detach')
+        self.refused('expected work branch staging; main checkout is on a detached HEAD')
+
+    def test_default_work_branch_keeps_default_checkout(self):
+        self.env['BRANCHES'] = '{"work_branch":"main","default_branch":"main"}'
+        self.git(self.repo, 'switch', '-qc', 'feature')
+        self.refused('expected default branch main')
 
     def test_branch_read(self):
         self.publish({'code': 'changed'})

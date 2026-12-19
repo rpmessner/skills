@@ -1,6 +1,6 @@
 # Round 2 findings: sk-rep
 
-Standing rules of your brief still apply. Write the round 2 report to /home/rpmessner/dev/utils/skills/builds/sk-rep/report-r2.md and send its path.
+Standing rules of your brief still apply. Write the round 2 report to ~/dev/utils/skills/builds/sk-rep/report-r2.md and send its path.
 
 ## Goal
 Round 2 on `builds/sk-rep/plan.md`: fix the two review findings below. Everything else in the plan stands.
