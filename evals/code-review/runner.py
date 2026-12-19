@@ -106,6 +106,10 @@ def classify(returncode, stdout, stderr):
     Error markers are read from stderr, and from stdout only when the exit is non-zero. A review that merely
     mentions "401" or "usage limit" on a clean exit is a success, not an error.
     """
+    if returncode == 0 and parse_events(stdout)["turn_completed"]:
+        # A finished turn on a clean exit is a success; stderr then carries only warnings (for example a
+        # signed-out MCP server's "authentication required"), not this episode's outcome.
+        return "success"
     errors = stderr if returncode == 0 else stderr + "\n" + stdout
     if USAGE_LIMIT_RE.search(errors):
         return "usage_limit"
@@ -145,7 +149,7 @@ def exec_argv(codex_bin, repo, prompt, hooks_dir=HOOKS_DIR, model=None, config=(
 
 def parse_events(stdout):
     """Read `codex exec --json` events: thread id, the last agent message (the review) and per-turn usage."""
-    events = {"thread_id": None, "final_message": "", "usage": []}
+    events = {"thread_id": None, "final_message": "", "usage": [], "turn_completed": False}
     for line in stdout.splitlines():
         try:
             event = json.loads(line)
@@ -160,6 +164,7 @@ def parse_events(stdout):
         elif kind == "item.completed" and item.get("type") == "agent_message":
             events["final_message"] = item.get("text", "")
         elif kind == "turn.completed":
+            events["turn_completed"] = True
             events["usage"].append(event.get("usage"))
     return events
 
@@ -243,10 +248,14 @@ def run_episode(codex_bin, repo, prompt, budget, timeout=900, model=None, config
     attempts = []
     infra = 0
     while True:
-        budget.spend_attempt()
+        try:
+            budget.spend_attempt()
+        except Halt as halt:
+            raise Halt(halt.reason, attempts)
         outcome, code, stdout, stderr = exec_once(codex_bin, repo, prompt, timeout, model=model, config=config,
                                                   hooks_dir=hooks_dir)
-        attempts.append({"attempt": len(attempts) + 1, "outcome": outcome, "returncode": code})
+        attempts.append({"attempt": len(attempts) + 1, "outcome": outcome, "returncode": code,
+                         "stderr_tail": stderr[-2000:], "stdout_tail": stdout[-2000:]})
         if outcome == "success":
             events = parse_events(stdout)
             return {"outcome": "success", "review": events["final_message"], "events": events,

@@ -60,6 +60,14 @@ class Classification(unittest.TestCase):
     def test_clean_exit_is_success(self):
         self.assertEqual(runner.classify(0, "all good", ""), "success")
 
+    def test_completed_turn_on_clean_exit_is_success_despite_stderr_warnings(self):
+        # Phase 0b, real CLI: a finished episode (exit 0, turn.completed) with the user's Linear MCP server
+        # signed out logs this on stderr. It was misread as an auth error and both attempts were lost.
+        stdout = '{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}\n'
+        stderr = ('WARN codex_mcp_startup: MCP server unavailable server_name="linear" '
+                  'reason="authentication required; sign in to the MCP server"\n')
+        self.assertEqual(runner.classify(0, stdout, stderr), "success")
+
     def test_real_codex_usage_limit_event_is_a_usage_limit(self):
         # The JSON lines `codex exec --json` 0.178 printed for a 429 usage_limit_reached, exit 1 (mock model probe).
         stdout = ('{"type":"error","message":"You\u2019ve hit your usage limit. Visit '
@@ -102,7 +110,15 @@ class EpisodeOutcomes(unittest.TestCase):
             runner.run_episode(self.bin_for("nonzero_exit"), self.repo, "review", budget)
         self.assertEqual(budget.attempts, 2)
         self.assertEqual([a["outcome"] for a in caught.exception.attempts], ["nonzero_exit", "nonzero_exit"])
+        self.assertIn("fake: crashed", caught.exception.attempts[0]["stderr_tail"])
         self.assertIn("infrastructure failure twice", caught.exception.reason)
+
+    def test_cap_halt_mid_episode_keeps_the_attempt_log(self):
+        budget = Budget(attempt_cap=1)
+        with self.assertRaises(Halt) as caught:
+            runner.run_episode(self.bin_for("nonzero_exit"), self.repo, "review", budget)
+        self.assertIn("attempt cap", caught.exception.reason)
+        self.assertEqual([a["outcome"] for a in caught.exception.attempts], ["nonzero_exit"])
 
     def test_auth_error_is_handled_like_nonzero_exit(self):
         budget = Budget()
