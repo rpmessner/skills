@@ -2,7 +2,7 @@
 id: sk-uxi
 title: "Build brief: change files with the edit or write tool, not shell heredocs or cat >>"
 type: task
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "correct"
+closed: 2026-12-19
+close_reason: "Merged in PR 232: builder worker standing rules tell builds to write files with the edit or write tool."
+stage: "end"
 ---
 
 ## For you
