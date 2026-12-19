@@ -1,15 +1,3 @@
-# Rule breaks found in the code at the sync commit in SKILL.md (Findings A, B and C there).
+# Open rule breaks in the code. None at this sync: Findings A (sk-xr6.8), B (sk-xr6.9) and C (sk-xr6.10) are fixed.
 # check.py marks these KNOWN. Delete a line only when a code fix makes it GONE;
 # never add a line to quiet a NEW finding without reporting it.
-NoFaults | AwaitingTracked | build is awaiting | log says integrate
-NoFaults | FixRoundTracked | build is fixing | log says integrate
-NoFaults | FixRoundTracked | build is fixing | log says publish
-NoFaults | PublishTracked | build is publishing | log says integrate
-NoFaults | StartTracked | build is building | log says integrate
-NoFaults | StartTracked | build is building | log says publish
-OneFault | AwaitingTracked | build is awaiting | log says integrate
-OneFault | FixRoundTracked | build is fixing | log says integrate
-OneFault | FixRoundTracked | build is fixing | log says publish
-OneFault | PublishTracked | build is publishing | log says integrate
-OneFault | StartTracked | build is building | log says integrate
-OneFault | StartTracked | build is building | log says publish

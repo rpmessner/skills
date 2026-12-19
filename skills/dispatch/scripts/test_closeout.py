@@ -2946,6 +2946,17 @@ class FactoryStageTest(CloseoutTest):
         self.cli('approved', 'x-1')
         self.assertEqual(self.stages()[-1][:2], ('merge-approval', 'integrate'))  # A rerun logs nothing new.
 
+    def test_republish_after_approval_logs_integrate_back_through_review(self):
+        self.approval_build()
+        self.by_hand('review', 'publish', 'merge-approval')
+        self.cli('approved', 'x-1')
+        self.report.write_text('fixed after a failed merge')
+        self.cli(*PUBLISH, '--gate', 'true')
+        self.assertEqual([s[:2] for s in self.stages()[-3:]],
+                         [('integrate', 'review'), ('review', 'publish'), ('publish', 'merge-approval')])
+        self.assertTrue(all(s[2] == 'allowed' for s in self.stages()))
+        self.assertEqual(json.loads((self.root/'stages').read_text())['x-1'], 'merge-approval')
+
     def retire_merged(self):
         self.prepare('--self')
         self.cli(*PUBLISH, '--gate', 'true')

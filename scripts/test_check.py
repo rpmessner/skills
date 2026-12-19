@@ -5,6 +5,21 @@ import tempfile
 import unittest
 
 
+REPO_FILE = '''source: rpmessner/skills
+path: factory
+workers:
+  include:
+    - coordinator
+x-house:
+  repo:
+    owner: rpmessner
+    name: skills
+  differences:
+    - stage: work
+      note: Run the gate.
+'''
+
+
 class SourceCheckTest(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -55,6 +70,13 @@ from = ["example:{name}"]
             '---\nworkerRole: foreman\nharness:\n  type: claude-code\n---\nCoordinate.\n'
         )
         self.factory = factory
+        self.repo_file = root / '.factory/imports/house.yaml'
+        self.repo_file.parent.mkdir(parents=True)
+        self.repo_file.write_text(REPO_FILE)
+
+    def sources_present(self):
+        for name in ('one', 'two'):
+            (self.source / name).mkdir(parents=True)
 
     def check(self):
         return subprocess.run([sys.executable, '-I', str(self.script)],
@@ -87,3 +109,24 @@ from = ["example:{name}"]
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn('FAIL factory:', result.stdout)
         self.assertIn('bogusKey', result.stdout)
+
+    def test_missing_repo_factory_file_fails_gate(self):
+        self.sources_present()
+        self.repo_file.unlink()
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("FAIL factory: missing this repo's factory file", result.stdout)
+
+    def test_invalid_repo_factory_file_fails_gate(self):
+        self.sources_present()
+        self.repo_file.write_text(REPO_FILE.replace('stage: work', 'stage: deploy'))
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("stage 'deploy' is not a shared factory stage", result.stdout)
+
+    def test_repo_factory_file_must_name_skills(self):
+        self.sources_present()
+        self.repo_file.write_text(REPO_FILE.replace('name: skills', 'name: docket'))
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('x-house.repo must name this repo, rpmessner/skills', result.stdout)
