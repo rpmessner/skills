@@ -54,7 +54,6 @@ Send material blockers to the coordinator with `hc send`. Work until every done 
 
 ## Done when
 <<FILL: Done when>>
-- House suite, when a gate needs it: `nice -n 19 python3 skills/dispatch/scripts/run_tests.py -s skills/dispatch/scripts` (modules in parallel; the Python 3.9 check is the same command under `uv run --python 3.9 --no-project python`).
 - After the final commit, record the listed gates for the paths you touched: `(cd "{repo}" && python3 ~/dev/utils/skills/skills/dispatch/scripts/closeout.py gate {ticket} --gate '<command>')`. Repeat `--gate` in order, one per command, no secrets. It runs in {worktree}. Report the exact command list and passing HEAD. If a gate fails, fix it and repeat at the new HEAD.
 
 ## Report back
