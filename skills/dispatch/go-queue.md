@@ -14,7 +14,7 @@ For `docket ready` and `docket stalled` throughout dispatch, use `--scope <epic>
 
 ## Build
 
-Build without asking again. Run `docket capacity --json` in-repo before and after each launch. Start only `unclaimed` IDs in `next`, except for design rounds with available capacity per `launch.md`. Null `remaining` grants no slots. Null `running`: Herdr unreadable, retry. Never set Go or limits.
+Build without asking again. Run `docket capacity --json` in-repo before and after each launch. Start only `unclaimed` IDs in `next`, and `granted` ones (a held slot), except for design rounds with available capacity per `launch.md`. Null `remaining` grants no slots. Null `running`: Herdr unreadable, retry. Never set Go or limits.
 
 - `map` pickups (Go'd `wayfinder:*` tickets and their map epics) are worked by the map session: don't launch, hold or count them. Until docket-pvj ships, hold one with `--waits-on <map id>`, never `--waits-on owner`, which files a meaningless owner step.
 
@@ -57,4 +57,4 @@ If `go-state.py` reports `board: empty` (even with hidden marks):
 
 ## Final check
 
-End each wake by rechecking pickup and labels: every `docket ready --go --json` ID (direct or epic) building (`ticket=<id>`), held, `waiting_on_you` (its open question or step is the ask), `in_review` (its open pull request is the ask), `waiting_for_slot` or `needs_design/pending`, none `unclaimed`. A ticket whose pull request is open is in review (`docket stalled --json`) even where an older docket's queue still calls it `unclaimed`: launch nothing for it and add no hold.
+End each wake by rechecking pickup and labels: every `docket ready --go --json` ID (direct or epic) building (`ticket=<id>`), held, `waiting_on_you` (its open question or step is the ask), `in_review` (its open pull request is the ask), `waiting_for_slot`, `granted` or `needs_design/pending`, none `unclaimed`. A ticket whose pull request is open is in review (`docket stalled --json`) even where an older docket's queue still calls it `unclaimed`: launch nothing for it and add no hold.

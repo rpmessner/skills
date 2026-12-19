@@ -2,7 +2,7 @@
 id: sk-vaj
 title: "house-guard tests use --merge examples, ahead of dotfiles refusing squash and rebase merges"
 type: chore
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-19
+close_reason: "Merged in PR 237: house-guard test merge examples use --merge/-md; passes against today's hooks and dot-qot's."
+stage: "end"
 ---
 
 ## For you
