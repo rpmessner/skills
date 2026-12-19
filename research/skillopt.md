@@ -452,10 +452,10 @@ Result: **check 7 passes; check 8 is measured in credits.** The run spent 2 of 2
 | Target episode | gpt-6-luna | 0.045 | 80,581 / 71,340 / 1,150 |
 | Target episode | gpt-6.1-sol | 1.275 | 125,548 / 115,207 / 1,841 |
 | Optimizer call (SkillOpt `codex_backend`) | gpt-6-luna | 0.021 | 12,632 prompt / 582 completion |
-| Total | | 1.342 | balance 2500 → 2498.658 |
+| Total | | 1.342 | |
 
 - **Model.** `codex exec` accepted `gpt-6-luna`, the owner's cheaper choice. That is not the spec's decision 4 target (`gpt-6.3-astra`, untested). `gpt-6.1-sol` ran only because a runner bug misread the luna episode as an auth failure (fixed); the run approval picks the model.
 - **Runner fixes found by the real CLI.**
-  - A finished turn on a clean exit is a success. The signed-out Linear MCP server's `authentication required` on stderr had been read as an auth error.
+  - A finished turn on a clean exit is a success. The signed-out tracker MCP server's `authentication required` on stderr had been read as an auth error.
   - A usage-limit reply exits 1 with `You’ve hit your usage limit...` and is classified as a usage limit.
-- **Exposure to note for the run approval.** Rollouts inherit `~/.codex/config.toml`, so the user's MCP servers (Linear, Tidewave) start inside each episode, and so does `model_reasoning_effort = "high"`.
+- **Exposure to note for the run approval.** Rollouts inherit `~/.codex/config.toml`, so the user's MCP servers (a tracker and a local dev server) start inside each episode, and so does `model_reasoning_effort = "high"`.

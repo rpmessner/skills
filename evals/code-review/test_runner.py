@@ -61,10 +61,10 @@ class Classification(unittest.TestCase):
         self.assertEqual(runner.classify(0, "all good", ""), "success")
 
     def test_completed_turn_on_clean_exit_is_success_despite_stderr_warnings(self):
-        # Phase 0b, real CLI: a finished episode (exit 0, turn.completed) with the user's Linear MCP server
+        # Phase 0b, real CLI: a finished episode (exit 0, turn.completed) with the user's tracker MCP server
         # signed out logs this on stderr. It was misread as an auth error and both attempts were lost.
         stdout = '{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}\n'
-        stderr = ('WARN codex_mcp_startup: MCP server unavailable server_name="linear" '
+        stderr = ('WARN codex_mcp_startup: MCP server unavailable server_name="tracker" '
                   'reason="authentication required; sign in to the MCP server"\n')
         self.assertEqual(runner.classify(0, stdout, stderr), "success")
 
