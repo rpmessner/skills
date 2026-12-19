@@ -2,7 +2,7 @@
 id: sk-wd5
 title: "check.py always-on budget should count what Pi renders, including outside skills"
 type: task
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-19
+close_reason: "Merged in PR 225: always-on budget measures Pi's rendered skill blocks (16,438 chars, ~4,109/4,200 tokens); limit converted at the same ratio; outside skills listed for information."
+stage: "end"
 ---
 
 ## For you

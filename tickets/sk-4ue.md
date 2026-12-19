@@ -2,7 +2,7 @@
 id: sk-4ue
 title: "sync-main: keep the main checkout on the work branch when it differs from the default"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-19
+close_reason: "Merged in PR 224: sync-main keeps the main checkout on a separate work branch (refuses otherwise, never switches); retire always syncs. Docket moved its checkout to its work branch first (docket #412)."
+stage: "end"
 ---
 
 ## For you
@@ -42,3 +42,4 @@ No
 
 ## Notes
 - 2026-12-19 docket: Backlog: Created without an approved epic
+- 2026-12-19 user: Do not merge yet, even after Approve: docket's work branch (feat/docket-dnc.37.3-split-desk) is intended, but its main checkout is on main with about 715 uncommitted records paths and 1483 commits of difference. Merging would make docket's sync-main, retire and records refuse. Docket's coordinator is filing a planned migration and will say when the checkout is on the work branch.
