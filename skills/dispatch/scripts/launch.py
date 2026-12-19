@@ -1263,7 +1263,60 @@ def stopped_advice(ticket, flags):
     return f'find the build with {lookup}, then hc read <address>'
 
 
-def check_round_pickup(ticket, ready, shown, stalled, live):
+def slots_supported():
+    """docket-nwi.13 adds `docket slot`. Before it, slot calls are skipped and jobs run as before."""
+    try:
+        return subprocess.run(['docket', 'slot', '--help'], capture_output=True, timeout=30).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def slot_ask(ticket, kind):
+    """Ask docket for a slot for a finishing job. Returns only on a grant; nothing may be sent before this."""
+    if not slots_supported():
+        return
+    capacity = json.loads(output('docket', 'capacity', '--json'))
+    granted = capacity.get('granted') if isinstance(capacity, dict) else None
+    if any(isinstance(row, dict) and row.get('ticket') == ticket for row in granted or []):
+        return  # A rerun after the grant: a ticket has one job at a time, and its grant is already held.
+    result = subprocess.run(['docket', 'slot', 'ask', ticket, kind, '--json'],
+                            capture_output=True, text=True, timeout=60)
+    if result.returncode == 2:
+        raise ValueError(f'{ticket}: docket refused the {kind} slot ask: {result.stderr.strip() or result.stdout.strip()}')
+    if result.returncode:
+        raise ValueError(f'docket slot ask {ticket} {kind} exited {result.returncode}: {result.stderr.strip()}')
+    reply = json.loads(result.stdout)
+    state = reply.get('state') if isinstance(reply, dict) else None
+    if state == 'granted':
+        return
+    if state == 'waiting':
+        raise ValueError(f'{ticket}: waiting for a slot; nothing sent; rerun on the grant')
+    raise ValueError(f'{ticket}: {kind} slot ask returned {state}; nothing sent')
+
+
+def slot_self(ticket):
+    result = subprocess.run(['docket', 'slot', 'self', ticket, '--json'], capture_output=True, text=True, timeout=60)
+    if result.returncode:
+        raise ValueError(f'{ticket}: docket refused the self slot: {result.stderr.strip() or result.stdout.strip()}')
+
+
+def release_slot(ticket):
+    """Give back a self build's slot. Best effort: docket may have freed it already, and retire must not fail on that."""
+    if not slots_supported():
+        return
+    result = subprocess.run(['docket', 'slot', 'release', ticket, '--json'], capture_output=True, text=True, timeout=60)
+    if result.returncode:
+        print(f'launch: slot release {ticket} skipped: {result.stderr.strip() or result.stdout.strip()}', file=sys.stderr)
+
+
+def after_pick(ticket):
+    """True when the ticket's build went through a design stage, so its real build follows the owner's pick."""
+    loop = document(ticket, 'loop')
+    return loop.exists() and any(entry.get('kind') == 'stage' and entry.get('to') == 'design'
+                                 for entry in loop_record.parse_stage_log(loop.read_text()))
+
+
+def check_round_pickup(ticket, ready, shown, stalled, live, in_next):
     if ready is None:
         raise ValueError(f"{ticket} absent from docket ready --go; docket show: {shown['status']}")
     pickup = ready['pickup']
@@ -1275,13 +1328,16 @@ def check_round_pickup(ticket, ready, shown, stalled, live):
     # ready --go accounts for inherited Go and closed dependencies. Only hc can
     # confirm a stale claim has no writer, so start still checks every ticket.
     allowed = {'unclaimed': True, 'building': bool(live) or ready.get('stale_claim') is True,
-               'turn_ended': bool(live)}
+               'turn_ended': bool(live), 'granted': bool(live) or in_next,
+               'waiting_for_slot': bool(live) and in_next}
     if not allowed.get(pickup):
         raise ValueError(f'{ticket}: cannot resume pickup {pickup}; inspect docket ready --go')
     if live and stalled and stalled['accounted'].get('terminal') not in (None, live):
         raise ValueError(f'{ticket}: terminal mismatch; inspect docket stalled')
     if live and kind == 'turn_ended':
         return
+    if pickup in ('granted', 'waiting_for_slot') and kind in (None, 'waiting_for_slot'):
+        return  # docket granted it, or it is next with a live build; allowed above
     if kind in ('turn_ended', 'build_blocked', 'build_error', 'waiting_on_you', 'asked',
                 'in_review', 'needs_design', 'waiting_for_slot'):
         raise ValueError(f'{ticket}: inspect docket stalled ({kind})')
@@ -1300,7 +1356,7 @@ def restore_round(ticket, original, brief):
     brief.unlink(missing_ok=True)
 
 
-def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=None):
+def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=None, slot_kind=None):
     event = 'restart' if restart else 'start'
     with ExitStack() as build, ExitStack() as registration:
         registration.enter_context(ask.git_lock())
@@ -1405,10 +1461,10 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
             shown = json.loads(output('docket', 'show', ticket, '--json')) if not rows else None
             stalled = json.loads(output('docket', 'stalled', *flags, '--json'))['tickets'] if rows else []
             accounted = next((row for row in stalled if row['id'] == ticket), None)
-            check_round_pickup(ticket, rows[0] if rows else None, shown, accounted, live)
+            check_round_pickup(ticket, rows[0] if rows else None, shown, accounted, live, in_next)
         # Docket capacity grants slots on read (docket-nwi.11) while ready --go still ranks per read
         # (until docket-nwi.17), so a granted ticket can show waiting_for_slot there.
-        elif not proposal and pickups != ['unclaimed'] and not (in_next and pickups == ['waiting_for_slot']):
+        elif not proposal and pickups != ['unclaimed'] and not (in_next and pickups in (['waiting_for_slot'], ['granted'])):
             raise ValueError(f'{ticket} not unclaimed in docket ready --go')
         if not resuming and not restart:
             available(name, tickets, tree)
@@ -1435,6 +1491,8 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
                 raise ValueError(f'{ticket}: stuck round needs {selected}; a {recorded_harness} build cannot '
                                  'switch harness in place; ask Ryan')
             live_model = fallback.screen(live, fallback.catalog())[0]
+        if slot_kind is not None:
+            slot_ask(ticket, 'step_up' if stuck else slot_kind)  # Only a grant may send the round.
         instruct.check_stops(tickets)  # Do not change Design on a refused start.
         if restart:
             if design != fields['Design']:
@@ -1667,6 +1725,7 @@ def resume(ticket):
         capacity = json.loads(output('docket', 'capacity', '--json'))
         if isinstance(capacity, dict) and capacity.get('status') == 'parked':
             raise ValueError(f'{ticket}: this project is parked; only the owner brings it back')
+        slot_ask(ticket, 'resume')
         instruct.check_stops(tickets)
         previous = fields['Terminal'].split()[0]
         harness = fields.get('Harness', 'pi')
@@ -1829,6 +1888,25 @@ def launch_error(record, exc):
     return 1
 
 
+def prepare_build(args):
+    with SYNC['locked_project']() as project:
+        checked_model = prepare(args, project)
+    factory_step(args.ticket, 'prepare', reason='Go ticket selected; worktree, branch and loop record prepared',
+                 evidence=f'launch.py {args.command} --name {args.name} --branch {args.branch}')
+    if args.self:
+        round_ = (args.design or [None])[0] in ('round', DESIGN_ROUND)
+        factory_step(args.ticket, 'launch design round' if round_ else 'launch',
+                     reason='the coordinator builds its own change', evidence=f'--self worktree {args.name}')
+    if args.command == 'go' and args.self:
+        # The coordinator is the writer; without a claim the ticket reads as unworked Go.
+        ready = json.loads(output('docket', 'ready', '--go', '--json'))
+        unclaimed = {row['id'] for row in ready if row.get('pickup') == 'unclaimed'}
+        for target in [args.ticket, *args.also]:
+            if target in unclaimed:
+                output('docket', 'update', target, '--status', 'in_progress')
+    return checked_model
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
@@ -1887,21 +1965,18 @@ def main():
     if args.command in ('prepare', 'go'):
         if args.command == 'go' and not args.self and not args.source:
             go.error('--from is required for a build')
-        with SYNC['locked_project']() as project:
-            checked_model = prepare(args, project)
-        factory_step(args.ticket, 'prepare', reason='Go ticket selected; worktree, branch and loop record prepared',
-                     evidence=f'launch.py {args.command} --name {args.name} --branch {args.branch}')
-        if args.self:
-            round_ = (args.design or [None])[0] in ('round', DESIGN_ROUND)
-            factory_step(args.ticket, 'launch design round' if round_ else 'launch',
-                         reason='the coordinator builds its own change', evidence=f'--self worktree {args.name}')
-        if args.command == 'go' and args.self:
-            # The coordinator is the writer; without a claim the ticket reads as unworked Go.
-            ready = json.loads(output('docket', 'ready', '--go', '--json'))
-            unclaimed = {row['id'] for row in ready if row.get('pickup') == 'unclaimed'}
-            for target in [args.ticket, *args.also]:
-                if target in unclaimed:
-                    output('docket', 'update', target, '--status', 'in_progress')
+        if args.command == 'go' and args.self and slots_supported():
+            slot_self(args.ticket)  # Held until retire; a failed prepare gives it back here.
+            try:
+                prepare_build(args)
+            except BaseException:
+                release_slot(args.ticket)
+                raise
+            checked_model = None
+        else:
+            if args.command == 'go' and not args.self and after_pick(args.ticket):
+                slot_ask(args.ticket, 'after_pick')  # Before any prepare writes: a waiting ask changes nothing.
+            checked_model = prepare_build(args)
         if args.command == 'go' and not args.self:
             try:
                 fill(args.ticket, args.source)
@@ -1944,7 +2019,7 @@ def main():
         # byte for byte, which would drop the entry after the docket stage had moved.
         guard = {'committed': False, 'brief': brief}
         try:
-            code = start(args.ticket, round_guard=guard)
+            code = start(args.ticket, round_guard=guard, slot_kind='fix_round')
         except BaseException as exc:
             if guard['committed']:
                 log_round()
