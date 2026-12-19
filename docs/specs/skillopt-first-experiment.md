@@ -1,6 +1,6 @@
 # SkillOpt first experiment: code-review, one manual run
 
-Status: draft for owner approval, 2026-12-19. Ticket sk-i4k.2 (under sk-i4k). Design pack: `docs/specs/skillopt-first-experiment.design.md`.
+Status: approved by the owner, 2026-12-19 (docket question sk-q-afb9acc3ce26fd1e, option A: all ten recommendations). Ticket sk-i4k.2 (under sk-i4k). Design pack: `docs/specs/skillopt-first-experiment.design.md`.
 
 Approving this spec authorizes Phase 0a only (no-spend preparation). Any run that spends Codex quota needs a separate approval after Phase 0a passes (decision 9). No build tickets exist yet; they are filed after approval.
 
@@ -117,7 +117,7 @@ Re-entry (only after a go):
 
 ## Decisions for the owner
 
-Each has options and a recommendation. Each is one docket question for the coordinator to file.
+(user) Resolved 2026-12-19 in docket question sk-q-afb9acc3ce26fd1e: the owner approved every recommendation below. Phase 0a goes ahead; Phase 0b and the run each come back for a separate approval (decision 9).
 
 1. **Approve this spec** for Phase 0a only. Options: approve; approve with changes; reject. Recommended: approve Phase 0a, because it spends nothing and answers two of the three blockers.
 2. **Fixture set.** Options: (a) 9 seeded fixtures (3 Standards, 3 Spec, 3 Risk) plus 3 clean controls, as in decision 2; (b) add a no-spec stop case, making 13 items. Recommended: (a). The no-spec case is a separate later item because it tests stopping, not review.
