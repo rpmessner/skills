@@ -1554,6 +1554,14 @@ else:
         self.assertIn(f'{self.repo}/builds/demo-1/evidence/design-pack.md', text)
         self.assertNotIn(f'under {self.repo}/builds/demo-1/ ', text)
 
+    def test_brief_carries_question_file_fallback_once(self):
+        self.prepare()
+        self.fill()
+        text = self.brief.read_text()
+        self.assertEqual(text.count('if that send is refused too'), 1)
+        self.assertIn(f'{self.tree}/builds/demo-1/question.md', text)
+        self.assertIn('[demo-1 question] ', text)
+
     def test_round_requires_all_labels(self):
         self.env['MARKED'] = 'demo-1'
         self.prepare('--also', 'demo-2')

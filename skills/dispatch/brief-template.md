@@ -48,7 +48,7 @@ For a registered app, use `devserve`. It finds the app folder from anywhere in t
 For an unregistered app, use separate ports and a database unique to this worktree. Registration needs operator approval.
 
 ## Build loop
-Send material blockers to the coordinator with `hc send`. Work until every done criterion holds. Hand off early only near the context limit (above about 85%), at a clean, green point, with a precise list of what remains; a table without its executor is not a stopping point. A partial report must say partial.
+Send material blockers to the coordinator with `hc send`. If a question's send is refused, write it to `{worktree}/builds/{ticket}/question.md`, send only `[{ticket} question] {worktree}/builds/{ticket}/question.md`, and wait; if that send is refused too, stop and wait. Work until every done criterion holds. Hand off early only near the context limit (above about 85%), at a clean, green point, with a precise list of what remains; a table without its executor is not a stopping point. A partial report must say partial.
 
 ## Design
 <<FILL: Design>>
