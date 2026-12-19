@@ -32,7 +32,7 @@ Yes if it changes any row here. The first two rows are generated from the code o
 |---|---|
 | `Edges`, `Wildcard` (generated) | `factory/factory.yaml` stages, `to:` edges, `x-house.abandon`, read by `loop_record.stage_graph` |
 | `StepRows` (generated) | `FACTORY_STEPS` in `skills/dispatch/scripts/launch.py` |
-| `Steps`, `Log` | `factory_step`, `_log_failed` in `launch.py` |
+| `Steps`, `Log`, `RetryLog`, `Exit` | `factory_step`, `_retry_unlogged`, `_warn_unlogged`, `report_unlogged` in `launch.py` (`RETRY_UNLOGGED` generated as `RetryUnlogged`) |
 | `From`, `Allowed` | `record_stage` (its `make`), `classify` in `skills/dispatch/scripts/loop_record.py` |
 | `Prepare`, `SelfStart` | `launch.py` `main` (`prepare`/`go` branch), `prepare`, `check_retired` |
 | `Launch`, `Restart` | `launch.py` `start` (its `factory_step` call), `LIFECYCLE` |
@@ -42,7 +42,7 @@ Yes if it changes any row here. The first two rows are generated from the code o
 | `Approved` | `closeout.py` `approved`, `require_approval` |
 | `RetireTicket` | `closeout.py` `check_retire`, `ticket` |
 | `RetireBranch`, `RetireUnchanged`, `RetireDesign` | `closeout.py` `remove_branch`, `check_retire` |
-| `RunPrintedCommand` | `_log_failed`; `skills/dispatch/SKILL.md` → Factory ("run the command it prints") |
+| `RunPrintedCommand` | `report_unlogged`; `skills/dispatch/SKILL.md` → Factory ("run the commands it prints, in order") |
 
 A new `factory_step` call site, or a new condition on an existing one, is a change to the hand-written rows even when no table changed.
 
@@ -60,7 +60,7 @@ If that lists commits you did not check with this skill, the pass below may desc
 python3 .claude/skills/verify-factory-stage-log/check.py
 ```
 
-About 2 seconds. It rewrites `V/FactoryTables.tla` from the code, runs TLC 1.7.4 on `NoFaults.cfg` (every stage-log write succeeds) and `OneFault.cfg` (one write fails, and the coordinator runs the printed command), and prints one line per state that breaks a rule. The first run installs TLC and Java through `mise` and needs the network; otherwise set `TLA2TOOLS` and `JAVA`.
+About 2 seconds. It rewrites `V/FactoryTables.tla` from the code, runs TLC 1.7.4 on `NoFaults.cfg` (every stage-log write succeeds) and `OneFault.cfg` (one write fails; the process retries what is left unlogged, and the coordinator runs the commands its exit report prints), and prints one line per state that breaks a rule. The first run installs TLC and Java through `mise` and needs the network; otherwise set `TLA2TOOLS` and `JAVA`.
 
 - `KNOWN`: listed in `V/known-findings.txt`; these are the findings below, already reported.
 - `NEW`: your change, or drift, broke a rule somewhere it held before.
@@ -99,18 +99,19 @@ About 2 seconds. It rewrites `V/FactoryTables.tla` from the code, runs TLC 1.7.4
 
 ## Known findings at the sync commit
 
-Findings B and C were replayed on the real code with `replay.py`. They are open; the code was not changed for them.
+No finding is open at this sync commit. Each was replayed on the real code with `replay.py`; each is now fixed.
 
 - **A. Fixed by sk-xr6.8.** A republish or a send-back round after `approved` was not logged. `factory.yaml` now has the edge `integrate → review` (a failed merge or a sent-back pull request needs review and a fresh Approve). `FACTORY_STEPS` logs `publish`, `publish visible` and `round` from `integrate` along that edge. Replay `prepare launch publish published approved publish published` now logs `integrate → review → publish → merge-approval`. Its lines were removed from `known-findings.txt`.
-- **B. A fix round after publish's gates pass but before the pull request is posted is not logged.** No `('round', 'publish')` row, and no edge from `publish` back to `build`. The log says `publish` while the builder is fixing. Replay: `prepare launch publish round`.
-- **C. One failed log write silences the rest of the build's log.** `factory_step` returns at the first failed write and prints a command for that one stage; the later stages of the same procedure are dropped. After the coordinator runs the printed command as `SKILL.md` says, the log is one or more stages behind, every later procedure finds no row for that stage and logs nothing, and the ticket's next `prepare` logs an off-graph step such as `select → select`. Replay: `FAIL prepare hand:select launch publish published approved merged retired prepare`.
+- **B. Fixed by sk-xr6.9.** A fix round after publish's gates pass logs `publish → review → correct`.
+- **C. Fixed by sk-xr6.10.** A failed stage-log write no longer silences the rest of the log. A failed write stops its procedure and leaves that stage and every later stage of the procedure unlogged. The process warns at once, naming the stage, and prints no command. A later `factory_step` in the same process (`go --self`) retries the unlogged stages first, once each and in order; a retry that fails again does not block its own steps. At process exit the script prints one command per stage still unlogged, in order. Replay: `FAIL prepare hand:select hand:prepare launch publish published approved merged retired prepare`; each printed command is a `hand:` word, since each procedure is its own process here.
 
 ## Scope
 
-Checked: every order of the actions above for one ticket, up to 2 builds on it and at most 1 failed log write (358 and 1,716 states).
+Checked: every order of the actions above for one ticket, up to 2 builds on it and at most 1 failed log write (302 and 1,530 states).
 
 Assumed, not checked:
-- The coordinator logs nothing by hand except a printed command, and runs it before the next procedure.
+- The coordinator logs nothing by hand except the commands an exit report prints, and runs them, in order, before the next procedure.
+- A process that is killed never reaches its exit report. Its warning names the stage that failed; the coordinator checks that stage in the log before anything else. The model does not cover a kill, and the retry is per process: a later process does not retry what an earlier one left unlogged.
 - `approved <ticket>` runs only while the pull request waits for Approve or was already verified; no fix round or publish after the merge; a build is retired only after it launched.
 - Each action's guard matches its procedure's real checks. These are hand-written from the code in the table.
 

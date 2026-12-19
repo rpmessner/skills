@@ -31,7 +31,7 @@ A repo's own differences live in its main checkout's `.factory/imports/house.yam
 - `python3 "$D/loop_record.py" event <ticket> --event needs-coordinator|hold|recovery --reason '<why>' --evidence '<what shows it>' --foreman "$HC_TERMINAL_ID"` when you raise a stopped build, hold a launched ticket with `docket hold`, or record a coordinator switch.
 - `python3 "$D/loop_record.py" stage <ticket> --to <stage> …` (same flags) for a step you took without the scripts, or `--to end` when Ryan abandons the build.
 
-Never set `docket stage` yourself. A step the factory has no edge for is logged `off-graph`, not refused. If a script warns `stage log not written`, run the command it prints. `loop.md` never rides the build's pull request; it rides the records pull request (`closeout.md` step 9). `python3 "$D/loop_record.py" tally` reports phase-1 progress.
+Never set `docket stage` yourself. A step the factory has no edge for is logged `off-graph`, not refused. If a script warns `stage log not written`, the warning names the stage it could not log; the process retries it at its next step. At exit the script prints the commands for stages still unlogged: run the commands it prints, in order, before the next procedure. `loop.md` never rides the build's pull request; it rides the records pull request (`closeout.md` step 9). `python3 "$D/loop_record.py" tally` reports phase-1 progress.
 
 ## Small changes
 
