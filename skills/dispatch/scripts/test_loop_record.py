@@ -587,6 +587,50 @@ else:
         self.assertEqual([e['kind'] for e in self.logged()], ['stage'] + ['event'] * 4)
         self.assertEqual(loop_record.current_stage(self.logged()), 'select')
 
+    def test_structured_hold_round_trips_beside_legacy_events(self):
+        self.stage_cmd('select')
+        self.event_cmd('hold')
+        old = self.logged()[-1]
+        self.cli('event', 'demo-1', 'hold', '--cause', 'missing-rule', '--state', 'dispatch',
+                 '--fact', 'gate result from worker', '--recovery', 't99', env={'HC_TERMINAL_ID': 't88'})
+        self.assertEqual(self.logged()[1], old)
+        self.assertEqual(len(self.logged()), 3)
+        entry = self.logged()[-1]
+        self.assertEqual({key: entry[key] for key in ('event', 'stage', 'cause', 'state', 'fact', 'recovery')},
+                         dict(event='hold', stage='select', cause='missing-rule', state='dispatch',
+                              fact='gate result from worker', recovery='t99'))
+        self.assertEqual(self.docket_stage(), 'select')
+
+    def test_hold_refuses_unknown_cause_without_appending(self):
+        self.stage_cmd('select')
+        before = self.loop.read_bytes()
+        error = self.cli('event', 'demo-1', 'hold', '--cause', 'coffee-break', '--state', 'dispatch',
+                         '--fact', 'gate result from worker', '--foreman', 't88', code=2)
+        self.assertIn('unknown hold cause', error)
+        self.assertEqual(self.loop.read_bytes(), before)
+
+    def test_recovery_records_outcome_and_resume_state(self):
+        self.stage_cmd('select')
+        flags = ('--reason', 'worker result', '--evidence', 'report.md', '--foreman', 't88')
+        for outcome in ('resume', 'owner', 'abandon'):
+            with self.subTest(outcome=outcome):
+                resume = ('--resume-at', 'dispatch') if outcome == 'resume' else ()
+                self.cli('event', 'demo-1', 'recovery', '--outcome', outcome, *resume, *flags)
+                entry = self.logged()[-1]
+                self.assertEqual((entry['event'], entry['outcome'], entry['reason'], entry['evidence']),
+                                 ('recovery', outcome, 'worker result', 'report.md'))
+                self.assertEqual(entry.get('resume_at'), 'dispatch' if resume else None)
+        self.assertEqual(len(self.logged()), 4)
+        self.assertEqual(self.docket_stage(), 'select')
+
+    def test_recovery_refuses_invalid_outcome_or_missing_resume_state(self):
+        for outcome, message in [('retry', 'unknown recovery outcome'), ('resume', 'requires resume_at')]:
+            with self.subTest(outcome=outcome):
+                error = self.cli('event', 'demo-1', 'recovery', '--outcome', outcome, '--reason', 'r',
+                                 '--evidence', 'e', '--foreman', 't88', code=2)
+                self.assertIn(message, error)
+                self.assertEqual(self.loop.read_text(), BASE_LOOP)
+
     def test_unknown_event_is_refused_without_writing(self):
         err = self.event_cmd('coffee-break', code=2)
         self.assertIn('unknown event', err)

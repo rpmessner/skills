@@ -1463,6 +1463,9 @@ def ticket(a):
                 hold = json.loads(output('docket', 'hold', '--list', '--json')).get(target, {})
                 if hold.get('reason') != a.keep or hold.get('waits_on') != a.waits_on:
                     run('docket', 'hold', target, '--reason', a.keep, '--waits-on', a.waits_on)
+                    LAUNCH['factory_event'](a.ticket, 'hold', cause='owner',
+                                            fact=f'{target} waits on {a.waits_on}: {a.keep}',
+                                            evidence='closeout.py retire --keep --waits-on')
             else:
                 _, ask_id = owner_ask(a, target)
                 a.ask_ids.append(ask_id)
