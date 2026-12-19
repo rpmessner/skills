@@ -81,7 +81,7 @@ The 2026-12-19 joined set has 8 questions: 6 answered, 2 open. Open at read time
 
 ## Base-moved republishes
 
-Source: the coordinator transcript `~/.claude/projects/-home-rpmessner-dev-utils-skills/23b19471-656d-4f7f-ad0f-2ee84c83d06b.jsonl`, counting tool results that contain `failed at push <branch>: base moved` (script in the appendix). The scratchpad publish logs agree for the logs that still exist. The grep `grep -l "base moved" /tmp/claude-1000/s/131124438247/scratchpad/*publish*.log` finds 4 files for 3 tickets, all but one from 12-17.
+Source: the coordinator transcript `<coordinator-transcript>.jsonl`, counting tool results that contain `failed at push <branch>: base moved` (script in the appendix). The scratchpad publish logs agree for the logs that still exist. The grep `grep -l "base moved" <coordinator-scratchpad>/*publish*.log` finds 4 files for 3 tickets, all but one from 12-17.
 
 | Day (UTC) | Events | Tickets (branch) |
 |---|---|---|
@@ -244,10 +244,10 @@ gate-fail logs (all stage-logged builds): 27 | builds with >=1: 12
 Commands used for the other checks (read only):
 
 - `docket doc path note research sk-myi-wait-split` (confirmed the research note path convention; the note lives in this worktree because the brief scopes writes to it).
-- `grep -l "base moved" /tmp/claude-1000/s/131124438247/scratchpad/*publish*.log` (4 files, 3 tickets; see Base-moved republishes).
-- `grep -o 'failed at push [^:]*: base moved' ~/.claude/projects/-home-rpmessner-dev-utils-skills/23b19471-656d-4f7f-ad0f-2ee84c83d06b.jsonl | sort | uniq -c` (raw matches; each event appears twice in the transcript).
+- `grep -l "base moved" <coordinator-scratchpad>/*publish*.log` (4 files, 3 tickets; see Base-moved republishes).
+- `grep -o 'failed at push [^:]*: base moved' <coordinator-transcript>.jsonl | sort | uniq -c` (raw matches; each event appears twice in the transcript).
 - `docket question ls --json` from `~/dev/utils/skills` and `~/dev/utils/docket`, saved as `q-skills.json` and `q-docket.json`, then `python3 q_split.py q-skills.json q-docket.json` (`READ_AT=$(date +%s)` sets the read time for open-question ages).
-- `python3 base_moved.py ~/.claude/projects/-home-rpmessner-dev-utils-skills/23b19471-656d-4f7f-ad0f-2ee84c83d06b.jsonl`.
+- `python3 base_moved.py <coordinator-transcript>.jsonl`.
 
 ### q_split.py
 
