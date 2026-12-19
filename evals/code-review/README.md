@@ -37,6 +37,11 @@ The auth markers (`401`, `not logged in`, and so on) are the fake binary's contr
 
 ## Phase 0b wiring (`exec_argv`)
 
+Each `codex exec` the runner starts is confined to that call and does not read the user's Codex config:
+
+- `--ignore-user-config` skips `$CODEX_HOME/config.toml`, so the user's MCP servers do not start. Auth still comes from `CODEX_HOME`. This is the per-call switch Codex offers; no scratch `CODEX_HOME` is needed. `test_runner.py` (`McpConfinedCodex`) checks it with a stub MCP entry in a throwaway `CODEX_HOME`.
+- `-c model_reasoning_effort="medium"` pins reasoning effort on every call (`REASONING_EFFORT`). The spec names no value, so `medium` is the choice; a user's config.toml can set another effort, which is why the pin is on the command line.
+
 Codex has no house guard of its own. Each `codex exec` the runner starts turns one on for that call only:
 
 - `-c hooks.PreToolUse=[...]` runs the unchanged `~/.claude/hooks/block-dangerous-shell.sh` on every Bash call (matcher `^Bash$`).
