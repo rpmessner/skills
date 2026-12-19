@@ -3,6 +3,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -69,6 +70,27 @@ class RunTestsTest(unittest.TestCase):
             'test_large.py': 'import unittest\n' + '# padding\n' * 500,
         })
         self.assertEqual(run_tests.modules(start), ['test_large', 'test_small'])
+
+    def test_hung_module_fails_by_name_at_the_timeout(self):
+        start = self.folder({
+            'test_ok.py': 'import unittest\nclass A(unittest.TestCase):\n    def test_1(self): pass\n',
+            'test_hang.py': 'import subprocess, time, unittest\nsubprocess.Popen(["sleep", "60"])\nclass H(unittest.TestCase):\n    def test_hang(self): time.sleep(60)\n',
+        })
+        began = time.monotonic()
+        done = self.run_script(start, '--timeout', '2')
+        self.assertLess(time.monotonic() - began, 30)
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn('test_hang', done.stdout)
+        self.assertIn('timed out after 2s', done.stdout)
+        self.assertIn('FAILED: test_hang', done.stdout)
+
+    def test_default_timeout_is_generous_enough_for_test_closeout(self):
+        self.assertEqual(run_tests.DEFAULT_TIMEOUT, 1800)
+
+    def test_timeout_must_be_positive(self):
+        start = self.folder({'test_a.py': 'import unittest\n'})
+        done = self.run_script(start, '--timeout', '0')
+        self.assertEqual(done.returncode, 2)
 
     def test_jobs_flag_is_accepted(self):
         start = self.folder({'test_a.py': 'import unittest\nclass A(unittest.TestCase):\n    def test_1(self): pass\n'})

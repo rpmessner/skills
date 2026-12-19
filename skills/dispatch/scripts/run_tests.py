@@ -6,11 +6,15 @@ discovered with unittest's default pattern (test*.py, not recursive). Each runs 
 process in the folder, so tests see the same import path as discovery. Parallel jobs default
 to a quarter of the cores, the house cap for a machine shared with other builds.
 
-Usage: run_tests.py [-s FOLDER] [-j JOBS]
+A module still running after its timeout is killed with its whole process group and fails
+the run by name. The default is generous enough for test_closeout under load.
+
+Usage: run_tests.py [-s FOLDER] [-j JOBS] [--timeout SECONDS]
 """
 import argparse
 import os
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -18,6 +22,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 RAN = re.compile(r'^Ran (\d+) tests? in ', re.MULTILINE)
+DEFAULT_TIMEOUT = 1800  # seconds per module
 
 
 def default_jobs(cpus):
@@ -30,10 +35,21 @@ def modules(start):
     return [path.stem for path in sorted(files, key=lambda path: (-path.stat().st_size, path.name))]
 
 
-def run_module(start, name):
-    proc = subprocess.run([sys.executable, '-m', 'unittest', name], cwd=start,
-                          capture_output=True, text=True)
-    return name, proc.returncode, proc.stdout + proc.stderr
+def run_module(start, name, timeout):
+    """Return (name, exit code, output); the exit code is None when the module timed out."""
+    proc = subprocess.Popen([sys.executable, '-m', 'unittest', name], cwd=start,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                            start_new_session=True)
+    try:
+        out, err = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)  # the module's own children must not outlive it
+        except ProcessLookupError:
+            pass
+        out, err = proc.communicate()
+        return name, None, out + err + f'\n{name}: timed out after {timeout:g}s\n'
+    return name, proc.returncode, out + err
 
 
 def main(argv=None):
@@ -41,18 +57,22 @@ def main(argv=None):
     parser.add_argument('-s', '--start', default='.', help='folder holding the test*.py modules')
     parser.add_argument('-j', '--jobs', type=int, default=default_jobs(os.cpu_count()),
                         help='parallel test processes (default: a quarter of the cores)')
+    parser.add_argument('--timeout', type=float, default=DEFAULT_TIMEOUT,
+                        help=f'seconds per module before it is killed and fails (default: {DEFAULT_TIMEOUT})')
     args = parser.parse_args(argv)
     if args.jobs < 1:
         parser.error('--jobs must be at least 1')
+    if not args.timeout > 0:
+        parser.error('--timeout must be a positive number of seconds')
     names = modules(args.start)
     if not names:
         print(f'no test modules in {args.start}', file=sys.stderr)
         return 1
     began = time.monotonic()
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        results = list(pool.map(lambda name: run_module(args.start, name), names))
+        results = list(pool.map(lambda name: run_module(args.start, name, args.timeout), names))
     seconds = time.monotonic() - began
-    failed = [(name, output) for name, code, output in results if code]
+    failed = [(name, output) for name, code, output in results if code != 0]
     for name, output in failed:
         print(f'===== {name} =====')
         print(output.rstrip())
