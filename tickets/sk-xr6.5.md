@@ -2,7 +2,7 @@
 id: sk-xr6.5
 title: "Docket, dotfiles and form-engine run on the shared factory"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: ["sk-xr6.4"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-18
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-19
+close_reason: "Merged in PR 209: repos carry .factory/imports/house.yaml (OFS import + x-house differences), checked by check.py and loaded by launch.py prepare; skills' own file added. Drafts for docket, dotfiles, form-engine routed to their coordinators."
+stage: "end"
 ---
 
 ## For you
