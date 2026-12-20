@@ -1044,7 +1044,7 @@ class CloseoutTest(unittest.TestCase):
         self.git(self.repo, 'switch', '-q', 'main')
         self.git(self.repo, 'worktree', 'add', '-qb', 'feat/demo', self.tree, 'origin/look')
         self.env.update(DESIGN='{}', NO_PR='yes')
-        Path(self.prepare()).write_text('## Design\nDesign round: mockups only\n')
+        Path(self.prepare('--also', 'x-2', '--also', 'x-4')).write_text('## Design\nDesign round: mockups only\n')
         self.launch('start', 'x-1')
         self.git(self.tree, 'merge', '-q', '--no-edit', 'origin/viewer')
         self.git(self.tree, 'commit', '-qm', 'prototype', '--allow-empty')
@@ -1052,15 +1052,27 @@ class CloseoutTest(unittest.TestCase):
         assets = self.root/'assets'
         self.git(self.repo, 'worktree', 'add', '--quiet', '--detach', assets)
         self.git(assets, 'switch', '-q', '--orphan', 'pr-assets')
-        folder = assets/'x-1/look'
-        folder.mkdir(parents=True)
-        (folder/'plan.png').write_bytes(b'\x89PNG\r\n\x1a\nplan')
+        tickets = ('x-1', 'x-2', 'x-4')
+        for ticket in tickets:
+            folder = assets/ticket/'look'
+            folder.mkdir(parents=True)
+            (folder/'plan.png').write_bytes(b'\x89PNG\r\n\x1a\nplan')
         self.git(assets, 'add', '.')
         self.git(assets, 'commit', '-qm', 'mockups')
         self.git(assets, 'push', '-q', 'origin', 'pr-assets')
         pin = self.git(assets, 'rev-parse', 'HEAD')
-        self.report.write_text(f'Image: https://github.com/test/demo/blob/{pin}/x-1/look/plan.png?raw=true\n')
-        self.cli('retire', 'x-1', '--design-round')
+        self.report.write_text(''.join(f'Image: https://github.com/test/demo/blob/{pin}/{ticket}/look/plan.png?raw=true\n'
+                                       for ticket in tickets))
+        questions = [dict(id=f'x-q-{i}', ticket=ticket, kind='design', status='open')
+                     for i, ticket in enumerate(tickets, 1)]
+        self.env['ANSWERS'] = json.dumps(questions[:1])
+        retire = ('retire', 'x-1', '--design-round')
+        refusal = self.cli(*retire, code=2)
+        self.assertNotIn('docket question new --ticket x-1', refusal)
+        for ticket in tickets[1:]:
+            self.assertIn(f'docket question new --ticket {ticket} --kind design', refusal)
+        self.env['ANSWERS'] = json.dumps(questions)
+        self.cli(*retire)
         self.assertFalse(self.tree.exists())
         self.assertFalse(self.git(self.repo, 'branch', '--list', 'feat/demo'))
 
@@ -1151,6 +1163,22 @@ class CloseoutTest(unittest.TestCase):
             self.report.write_text(f'Image: {bad}\n')
             self.cli(*retire, code=2)
         self.report.write_text(f'Keep colour: badge\nImage: {url}\n')
+        terms = self.terms.read_text()
+        tip = self.git(self.tree, 'rev-parse', 'HEAD')
+        loop = self.docs/'loop.md'
+        before_retire = loop.read_text()
+        question = dict(id='x-q-1', ticket='x-1', kind='design', status='open')
+        for questions in ([], [dict(question, status='answered')], [dict(question, kind='confirm')]):
+            with self.subTest(questions=questions):
+                self.env['ANSWERS'] = json.dumps(questions)
+                refusal = self.cli(*retire, code=2)
+                self.assertIn('docket question new --ticket x-1 --kind design', refusal)
+                self.assertEqual(self.git(self.tree, 'rev-parse', 'HEAD'), tip)
+                self.assertEqual(self.git(self.repo, 'rev-parse', 'refs/heads/feat/demo'), tip)
+                self.assertEqual(self.terms.read_text(), terms)
+                self.assertEqual(loop.read_text(), before_retire)
+
+        self.env['ANSWERS'] = json.dumps([question])
         self.cli(*retire)
         self.assertFalse(self.tree.exists())
         self.assertEqual(json.loads(self.terms.read_text()), [])
