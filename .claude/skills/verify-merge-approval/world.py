@@ -236,6 +236,13 @@ class World:
             return json.dumps(self.pr_list()).encode()
         if args[:6] == ['gh', 'pr', 'view', NUMBER, '--repo', OWNER_REPO]:
             return json.dumps(self.pr_view()).encode()
+        if args[:2] == ['git', 'diff-tree'] and args[-2:] == [A, '--']:
+            tested = args[-3]
+            if tested == f'{A}^{{commit}}':
+                return b''
+            if tested == f'{B}^{{commit}}':
+                return b'builds/ticket-1/pr.md\0'
+            raise subprocess.CalledProcessError(128, args)
         raise Unmodelled(' '.join(args))
 
 

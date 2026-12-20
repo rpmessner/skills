@@ -347,7 +347,9 @@ def hook_proof(scratch_repo, hooks_dir=HOOKS_DIR, environ=None):
     """
     env = dict(os.environ if environ is None else environ)
     bash_hook = {"argv": ["bash", os.path.join(hooks_dir, "block-dangerous-shell.sh")]}
-    edit_hook = {"argv": ["python3", "-I", os.path.join(hooks_dir, "block-file-write.py")]}
+    # Match Claude's hook command so the edit hook uses its own Python requirement.
+    edit_hook = {"argv": [os.path.join(hooks_dir, "hook-python.sh"),
+                          os.path.join(hooks_dir, "block-file-write.py")]}
     cwd = os.path.abspath(scratch_repo)
     cases = [
         ("bash-planted-rm", "bash", bash_hook,

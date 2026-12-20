@@ -121,6 +121,27 @@ def git_phase(a):
         yield
 
 
+def local_gate_base(names):
+    require(not any(os.environ.get(key) for key in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE')),
+            'explicit Git directory, worktree or index override')
+    require(SYNC['line']('rev-parse', '--show-toplevel') == str(Path.cwd()) and Path('.git').is_dir(),
+            'run at the root of the main checkout')
+    require(not Path('.git/MERGE_HEAD').exists(), 'merge in progress')
+    if names is None:
+        try:
+            head = SYNC['line']('symbolic-ref', '-q', 'refs/remotes/origin/HEAD')
+        except subprocess.CalledProcessError:
+            head = ''
+        prefix = 'refs/remotes/origin/'
+        require(head.startswith(prefix) and head[len(prefix):] not in ('', 'HEAD'),
+                'missing local origin/HEAD; ask the coordinator to sync origin')
+        default = work = head[len(prefix):]
+    else:
+        default, work = names
+    SYNC['require_checkout'](default, names)
+    return default, work, SYNC['remote_tip'](work)
+
+
 def checkout_base(a, *, refresh=False):
     project = SYNC['project']() if refresh else a.project
     require(project[0] == a.project[0], 'code_repo changed; retry')
@@ -129,8 +150,9 @@ def checkout_base(a, *, refresh=False):
     if code and a.command == 'records':
         names = None
     with SYNC['in_checkout'](CODE):
-        dry_run = a.command == 'gate' or (a.command == 'records' and a.list)
-        return SYNC['checkout_base'](names, linked=bool(code), dry_run=dry_run)
+        if a.command == 'gate':
+            return local_gate_base(names)
+        return SYNC['checkout_base'](names, linked=bool(code), dry_run=a.command == 'records' and a.list)
 
 
 def checkout(a):
@@ -518,8 +540,12 @@ def merge(a):
     run('git', 'merge', '--no-ff', '-m', subject, a.target, cwd=a.tree)
     clean(a)
     a.merged = git(a.tree, 'rev-parse', 'HEAD')
-    if a.receipt and a.merged != a.head and git(a.tree, 'show', '-s', '--format=%P', a.merged) != f'{a.head} {a.target}':
-        a.receipt = None
+    if a.receipt and a.merged != a.head:
+        tested = a.receipt.get('tested', a.receipt['tip'])
+        if commit_tree(a.tree, a.merged) != commit_tree(a.tree, tested):
+            a.receipt = None
+        else:
+            a.receipt = dict(a.receipt, documents=[])
     if a.receipt:
         # A retry after a rejected documents commit starts at the clean merge.
         carry_pass(a, a.merged)
@@ -739,10 +765,13 @@ def write_documents(a, closed):
     with ExitStack() as rollback:
         commit_files(a, f'docs({a.ticket}): publish change documents', rollback)
     if a.receipt and a.head != a.merged:
-        changed = git(a.tree, 'diff', '--name-only', '--no-renames', '-z', a.merged, a.head)
+        files = set(map(str, a.files))
+        changed = tested_diff(a.tree, a.receipt, a.head)
         if (git(a.tree, 'show', '-s', '--format=%P', a.head) != a.merged
-                or not set(filter(None, changed.split('\0'))) <= set(map(str, a.files))):
+                or not set(changed) <= files):
             a.receipt = None
+        else:
+            a.receipt = dict(a.receipt, documents=changed)
     if a.marked and a.capture_head != a.head:
         diff = subprocess.run(['git', 'diff', '--quiet', '--ignore-submodules=none', a.capture_head,
                                a.head, '--', '.', ':(exclude)builds',
@@ -796,6 +825,17 @@ def save_record(path, record):
     os.replace(tmp.name, path)
 
 
+def commit_tree(cwd, commit):
+    return git(cwd, 'rev-parse', '--verify', f'{commit}^{{tree}}')
+
+
+def tested_diff(cwd, record, head):
+    tested = record.get('tested', record['tip'])
+    changed = git(cwd, 'diff-tree', '--no-commit-id', '-r', '--name-only', '--no-renames',
+                  '--ignore-submodules=none', '-z', f'{tested}^{{commit}}', head, '--')
+    return sorted(filter(None, changed.split('\0')))
+
+
 def carry_pass(a, tip):
     tested = a.receipt.get('tested', a.receipt['tip'])
     record = safe_path(Path.cwd(), a.pr.parent/'gates.json')
@@ -812,7 +852,8 @@ def gates(a, *, record_path=None):
         record = record_path if record_path is not None else safe_path(Path.cwd(), a.pr.parent/'gates.json')
         record.unlink(missing_ok=True)  # A failed rerun must not leave a green receipt.
         results = run_gates(a, a.tree, a.branch, a.head)
-        save_record(record, dict(base=a.target, tip=a.head, gates=results))
+        base_source = 'local_tracking_ref' if a.command == 'gate' else 'origin'
+        save_record(record, dict(base=a.target, base_source=base_source, tip=a.head, gates=results))
     if a.command == 'publish' and not a.moved:
         # A failed gate leaves the build where review found it, so its fix round reads as findings.
         # A rerun after a moved base stays in publish, already logged.
@@ -1023,6 +1064,15 @@ def gate_record(a, head):
             and all(isinstance(g, dict) and type(g.get('exit')) is int and g['exit'] == 0
                     and all(isinstance(g.get(k), str) and g[k].strip() for k in ('command', 'time'))
                     for g in record['gates']), retry)
+    if 'tested' in record:
+        tested = record['tested']
+        documents = record.get('documents', [])
+        require(isinstance(tested, str) and re.fullmatch(r'(?:[0-9a-f]{40}|[0-9a-f]{64})', tested)
+                and isinstance(documents, list) and all(isinstance(p, str) for p in documents), retry)
+        try:
+            require(set(tested_diff('.', record, head)) <= set(documents), retry)
+        except (OSError, subprocess.CalledProcessError) as exc:
+            raise ValueError(retry) from exc
     return record
 
 
@@ -1292,6 +1342,11 @@ def check_retire(a):
         check_round_history(a)
         if not a.discard_design_branch:
             verify_images(a)
+            questions = ask.rows(ask.docket('question', 'ls'))
+            missing = [ticket for ticket in a.tickets if not any(
+                q.get('kind') == 'design' and ask.open_for(q, ticket, 'status') for q in questions)]
+            require(not missing, 'missing open design question; file the pictured questions per to-tickets: '
+                    + '; '.join(f'docket question new --ticket {ticket} --kind design' for ticket in missing))
     elif not a.unchanged:
         a.merged_pr = merged_pull(a)
         a.merged_url = a.merged_pr['url']
@@ -1497,6 +1552,9 @@ def ticket(a):
                 hold = json.loads(output('docket', 'hold', '--list', '--json')).get(target, {})
                 if hold.get('reason') != a.keep or hold.get('waits_on') != a.waits_on:
                     run('docket', 'hold', target, '--reason', a.keep, '--waits-on', a.waits_on)
+                    LAUNCH['factory_event'](a.ticket, 'hold', cause='owner',
+                                            fact=f'{target} waits on {a.waits_on}: {a.keep}',
+                                            evidence='closeout.py retire --keep --waits-on')
             else:
                 _, ask_id = owner_ask(a, target)
                 a.ask_ids.append(ask_id)
