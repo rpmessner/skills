@@ -20,7 +20,7 @@ class GoStateTest(unittest.TestCase):
     def run_script(self, tickets, queued=(), running=(), ready=(), pickup=None, builds=(),
                    published=(), holds=None, other=(), stalled=(), skipped=(), questions=(), steps=(),
                    why=None, board=None, labels=None, peer=None, scope=None, chats=(),
-                   reviewed=(), limits=None, preparations=()):
+                   reviewed=(), limits=None, preparations=(), capacity=None, read_grants=False):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         subprocess.run(['git', 'init', '-q', temp.name], check=True)
@@ -127,7 +127,10 @@ else: sys.exit(2)
             '    print(json.dumps([t for t in tickets if t["id"] in ready or\n'
             '                      (t["id"] in queued and pickup.get(t["id"]) != "needs_design")]))\n'
             'elif sys.argv[1:]==["capacity","--json"]:\n'
-            f'    print(json.dumps({{"ids": {running!r}, "running": {len(running) if running is not None else None}}}))\n'
+            f'    extra = {capacity!r}\n'
+            '    if extra == "fail": sys.exit(2)\n'
+            f'    print(json.dumps({{"ids": {running!r}, "running": {len(running) if running is not None else None},'
+            ' **(extra or {})}))\n'
             'else: sys.exit(2)\n')
         docket.chmod(0o755)
         env = os.environ.copy()
@@ -140,7 +143,8 @@ else: sys.exit(2)
             state.mkdir(parents=True, exist_ok=True)
             text = limits if isinstance(limits, str) else json.dumps(limits)
             (state / 'limited.json').write_text(text)
-        result = subprocess.run([sys.executable, str(SCRIPT)], capture_output=True, text=True,
+        command = [sys.executable, str(SCRIPT)] + (['--grants'] if read_grants else [])
+        result = subprocess.run(command, capture_output=True, text=True,
                                 cwd=temp.name, env={**env, 'PATH': temp.name, 'HOME': temp.name,
                                                     'XDG_DATA_HOME': temp.name,
                                                     'XDG_STATE_HOME': str(root / 'state'),
@@ -198,6 +202,50 @@ else: sys.exit(2)
         result, out = self.run_script([], board=board)
         self.assertEqual(result.returncode, 1)
         self.assertIn('no history', result.stderr)
+
+    def test_reports_capacity_grants_even_when_the_board_is_empty(self):
+        grant = dict(ticket='a-1', job='fix_round', slot='shared',
+                     at='2099-01-01T00:00:00Z', expires='2099-01-01T00:10:00Z')
+        board = dict(board='empty', stale_holds=[], finished_epics=[], go_outside_queue=[],
+                     needs_design=[], needs_attention=[], skipped_builds=[], unreported=[])
+        for summary in (board, None):
+            with self.subTest(board=summary):
+                result, out = self.run_script([], board=summary, read_grants=True, capacity={
+                    'granted': [grant], 'next': ['a-2'], 'remaining': 0})
+                self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
+                self.assertEqual(out['board'], 'work')
+                self.assertEqual(out['granted'], [grant])
+
+    def test_background_board_read_does_not_acknowledge_a_project_pause(self):
+        board = dict(board='empty', stale_holds=[], finished_epics=[], go_outside_queue=[],
+                     needs_design=[], needs_attention=[], skipped_builds=[], unreported=[])
+        result, out = self.run_script([], board=board, capacity='fail')
+        self.assertEqual(result.returncode, 4, result.stderr or result.stdout)
+        self.assertNotIn('granted', out)
+
+    def test_slot_counts_without_a_grant_do_not_make_work(self):
+        row = ticket('a-1', 'open', GO)
+        result, out = self.run_script([row], queued=['a-1'], pickup={'a-1': 'waiting_for_slot'}, read_grants=True,
+                                      capacity={'granted': [], 'next': ['a-1'], 'remaining': 5})
+        self.assertEqual(result.returncode, 4, result.stderr or result.stdout)
+        self.assertNotIn('granted', out)
+        self.assertEqual(out['waiting_for_slot'], [{'id': 'a-1', 'prepared': False}])
+
+    def test_capacity_grants_respect_the_coordinator_scope(self):
+        rows = [dict(ticket(key, 'open', kind='epic'), parent=None) for key in ('a-1', 'a-2')]
+        rows += [dict(ticket(key, 'open', GO), parent=key[:3]) for key in ('a-1.1', 'a-2.1')]
+        grants = [dict(ticket=row['id'], job='design_round', slot='shared',
+                       at='2099-01-01T00:00:00Z', expires='2099-01-01T00:10:00Z') for row in rows[2:]]
+        board = dict(board='empty', stale_holds=[], finished_epics=[], go_outside_queue=[],
+                     needs_design=[], needs_attention=[], skipped_builds=[], unreported=[])
+        labels = dict(role='coordinator')
+        for own, peer, expected in [('a-1', None, grants[:1]), (None, 'a-1', grants[1:])]:
+            with self.subTest(own=own, peer=peer):
+                result, out = self.run_script(rows, board=board, read_grants=True, capacity={'granted': grants},
+                                              labels=dict(labels, scope=own) if own else labels,
+                                              peer=peer, scope=own or 'repo')
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(out['granted'], expected)
 
     def test_only_rescope_gets_an_hour_after_a_wait_ends(self):
         at = (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat()
@@ -376,6 +424,7 @@ else: sys.exit(2)
             f'tickets={tickets!r}\n'
             'if sys.argv[1:]==["ls","--json"]: print(json.dumps([dict({"body":""}, **t) for t in tickets]))\n'
             'elif sys.argv[1:]==["stalled","--json"]: print(json.dumps({"tickets":[],"skipped":[]}))\n'
+
             'elif sys.argv[1:] in (["question","ls","--json"],["step","list","--json"],["ready","--go","--json"],["ready","--json"]):\n'
             '    print("[]")\n'
             'elif sys.argv[1:]==["hold","--list","--json"]: print("{}")\n'
