@@ -2,7 +2,7 @@
 id: sk-uye
 title: "Code-review eval: 3 HookProof tests fail on Python 3.9"
 type: bug
-status: open
+status: closed
 priority: 3
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: sk-i4k.6
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-19
+close_reason: "Merged in PR #259"
+stage: "end"
 ---
 
 ## For you
