@@ -326,9 +326,9 @@ class CloseoutTest(unittest.TestCase):
     def git(self, cwd, *args):
         return subprocess.check_output(['git', *args], cwd=cwd, env=self.env, text=True).strip()
 
-    def cli(self, *args, code=0):
+    def cli(self, *args, code=0, entrypoint=(SCRIPT,)):
         # Dispatch must work on hosts with no third-party Python packages.
-        p = subprocess.run([sys.executable, '-S', SCRIPT, *args], cwd=self.repo, env=self.env,
+        p = subprocess.run([sys.executable, '-S', *entrypoint, *args], cwd=self.repo, env=self.env,
                            text=True, capture_output=True)
         output = p.stdout + p.stderr
         self.assertEqual(p.returncode, code, output)
@@ -364,6 +364,8 @@ class CloseoutTest(unittest.TestCase):
         tip = self.git(self.tree, 'rev-parse', 'HEAD')
         self.assertIn(URL, self.cli(*PUBLISH, '--gate', 'test -f code && test ! -e builds'))
         self.assertEqual(self.git(remote, 'rev-parse', 'feat/demo'), tip)
+        for checkout in (self.repo, code):
+            self.assertFalse((checkout/'.git/dispatch-git-holder').exists())
         self.assertFalse(self.git(self.remote, 'branch', '--list', 'feat/demo'))
         receipt = self.docs/'gates.json'
         self.assertEqual(json.loads(receipt.read_text())['tip'], tip)
@@ -3109,6 +3111,69 @@ fi
             self.assertIn(text, body)
         self.assertTrue(body.rstrip().endswith(FOOTER))
         self.assertEqual(self.git(self.repo, 'worktree', 'list').count('\n'), 1)
+
+    def publish_under_git_lock(self, hold, *, code=0, bound=None):
+        gate = self.root/'ready-for-holder'
+        gate.write_text(f'#!{sys.executable}\n' + '''
+from pathlib import Path
+import time
+Path.home().joinpath('gate-ready').touch()
+deadline = time.monotonic() + 10
+while not Path.home().joinpath('lock-ready').exists():
+    if time.monotonic() >= deadline:
+        raise SystemExit('holder did not acquire the checkout lock')
+    time.sleep(0.01)
+''')
+        gate.chmod(0o700)
+        holder_script = '''
+import sys, time
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+hold = float(sys.argv[2])
+sys.argv = ['launch.py', 'round', 'x-2']
+import ask
+
+deadline = time.monotonic() + 10
+while not Path.home().joinpath('gate-ready').exists():
+    if time.monotonic() >= deadline:
+        raise SystemExit('publish did not reach the gate')
+    time.sleep(0.01)
+with ask.git_lock():
+    Path.home().joinpath('lock-ready').touch()
+    time.sleep(hold)
+'''
+        entrypoint = (SCRIPT,)
+        if bound is not None:
+            entrypoint = ('-c', '''
+import runpy, sys
+bound = float(sys.argv.pop(1))
+sys.argv.pop(0)
+main = runpy.run_path(sys.argv[0])['main']
+main.__globals__['PUBLISH_PUSH_LOCK_TIMEOUT'] = bound
+sys.exit(main())
+''', str(bound), SCRIPT)
+        with subprocess.Popen([sys.executable, '-c', holder_script, str(SCRIPT.parent), str(hold)],
+                              cwd=self.repo, env=self.env) as holder:
+            try:
+                out = self.cli(*PUBLISH, '--gate', '"$HOME/ready-for-holder"', code=code, entrypoint=entrypoint)
+            finally:
+                if holder.poll() is None:
+                    holder.terminate()
+        return out, holder.pid
+
+    def test_publish_push_waits_for_main_checkout_lock(self):
+        out, pid = self.publish_under_git_lock(6)
+        self.assertIn(URL, out)
+        self.assertEqual([line for line in out.splitlines() if 'waiting for main checkout lock' in line],
+                         [f'waiting for main checkout lock (held by launch.py round, pid {pid})'])
+        self.assertEqual(self.git(self.remote, 'rev-parse', 'feat/demo'), self.git(self.tree, 'rev-parse', 'HEAD'))
+
+    def test_publish_push_timeout_names_main_checkout_lock_holder(self):
+        out, pid = self.publish_under_git_lock(10, code=1, bound=0.2)
+        self.assertIn('gates feat/demo: ok', out)
+        self.assertIn(f'failed at push feat/demo: main checkout lock busy after 0.2s '
+                      f'(held by launch.py round, pid {pid}); retry', out)
+        self.assertFalse(self.git(self.remote, 'branch', '--list', 'feat/demo'))
 
     def test_publish_waits_for_brief_ask_lock_at_pull_request(self):
         self.env['HOLD_ASK_LOCK'] = '3'

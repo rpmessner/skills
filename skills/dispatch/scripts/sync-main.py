@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ask
@@ -84,15 +85,17 @@ def in_checkout(code):
 
 
 @contextmanager
-def locked_project(*, records=False, expected=None):
+def locked_project(*, records=False, expected=None, lock_timeout=None, report_holder=False):
     """Lock tickets first, then the linked checkout, without moving ticket operations."""
+    deadline = None if lock_timeout is None else time.monotonic() + lock_timeout
+    timeout = ask.GIT_LOCK_TIMEOUT if lock_timeout is None else lock_timeout
     with ExitStack() as locks:
-        locks.enter_context(ask.git_lock())
+        locks.enter_context(ask.git_lock(timeout, report_holder=report_holder, deadline=deadline))
         current = project() if expected is None else expected
         code, _ = current
         if code and not records and code != Path.cwd():
             with in_checkout(code):
-                locks.enter_context(ask.git_lock())
+                locks.enter_context(ask.git_lock(timeout, report_holder=report_holder, deadline=deadline))
         yield current
 
 

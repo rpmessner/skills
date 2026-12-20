@@ -37,6 +37,7 @@ clean_runtime_dirs = LAUNCH['clean_runtime_dirs']
 FOOTER = '🤖 Generated with [Claude Code](https://claude.com/claude-code)'
 TRAILER = 'Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>'
 DEFAULT_GATE_TIMEOUT = 1800
+PUBLISH_PUSH_LOCK_TIMEOUT = 120
 GATE_KILL_GRACE = 2
 
 
@@ -112,10 +113,12 @@ def run(*args, cwd=None):
 
 
 @contextmanager
-def git_phase(a):
+def git_phase(a, *, publish_push=False):
     global CODE
     records = a.command == 'records'
-    with SYNC['locked_project'](records=records, expected=getattr(a, 'project', None)) as project:
+    timeout = PUBLISH_PUSH_LOCK_TIMEOUT if publish_push else None
+    with SYNC['locked_project'](records=records, expected=getattr(a, 'project', None),
+                                lock_timeout=timeout, report_holder=publish_push) as project:
         a.project = project
         CODE = None if records else project[0]
         yield
@@ -2100,7 +2103,7 @@ def execute(a):
                     checkout_phase = None
             elif not checkout_phase:
                 checkout_phase = a.locks.enter_context(ExitStack())
-                checkout_phase.enter_context(git_phase(a))
+                checkout_phase.enter_context(git_phase(a, publish_push=a.command == 'publish' and effect is push))
             detail = effect(a)
             if effect is check_records and a.list:
                 print(*a.files, a.counts, sep='\n')
