@@ -159,27 +159,33 @@ Work ==
   /\ NoLog
   /\ UNCHANGED <<pos, kind, tree, launched, visible, pr, approval, builds>>
 
+\* launch.py review-start: only moves from stages with an edge to review.
+\* At review already, a repeated call is a no-op (stuttering).
+ReviewStart ==
+  /\ Idle /\ tree /\ launched /\ kind \notin Rounds /\ pr # "merged"
+  /\ pos \in {"building", "fixing", "publishing", "awaiting", "approved"}
+  /\ pos' = "reviewing"
+  /\ Log("review-start")
+  /\ UNCHANGED <<kind, tree, launched, commits, visible, pr, approval, builds>>
+
 \* launch.py round: prepared() refuses --self builds and design rounds.
-\* Review findings go to correct, including after publish's gates or PR post.
-\* A recording failure or owner problem at try-it goes back to build instead
-\* (factory.yaml, closeout.md Try it). Decide from pos, not from FACTORY_STEPS.
-Round ==
+\* Findings lead to correct; --sent-back or a try-it problem returns to build
+\* (factory.yaml, closeout.md Try it), independent of the logging table.
+Round(sentBack) ==
   /\ Idle /\ tree /\ launched /\ kind = "build" /\ pr # "merged"
-  /\ pos' = IF pos = "try-it" THEN "building" ELSE "fixing"
-  /\ Log("round")
+  /\ pos' = IF sentBack \/ pos = "try-it" THEN "building" ELSE "fixing"
+  /\ Log(IF sentBack THEN "round sent back" ELSE "round")
   /\ UNCHANGED <<kind, tree, launched, commits, visible, pr, approval, builds>>
 
 \* closeout.md Try it before publish; dispatch/SKILL.md lets the coordinator
-\* record unscripted steps with loop_record.py stage. Combine the successful
-\* review and try-it commands; publish may still log both lazily without this
-\* action. A specified visible change can try it without a design pick.
+\* record unscripted steps with loop_record.py stage. A specified visible
+\* change can try it without a design pick.
 EnterTryIt ==
   /\ Idle /\ tree /\ launched /\ commits /\ kind \notin Rounds /\ pr # "merged"
-  /\ pos \in {"building", "fixing", "awaiting", "approved"}
+  /\ pos = "reviewing"
   /\ pos' = "try-it"
-  /\ LET seq == <<"review", "try-it">> IN
-       /\ stage' = Last(stage, seq)
-       /\ logged' = Entries(stage, seq)
+  /\ stage' = "try-it"
+  /\ logged' = Entries(stage, <<"try-it">>)
   /\ UNCHANGED <<kind, tree, launched, commits, visible, pr, approval, builds, faults, unlogged, repair>>
 
 \* closeout.py publish through its gates step; read_build refuses design rounds.
@@ -239,9 +245,11 @@ RetireBranch ==
   /\ Log("retired")
   /\ UNCHANGED <<kind, commits, visible, pr, approval, builds>>
 
-\* closeout.py retire of a build whose branch never left Base SHA (a.unchanged).
+\* closeout.py retire at Base SHA (a.unchanged): a started build or a prepared-only
+\* build (last stage prepare, no Terminal). --self prepares and starts in one run.
 RetireUnchanged ==
-  /\ Idle /\ tree /\ launched /\ kind \notin Rounds /\ ~commits
+  /\ Idle /\ tree /\ kind \notin Rounds /\ ~commits
+  /\ (launched \/ (~SelfPending /\ stage = "prepare"))
   /\ tree' = FALSE /\ launched' = FALSE
   /\ pos' = "ended"
   /\ Log("abandoned")
@@ -266,7 +274,8 @@ Finished == ~tree /\ builds = MaxBuilds /\ Idle /\ UNCHANGED vars
 
 Next ==
   \/ \E k \in {"build", "self", "round", "selfround"}, v \in BOOLEAN : Prepare(k, v)
-  \/ SelfStart \/ Launch \/ Restart \/ Work \/ Round \/ EnterTryIt
+  \/ SelfStart \/ Launch \/ Restart \/ Work \/ ReviewStart \/ EnterTryIt
+  \/ \E sentBack \in BOOLEAN : Round(sentBack)
   \/ PublishGates \/ PublishPost \/ OwnerApproves \/ Approved \/ Merge
   \/ RetireTicket \/ RetireBranch \/ RetireUnchanged \/ RetireDesign
   \/ Exit \/ RunPrintedCommand \/ Finished
@@ -287,6 +296,7 @@ At(p, stages) == (Settled /\ pos = p) => stage \in stages
 
 StartTracked    == /\ At("none", {"none"}) /\ At("prepared", {"prepare"})
                    /\ At("design", {"design"}) /\ At("building", {"build"})
+ReviewTracked   == At("reviewing", {"review"})
 FixRoundTracked == At("fixing", {"correct"})
 TryItTracked    == At("try-it", {"try-it"})
 PublishTracked  == At("publishing", {"publish"})

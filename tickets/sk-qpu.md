@@ -2,7 +2,7 @@
 id: sk-qpu
 title: "Prepare Go tickets while they wait for a slot, so ready only needs start"
 type: task
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: ["lesson"]
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "prepare"
+closed: 2026-12-19
+close_reason: "Merged in PR #262"
+stage: "end"
 ---
 
 ## For you

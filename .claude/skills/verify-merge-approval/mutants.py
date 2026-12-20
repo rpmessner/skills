@@ -51,6 +51,8 @@ MUTANTS = (
      "record.get('tip') == head\n            and ", ''),
     ('ExactGates', C, 'gate_record takes a failed gate',
      "type(g.get('exit')) is int and g['exit'] == 0", "type(g.get('exit')) is int"),
+    ('ExactGates', C, 'gate_record takes tree differences outside the recorded documents',
+     "require(set(tested_diff('.', record, head)) <= set(documents), retry)", 'pass'),
     ('ChecksPass', C, 'passing takes a check run that has not finished',
      "check['status'] == 'COMPLETED' and ", ''),
     ('ChecksPass', C, 'passing takes any commit status',

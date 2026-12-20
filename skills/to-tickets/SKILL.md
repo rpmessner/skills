@@ -117,12 +117,12 @@ Iterate until the user approves in chat ("publish"). Do not publish before appro
 Publish from the main checkout in dependency order (blockers first), so each blocker names a real id.
 Build sessions hand ticket proposals to the coordinator rather than allocating ids in worktrees.
 
-On docket, follow `tickets` → Docket approval parts for each new epic and child. In the `references/files.md` commands pass the full proposal to `--body`, with the spec or child content below under `## Details`, not the raw spec or slice.
+On docket, follow `tickets` → Epic-first filing and Docket approval parts. In the `references/files.md` commands pass the full proposal to `--body`, with the spec or child content below under `## Details`, not the raw spec or slice.
 
 - **Epic.** If the source is an existing ticket, it is the parent: don't close it or rewrite its body,
   but set its type to `epic` if it is not one already (`$TICKETS update <id> --type epic`). Otherwise
-  create an epic whose body contains the approved spec (Goal, Non-goals, Acceptance checks, Ask-first
-  boundaries) so every ticket inherits it from one place.
+  use a fitting open epic. If none fits, create one first with the approved spec (Goal, Non-goals,
+  Acceptance checks, Ask-first boundaries) so every ticket inherits it from one place.
 - **Files (`tickets/`).** Follow `references/files.md`: one `$TICKETS new` per ticket with `--parent`
   and `--blocked-by`, and a body with What to build, Interfaces if any, and Acceptance checkboxes.
   Run `$TICKETS check`; verify the created ids and edges before handing the files to the coordinator
