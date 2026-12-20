@@ -1229,7 +1229,6 @@ class CloseoutTest(unittest.TestCase):
         brief = Path(self.prepare('--also', 'x-2'))
         self.report.write_text('tested')
         self.assertIn('missing Terminal in loop.md', self.publish(2))
-        self.assertIn('refused at check_retire x-1: missing Terminal in loop.md', self.cli(*RETIRE, code=2))
         brief.write_text(NONVISUAL)
         self.launch('start', 'x-1')
         result = self.publish()
@@ -3394,6 +3393,72 @@ class FactoryStageTest(CloseoutTest):
         loop = self.git(self.remote, 'show', 'chore/x-1-records:builds/x-1/loop.md')
         self.assertIn('"from": "close-out"', loop)
         self.assertIn('"to": "end"', loop)
+
+    def prepare_without_start(self):
+        Path(self.prepare()).write_text(NONVISUAL)
+        self.env['NO_PR'] = '1'
+        self.calls.write_text('')
+
+    def test_retire_closes_prepared_only_build(self):
+        self.prepare_without_start()
+
+        out = self.cli(*RETIRE)
+
+        self.assert_retired_without_changes(out)
+        self.assertEqual(self.status.read_text(), 'closed')
+        self.assertEqual(self.stages(), [('start', 'select', 'allowed'), ('select', 'prepare', 'allowed'),
+                                         ('prepare', 'end', 'allowed')])
+        self.assertNotIn('remove_terminals', out)
+        self.assertNotIn('remove_scratch', out)
+        self.assertEqual([line for line in self.calls.read_text().splitlines()
+                          if line.startswith('hc ') and line != 'hc get t9 --json'],
+                         ['hc ls --all --label role=issue-chat --label ticket=x-1 --json'])
+
+    def test_retire_keeps_prepared_only_build_ticket_with_its_ask(self):
+        self.prepare_without_start()
+        self.env['ANSWERS'] = '[]'
+
+        out = self.cli(*KEEP, '--question', 'Proceed?')
+
+        self.assert_retired_without_changes(out)
+        self.assertEqual(self.status.read_text(), 'open')
+        self.assertIn('x-1: x-q-123', out)
+        calls = self.calls.read_text()
+        self.assertEqual(calls.count('docket question new'), 1)
+        self.assertIn('docket note x-1 needs review', calls)
+        self.assertNotIn('hc ls ', calls)
+        self.assertEqual(self.stages()[-1], ('prepare', 'end', 'allowed'))
+
+    def test_retire_refuses_started_build_missing_terminal(self):
+        self.prepare_without_start()
+        self.launch('start', 'x-1')
+        self.assertEqual(self.stages()[-1], ('prepare', 'build', 'allowed'))
+        loop = self.docs/'loop.md'
+        loop.write_text(''.join(line for line in loop.read_text().splitlines(keepends=True)
+                                if not line.startswith('- Terminal:')))
+
+        self.assertIn('refused at check_retire x-1: missing Terminal in loop.md', self.cli(*RETIRE, code=2))
+        self.assertTrue(self.tree.exists())
+        self.assertNotIn('docket close ', self.calls.read_text())
+
+    def test_retire_refuses_empty_terminal_field_even_at_prepare(self):
+        self.prepare_without_start()
+        with (self.docs/'loop.md').open('a') as loop:
+            print('- Terminal:', file=loop)
+
+        self.assertIn('refused at check_retire x-1: missing Terminal in loop.md', self.cli(*RETIRE, code=2))
+        self.assertTrue(self.tree.exists())
+
+    def test_retire_refuses_unpublished_prepared_branch_commit(self):
+        self.prepare_without_start()
+        self.git(self.tree, 'commit', '-qm', 'unpublished', '--allow-empty')
+        head = self.git(self.tree, 'rev-parse', 'HEAD')
+
+        self.assertIn('no pull requests found', self.cli(*RETIRE, code=2))
+        self.assertEqual(self.git(self.tree, 'rev-parse', 'HEAD'), head)
+        self.assertEqual(self.git(self.repo, 'rev-parse', 'refs/heads/feat/demo'), head)
+        self.assertEqual(self.stages()[-1], ('select', 'prepare', 'allowed'))
+        self.assertNotIn('docket close ', self.calls.read_text())
 
     def test_retiring_an_unchanged_build_logs_abandon_to_end(self):
         self.prepare('--self')

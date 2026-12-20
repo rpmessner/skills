@@ -197,19 +197,23 @@ def read_build(a):
     if 'Tickets' not in fields and 'Ticket' in fields:
         fields['Tickets'] = fields['Ticket']
     coordinator = fields.get('Author') == 'coordinator'
+    prepared_only = (a.command == 'retire' and not coordinator and 'Terminal' not in fields
+                     and not re.search(r'^- Terminal:', loop, re.M)
+                     and loop_record.current_stage(loop_record.parse_stage_log(loop)) == 'prepare')
+    needs_terminal = not (coordinator or prepared_only)
     required = ('Tickets', 'Build name', 'Worktree', 'Branch')
     if coordinator:
         require('Terminal' not in fields, 'coordinator record cannot have a terminal')
     else:
-        required += ('Terminal', 'Report')
+        required += ('Terminal', 'Report') if needs_terminal else ('Report',)
     for key in required:
         require(fields.get(key, '').strip(), f'missing {key} in loop.md')
     a.tickets = fields['Tickets'].split()
     require(a.tickets[0] == a.ticket, 'wrong ticket in loop.md')
     require(all(re.fullmatch(r'[a-zA-Z0-9][\w.-]*', t) for t in a.tickets), 'invalid ticket in loop.md')
     a.name = fields['Build name']
-    a.terminal = None if coordinator else fields['Terminal'].split()[0]
-    require((coordinator or re.fullmatch(r't[0-9a-z]+', a.terminal)) and re.fullmatch(r'[\w][\w.-]*', a.name),
+    a.terminal = fields['Terminal'].split()[0] if needs_terminal else None
+    require((a.terminal is None or re.fullmatch(r't[0-9a-z]+', a.terminal)) and re.fullmatch(r'[\w][\w.-]*', a.name),
             'invalid terminal or build name')
     a.tree = Path(fields['Worktree'])
     require(a.tree.is_absolute() and a.tree.resolve() == a.tree and a.tree != Path.cwd(),
