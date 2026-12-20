@@ -2675,6 +2675,7 @@ else:
         self.git('-c', 'user.name=Test', '-c', 'user.email=test@example.org',
                  'commit', '-qm', 'unrelated', '--allow-empty', cwd=code)
         self.env['BRANCHES'] = json.dumps(dict(code_repo=str(code), work_branch='main', default_branch='main'))
+        self.tree = self.root / 'code-worktrees' / 'demo-build'
         self.prepare()
         self.assertEqual(self.git('rev-parse', 'HEAD', cwd=self.tree), self.git('rev-parse', 'main', cwd=code))
         self.fill()

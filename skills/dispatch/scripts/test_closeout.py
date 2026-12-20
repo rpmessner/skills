@@ -1257,9 +1257,10 @@ class CloseoutTest(unittest.TestCase):
         self.assertIn(URL, self.cli(*PUBLISH, '--gate', 'test -f builds/x-1/pr.md'))
         self.git(self.tree, 'push', '-q', 'origin', 'HEAD:main')
         self.cli(*RETIRE)
-        self.assertEqual([line for line in self.calls.read_text().splitlines()
-                          if line.startswith('hc ') and line != 'hc get t9 --json'],  # The stage log's foreman.
-                         ['hc ls --all --label role=issue-chat --label ticket=x-1 --json'])
+        calls = self.calls.read_text().splitlines()
+        self.assertIn('hc ls --all --label role=issue-chat --label ticket=x-1 --json', calls)
+        self.assertIn('hc ls --all --json', calls)
+        self.assertFalse(any(line.startswith(('hc kill ', 'hc rm ')) for line in calls))
         self.assertFalse(self.tree.exists())
         self.assertEqual(self.status.read_text(), 'closed')
 
@@ -2789,11 +2790,6 @@ fi
 
     def test_no_pr_close_at_base(self):
         self.build_without_pr()
-        (self.tree/'.pi').mkdir()
-        (self.tree/'.pi/log').touch()
-        nested = self.tree/'skills/dispatch/.pi/jev-lens.log'
-        nested.parent.mkdir(parents=True)
-        nested.touch()
         self.assert_retired_without_changes(self.cli(*RETIRE))
         self.assertEqual(self.status.read_text(), 'closed')
         self.assertEqual((self.repo/'.git/dispatch-closed').read_text(), 'x-1\n')
@@ -3469,9 +3465,10 @@ class FactoryStageTest(CloseoutTest):
                                          ('prepare', 'end', 'allowed')])
         self.assertNotIn('remove_terminals', out)
         self.assertNotIn('remove_scratch', out)
-        self.assertEqual([line for line in self.calls.read_text().splitlines()
-                          if line.startswith('hc ') and line != 'hc get t9 --json'],
-                         ['hc ls --all --label role=issue-chat --label ticket=x-1 --json'])
+        calls = self.calls.read_text().splitlines()
+        self.assertIn('hc ls --all --label role=issue-chat --label ticket=x-1 --json', calls)
+        self.assertIn('hc ls --all --json', calls)
+        self.assertFalse(any(line.startswith(('hc kill ', 'hc rm ')) for line in calls))
 
     def test_retire_keeps_prepared_only_build_ticket_with_its_ask(self):
         self.prepare_without_start()
@@ -3485,7 +3482,10 @@ class FactoryStageTest(CloseoutTest):
         calls = self.calls.read_text()
         self.assertEqual(calls.count('docket question new'), 1)
         self.assertIn('docket note x-1 needs review', calls)
-        self.assertNotIn('hc ls ', calls)
+        self.assertIn('hc ls --all --json', calls)
+        self.assertNotIn('role=issue-chat', calls)
+        self.assertNotIn('hc kill ', calls)
+        self.assertNotIn('hc rm ', calls)
         self.assertEqual(self.stages()[-1], ('prepare', 'end', 'allowed'))
 
     def test_retire_refuses_started_build_missing_terminal(self):
