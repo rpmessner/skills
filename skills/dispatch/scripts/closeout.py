@@ -1303,7 +1303,14 @@ def check_retire(a):
     build(a)
     require(a.design_round == a.mockups and (not a.discard_design_branch or a.mockups),
             'use --design-round only and always for a design round')
-    require(a.mockups or (a.close or a.keep or '').strip(), 'supply a reason')
+    require(a.mockups or a.review or (a.close or a.keep or '').strip(), 'supply a reason')
+    if a.review:
+        questions = ask.rows(ask.docket('question', 'ls'))
+        a.ask_ids = []
+        for target in ([a.ticket] if a.only_primary else a.tickets):
+            reviews = [q for q in questions if q.get('kind') == 'review' and ask.open_for(q, target, 'status')]
+            require(len(reviews) == 1, f'{target} needs exactly one open review question for --review')
+            a.ask_ids.append(ask.record_id(reviews[0]))
     if a.waits_on:
         require(a.waits_on not in ([a.ticket] if a.only_primary else a.tickets), 'cannot wait on itself')
         # Like docket hold, accept an open ticket of any configured repo.
@@ -1495,6 +1502,9 @@ def owner_ask(a, target, *, preflight=False):
 
 
 def ticket(a):
+    if a.review:
+        run('docket', 'check')
+        return
     if not a.mockups and not a.unchanged:
         LAUNCH['factory_step'](a.ticket, 'merged', reason='merge verified on the base branch',
                                evidence=a.merged_url)
@@ -1665,8 +1675,7 @@ def remove_tree(a):
 def remove_branch(a):
     release_self_slot(a)  # Before the branch goes: the loop record is still there.
     delete_branch(a)
-    # Retire's last step: the build has left the factory. A design round waits at design for the pick.
-    if not a.mockups:
+    if not (a.mockups or a.review):
         LAUNCH['factory_step'](a.ticket, 'abandoned' if a.unchanged else 'retired',
                                reason='retired without a pull request' if a.unchanged else 'build retired',
                                evidence=f"retire --close {a.close}" if a.close else f'retire --keep {a.keep}')
@@ -2039,6 +2048,7 @@ def main():
     reason = retire.add_mutually_exclusive_group(required=True)
     reason.add_argument('--close')
     reason.add_argument('--design-round', action='store_true', help='keep tickets open after mockups')
+    reason.add_argument('--review', action='store_true', help='keep tickets on their existing research review')
     retire.add_argument('--discard-design-branch', action='store_true', help='discard mockups without image proof')
     forms = '--keep requires exactly one of --step, --question or --waits-on'
     reason.add_argument('--keep', metavar='REASON', help=forms)
@@ -2117,6 +2127,8 @@ def execute(a):
                 result += ' removed ' + ' '.join(detail)
             if effect is ticket and a.mockups:
                 result = 'open for design approval'
+            elif effect is ticket and a.review:
+                result = f"unchanged, waiting on research review ({', '.join(a.ask_ids)})"
             elif effect is ticket:
                 result = 'closed' if a.close else 'open on hold' if a.waits_on else f"open, waiting on the owner ({', '.join(a.ask_ids)})"
             if effect is remove_branch and a.unchanged:
