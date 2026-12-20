@@ -1042,7 +1042,7 @@ class CloseoutTest(unittest.TestCase):
         self.env.update(HC_TERMINAL_ID='t9', TERMS=json.dumps(self.terminals))
         body = self.body.read_bytes()
         self.body.unlink()
-        result = self.launch('prepare', 'x-1', '--name', 'build', '--worktree', self.tree,
+        result = self.launch('prepare', 'x-1', '--name', 'x-1-build', '--worktree', self.tree,
                              '--branch', 'feat/demo', *args)
         self.body.write_bytes(body)
         return result
@@ -1212,7 +1212,8 @@ class CloseoutTest(unittest.TestCase):
         self.env['DESIGN'] = json.dumps(dict(id='x-q-1', ticket='x-1', kind='design', status='answered',
             proposal=proposal, design_approved=True, approved_option='Keep colour', answer={'pick': ['Keep colour']},
             design_options={'Keep colour': {'badge': [url]}}))
-        brief = Path(self.launch('prepare', 'x-1', '--name', 'build', '--branch', 'feat/demo'))
+        brief = Path(self.launch('prepare', 'x-1', '--name', 'x-1-build', '--branch', 'feat/demo',
+                                 '--worktree', self.tree))
         brief.write_text(f'## Design\n{line}\n')
         self.launch('start', 'x-1')
         self.assertEqual((self.tree/'code').read_text(), 'old')
@@ -1376,7 +1377,7 @@ No'''
         self.git(self.tree, 'push', '-q', 'origin', 'HEAD:main')
         self.cli(*RETIRE)
         self.assertFalse(self.tree.exists())
-        next_brief = self.launch('prepare', 'x-1', '--name', 'another', '--branch', 'feat/another')
+        next_brief = self.launch('prepare', 'x-1', '--name', 'x-1-another', '--branch', 'feat/another')
         self.assertEqual(Path(next_brief), self.docs/'brief-r2.md')
         source = self.root/'sections.md'
         names = re.findall('<<FILL: (.*?)>>', Path(next_brief).read_text())
@@ -1402,7 +1403,8 @@ No'''
         self.publish()
         self.git(self.tree, 'push', '-q', 'origin', 'HEAD:main')
         self.cli(*RETIRE)
-        second = Path(self.launch('prepare', 'x-1', '--name', 'build', '--branch', 'feat/demo'))
+        second = Path(self.launch('prepare', 'x-1', '--name', 'x-1-build', '--branch', 'feat/demo',
+                                  '--worktree', self.tree))
         second.write_text(NONVISUAL)
         self.launch('start', 'x-1')
         corrected = self.docs/'report-r2.md'
@@ -1420,7 +1422,7 @@ No'''
         self.assertEqual((self.root/'body').read_bytes(), self.body.read_bytes())
         self.git(self.tree, 'push', '-q', 'origin', 'HEAD:main')
         self.cli(*RETIRE)
-        self.launch('prepare', 'x-1', '--self', '--design', 'none', '--name', 'third', '--branch', 'docs/third')
+        self.launch('prepare', 'x-1', '--self', '--design', 'none', '--name', 'x-1-third', '--branch', 'docs/third')
         self.assertIn('Author: coordinator', (self.docs/'loop.md').read_text())
         self.assertEqual(self.report.read_text(), 'first')
         self.assertEqual(sorted(p.name for p in self.docs.iterdir()),

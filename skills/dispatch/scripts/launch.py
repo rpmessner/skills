@@ -891,8 +891,6 @@ def factory_event(ticket, event, **fields):
 
 def prepare(args, project):
     repo = Path.cwd()
-    if not re.fullmatch(r'[a-z0-9]+(-[a-z0-9]+)*', args.name):
-        raise ValueError('expected a kebab-case build name')
     # A broken repo factory file stops the launch; a repo without one runs on the shared factory alone.
     repo_factory.load(repo)
     checkout = project[0] or repo
@@ -901,8 +899,6 @@ def prepare(args, project):
         raise ValueError(f'symlink worktree target: {target}')
     tree = target.resolve()
     tickets = [args.ticket, *args.also]
-    if not all(re.fullmatch(r'[a-zA-Z0-9][\w.-]*', ticket) for ticket in tickets):
-        raise ValueError('invalid ticket')
     if len(set(tickets)) != len(tickets):
         raise ValueError('duplicate ticket')
     if args.complex and (args.model or args.self):
@@ -2326,7 +2322,7 @@ def main():
     actions.add_parser('set', help=argparse.SUPPRESS).add_argument('model', nargs='?')
     prep = argparse.ArgumentParser(add_help=False)
     prep.add_argument('ticket')
-    prep.add_argument('--name', required=True)
+    prep.add_argument('--name', required=True, help='build name: <ticket id>-<slug> (lowercase kebab-case slug)')
     prep.add_argument('--branch', required=True)
     prep.add_argument('--also', nargs='+', action='extend', default=[])
     prep.add_argument('--worktree', type=Path)
@@ -2378,6 +2374,11 @@ def main():
     if args.command in ('prepare', 'go'):
         if args.command == 'go' and not args.self and not args.source:
             go.error('--from is required for a build')
+        if not all(re.fullmatch(r'[a-zA-Z0-9][\w.-]*', ticket) for ticket in [args.ticket, *args.also]):
+            raise ValueError('invalid ticket')
+        if not re.fullmatch(re.escape(args.ticket) + r'-[a-z0-9]+(?:-[a-z0-9]+)*', args.name):
+            raise ValueError(f'expected build name <ticket id>-<slug> with a lowercase kebab-case slug, '
+                             f'for example {args.ticket}-build')
         ranked_slots = (args.self or args.command == 'go') and slots_supported()
         if args.self and ranked_slots:
             mockups = args.design in (['round'], [DESIGN_ROUND])

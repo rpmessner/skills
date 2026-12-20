@@ -12,7 +12,7 @@ From the coordinator’s Herdr terminal in the main checkout, launch sequentiall
 
 ```bash
 # New build: --branch names the feature branch (e.g. fix/x-1-demo), never the base
-python3 "$D/launch.py" go <ticket> --name <build> --branch <branch> [--model <model>] --from <fills file>
+python3 "$D/launch.py" go <ticket> --name <ticket-id>-<slug> --branch <branch> [--model <model>] --from <fills file>
 # Fix round on a parked build
 python3 "$D/launch.py" round <ticket> --from <findings file>
 # Resume a finished build's own session in a new terminal
@@ -25,7 +25,11 @@ Run `python3 "$D/ready-repos.py"` to list main-checkout frontiers. Report incomp
 
 New builds start from the repo’s base (`docket branch`: the work branch, else the default branch). For a separate work branch, fetch origin before preparing. Neither branch can be a build branch.
 
-Pick a unique short kebab-case name. The new sibling worktree takes that name; Herdr uses the folder as the visible space title. For `--worktree <path>` (even in another repo), confirm sole ownership and supply its actual branch. Omit `--model` to use the factory's builder model (`python3 "$D/launch.py" model show`, from `factory/workers/builder/worker.md`), or the first unlimited entry of the factory's fallback list if marked limited, per [Billing and fallback](models.md#billing-and-fallback) (`provider/model` for Pi, `agy:<model>` for interactive `agy`; `loop.md` records both `Harness` and `Model`). Use `--also` for tickets carried by this build.
+Name a new build `<ticket id>-<slug>`, for example `docket-xg4.29-footer` or `sk-xr6.22-reuse-receipt`. Use the primary ticket ID exactly, including any dot. Add a short lowercase kebab-case slug; a bare ticket ID is not enough.
+
+The full name becomes the default sibling worktree folder, terminal name and `herdr.space` label. `--worktree <path>` keeps the supplied path and still uses the full name for the terminal and space label. Confirm sole ownership of that worktree and supply its actual branch, even if it is in another repo. Existing builds keep their names.
+
+Omit `--model` to use the factory's builder model (`python3 "$D/launch.py" model show`, from `factory/workers/builder/worker.md`), or the first unlimited entry of the factory's fallback list if marked limited, per [Billing and fallback](models.md#billing-and-fallback) (`provider/model` for Pi, `agy:<model>` for interactive `agy`; `loop.md` records both `Harness` and `Model`). Use `--also` for tickets carried by this build.
 
 For your own change, replace `--from <fills file>` with `--self` with repeated `--design 'TICKET QUESTION PROPOSAL OPTION'` or `--design none` using the Design rule below. `go --self` claims each unclaimed ticket. To hand a `--self` build off to a worker, run `python3 "$D/launch.py" brief <ticket> --from <fills file> [--model <provider/model|agy:model>]` and follow the slot handoff below. The worktree, branch, Herdr space, coordinator's edits and commits, and earlier briefs and reports are kept. Work in the printed worktree. Only a design round needs a self report (path in `loop.md`). Use the same review, gates and close-out. After retirement, a new build replaces `loop.md`'s build fields and keeps its stage log. Rewrite `pr.md` for the new change; git keeps the history. Docket assigns the next brief and report paths separately.
 
