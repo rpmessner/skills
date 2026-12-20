@@ -972,6 +972,7 @@ else:
         self.assertIn('already attempted', self.cli('fallback', 'demo-1', code=2))
         self.assertEqual(self.typed_texts(), ['/model anthropic/claude-opus-5-5', '/bifrost pin'])
         self.assertFalse(any(c[:2] == ['hc', 'send'] for c in self.calls))
+        self.assertEqual(self.events(), [('fallback', 'build')])
 
     def test_fallback_second_limit_stops_and_stays_stopped_on_repeat_wake(self):
         self.limited_build()
@@ -1717,6 +1718,20 @@ else:
         self.assertIn(f'- Main checkout (ticket repo): {self.repo}\n', text)
         self.assertIn('`<main checkout>/builds/<ticket>/evidence/design-pack.md`', self.worker_body())
         self.assertNotIn('under <main checkout>/builds/<ticket>/ ', self.worker_body())
+
+    def test_launch_prompt_carries_question_file_fallback_once(self):
+        self.prepare()
+        self.fill()
+        self.cli('start', 'demo-1')
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        prompt = run[-1]
+        path = '<worktree>/builds/<ticket>/question.md'
+        self.assertEqual(prompt.count(path), 1)
+        self.assertIn(f'write the question to `{path}`', prompt)
+        self.assertIn('send only `[<ticket> question] <path>`', prompt)
+        self.assertIn('If the path-only send is refused too, stop and wait.', prompt)
+        self.assertIn('For all other send refusals or failures', prompt)
+        self.assertNotIn('question.md', self.brief.read_text())
 
     def test_round_requires_all_labels(self):
         self.env['MARKED'] = 'demo-1'
@@ -3338,6 +3353,15 @@ else:
         self.assertTrue(all(s[2] == 'allowed' for s in self.stages()))
         self.assertEqual(self.docket_stage(), 'correct')
 
+    def test_sent_back_round_returns_from_review_to_build(self):
+        self.live_build('idle')
+        self.cli('review-start', 'demo-1')
+        source = self.root/'sent-back.md'
+        source.write_text('## This round\nRerun the failed checks.')
+        self.cli('round', 'demo-1', '--sent-back', '--from', source)
+        self.assertEqual(self.stages()[-2:], [('build', 'review', 'allowed'), ('review', 'build', 'allowed')])
+        self.assertEqual(self.docket_stage(), 'build')
+
     def test_fix_round_after_publish_gates_logs_review_correct(self):
         # Gates passed, no pull request yet: the build is at publish and the builder gets findings.
         self.live_build('idle')
@@ -3375,11 +3399,15 @@ else:
         self.assertEqual(self.stages()[-1][1], 'prepare')
         self.cli('restart', 'demo-1', '--model', 'second/model')
         self.assertEqual(self.events(), [('recovery', 'prepare')])
+        recovery = self.logged()[-2]
+        self.assertEqual((recovery['outcome'], recovery['resume_at']), ('resume', 'build'))
         self.assertEqual(self.stages()[-1][:2], ('prepare', 'build'))
 
     def test_resume_logs_recovery_without_changing_stage(self):
         self.test_resume_pi_build_from_finished_screen()
         self.assertEqual(self.events(), [('recovery', 'build')])
+        recovery = self.logged()[-1]
+        self.assertEqual((recovery['outcome'], recovery['resume_at']), ('resume', 'build'))
         self.assertEqual(self.stages()[-1][1], 'build')
         self.assertEqual(self.docket_stage(), 'build')
 
@@ -3395,6 +3423,9 @@ else:
         self.limited_build()
         self.cli('hold-limit', 'demo-1', 'google-ai-ultra/gemini-4-neon', '--reason', 'Ryan waits')
         self.assertEqual(self.events(), [('hold', 'build')])
+        hold = self.logged()[-1]
+        self.assertEqual((hold['cause'], hold['state'], hold['fact']),
+                         ('usage-limit', 'build', 'limit:google-ai-ultra/gemini-4-neon Ryan waits'))
         self.assertEqual(self.docket_stage(), 'build')
 
     def test_stage_log_failure_warns_without_failing_the_launch(self):
@@ -3423,11 +3454,13 @@ else:
 
     def test_real_build_after_a_design_round_logs_design_to_build(self):
         self.retired_loop(('start', 'select'), ('select', 'prepare'), ('prepare', 'design'))
+        self.env.update(MARKED='demo-1', QUESTION=json.dumps(QUESTION))
         self.prepare()
         self.assertEqual(self.stages()[-1][:2], ('prepare', 'design'))
-        self.fill()
+        self.fill(LINE)
         self.cli('start', 'demo-1')
         self.assertEqual(self.stages()[-1], ('design', 'build', 'allowed'))
+        self.assertEqual(self.logged()[-1].get('gate'), 'design-question')
         self.assertEqual(self.docket_stage(), 'build')
 
 

@@ -66,6 +66,10 @@ On `[docket step <id>] done` or `cannot do`, read `docket step show <id> --json`
 
 Use `docket hold <id> --reason '<text>'` for approved work waiting on a fact. For just a fact from Ryan with no open pull request, question or step, add `--waits-on owner`. He sees the reason as an action: write his instruction, not a note to yourself. Beside an existing ask, use only `--waits-on <question-id|step-id>`. For a ticket dependency add `--waits-on <ticket-id>`. A hold ends on release, a linked owner step’s outcome or settled closure, not merely a queue refresh.
 
+### Research results (docket)
+
+A `wayfinder:research` ticket is finished with `docket review report <id> --note <path>…` (notes relative to the main checkout), not `docket close`. Docket refuses the close and any follow-up (`--discovered-from`, gap questions, briefs for its children) until the owner accepts in the window. Accept closes it. Follow-up tickets cite note sections as `note#section`; no `derived_from` or `cites` keys.
+
 ### Fallback: `tickets/` without `docket.toml`
 
 Set `TICKETS=foreman`. Use only offline ticket and document verbs (`foreman ready`, `show`, `ls`, `tree`, `new`, `update`, `note`, `dep`, `close`, `reopen`, `check`, `doc path`). Never run foreman service verbs or start its units. Ask the owner in chat.

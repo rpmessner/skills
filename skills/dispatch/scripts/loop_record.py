@@ -267,6 +267,7 @@ class StageGraph(NamedTuple):
     edges: dict
     wildcard: frozenset
     events: tuple
+    design_gates: dict
 
 
 def _targets(to):
@@ -297,13 +298,17 @@ def stage_graph(factory_dir=FACTORY_DIR):
     blueprint = manifest['blueprint']
     stages = blueprint['stages']
     edges = {'start': frozenset(_targets(blueprint['start']['to']))}
+    design_gates = {}
     for name, stage in stages.items():
         edges[name] = frozenset(_targets(stage.get('to')))
+        for gname, gate in (stage.get('gates') or {}).items():
+            if isinstance(gate, dict) and gate.get('x-approval') == 'design':
+                design_gates[name] = gname
     house = manifest.get('x-house') or {}
     abandon = house.get('abandon') or {}
     to = abandon.get('to')
     wildcard = frozenset([to]) if abandon.get('from') == '*' and isinstance(to, str) else frozenset()
-    return StageGraph(frozenset(stages), edges, wildcard, tuple(house.get('stageEvents') or ()))
+    return StageGraph(frozenset(stages), edges, wildcard, tuple(house.get('stageEvents') or ()), design_gates)
 
 
 def classify(graph, frm, to):
@@ -412,24 +417,57 @@ def record_stage(ticket, to, *, reason, evidence, foreman, head=None):
         frm = 'start' if current in (None, 'end') else current
         entry = {'at': utc_now(), 'kind': 'stage', 'from': frm, 'to': to, 'graph': classify(graph, frm, to),
                  'reason': reason, 'evidence': evidence, 'foreman': foreman}
+        if to == 'build' and entry['graph'] == 'allowed' and frm in graph.design_gates:
+            entry['gate'] = graph.design_gates[frm]
         if head is not None and (frm, to) in HEAD_MOVES:
             entry['head'] = head
         return entry
     return _append_entry(ticket, make)
 
 
-def record_event(ticket, event, *, reason, evidence, foreman):
-    """Log a fallback, recovery, hold or needs-coordinator event. The stage does not change."""
+# docs/specs/factory-runner.md, decision 22
+HOLD_CAUSES = ('missing-rule', 'timeout', 'result-unknown', 'agent-failed', 'launch-failed',
+               'install-failed', 'usage-limit', 'rebuild', 'owner')
+RECOVERY_OUTCOMES = ('resume', 'owner', 'abandon')
+EVENT_DETAILS = {'hold': ('cause', 'state', 'fact', 'recovery'), 'recovery': ('outcome', 'resume_at')}
+
+
+def record_event(ticket, event, *, foreman, reason=None, evidence=None, legacy=False, **details):
+    """Append one event without moving the docket stage. Legacy --event rows lack decision-22 fields."""
     _ticket(ticket)
     graph = stage_graph()
     if event not in graph.events:
         raise ValueError(f'unknown event {event!r}; expected one of {", ".join(graph.events)}')
-    reason, evidence = _note('reason', reason), _note('evidence', evidence)
+    unexpected = details.keys() - set(EVENT_DETAILS.get(event, ()))
+    if unexpected:
+        raise ValueError(f'unexpected fields for {event}: {", ".join(sorted(unexpected))}')
+    fields = {key: _note(key, value) for key, value in details.items()}
+    required = ['reason', 'evidence']
+    if event == 'hold' and not legacy:
+        cause = fields.get('cause')
+        if cause is not None and cause not in HOLD_CAUSES:
+            raise ValueError(f'unknown hold cause {cause!r}; expected one of {", ".join(HOLD_CAUSES)}')
+        required = ['cause', 'state', 'fact']
+    if event == 'recovery' and not legacy:
+        outcome = fields.get('outcome')
+        if outcome is not None and outcome not in RECOVERY_OUTCOMES:
+            raise ValueError(f'unknown recovery outcome {outcome!r}; expected one of {", ".join(RECOVERY_OUTCOMES)}')
+        required.append('outcome')
+        if outcome == 'resume':
+            required.append('resume_at')
+        elif 'resume_at' in fields:
+            raise ValueError('resume_at is only for recovery outcome resume')
+    for key, value in (('reason', reason), ('evidence', evidence)):
+        if value is not None:
+            fields[key] = _note(key, value)
+    missing = [key for key in required if key not in fields]
+    if missing:
+        raise ValueError(f'{event} event requires {", ".join(missing)}')
     check_coordinator(foreman)
 
     def make(current):
         return {'at': utc_now(), 'kind': 'event', 'event': event, 'stage': current,
-                'reason': reason, 'evidence': evidence, 'foreman': foreman}
+                'foreman': foreman, **fields}
     return _append_entry(ticket, make)
 
 
@@ -489,10 +527,15 @@ def main():
     stg.add_argument('--head', help='full SHA of the build branch; only for build -> review and review -> publish')
     evt = commands.add_parser('event', help='log a fallback, recovery, hold or needs-coordinator event')
     evt.add_argument('ticket')
-    evt.add_argument('--event', required=True)
-    evt.add_argument('--reason', required=True)
-    evt.add_argument('--evidence', required=True)
-    evt.add_argument('--foreman', required=True, help='live hc address of the foreman')
+    evt.add_argument('event', nargs='?', help='hold, recovery, fallback or needs-coordinator')
+    evt.add_argument('--event', dest='legacy_event', help='legacy event syntax')
+    evt.add_argument('--reason')
+    evt.add_argument('--evidence')
+    evt.add_argument('--foreman', default=os.environ.get('HC_TERMINAL_ID', ''),
+                     help='live hc address of the foreman (default: current terminal)')
+    for keys in EVENT_DETAILS.values():
+        for key in keys:
+            evt.add_argument('--' + key.replace('_', '-'))
     tal = commands.add_parser('tally', help='phase-1 progress over loop records')
     tal.add_argument('paths', nargs='*', help='loop.md files; default builds/*/loop.md')
     args = parser.parse_args()
@@ -506,8 +549,13 @@ def main():
                              foreman=args.foreman, head=args.head)
         print(f"{args.ticket}: {entry['from']} -> {entry['to']} ({entry['graph']})")
     elif args.command == 'event':
-        entry = record_event(args.ticket, args.event, reason=args.reason, evidence=args.evidence,
-                             foreman=args.foreman)
+        if bool(args.event) == bool(args.legacy_event):
+            evt.error('specify an event name, either positional or with --event')
+        details = {key: getattr(args, key) for keys in EVENT_DETAILS.values() for key in keys
+                   if getattr(args, key) is not None}
+        entry = record_event(args.ticket, args.event or args.legacy_event, reason=args.reason,
+                             evidence=args.evidence, foreman=args.foreman,
+                             legacy=bool(args.legacy_event) and not details, **details)
         print(f"{args.ticket}: {entry['event']} at {entry['stage']}")
     elif args.command == 'tally':
         paths = [Path(p) for p in args.paths] or sorted(Path('builds').glob('*/loop.md'))

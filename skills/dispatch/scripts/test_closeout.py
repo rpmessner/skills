@@ -1874,6 +1874,7 @@ No'''
         record = json.loads((self.docs/'gates.json').read_text())
         self.assertEqual(record['tip'], tip)
         self.assertEqual(record['tested'], start)
+        self.assertEqual(record['documents'], ['builds/x-1/pr.md', 'builds/x-1/report.md'])
         self.cli(*PUBLISH, '--gate', command)
         self.assertEqual((self.root/'runs').read_text().splitlines(), [start])
 
@@ -1983,6 +1984,30 @@ No'''
         self.assertEqual((self.root/'runs').read_text().splitlines(), ['ran'] * 2)
         record = json.loads((self.docs/'gates.json').read_text())
         self.assertEqual((record['tip'], record['base']), (self.git(self.remote, 'rev-parse', 'feat/demo'), moved))
+
+    def test_publish_reruns_a_reused_pass_when_a_clean_merge_changes_the_tree(self):
+        command = 'echo ran >> "$HOME/runs"; test ! -f broken'
+        self.work_branch()
+        self.cli('gate', 'x-1', '--gate', command)
+        broken = self.side_commit('broken', 'broken', 'x', parent='origin/work')
+        self.git(self.remote, 'update-ref', 'refs/heads/work', broken)
+        out = self.cli(*PUBLISH, '--gate', command, code=1)
+        self.assertIn('completed', out)
+        self.assertEqual((self.root/'runs').read_text().splitlines(), ['ran'] * 2)
+        self.assertEqual(self.git(self.remote, 'branch', '--list', 'feat/demo'), '')
+        self.assertFalse((self.docs/'gates.json').exists())
+
+    def test_publish_rerun_after_a_changed_merge_records_no_tested(self):
+        command = 'echo ran >> "$HOME/runs"'
+        self.work_branch()
+        self.cli('gate', 'x-1', '--gate', command)
+        extra = self.side_commit('extra', 'extra', 'x', parent='origin/work')
+        self.git(self.remote, 'update-ref', 'refs/heads/work', extra)
+        self.cli(*PUBLISH, '--gate', command)
+        self.assertEqual((self.root/'runs').read_text().splitlines(), ['ran'] * 2)
+        record = json.loads((self.docs/'gates.json').read_text())
+        self.assertEqual(record['tip'], self.git(self.remote, 'rev-parse', 'feat/demo'))
+        self.assertNotIn('tested', record)
 
     def test_publish_stops_when_the_moved_base_conflicts(self):
         (self.tree/'code').write_text('branch')
@@ -2186,6 +2211,31 @@ fi
         self.assertIn('publish again', self.cli('approved', 'x-1', code=2))
         self.receipt.unlink()
         self.assertIn('closeout.py regate x-1 --gate', self.cli('approved', 'x-1', code=2))
+
+    def test_approved_accepts_only_the_recorded_document_paths(self):
+        self.advance_base()
+        tested = self.git(self.tree, 'rev-parse', 'HEAD^')  # Before the publish documents commit.
+        record = json.loads(self.receipt.read_text())
+        carried = dict(record, tested=tested)
+        self.receipt.write_text(json.dumps(carried))
+        self.assertIn('publish again', self.cli('approved', 'x-1', code=2))
+        carried['documents'] = ['builds/x-1/pr.md', 'builds/x-1/report.md']
+        self.receipt.write_text(json.dumps(carried))
+        self.assertIn(f'--match-head-commit {self.tip}', self.cli('approved', 'x-1'))
+        tree = self.git(self.tree, 'rev-parse', f'{tested}^{{tree}}')
+        self.receipt.write_text(json.dumps(dict(carried, tested=tree)))
+        self.assertIn('publish again', self.cli('approved', 'x-1', code=2))
+
+        self.git(self.tree, 'switch', '-qc', 'other-tested-tree', tested)
+        extra = Path('builds/x-1/not-a-document.py')
+        (self.tree/extra).parent.mkdir(parents=True, exist_ok=True)
+        (self.tree/extra).write_text('pass\n')
+        self.git(self.tree, 'add', extra)
+        self.git(self.tree, 'commit', '-qm', 'change a file beside the documents')
+        tested = self.git(self.tree, 'rev-parse', 'HEAD')
+        self.git(self.tree, 'switch', '-q', 'feat/demo')
+        self.receipt.write_text(json.dumps(dict(carried, tested=tested)))
+        self.assertIn('publish again', self.cli('approved', 'x-1', code=2))
 
     def test_approved_checks(self):
         self.approval_build()
@@ -3059,6 +3109,22 @@ class FactoryStageTest(CloseoutTest):
         self.assertTrue(all(s[2] == 'allowed' for s in self.stages()))
         self.assertEqual(json.loads((self.root/'stages').read_text())['x-1'], 'merge-approval')
 
+    def test_review_start_records_entry_before_publish_without_duplicating_it(self):
+        self.prepare('--self')
+        command = [sys.executable, SCRIPT.with_name('launch.py'), 'review-start', 'x-1']
+        for _ in range(2):
+            result = subprocess.run(command, cwd=self.repo, env=self.env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.stages()[3:], [('build', 'review', 'allowed')])
+        self.assertEqual(json.loads((self.root/'stages').read_text())['x-1'], 'review')
+        head = self.git(self.tree, 'rev-parse', 'HEAD')
+        self.assertEqual(self.heads()[('build', 'review')], head)
+        entry = next(line for line in (self.docs/'loop.md').read_text().splitlines() if '"to": "review"' in line)
+        self.cli(*PUBLISH, '--gate', 'true')
+        self.assertEqual(self.stages()[3:], [('build', 'review', 'allowed'), ('review', 'publish', 'allowed'),
+                                             ('publish', 'merge-approval', 'allowed')])
+        self.assertIn(entry, (self.docs/'loop.md').read_text().splitlines())
+
     def test_publish_records_the_branch_head_on_build_review_and_review_publish(self):
         self.prepare('--self')
         self.cli(*PUBLISH, '--gate', 'true')
@@ -3151,6 +3217,18 @@ class FactoryStageTest(CloseoutTest):
         self.prepare('--self')
         self.cli(*RETIRE)
         self.assertEqual(self.stages()[-1], ('build', 'end', 'allowed'))
+
+    def test_retire_keep_logs_new_dependency_hold_before_abandoning(self):
+        self.prepare('--self', '--also', 'x-2')
+        self.cli(*KEEP, '--waits-on', 'x-4')
+        prefix = '- Stage log: '
+        rows = [json.loads(line[len(prefix):]) for line in (self.docs/'loop.md').read_text().splitlines()
+                if line.startswith(prefix)]
+        holds = [row for row in rows if row['kind'] == 'event']
+        self.assertEqual([(row['event'], row['cause'], row['state'], row['fact']) for row in holds],
+                         [('hold', 'owner', 'build', 'x-1 waits on x-4: needs review'),
+                          ('hold', 'owner', 'build', 'x-2 waits on x-4: needs review')])
+        self.assertEqual(rows[-1]['to'], 'end')
 
     def test_design_round_retire_leaves_the_stage_at_design(self):
         self.mockups()
