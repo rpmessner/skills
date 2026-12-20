@@ -2,7 +2,7 @@
 id: sk-xr6.15
 title: "loop_record.py runner lines: watch, agent and result"
 type: task
-status: open
+status: closed
 priority: 0
 parent: sk-xr6
 blocked_by: ["sk-xr6.13"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-20
+close_reason: "Merged in PR #272: dispatch records runner facts as Runner lines and tally counts watch agreement."
+stage: "end"
 ---
 
 ## For you
