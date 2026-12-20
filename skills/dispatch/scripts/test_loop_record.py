@@ -1,3 +1,4 @@
+import errno
 import fcntl
 import json
 import os
@@ -581,6 +582,7 @@ else:
         self.stage_cmd('prepare')
         self.assertTrue(all('head' not in e for e in self.logged()))
         self.assertEqual(loop_record.current_stage(self.logged()), 'prepare')
+        self.assertEqual(loop_record.parse_runner_log(self.loop.read_text()), [])
 
     def test_off_graph_change_is_still_recorded_with_reason(self):
         self.stage_cmd('select')
@@ -646,6 +648,81 @@ else:
                                  '--evidence', 'e', '--foreman', 't88', code=2)
                 self.assertIn(message, error)
                 self.assertEqual(self.loop.read_text(), BASE_LOOP)
+
+    def runner_cmd(self, kind, details, code=0):
+        return self.cli('runner', 'demo-1', kind, json.dumps(details), code=code)
+
+    def assert_runner_append(self, kind, details):
+        before = self.loop.read_text()
+        self.runner_cmd(kind, details)
+        after = self.loop.read_text()
+        self.assertTrue(after.startswith(before))
+        added = after[len(before):].splitlines()
+        self.assertEqual(len(added), 1)
+        self.assertTrue(added[0].startswith('- Runner: '))
+        entry = loop_record.parse_runner_log(after)[-1]
+        self.assertRegex(entry['at'], r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$')
+        self.assertEqual(entry, {'at': entry['at'], 'kind': kind, **details})
+
+    def test_runner_watch_round_trips_without_moving_the_stage(self):
+        self.stage_cmd('select')
+        entries = self.logged()
+        self.log.write_text('')
+        self.assert_runner_append('watch', {
+            'entry_at': entries[-1]['at'], 'from': 'start', 'coordinator_to': 'select',
+            'runner_to': None, 'agree': False, 'facts': ['slot full'],
+            'runner_version': '0.1.0', 'factory_digest': 'digest',
+        })
+        self.assertEqual(self.logged(), entries)
+        self.assertEqual(loop_record.current_stage(self.logged()), 'select')
+        self.assertEqual(self.docket_stage(), 'select')
+        self.assertEqual([json.loads(line) for line in self.log.read_text().splitlines()],
+                         [['docket', 'doc', 'path', 'loop', 'demo-1']])
+
+    def test_runner_agent_round_trips(self):
+        self.assert_runner_append('agent', {
+            'worker': 'reviewer', 'harness': 'pi', 'model': 'openai-codex/gpt-6.2-sol',
+            'terminal': 't99', 'round': 2, 'head': 'a' * 40,
+            'inputs': ['~/dev/example/builds/demo-1/report.md', 'builds/demo-1/gates.json'],
+        })
+
+    def test_runner_result_round_trips(self):
+        self.assert_runner_append('result', {
+            'worker': 'reviewer', 'path': '~/dev/example/builds/demo-1/review.md', 'outcome': 'pass',
+        })
+
+    def test_runner_refuses_missing_fields_for_each_kind(self):
+        for kind, missing in [('watch', 'runner_to'), ('agent', 'inputs'), ('result', 'path')]:
+            with self.subTest(kind=kind):
+                self.assertIn(missing, self.runner_cmd(kind, {}, code=2))
+                self.assertEqual(self.loop.read_text(), BASE_LOOP)
+
+    def test_runner_refuses_unknown_kind(self):
+        self.assertIn('unknown runner kind', self.runner_cmd('coffee-break', {}, code=2))
+        self.assertEqual(self.loop.read_text(), BASE_LOOP)
+
+    def test_runner_refuses_string_agreement_instead_of_a_boolean(self):
+        error = self.runner_cmd('watch', {
+            'entry_at': '2026-12-19T10:00:00Z', 'from': 'start', 'coordinator_to': 'select',
+            'runner_to': None, 'agree': 'false', 'facts': [],
+            'runner_version': '0.1.0', 'factory_digest': 'digest',
+        }, code=2)
+        self.assertIn('agree must be bool', error)
+        self.assertEqual(self.loop.read_text(), BASE_LOOP)
+
+    def test_runner_refuses_fields_outside_its_schema(self):
+        error = self.runner_cmd('result', {'worker': 'reviewer', 'path': 'review.md', 'outcome': 'pass',
+                                           'at': 'not-the-write-time'}, code=2)
+        self.assertIn('unexpected fields for result: at', error)
+        self.assertEqual(self.loop.read_text(), BASE_LOOP)
+
+    def test_runner_cannot_append_while_the_loop_is_locked(self):
+        with self.loop.open('r+') as locked:
+            fcntl.flock(locked, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.assertIn(os.strerror(errno.EWOULDBLOCK), self.runner_cmd('result', {
+                'worker': 'reviewer', 'path': 'review.md', 'outcome': 'pass',
+            }, code=2))
+            self.assertEqual(self.loop.read_text(), BASE_LOOP)
 
     def test_unknown_event_is_refused_without_writing(self):
         err = self.event_cmd('coffee-break', code=2)
@@ -750,6 +827,22 @@ else:
         self.assertIn('whole flow (select through close-out): 1 of 10', out)
         self.assertIn('off-graph steps: 0 in 0 builds', out)
         self.assertIn('last 5 builds clean: no (1 of 5 available)', out)
+        self.assertNotIn('runner watch', out)
+
+    def test_tally_reports_watch_agreement_and_no_matching_rows(self):
+        self.stage_cmd('select')
+        watch = {'entry_at': self.logged()[-1]['at'], 'from': 'start', 'coordinator_to': 'select',
+                 'facts': [], 'runner_version': '0.1.0', 'factory_digest': 'digest'}
+        for runner_to, agree in [('select', True), ('prepare', False), (None, False)]:
+            self.runner_cmd('watch', dict(watch, runner_to=runner_to, agree=agree))
+        self.runner_cmd('result', {'worker': 'reviewer', 'path': 'review.md', 'outcome': 'pass'})
+        out = self.cli('tally')
+        self.assertIn('builds with a stage log: 1', out)
+        self.assertIn('runner watch: 1 agree, 2 disagree (1 with no matching row)', out)
+        summary = loop_record.tally([self.loop])['watch']
+        self.assertEqual(summary, {'agree': 1, 'disagree': 2, 'no_row': [
+            {'ticket': 'demo-1', **loop_record.parse_runner_log(self.loop.read_text())[2]},
+        ]})
 
     def test_terminal_update_rejects_wrong_label_cwd_or_state(self):
         terminals = {
