@@ -90,7 +90,23 @@ class CheckFactoryCliTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("0 errors", result.stdout)
         self.assertIn("11 stages", result.stdout)
-        self.assertIn("2 workers", result.stdout)
+        self.assertIn("9 workers", result.stdout)
+
+    def test_runner_worker_requires_explicit_launch_fields(self):
+        manifest = VALID_FACTORY + self.MERGE_TYPES + '  runnerWorkers:\n    - reviewer\n'
+        for field, lines in (
+            ('harness', ''),
+            ('harness.model', 'harness:\n  type: pi\n  reasoningLevel: high\n'),
+            ('harness.reasoningLevel', 'harness:\n  type: pi\n  model: anthropic/claude-opus-5-5\n'),
+        ):
+            with self.subTest(field=field):
+                root = self.make_factory(manifest=manifest, workers={
+                    'coordinator': COORDINATOR_MD, 'builder': BUILDER_MD,
+                    'reviewer': f'---\nworkerRole: review\n{lines}x-house:\n  timeoutSeconds: 900\n---\nReview.\n',
+                })
+                result = self.run_cli(str(root))
+                self.assertIn(f'workers/reviewer/worker.md: {field} is required', result.stdout)
+                self.assertEqual(result.returncode, 1)
 
     def test_missing_approval_kind_fails_by_name(self):
         broken = VALID_FACTORY.replace(textwrap.indent(textwrap.dedent("""\
@@ -303,7 +319,7 @@ class CheckFactoryCliTest(unittest.TestCase):
     def test_default_cli_argument_checks_repo_factory(self):
         result = self.run_cli()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("11 stages, 2 workers, 0 errors", result.stdout)
+        self.assertIn("11 stages, 9 workers, 0 errors", result.stdout)
 
     def test_yaml_parser_matches_pyyaml_when_available(self):
         try:
