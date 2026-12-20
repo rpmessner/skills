@@ -2,7 +2,7 @@
 id: sk-xr6.17
 title: "retire logs a second, off-graph start→end row in docket builds"
 type: bug
-status: open
+status: closed
 priority: 1
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-19
+close_reason: "Merged in PR #252"
+stage: "end"
 ---
 
 ## For you

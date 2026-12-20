@@ -17,6 +17,12 @@ Choose in the repo that owns the tickets or documents, not necessarily the code 
 
 Across skills, `$TICKETS ready` lists unblocked work, not approval. Inspect warnings and run `$TICKETS check` after edits. The coordinator creates tickets in the main checkout and closes them after verification and any authorized commit. Builders report new work and send questions to the coordinator (`dispatch`), who raises them with the owner and waits for an answer.
 
+### Epic-first filing
+
+Before filing, check open epics with `docket ls --type epic --status open --json`. Use a fitting open epic and pass `--parent <epic-id>`.
+If no epic fits and the request produces several tickets, create the epic first (`docket new … --type epic`), then file its children.
+File standalone only for a one-off fix or work that neither splits into several tickets nor fits a current epic.
+
 ### Docket approval parts
 
 File every ticket, even chores and epic children, with `docket new "$title" --body "$proposal"` (see `docket new --help`). Write a specific answer below each exact heading in order, before any `## Notes`:
