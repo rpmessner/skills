@@ -3109,6 +3109,22 @@ class FactoryStageTest(CloseoutTest):
         self.assertTrue(all(s[2] == 'allowed' for s in self.stages()))
         self.assertEqual(json.loads((self.root/'stages').read_text())['x-1'], 'merge-approval')
 
+    def test_review_start_records_entry_before_publish_without_duplicating_it(self):
+        self.prepare('--self')
+        command = [sys.executable, SCRIPT.with_name('launch.py'), 'review-start', 'x-1']
+        for _ in range(2):
+            result = subprocess.run(command, cwd=self.repo, env=self.env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.stages()[3:], [('build', 'review', 'allowed')])
+        self.assertEqual(json.loads((self.root/'stages').read_text())['x-1'], 'review')
+        head = self.git(self.tree, 'rev-parse', 'HEAD')
+        self.assertEqual(self.heads()[('build', 'review')], head)
+        entry = next(line for line in (self.docs/'loop.md').read_text().splitlines() if '"to": "review"' in line)
+        self.cli(*PUBLISH, '--gate', 'true')
+        self.assertEqual(self.stages()[3:], [('build', 'review', 'allowed'), ('review', 'publish', 'allowed'),
+                                             ('publish', 'merge-approval', 'allowed')])
+        self.assertIn(entry, (self.docs/'loop.md').read_text().splitlines())
+
     def test_publish_records_the_branch_head_on_build_review_and_review_publish(self):
         self.prepare('--self')
         self.cli(*PUBLISH, '--gate', 'true')
@@ -3201,6 +3217,18 @@ class FactoryStageTest(CloseoutTest):
         self.prepare('--self')
         self.cli(*RETIRE)
         self.assertEqual(self.stages()[-1], ('build', 'end', 'allowed'))
+
+    def test_retire_keep_logs_new_dependency_hold_before_abandoning(self):
+        self.prepare('--self', '--also', 'x-2')
+        self.cli(*KEEP, '--waits-on', 'x-4')
+        prefix = '- Stage log: '
+        rows = [json.loads(line[len(prefix):]) for line in (self.docs/'loop.md').read_text().splitlines()
+                if line.startswith(prefix)]
+        holds = [row for row in rows if row['kind'] == 'event']
+        self.assertEqual([(row['event'], row['cause'], row['state'], row['fact']) for row in holds],
+                         [('hold', 'owner', 'build', 'x-1 waits on x-4: needs review'),
+                          ('hold', 'owner', 'build', 'x-2 waits on x-4: needs review')])
+        self.assertEqual(rows[-1]['to'], 'end')
 
     def test_design_round_retire_leaves_the_stage_at_design(self):
         self.mockups()

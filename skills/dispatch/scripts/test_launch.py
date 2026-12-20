@@ -972,6 +972,7 @@ else:
         self.assertIn('already attempted', self.cli('fallback', 'demo-1', code=2))
         self.assertEqual(self.typed_texts(), ['/model anthropic/claude-opus-5-5', '/bifrost pin'])
         self.assertFalse(any(c[:2] == ['hc', 'send'] for c in self.calls))
+        self.assertEqual(self.events(), [('fallback', 'build')])
 
     def test_fallback_second_limit_stops_and_stays_stopped_on_repeat_wake(self):
         self.limited_build()
@@ -3338,6 +3339,15 @@ else:
         self.assertTrue(all(s[2] == 'allowed' for s in self.stages()))
         self.assertEqual(self.docket_stage(), 'correct')
 
+    def test_sent_back_round_returns_from_review_to_build(self):
+        self.live_build('idle')
+        self.cli('review-start', 'demo-1')
+        source = self.root/'sent-back.md'
+        source.write_text('## This round\nRerun the failed checks.')
+        self.cli('round', 'demo-1', '--sent-back', '--from', source)
+        self.assertEqual(self.stages()[-2:], [('build', 'review', 'allowed'), ('review', 'build', 'allowed')])
+        self.assertEqual(self.docket_stage(), 'build')
+
     def test_fix_round_after_publish_gates_logs_review_correct(self):
         # Gates passed, no pull request yet: the build is at publish and the builder gets findings.
         self.live_build('idle')
@@ -3375,11 +3385,15 @@ else:
         self.assertEqual(self.stages()[-1][1], 'prepare')
         self.cli('restart', 'demo-1', '--model', 'second/model')
         self.assertEqual(self.events(), [('recovery', 'prepare')])
+        recovery = self.logged()[-2]
+        self.assertEqual((recovery['outcome'], recovery['resume_at']), ('resume', 'build'))
         self.assertEqual(self.stages()[-1][:2], ('prepare', 'build'))
 
     def test_resume_logs_recovery_without_changing_stage(self):
         self.test_resume_pi_build_from_finished_screen()
         self.assertEqual(self.events(), [('recovery', 'build')])
+        recovery = self.logged()[-1]
+        self.assertEqual((recovery['outcome'], recovery['resume_at']), ('resume', 'build'))
         self.assertEqual(self.stages()[-1][1], 'build')
         self.assertEqual(self.docket_stage(), 'build')
 
@@ -3395,6 +3409,9 @@ else:
         self.limited_build()
         self.cli('hold-limit', 'demo-1', 'google-ai-ultra/gemini-4-neon', '--reason', 'Ryan waits')
         self.assertEqual(self.events(), [('hold', 'build')])
+        hold = self.logged()[-1]
+        self.assertEqual((hold['cause'], hold['state'], hold['fact']),
+                         ('usage-limit', 'build', 'limit:google-ai-ultra/gemini-4-neon Ryan waits'))
         self.assertEqual(self.docket_stage(), 'build')
 
     def test_stage_log_failure_warns_without_failing_the_launch(self):
