@@ -169,12 +169,24 @@ ReviewStart ==
   /\ UNCHANGED <<kind, tree, launched, commits, visible, pr, approval, builds>>
 
 \* launch.py round: prepared() refuses --self builds and design rounds.
-\* Findings lead to correct; an explicit --sent-back returns to build.
+\* Findings lead to correct; --sent-back or a try-it problem returns to build
+\* (factory.yaml, closeout.md Try it), independent of the logging table.
 Round(sentBack) ==
   /\ Idle /\ tree /\ launched /\ kind = "build" /\ pr # "merged"
-  /\ pos' = IF sentBack THEN "building" ELSE "fixing"
+  /\ pos' = IF sentBack \/ pos = "try-it" THEN "building" ELSE "fixing"
   /\ Log(IF sentBack THEN "round sent back" ELSE "round")
   /\ UNCHANGED <<kind, tree, launched, commits, visible, pr, approval, builds>>
+
+\* closeout.md Try it before publish; dispatch/SKILL.md lets the coordinator
+\* record unscripted steps with loop_record.py stage. A specified visible
+\* change can try it without a design pick.
+EnterTryIt ==
+  /\ Idle /\ tree /\ launched /\ commits /\ kind \notin Rounds /\ pr # "merged"
+  /\ pos = "reviewing"
+  /\ pos' = "try-it"
+  /\ stage' = "try-it"
+  /\ logged' = Entries(stage, <<"try-it">>)
+  /\ UNCHANGED <<kind, tree, launched, commits, visible, pr, approval, builds, faults, unlogged, repair>>
 
 \* closeout.py publish through its gates step; read_build refuses design rounds.
 PublishGates ==
@@ -262,7 +274,7 @@ Finished == ~tree /\ builds = MaxBuilds /\ Idle /\ UNCHANGED vars
 
 Next ==
   \/ \E k \in {"build", "self", "round", "selfround"}, v \in BOOLEAN : Prepare(k, v)
-  \/ SelfStart \/ Launch \/ Restart \/ Work \/ ReviewStart
+  \/ SelfStart \/ Launch \/ Restart \/ Work \/ ReviewStart \/ EnterTryIt
   \/ \E sentBack \in BOOLEAN : Round(sentBack)
   \/ PublishGates \/ PublishPost \/ OwnerApproves \/ Approved \/ Merge
   \/ RetireTicket \/ RetireBranch \/ RetireUnchanged \/ RetireDesign
@@ -286,6 +298,7 @@ StartTracked    == /\ At("none", {"none"}) /\ At("prepared", {"prepare"})
                    /\ At("design", {"design"}) /\ At("building", {"build"})
 ReviewTracked   == At("reviewing", {"review"})
 FixRoundTracked == At("fixing", {"correct"})
+TryItTracked    == At("try-it", {"try-it"})
 PublishTracked  == At("publishing", {"publish"})
 AwaitingTracked == At("awaiting", {"merge-approval"})
 ApprovedTracked == At("approved", {"integrate"})
