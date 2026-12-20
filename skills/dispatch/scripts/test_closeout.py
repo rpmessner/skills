@@ -293,6 +293,7 @@ class CloseoutTest(unittest.TestCase):
         self.git(self.repo, 'add', '.')
         self.git(self.repo, 'commit', '-qm', 'start')
         self.git(self.repo, 'push', '-q', 'origin', 'main')
+        self.git(self.repo, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
         self.git(self.repo, 'worktree', 'add', '-qb', 'feat/demo', self.tree)
         self.docs = self.repo / 'builds/x-1'
         self.docs.mkdir(parents=True)
@@ -1939,6 +1940,15 @@ No'''
         self.cli(*PUBLISH, '--gate', 'true', '--gate', command)
         self.cli(*PUBLISH, '--gate', command, '--gate', 'true')
         self.assertEqual((self.root/'runs').read_text().splitlines(), ['ran'] * 4)
+
+    def test_gate_uses_local_tracking_ref_when_origin_is_unreachable(self):
+        base = self.work_branch()
+        tip = self.git(self.tree, 'rev-parse', 'HEAD')
+        self.git(self.repo, 'remote', 'set-url', 'origin', str(self.root/'missing.git'))
+        self.cli('gate', 'x-1', '--gate', 'true')
+        receipt = json.loads((self.docs/'gates.json').read_text())
+        self.assertEqual((receipt['base'], receipt['tip']), (base, tip))
+        self.assertEqual(receipt['base_source'], 'local_tracking_ref')
 
     def test_failed_build_gate_retries_at_publish(self):
         command = 'echo ran >> "$HOME/runs"; test -f "$HOME/ready"'
