@@ -34,10 +34,17 @@ WORKER_KEYS = frozenset({
 })
 HARNESS_KEYS = frozenset({"type", "model", "reasoningLevel", "auth"})
 HARNESS_AUTH_KEYS = frozenset({"source", "secretName"})
+RUNNER_REASONING = {
+    'pi': frozenset({'off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'}),
+    'agy': frozenset({'none', 'low', 'medium', 'high', 'xhigh', 'max'}),
+}
+WORKER_NAME = re.compile(r'[a-z0-9]+(?:-[a-z0-9]+)*')
 WORKER_ROLES = frozenset({"foreman", "triage", "spec", "implement", "review", "verify", "custom", None})
 RESERVED_STAGES = frozenset({"start", "end", "foreman"})
 # docs/specs/factory-runner.md decision 13: each docket owner approval kind is consumed by exactly one gate.
 APPROVAL_KINDS = ("go", "design", "pull-approve")
+SCORE_SOURCES = frozenset({"first_publish_no_fix", "recorded_fix_rounds",
+                           "build_to_publish_minutes", "model_change_lines"})
 
 # A tracked repo's factory file: an OFS 0.2.0 import file (schemas/import.schema.json) at
 # REPO_FILE in the repo's main checkout, selecting the shared factory, plus x-house differences.
@@ -773,6 +780,59 @@ def _check_runner(manifest, blueprint, edges, errors):
         errors.append(f"{RUNNER_LABEL}: blueprint edge '{source_stage}' -> '{target_stage}' has no runner row")
 
 
+
+
+def runner_worker_names(manifest):
+    house = manifest.get('x-house')
+    names = house.get('runnerWorkers', []) if isinstance(house, dict) else []
+    if (not isinstance(names, list)
+            or not all(isinstance(name, str) and WORKER_NAME.fullmatch(name) for name in names)
+            or len(set(names)) != len(names)):
+        raise ValueError('x-house.runnerWorkers must be a list of unique worker names')
+    if {'builder', 'coordinator'}.intersection(names):
+        raise ValueError('x-house.runnerWorkers must not include builder or coordinator')
+    return names
+
+
+def _check_runner_workers(manifest, workers, errors):
+    try:
+        names = runner_worker_names(manifest)
+    except ValueError as exc:
+        errors.append(f'factory: factory.yaml: {exc}')
+        return
+    for name in names:
+        label = f'factory: workers/{name}/worker.md'
+        if name not in workers:
+            errors.append(f'{label}: missing runner worker')
+            continue
+        errors.extend(check_runner_worker(name, workers[name]))
+
+
+def check_runner_worker(name, fm):
+    label = f'factory: workers/{name}/worker.md'
+    errors = []
+    harness = fm.get('harness')
+    if harness is None:
+        errors.append(f'{label}: harness is required')
+    elif not isinstance(harness, dict):
+        errors.append(f'{label}: harness must be a mapping')
+    else:
+        for field in ('type', 'model', 'reasoningLevel'):
+            if not _nonempty(harness.get(field)):
+                errors.append(f'{label}: harness.{field} is required')
+        kind = harness.get('type')
+        effort = harness.get('reasoningLevel')
+        if _nonempty(kind) and kind not in RUNNER_REASONING:
+            errors.append(f'{label}: unsupported runner harness {kind!r}')
+        elif _nonempty(kind) and _nonempty(effort) and effort not in RUNNER_REASONING[kind]:
+            errors.append(f'{label}: unsupported reasoning level {effort!r} for {kind}')
+    house = fm.get('x-house')
+    timeout = house.get('timeoutSeconds') if isinstance(house, dict) else None
+    if type(timeout) is not int or timeout < 1:
+        errors.append(f'{label}: x-house.timeoutSeconds must be a positive integer')
+    return errors
+
+
 def inspect_factory(factory_dir):
     errors = []
     manifest_path = os.path.join(factory_dir, "factory.yaml")
@@ -789,6 +849,8 @@ def inspect_factory(factory_dir):
     _check_manifest_structure(manifest, errors)
     _check_merge_types(manifest, errors)
     workers = load_workers(factory_dir, errors)
+    _check_runner_workers(manifest, workers, errors)
+    scoring_config(manifest, errors, workers)
     blueprint = manifest.get("blueprint")
     if isinstance(blueprint, dict):
         stage_count, edges = _check_blueprint_graph(blueprint, errors)
@@ -808,6 +870,52 @@ def check_factory(factory_dir):
 
 def _nonempty(value):
     return isinstance(value, str) and bool(value.strip())
+
+
+def scoring_config(manifest, errors, workers=None):
+    """Read and check the house's deterministic scorer and benchmark declarations."""
+    house = manifest.get('x-house')
+    if not isinstance(house, dict):
+        return {}, None
+    scorers = house.get('scorers', {})
+    prefix = 'factory: x-house'
+    sources = {}
+    if not isinstance(scorers, dict):
+        errors.append(f'{prefix}.scorers: expected a mapping')
+    else:
+        for name, scorer in scorers.items():
+            label = f'{prefix}.scorers.{name}'
+            if not isinstance(name, str) or not re.fullmatch(r'[a-z][a-z0-9_]*', name):
+                errors.append(f'{label}: expected a snake_case scorer ID')
+                continue
+            if not isinstance(scorer, dict):
+                errors.append(f'{label}: expected a mapping')
+                continue
+            source = scorer.get('source')
+            if not isinstance(source, str) or source not in SCORE_SOURCES:
+                errors.append(f'{label}.source: unknown source {source!r}')
+                continue
+            sources[name] = source
+    benchmark = house.get('benchmark')
+    if 'benchmark' in house:
+        label = f'{prefix}.benchmark'
+        if not isinstance(benchmark, dict):
+            errors.append(f'{label}: expected a mapping')
+        else:
+            if not _nonempty(benchmark.get('name')):
+                errors.append(f'{label}.name: expected a non-empty string')
+            worker = benchmark.get('worker')
+            if not _nonempty(worker) or (workers is not None and worker not in workers):
+                errors.append(f'{label}.worker: expected a declared worker, got {worker!r}')
+            last = benchmark.get('last')
+            if type(last) is not int or last < 1:
+                errors.append(f'{label}.last: expected a positive integer')
+            metrics = benchmark.get('scorers')
+            if (not isinstance(metrics, list) or not metrics
+                    or any(not isinstance(name, str) or name not in sources for name in metrics)
+                    or len(set(metrics)) != len(metrics)):
+                errors.append(f'{label}.scorers: expected distinct declared scorer IDs')
+    return sources, benchmark
 
 
 def _import_source(source, where, errors):

@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 from typing import NamedTuple
 
 _SCRIPTS = str(Path(__file__).resolve().parent)
@@ -258,6 +259,7 @@ def update(ticket, *, model=None, coordinator=None, recovery=None, terminal=None
 
 
 STAGE_LOG_PREFIX = '- Stage log: '
+SCORES_PREFIX = '- Scores: '
 PHASE1_BUILDS = 10  # docs/specs/factory.md decision 6
 TALLY_WINDOW = 5    # the last builds that must have no off-graph step
 
@@ -335,6 +337,76 @@ def current_stage(entries):
     return None
 
 
+def score_config(factory_dir=FACTORY_DIR):
+    check = _check_factory()
+    manifest = check.parse_yaml_mapping((factory_dir / 'factory.yaml').read_text(encoding='utf-8'))
+    errors = []
+    config = check.scoring_config(manifest, errors)
+    if errors:
+        raise ValueError('; '.join(errors))
+    return config
+
+
+def build_stages(text):
+    """Only the latest build: prepare keeps old stage logs but replaces the build fields."""
+    entries = parse_stage_log(text)
+    if not all(isinstance(entry, dict) for entry in entries):
+        raise ValueError('Stage log entries must be JSON objects')
+    stages = [entry for entry in entries if entry.get('kind') == 'stage']
+    for index in range(len(stages) - 2, -1, -1):
+        if stages[index].get('to') == 'end':
+            return stages[index + 1:]
+    return stages
+
+
+def _publish_minutes(start, publish):
+    try:
+        times = [datetime.strptime(entry['at'], '%Y-%m-%dT%H:%M:%SZ') for entry in (start, publish)]
+    except (KeyError, TypeError, ValueError):
+        return None
+    seconds = (times[1] - times[0]).total_seconds()
+    return seconds / 60 if seconds >= 0 else None
+
+
+def measure_scores(text, stages, sources):
+    build = next((i for i, entry in enumerate(stages) if entry.get('to') == 'build'), None)
+    publish = next((i for i, entry in enumerate(stages) if entry.get('to') == 'publish'), None)
+    clean = minutes = None
+    if build is not None and publish is not None and build < publish:
+        clean = not any(entry.get('to') == 'correct'
+                        or (entry.get('from'), entry.get('to')) == ('try-it', 'build')
+                        for entry in stages[build + 1:publish])
+        minutes = _publish_minutes(stages[build], stages[publish])
+    # Legacy records may say e.g. "1 (round 2: review findings)".
+    rounds = re.search(r'^- Fix rounds: ([0-9]+)(?: \([^\n]*\))?$', text, re.M)
+    values = {
+        'first_publish_no_fix': clean,
+        'recorded_fix_rounds': int(rounds[1]) if rounds else None,
+        'build_to_publish_minutes': minutes,
+        'model_change_lines': len(re.findall(r'^- (?:Switch|Fallback) model: .+$', text, re.M)),
+    }
+    return {name: values[source] for name, source in sources.items()}
+
+
+def append_scores(loop, ticket, branch):
+    sources, _ = score_config()
+    if not sources:
+        return
+    with loop.open('r+', encoding='utf-8') as record:
+        fcntl.flock(record, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        text = record.read()
+        current = fields(text)
+        tickets = current.get('Tickets', current.get('Ticket', ''))
+        if (os.fstat(record.fileno()).st_nlink != 1 or tickets.split()[:1] != [ticket]
+                or current.get('Branch') != branch):
+            raise ValueError(f'inspect existing build: {loop}')
+        if 'Scores' not in current:
+            scores = measure_scores(text, build_stages(text), sources)
+            if text and not text.endswith('\n'):
+                record.write('\n')
+            record.write(SCORES_PREFIX + json.dumps(scores) + '\n')
+
+
 def _note(label, value):
     if value is None or '\n' in value or '\r' in value:
         raise ValueError(f'{label} must be single-line')
@@ -353,7 +425,8 @@ def _ticket(ticket):
 def _docket(*args):
     proc = subprocess.run(['docket', *args], text=True, capture_output=True, timeout=15)
     if proc.returncode:
-        raise ValueError(f'docket {args[0]} failed: {(proc.stderr or proc.stdout).strip()}')
+        detail = (proc.stderr or proc.stdout).rstrip('\n')
+        raise ValueError(f'docket {args[0]} failed: {detail}')
     return proc.stdout
 
 
@@ -361,11 +434,35 @@ def _docket_stage(ticket):
     return json.loads(_docket('show', ticket, '--json')).get('stage')
 
 
-def _append_entry(ticket, make_entry):
-    """Append one stage log entry under the loop lock. A stage entry sets the docket stage first,
-    so a failed docket call leaves the record unchanged; the append only ever adds to the end.
-    If the append failed after docket's stage was set, docket is one stage ahead: retrying that
-    same change appends it without setting docket again, and anything else names the retry."""
+def _set_docket_stage(ticket, before, target):
+    errors = []
+    for attempt in range(2):
+        try:
+            _docket('stage', ticket, target)
+            return
+        except (OSError, subprocess.SubprocessError, ValueError) as exc:
+            errors.append(str(exc))
+            if not isinstance(exc, ValueError):
+                break
+        try:
+            observed = _docket_stage(ticket)
+        except (OSError, subprocess.SubprocessError, ValueError, AttributeError) as exc:
+            errors.append(f'could not read docket stage back: {exc}')
+            break
+        if observed == target:
+            return
+        if observed != before:
+            errors.append(f'docket stage changed from {before!r} to {observed!r}, not {target!r}')
+            break
+        if attempt == 0:
+            time.sleep(2)
+    raise ValueError('\n'.join(errors))
+
+
+def _append_entry(ticket, make_entry, *, make_check=None):
+    """Append under the loop lock, keeping a review check and its move in the same write.
+    Confirm the docket stage before appending. If the append fails after docket moves,
+    retry that move without setting docket again."""
     loop = Path(_docket('doc', 'path', 'loop', ticket).strip())
     if not loop.exists():
         raise ValueError(f'no build recorded for {ticket}')
@@ -386,11 +483,11 @@ def _append_entry(ticket, make_entry):
                 hint = (f'; if a change to {docket_stage} was half written, finish it first: '
                         f'loop_record.py stage {ticket} --to {docket_stage} --reason R --evidence E --foreman ADDR')
             raise ValueError(f'docket stage {docket_stage!r} does not match last logged stage {current!r}{hint}')
+        new_entries = [make_check(current), entry] if make_check else [entry]
         if entry['kind'] == 'stage' and not (entries and half_written):
-            _docket('stage', ticket, entry['to'])
-        if text and not text.endswith('\n'):
-            record.write('\n')
-        record.write(STAGE_LOG_PREFIX + json.dumps(entry) + '\n')
+            _set_docket_stage(ticket, docket_stage, entry['to'])
+        prefix = '\n' if text and not text.endswith('\n') else ''
+        record.write(prefix + ''.join(STAGE_LOG_PREFIX + json.dumps(e) + '\n' for e in new_entries))
         record.flush()
     return entry
 
@@ -400,9 +497,9 @@ def _append_entry(ticket, make_entry):
 HEAD_MOVES = frozenset({('build', 'review'), ('review', 'publish')})
 
 
-def record_stage(ticket, to, *, reason, evidence, foreman, head=None):
-    """Log a stage change. A step the factory does not allow is logged as off-graph, not refused.
-    `head` is the full SHA of the build branch at the move; only HEAD_MOVES record it."""
+def record_stage(ticket, to, *, reason, evidence, foreman, head=None, review=None):
+    """Log a move and its optional review verdict. Refuse a second consecutive end.
+    `head` is the full branch SHA; only HEAD_MOVES put it on the move itself."""
     _ticket(ticket)
     if head is not None and not re.fullmatch(r'[0-9a-f]{40}', head):
         raise ValueError('head must be a full 40-character commit SHA')
@@ -413,6 +510,8 @@ def record_stage(ticket, to, *, reason, evidence, foreman, head=None):
     check_coordinator(foreman)
 
     def make(current):
+        if current == to == 'end':
+            raise ValueError(f'{ticket}: end is already logged')
         # A ticket's loop keeps every build's log; a stage after end starts its next build.
         frm = 'start' if current in (None, 'end') else current
         entry = {'at': utc_now(), 'kind': 'stage', 'from': frm, 'to': to, 'graph': classify(graph, frm, to),
@@ -422,7 +521,16 @@ def record_stage(ticket, to, *, reason, evidence, foreman, head=None):
         if head is not None and (frm, to) in HEAD_MOVES:
             entry['head'] = head
         return entry
-    return _append_entry(ticket, make)
+    make_check = None
+    if review is not None:
+        result, path = review
+        make_verdict = _check_entry('review', head=head, result=result, evidence=path, foreman=foreman)
+
+        def make_check(current):
+            if not review_transition(current, to, result):
+                raise ValueError(f'cannot record review {result} on {current!r} -> {to!r}')
+            return make_verdict(current)
+    return _append_entry(ticket, make, make_check=make_check)
 
 
 # docs/specs/factory-runner.md, decision 22
@@ -468,6 +576,52 @@ def record_event(ticket, event, *, foreman, reason=None, evidence=None, legacy=F
     def make(current):
         return {'at': utc_now(), 'kind': 'event', 'event': event, 'stage': current,
                 'foreman': foreman, **fields}
+    return _append_entry(ticket, make)
+
+
+REVIEW_EXITS = {
+    'pass': frozenset({('review', 'publish'), ('review', 'try-it')}),
+    'findings': frozenset({('review', 'correct'), ('try-it', 'build')}),
+    'sent-back': frozenset({('review', 'build'), ('try-it', 'build')}),
+}
+CHECK_RESULTS = {'gate': ('pass', 'fail'), 'review': tuple(REVIEW_EXITS)}
+
+
+def review_transition(frm, to, result):
+    return (frm, to) in REVIEW_EXITS[result]
+
+
+def check_head(head):
+    if not isinstance(head, str) or not re.fullmatch(r'[0-9a-f]{40}', head):
+        raise ValueError('check needs a full 40-character commit SHA')
+
+
+def _check_entry(check, *, head, result, evidence, foreman, tested=None):
+    check_head(head)
+    if result not in CHECK_RESULTS.get(check, ()):
+        raise ValueError(f'invalid {check} result {result!r}')
+    if tested is not None:
+        check_head(tested)
+        if check != 'gate' or result != 'pass':
+            raise ValueError('only a passing gate check can carry a tested head')
+    evidence = _note('evidence', evidence)
+
+    def make(current):
+        if current is None:
+            raise ValueError('cannot record a check without a logged stage')
+        entry = {'at': utc_now(), 'kind': 'check', 'check': check, 'head': head, 'result': result,
+                 'stage': current, 'foreman': foreman, 'evidence': evidence}
+        if tested is not None and tested != head:
+            entry['tested'] = tested
+        return entry
+    return make
+
+
+def record_check(ticket, check, *, head, result, evidence, foreman, tested=None):
+    """Append a gate run or review verdict without moving the stage."""
+    _ticket(ticket)
+    make = _check_entry(check, head=head, result=result, evidence=evidence, foreman=foreman, tested=tested)
+    check_coordinator(foreman)
     return _append_entry(ticket, make)
 
 
@@ -524,7 +678,9 @@ def main():
     stg.add_argument('--reason', required=True)
     stg.add_argument('--evidence', required=True)
     stg.add_argument('--foreman', required=True, help='live hc address of the foreman')
-    stg.add_argument('--head', help='full SHA of the build branch; only for build -> review and review -> publish')
+    stg.add_argument('--head', help='full SHA for a review check or a head-bound stage move')
+    stg.add_argument('--review-result', choices=CHECK_RESULTS['review'])
+    stg.add_argument('--review-evidence')
     evt = commands.add_parser('event', help='log a fallback, recovery, hold or needs-coordinator event')
     evt.add_argument('ticket')
     evt.add_argument('event', nargs='?', help='hold, recovery, fallback or needs-coordinator')
@@ -545,8 +701,13 @@ def main():
         update(args.ticket, model=args.model, coordinator=args.coordinator,
                recovery=args.recovery, terminal=args.terminal)
     elif args.command == 'stage':
+        review = None
+        if args.review_result is not None or args.review_evidence is not None:
+            if args.review_result is None or args.review_evidence is None:
+                raise ValueError('give --review-result and --review-evidence together')
+            review = (args.review_result, args.review_evidence)
         entry = record_stage(args.ticket, args.to, reason=args.reason, evidence=args.evidence,
-                             foreman=args.foreman, head=args.head)
+                             foreman=args.foreman, head=args.head, review=review)
         print(f"{args.ticket}: {entry['from']} -> {entry['to']} ({entry['graph']})")
     elif args.command == 'event':
         if bool(args.event) == bool(args.legacy_event):

@@ -1,5 +1,7 @@
 ## Recovery
 
+**After a Herdr upgrade:** run `python3 "$D/hc-contract.py"`. Update the pin in `scripts/hc_version.py` only after the check passes.
+
 **Coordinator ended:** Closing its pane or space can hang it up even with `--outlive-parent`. With no live coordinator, `coordinator-start [repo-path]` checks the newest finished one by `finished_ms`. Signal 1/15 or `killed` with exit 129/143 means hang-up/termination. Resume uses the `session` UUID label, or only for unlabelled sessions, a final `claude --resume <uuid>` line in a complete `hc read --json` and a matching Claude project session file. Otherwise it starts fresh. Use `--fresh` to skip recovery; live coordinators still win.
 
 **Coordinator or chat tab is a bare shell:** `hc server` restarts reopen kept terminals as shells that keep their labels. Docket and `coordinator-start` count a coordinator or owner-chat only while a Herdr agent status is reported and that app is in the foreground. `coordinator-start` closes an idle labelled shell (it holds the terminal name), resumes its `session` label unless `--fresh`, and refuses if anything else runs there.

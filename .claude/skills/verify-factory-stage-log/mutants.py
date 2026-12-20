@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-"""Show that every rule can fail: break the code in memory, one way per rule,
-and require a NEW finding for that rule with no failed write (config NoFaults).
-No file but the generated FactoryTables.tla is written, and it is restored.
-Exit 0 only when every break is caught."""
+"""Break the code in memory and require a NEW finding for each mutant's rule
+and config. No file but the generated FactoryTables.tla is written, and it is
+restored. Exit 0 only when every break is caught."""
 import sys
 
 import check  # noqa: E402  (puts the dispatch scripts on sys.path)
@@ -37,6 +36,8 @@ MUTANTS = (
     ('ReviewTracked', "FACTORY_STEPS loses ('review-start', 'build')", drop_row(('review-start', 'build'))),
     ('StartTracked', "FACTORY_STEPS loses ('round sent back', 'review')", drop_row(('round sent back', 'review'))),
     ('FixRoundTracked', "FACTORY_STEPS loses ('round', 'build')", drop_row(('round', 'build'))),
+    ('StartTracked', "FACTORY_STEPS loses ('round', 'try-it')", drop_row(('round', 'try-it'))),
+    ('StartTracked', "FACTORY_STEPS loses ('round sent back', 'try-it')", drop_row(('round sent back', 'try-it'))),
     ('PublishTracked', "FACTORY_STEPS loses ('publish', 'build')", drop_row(('publish', 'build'))),
     ('AwaitingTracked', "FACTORY_STEPS loses ('published', 'publish')", drop_row(('published', 'publish'))),
     ('ApprovedTracked', "FACTORY_STEPS loses ('approved', 'merge-approval')",
