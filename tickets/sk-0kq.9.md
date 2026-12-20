@@ -2,7 +2,7 @@
 id: sk-0kq.9
 title: "retire refuses a build that was prepared but never started"
 type: bug
-status: open
+status: closed
 priority: 3
 parent: sk-0kq
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "merge-approval"
+closed: 2026-12-19
+close_reason: "Merged in PR #257"
+stage: "end"
 ---
 
 ## For you
