@@ -31,7 +31,13 @@ if tool == 'gh' and 'CODE_CWD' in os.environ:
 if tool == 'docket' and args[:1] == ['slot']:
     with (root/'slot-calls').open('a') as calls:
         print(' '.join(args), file=calls)
-    sys.exit(0 if os.getenv('SLOT') else 2) if args == ['--help'] else sys.exit(int(os.getenv('SLOT_RELEASE_EXIT', '0')))
+    if args == ['slot', '--help']:
+        sys.exit(0 if os.getenv('SLOT') else 2)
+    if args == ['slot', 'ask', 'x-1', 'fix_round', '--json']:
+        print(os.environ['SLOT_REPLY'])
+        sys.exit(0)
+    assert args[1] == 'release', args
+    sys.exit(int(os.getenv('SLOT_RELEASE_EXIT', '0')))
 if tool == 'docket' and args == ['branch', '--json']:
     assert Path.cwd() == root/'demo'
     if os.getenv('PAUSE_BRANCH'):
@@ -2237,9 +2243,12 @@ fi
         self.report.write_text('tested before the base moved')
         self.advance_base(conflict=conflict)
         self.terms.write_text('[]')  # The original build has ended; round must restart it.
+        self.env.update(SLOT='1', SLOT_REPLY='{"state":"granted"}')
 
     def assert_tip_merge_sent_round_without_pushing(self, out):
         self.assertIn('Sent a fix round to x-1', out)
+        self.assertIn('slot ask x-1 fix_round --json', (self.root/'slot-calls').read_text().splitlines())
+        self.assertTrue(json.loads(self.terms.read_text()))
         self.assertEqual(self.tip, self.git(self.remote, 'rev-parse', 'feat/demo'))
         self.assertEqual(self.tip, self.git(self.tree, 'rev-parse', 'HEAD'))
         self.assertEqual('', self.git(self.tree, 'status', '--short'))
@@ -2265,6 +2274,20 @@ fi
         self.assertIn(str(log), self.assert_tip_merge_sent_round_without_pushing(out))
         self.assertIn('stderr:\nbroken', log.read_text())
         self.assertEqual(self.tip, json.loads(self.receipt.read_text())['tip'])
+
+    def test_tip_merge_does_not_restart_a_round_when_the_slot_is_waiting(self):
+        self.prepare_tip_merge_round(conflict=True)
+        self.tip_merge_view('DIRTY')
+        self.env['SLOT_REPLY'] = '{"state":"waiting"}'
+        loop = self.docs/'loop.md'
+        before = loop.read_bytes()
+        out = self.cli('tip-merge', 'x-1', code=1)
+        self.assertIn('waiting for a slot; nothing sent', out)
+        self.assertNotIn('Sent a fix round', out)
+        self.assertEqual(before, loop.read_bytes())
+        self.assertEqual([], json.loads(self.terms.read_text()))
+        self.assertFalse((self.docs/'brief-r2.md').exists())
+        self.assertEqual(self.tip, self.git(self.remote, 'rev-parse', 'feat/demo'))
 
     def test_regate_preserves_approval(self):
         self.advance_base()
