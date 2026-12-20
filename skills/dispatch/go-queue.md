@@ -21,9 +21,9 @@ Build without asking again. Run `docket capacity --json` in-repo before and afte
 ### Slots
 
 1. **Start granted builds first.** On `[docket] Slot granted: <ticket>`, or when `docket capacity --json` lists a matching `granted` entry, run only `python3 "$D/launch.py" start <ticket>` for the prepared build. Start even if `[docket] ready:` names another ticket or `ready --go` still says `waiting_for_slot`. A place in `next` is not a grant. Check the existing `loop.md` for the filled brief and worktree if the pickup has changed to `unclaimed`.
-2. **Prepare while waiting.** For each new delegated Go build with `waiting_for_slot` and no grant or preparation yet, write and review the fills and run the normal [`launch.py go … --from <fills file>`](launch.md#launch-a-build-or-fix-round) this wake. If `go` stops for lack of a slot (for example, `limit reached`), confirm `prepared: true` under `waiting_for_slot` in `go-state.py`. Leave the brief and worktree in place for the grant. If a slot opens during preparation and `go` launches, verify the terminal instead.
+2. **Prepare while waiting.** For each new delegated Go build with `waiting_for_slot` and no grant or preparation yet, write and review the fills and run the normal [`launch.py go … --from <fills file>`](launch.md#launch-a-build-or-fix-round) this wake. If `go` stops because there is no grant yet, confirm `prepared: true` under `waiting_for_slot` in `go-state.py`. Leave the brief and worktree in place for the grant. If a slot opens during preparation and `go` launches, verify the terminal instead.
 
-Capacity waits need no hold or owner step. `global limit unset`: tell Ryan once in one line nothing can launch until he sets a build limit.
+Capacity waits need no hold or owner step. This includes design rounds and finishing jobs (even sends to a live build); follow [Launch → Checks and recovery](launch.md#checks-and-recovery) for their job names and retry commands. `global limit unset`: tell Ryan once in one line nothing can launch until he sets a build limit.
 
 ### Hold
 

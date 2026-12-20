@@ -31,7 +31,11 @@ if tool == 'gh' and 'CODE_CWD' in os.environ:
 if tool == 'docket' and args[:1] == ['slot']:
     with (root/'slot-calls').open('a') as calls:
         print(' '.join(args), file=calls)
-    sys.exit(0 if os.getenv('SLOT') else 2) if args == ['--help'] else sys.exit(int(os.getenv('SLOT_RELEASE_EXIT', '0')))
+    if args == ['slot', '--help']:
+        sys.exit(0 if os.getenv('SLOT') else 2)
+    if args[1] == 'release':
+        sys.exit(int(os.getenv('SLOT_RELEASE_EXIT', '0')))
+    sys.exit(0 if os.getenv('SLOT') and args == ['slot', 'self', 'x-1', '--json'] else 2)
 if tool == 'docket' and args == ['branch', '--json']:
     assert Path.cwd() == root/'demo'
     if os.getenv('PAUSE_BRANCH'):
@@ -154,7 +158,11 @@ elif tool == 'docket':
         docs = Path.cwd()/'builds'/args[3]
         suffix = '-r2' if '--next' in args and args[2] in ('brief','report') and (docs/'report.md').exists() else ''
         print(docs/(args[2]+suffix+'.md'))
-    elif args[0] == 'capacity': print('{"running":0,"next":["x-1"]}')
+    elif args[0] == 'capacity':
+        capacity = dict(running=0, next=['x-1'])
+        if os.getenv('SLOT'):
+            capacity['granted'] = [dict(ticket='x-1', job='new', expires='2099-01-01T00:00:00Z')]
+        print(json.dumps(capacity))
     elif args[:2] == ['step', 'list']: print(os.getenv('STEPS', '[]'))
     elif args[:2] == ['step', 'create']: print('{"id":"x-s-123"}')
     elif args[:2] == ['question', 'new']:
