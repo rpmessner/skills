@@ -514,8 +514,12 @@ def merge(a):
     run('git', 'merge', '--no-ff', '-m', subject, a.target, cwd=a.tree)
     clean(a)
     a.merged = git(a.tree, 'rev-parse', 'HEAD')
-    if a.receipt and a.merged != a.head and git(a.tree, 'show', '-s', '--format=%P', a.merged) != f'{a.head} {a.target}':
-        a.receipt = None
+    if a.receipt and a.merged != a.head:
+        tested = a.receipt.get('tested', a.receipt['tip'])
+        if commit_tree(a.tree, a.merged) != commit_tree(a.tree, tested):
+            a.receipt = None
+        else:
+            a.receipt = dict(a.receipt, documents=[])
     if a.receipt:
         # A retry after a rejected documents commit starts at the clean merge.
         carry_pass(a, a.merged)
@@ -735,10 +739,13 @@ def write_documents(a, closed):
     with ExitStack() as rollback:
         commit_files(a, f'docs({a.ticket}): publish change documents', rollback)
     if a.receipt and a.head != a.merged:
-        changed = git(a.tree, 'diff', '--name-only', '--no-renames', '-z', a.merged, a.head)
+        files = set(map(str, a.files))
+        changed = tested_diff(a.tree, a.receipt, a.head)
         if (git(a.tree, 'show', '-s', '--format=%P', a.head) != a.merged
-                or not set(filter(None, changed.split('\0'))) <= set(map(str, a.files))):
+                or not set(changed) <= files):
             a.receipt = None
+        else:
+            a.receipt = dict(a.receipt, documents=changed)
     if a.marked and a.capture_head != a.head:
         diff = subprocess.run(['git', 'diff', '--quiet', '--ignore-submodules=none', a.capture_head,
                                a.head, '--', '.', ':(exclude)builds',
@@ -790,6 +797,17 @@ def save_record(path, record):
         json.dump(record, tmp, indent=2)
         tmp.write('\n')
     os.replace(tmp.name, path)
+
+
+def commit_tree(cwd, commit):
+    return git(cwd, 'rev-parse', '--verify', f'{commit}^{{tree}}')
+
+
+def tested_diff(cwd, record, head):
+    tested = record.get('tested', record['tip'])
+    changed = git(cwd, 'diff-tree', '--no-commit-id', '-r', '--name-only', '--no-renames',
+                  '--ignore-submodules=none', '-z', f'{tested}^{{commit}}', head, '--')
+    return sorted(filter(None, changed.split('\0')))
 
 
 def carry_pass(a, tip):
@@ -1019,6 +1037,15 @@ def gate_record(a, head):
             and all(isinstance(g, dict) and type(g.get('exit')) is int and g['exit'] == 0
                     and all(isinstance(g.get(k), str) and g[k].strip() for k in ('command', 'time'))
                     for g in record['gates']), retry)
+    if 'tested' in record:
+        tested = record['tested']
+        documents = record.get('documents', [])
+        require(isinstance(tested, str) and re.fullmatch(r'(?:[0-9a-f]{40}|[0-9a-f]{64})', tested)
+                and isinstance(documents, list) and all(isinstance(p, str) for p in documents), retry)
+        try:
+            require(set(tested_diff('.', record, head)) <= set(documents), retry)
+        except (OSError, subprocess.CalledProcessError) as exc:
+            raise ValueError(retry) from exc
     return record
 
 
