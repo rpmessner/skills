@@ -2,7 +2,7 @@
 id: sk-czw
 title: "closeout: tip-merge a coordinator's open PR, and accept docket's approval_carried"
 type: feature
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: ["docket-p9m.10","docket-p9m.8","dot-i65"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "publish"
+closed: 2026-12-20
+close_reason: "Merged in PR #247: tip-merge gates a base merge before pushing and approved accepts docket's carried approval; mutant anchors follow the installed guard."
+stage: "end"
 ---
 
 ## For you

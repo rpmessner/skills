@@ -1071,6 +1071,10 @@ def terminals(a):
     return children + earlier + ([parent] if parent else [])
 
 
+class LegacyGateReceipt(ValueError):
+    """A reused receipt predates recording the publish documents paths."""
+
+
 def gate_record(a, head):
     retry = 'invalid gates or changed head; review and publish again, then get fresh approval'
     path = safe_path(Path.cwd(), a.pr.parent/'gates.json')
@@ -1087,9 +1091,12 @@ def gate_record(a, head):
                     for g in record['gates']), retry)
     if 'tested' in record:
         tested = record['tested']
+        require(isinstance(tested, str) and re.fullmatch(r'(?:[0-9a-f]{40}|[0-9a-f]{64})', tested), retry)
+        if tested != head and 'documents' not in record:
+            raise LegacyGateReceipt(f"reused gate receipt is missing documents; run closeout.py regate {a.ticket} "
+                                    "--gate '<command>' for every repo and ticket check")
         documents = record.get('documents', [])
-        require(isinstance(tested, str) and re.fullmatch(r'(?:[0-9a-f]{40}|[0-9a-f]{64})', tested)
-                and isinstance(documents, list) and all(isinstance(p, str) for p in documents), retry)
+        require(isinstance(documents, list) and all(isinstance(p, str) for p in documents), retry)
         try:
             require(set(tested_diff('.', record, head)) <= set(documents), retry)
         except (OSError, subprocess.CalledProcessError) as exc:
@@ -1874,7 +1881,12 @@ def check_regate(a):
     require(re.fullmatch('[0-9a-f]{40}', a.head) and
             git('.', 'rev-parse', 'refs/remotes/origin/' + a.branch) == a.head,
             'PR head differs from origin; review and publish again')
-    record = gate_record(a, a.head)
+    try:
+        record = gate_record(a, a.head)
+    except LegacyGateReceipt:
+        if not a.gate:
+            raise
+        record = None
     if not a.gate and record:
         a.gate = [g['command'] for g in record['gates']]
     require(a.gate and all(g.strip() for g in a.gate), 'provide --gate for every repo and ticket check')

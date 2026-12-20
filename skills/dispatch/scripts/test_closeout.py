@@ -1941,6 +1941,29 @@ No'''
         self.cli(*PUBLISH, '--gate', command)
         self.assertEqual((self.root/'runs').read_text().splitlines(), [start])
 
+    def test_publish_reuses_builder_pass_after_no_op_base_merge(self):
+        command = 'git rev-parse HEAD >> "$HOME/runs"'
+        (self.tree/'code').write_text('feature')
+        self.git(self.tree, 'commit', '-qam', 'feature')
+        tested = self.git(self.tree, 'rev-parse', 'HEAD')
+        self.cli('gate', 'x-1', '--gate', command)
+        self.cli(*PUBLISH, '--gate', command)
+        tip = self.git(self.tree, 'rev-parse', 'HEAD')
+        self.assertEqual(self.git(self.tree, 'show', '-s', '--format=%P', tip), tested)
+        self.assertEqual((self.root/'runs').read_text().splitlines(), [tested])
+        pr = dict(url=PULL, state='OPEN', headRefOid=tip, headRefName='feat/demo', baseRefName='main',
+                  isCrossRepository=False, statusCheckRollup=[])
+        self.env.update(PRS=json.dumps([pr]), VIEW=json.dumps(pr), URL=PULL, RECORD=RECORD.replace(HEAD, tip),
+                        CHECKOUT=json.dumps(dict(checkout=str(self.repo), reason='tracked')))
+        merge = f'gh pr merge 7 --merge --repo demo/alpha --match-head-commit {tip}'
+        self.assertIn(merge, self.cli('approved', 'x-1'))
+        self.assertIn(merge, self.cli('approved', '--pull', PULL))
+        record = json.loads((self.docs/'gates.json').read_text())
+        self.assertEqual((record['tested'], record['tip']), (tested, tip))
+        self.assertEqual(record['documents'], ['builds/x-1/pr.md', 'builds/x-1/report.md'])
+        self.cli('regate', 'x-1')
+        self.assertEqual((self.root/'runs').read_text().splitlines(), [tested, tip])
+
     def test_document_retry_keeps_pass_after_clean_merge(self):
         command = 'echo ran >> "$HOME/runs"'
         self.cli('gate', 'x-1', '--gate', command)
@@ -2343,6 +2366,26 @@ fi
         self.assertEqual(json.loads(self.receipt.read_text())['gates'][0]['command'], 'test -f other')
         self.assertIn(f'--match-head-commit {self.tip}', self.cli('approved', 'x-1'))
 
+    def test_legacy_reused_receipt_requires_explicit_regate(self):
+        self.advance_base()
+        tested = self.git(self.tree, 'rev-parse', 'HEAD^')  # Before the publish documents commit.
+        legacy = dict(json.loads(self.receipt.read_text()), tested=tested)
+        self.receipt.write_text(json.dumps(legacy))
+        for command in ('approved', 'regate'):
+            with self.subTest(command=command):
+                out = self.cli(command, 'x-1', code=2)
+                self.assertIn('missing documents', out)
+                self.assertIn('closeout.py regate x-1 --gate', out)
+                self.assertNotIn('--match-head-commit', out)
+        self.assertEqual(json.loads(self.receipt.read_text()), legacy)
+
+        self.cli('regate', 'x-1', '--gate', 'test -f other')
+        record = json.loads(self.receipt.read_text())
+        self.assertEqual(record['tip'], self.tip)
+        self.assertNotIn('tested', record)
+        self.assertEqual([gate['command'] for gate in record['gates']], ['test -f other'])
+        self.assertIn(f'--match-head-commit {self.tip}', self.cli('approved', 'x-1'))
+
     def test_regate_failed_checkout(self):
         self.advance_base()
         hook = self.repo/'.git/hooks/post-checkout'
@@ -2396,10 +2439,7 @@ fi
         self.advance_base()
         tested = self.git(self.tree, 'rev-parse', 'HEAD^')  # Before the publish documents commit.
         record = json.loads(self.receipt.read_text())
-        carried = dict(record, tested=tested)
-        self.receipt.write_text(json.dumps(carried))
-        self.assertIn('publish again', self.cli('approved', 'x-1', code=2))
-        carried['documents'] = ['builds/x-1/pr.md', 'builds/x-1/report.md']
+        carried = dict(record, tested=tested, documents=['builds/x-1/pr.md', 'builds/x-1/report.md'])
         self.receipt.write_text(json.dumps(carried))
         self.assertIn(f'--match-head-commit {self.tip}', self.cli('approved', 'x-1'))
         tree = self.git(self.tree, 'rev-parse', f'{tested}^{{tree}}')
@@ -2416,6 +2456,7 @@ fi
         self.git(self.tree, 'switch', '-q', 'feat/demo')
         self.receipt.write_text(json.dumps(dict(carried, tested=tested)))
         self.assertIn('publish again', self.cli('approved', 'x-1', code=2))
+        self.assertIn('publish again', self.cli('regate', 'x-1', '--gate', 'true', code=2))
 
     def test_approved_checks(self):
         self.approval_build()
