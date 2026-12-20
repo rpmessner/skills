@@ -16,7 +16,7 @@ Run everything from the repo root. `V` below is `.claude/skills/verify-merge-app
 | `ApprovedMerge` | Whatever head an agent pins, a `gh pr merge` that the guard lets through lands only on a commit the owner approved in docket, or one docket allowed as records only: an open pull request into the work branch whose commit changes only records and whose checks pass. | Code the owner never saw is merged into main. |
 | `VerifiedPin` | `closeout.py approved` prints a merge command only when it pins a commit that the owner approved or docket allowed as records only, that was the head of the open pull request into the base, whose PR checks passed, and (with a ticket) that `gates.json` recorded as passing. The guard reads the printed command as that pull request and pin, and the `approved` stage is logged once, for that commit. | The coordinator is handed a merge command for a commit whose gates or checks never ran, or the stage log says a commit was approved that was not. |
 | `ExactRecord` | Both guards take a `docket pull show` answer only if it is exactly `version` 1, this `pull`, `head` equal to the commit in hand, `approved` true, and either `reason` `owner_approved` with an optional valid `approved_at`, or `reason` `records_only` with `approved_at` null or absent; nothing else. | A refusal, an error report or a changed docket format is read as approval. |
-| `ExactGates` | `approved <ticket>` takes `gates.json` only with `tip` equal to the head and a non-empty list of gates that all exited 0. | A failed or stale gate run counts as passed. |
+| `ExactGates` | `approved <ticket>` takes `gates.json` only with `tip` equal to the head and a non-empty list of gates that all exited 0. A reused pass may differ from the tested tree only at the exact paths recorded from publish’s documents commit. | A failed or stale gate run counts as passed. |
 | `ChecksPass` | `approved` takes a `statusCheckRollup` only when it is a list in which every check run completed with success, neutral or skipped and every commit status is success. | A pull request with failing or unfinished CI is called ready. |
 
 ## Does your change touch it
@@ -81,12 +81,12 @@ About 30 seconds, Python 3 only, no network. It checks the `closeout.py` of the 
   python3 .claude/skills/verify-merge-approval/mutants.py
   ```
 
-  `mutants.py` (about 2 minutes) loads the code 22 times, each with one condition removed in memory, and requires `check.py` to report that rule broken. A `MISSED` line means that condition can be deleted without the check noticing: fix the check before you trust a pass.
+  `mutants.py` (about 2 minutes) loads the code 23 times, each with one condition removed in memory, and requires `check.py` to report that rule broken. A `MISSED` line means that condition can be deleted without the check noticing: fix the check before you trust a pass.
 - Move a sync commit above only after you have read the diff of that repo's covered files since the old commit and confirmed the table and `world.py` still describe it.
 
 ## Scope
 
-Checked: every order of up to 2 world changes (3 with `--changes 3`, also passing at the sync commits) between the reads of one `approved <ticket>` run, one `approved --pull` run, or one guarded `gh pr merge` with either commit as the pin, from 576 start states of one pull request with two commits, none, one or the other of which changes only records. The per-answer rules try 27,009 docket answers, 56 `gates.json` files and 219 check lists.
+Checked: every order of up to 2 world changes (3 with `--changes 3`, also passing at the sync commits) between the reads of one `approved <ticket>` run, one `approved --pull` run, or one guarded `gh pr merge` with either commit as the pin, from 576 start states of one pull request with two commits, none, one or the other of which changes only records. The per-answer rules try 27,009 docket answers, 64 `gates.json` files and 219 check lists.
 
 Assumed, not checked:
 

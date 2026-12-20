@@ -16,7 +16,8 @@ Set `D=~/dev/utils/skills/skills/dispatch/scripts`. `coordinator-start [repo-pat
 Never push a default branch. **Never file a question to merge or approve a PR**, including `--pull` or a URL as evidence. Only docket’s Approve authorizes the current PR head. Never merge without the pinned command printed by `closeout.py approved`.
 
 - Before discovery or launch (`[docket] ready: <ids>`), read `launch.md`. For a build, use `launch.py go <ticket> --name <build> --branch <branch> [--model <model>] --from <fills-file>` instead of separate prepare, fill and start commands. Use those steps for recovery only; inspect an attempted launch before retrying.
-- Before acting on `[<ticket> report] <path>`, close-out, PR approval or merge, read `closeout.md`.
+- Before acting on `[<ticket> report] <path>` (including filing follow-ups), close-out, PR approval or merge, read `closeout.md`.
+- `[<ticket> question] <path>` is a build's question file, written because its `hc send` was refused: read the file at that path as you would a report.
 - Before model selection, switching, failure handling or a fix round, read `models.md`.
 - On coordinator restart or a build stopped without a report, read `recovery.md` before acting.
 
@@ -85,11 +86,12 @@ Raise **needs coordinator** to Ryan in the same turn per **Owner asks**; the app
 
 | Line | Read and act |
 | --- | --- |
-| `[docket] ready: <ids>` | Apply **Go queue** to all current IDs. |
+| `[docket] ready: <ids>` or `[docket] Slot granted: <ticket>` | Apply **Go queue → Slots**: start prepared builds on the slot grant notice or a matching `granted` entry in `docket capacity --json`, then prepare slot waits. Ready IDs are not grants. |
 | `[docket] unparked` | Apply **Go queue**: run `go-state.py` and handle any `needs_attention` (including `gate_stalled`), `unreported`, `stale_holds`, or ready work. |
 | `[docket step <id>] done` or `cannot do` | Read `docket step show <id> --json`. If still done, verify the expected result yourself where possible, then resume the ticket named in `then`. On failed verification pause; on `cannot_do` read `reason` and replan. |
 | `[docket question <id>] answered ...` | Read `docket question show <id> --json`. If still answered, apply or relay the answer. Never merge from an answer. |
 | `[docket question <id>] reopened` | Read `docket question show <id> --json`. If open, pause the dependent action, notify the affected build and wait for a new answer. |
 | `[docket] <repo> #<n> sent back: <reason> at <sha>` | Follow **Sent back** in `closeout.md`. |
+| `[docket] <id>: the owner accepted the results` (optionally `· <next>`) | Docket already closed the research ticket. Run `docket question show <question>` from the notice's `Run:` line. Act on `<next>`: `file tickets` → propose follow-ups with `--discovered-from <id>`, each body citing `note#section`; `discuss` → raise it with Ryan this turn per **Owner asks**; `park` or no suffix → file nothing, keep the notes. See `closeout.md` → **Research results**. |
 | `[docket] <repo> #<n> merged` | Verify the PR merged and inspect the checkout. Finish close-out checks and recheck **Go queue**, including **Next Go**. |
 | `[dispatch] recheck: <items>` | Apply **Go queue** (`go-state.py` and `docket ready --go --json`); release cleared holds and act on every `ready_to_resume`, `stale_holds`, and `unclaimed` ID. |
