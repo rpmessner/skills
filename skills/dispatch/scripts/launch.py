@@ -566,22 +566,24 @@ def check_provider(model):
 def launch_model(ticket, complex_slice=False):
     house = fallback.house()
     preferred = house['complex'] if complex_slice else house['builder']
-    marks = fallback.limits()
-    if preferred not in marks:
-        return preferred
     prefer = house['complex_fallback'] if complex_slice else None
-    harnesses = {fallback.parse(entry)[0] for entry in [preferred, prefer, *house['fallback']]
-                 if entry and fallback.valid(entry)}
-    return fallback.choose(ticket, fallback.catalog(harnesses), marks, preferred, prefer=prefer)
+    return available_model(ticket, preferred, prefer=prefer)
 
 
-def restart_model(ticket, recorded):
-    """The recorded model, or the launch model when the recorded one is limited."""
-    if recorded not in fallback.limits():
-        return recorded
-    chosen = launch_model(ticket)
-    print(f'launch: restart: {recorded} is limited; using {chosen}', file=sys.stderr)
-    return chosen
+def available_model(ticket, requested, *, prefer=None, harness=None, retry_builder=False):
+    """Keep an unlimited pin, else pick a listed fallback on the required harness, if any."""
+    marks = fallback.limits()
+    if requested not in marks:
+        return requested
+    if retry_builder:
+        requested = fallback.house()['builder']
+        if requested not in marks:
+            return requested
+    harnesses = {harness} if harness else {
+        fallback.parse(entry)[0] for entry in [requested, prefer, *fallback.order()]
+        if entry and fallback.valid(entry)
+    }
+    return fallback.choose(ticket, fallback.catalog(harnesses), marks, requested, harness=harness, prefer=prefer)
 
 
 def launch_worker(name, ticket, round_number, packet):
@@ -663,6 +665,8 @@ FACTORY_STEPS = {
     ('launch', 'design'): ('build',),
     ('launch design round', 'prepare'): ('design',),
     ('launch design round', 'design'): ('design',),
+    ('startup fallback', 'prepare'): ('build',),
+    ('startup design fallback', 'prepare'): ('design',),
     ('review-start', 'build'): ('review',),
     ('review-start', 'correct'): ('review',),
     ('review-start', 'publish'): ('review',),
@@ -1565,8 +1569,9 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
             registration.enter_context(instruct.checkout_lock())
         record, fields, brief, loop_text, effect = build.enter_context(prepared(ticket, event))
         resuming = effect == 'resume'
+        raw_fields = loop_record.fields(loop_text)
         # Only an adopted --self build has Adopted HEAD; its commits are the coordinator's, not Base SHA.
-        adopted = loop_record.fields(loop_text).get('Adopted HEAD')
+        adopted = raw_fields.get('Adopted HEAD')
         name = fields['Build name']
         tickets = fields['Tickets'].split()
         text = brief.read_text()
@@ -1592,16 +1597,30 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
             raise ValueError('worktree HEAD changed since prepare')
         own, flags = check_scope(tickets)
         # This dispatch-only field is not part of docket doc show's projection.
-        if loop_record.fields(loop_text).get('Coordinator scope') != own:
+        if raw_fields.get('Coordinator scope') != own:
             raise ValueError(f'{ticket}: coordinator scope changed since prepare')
         recorded_harness = fields.get('Harness', 'pi')
         recorded_spec = fallback.format_spec(recorded_harness, fields['Model'])
         selected = fallback.canonical(model) if model is not None and fallback.valid(model) else (model or recorded_spec)
-        policy = loop_record.fields(loop_text).get('Model policy')
-        if model is None and not resuming and policy in ('default', 'complex'):
-            selected = launch_model(ticket, complex_slice=policy == 'complex')  # A limit may have changed since prepare.
-        # Stuck review: once the fix rounds reach the factory's limit, each round runs on the newest Fable.
+        policy = raw_fields.get('Model policy')
         house = fallback.house()
+        startup_fallback = None
+        if model is None and not resuming:
+            if not restart:
+                requested = recorded_spec
+                if 'Switch model' not in raw_fields and policy in ('default', 'complex'):
+                    requested = house['complex'] if policy == 'complex' else house['builder']
+                prefer = house['complex_fallback'] if policy == 'complex' else None
+                selected = available_model(ticket, requested, prefer=prefer)
+                if selected != requested:
+                    startup_fallback = f'{requested} -> {selected}: requested model is limited'
+            elif policy in ('default', 'complex'):
+                selected = launch_model(ticket, complex_slice=policy == 'complex')
+            else:
+                selected = available_model(ticket, recorded_spec, retry_builder=True)
+                if selected != recorded_spec:
+                    print(f'launch: restart: {recorded_spec} is limited; using {selected}', file=sys.stderr)
+        # Stuck review: once the fix rounds reach the factory's limit, each round runs on the newest Fable.
         stuck = resuming and model is None and int(fields['Fix rounds']) > house['stuck_after']
         if stuck:
             selected = fallback.newest_fable(fallback.fable_models(house['fable_query']), house['fable_query'])
@@ -1614,11 +1633,6 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
         if step_up:
             selected = house['step_to']
         moving = stuck or step_up
-        # A build pinned by an explicit --model keeps its pin unless limited; then the factory picks.
-        if restart and model is None and policy not in ('default', 'complex'):
-            chosen = restart_model(ticket, selected)
-            if chosen != selected:
-                selected = model = chosen
         if selected != checked_model:
             check_provider(selected)
         harness, model_name = fallback.parse(selected)
@@ -1734,7 +1748,7 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
             if design != fields['Design']:
                 design_error('brief must match loop.md')
         else:
-            if selected != recorded_spec:
+            if selected != recorded_spec and not startup_fallback:
                 loop_text = record_model(record, loop_text, fields, harness, model_name)
             for line in design:
                 note(record, 'Design', line)
@@ -1769,6 +1783,12 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
             if not isinstance(address, str) or not address.strip():
                 raise ValueError('missing hc run address')
             note(record, 'Restart terminal' if restart else 'Terminal', address)
+            if startup_fallback:
+                note(record, 'Fallback', startup_fallback)
+                if selected != recorded_spec:
+                    if harness != recorded_harness:
+                        note(record, 'Fallback harness', harness)
+                    note(record, 'Fallback model', model_name)
         except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
             return launch_error(record, exc)
         registration.close()
@@ -1801,6 +1821,9 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
                 destination = {} if resuming else {'resume_at': 'design' if design_round else 'build'}
                 factory_event(ticket, 'recovery', outcome='resume', reason='startup failed; restarted the untouched build',
                               evidence=f'launch.py restart: {previous} -> {address}', **destination)
+            if startup_fallback:
+                factory_event(ticket, 'fallback', reason='requested model is limited',
+                              evidence=f'{address} {startup_fallback}')
             if not resuming:
                 factory_step(ticket, 'launch design round' if design_round else 'launch',
                              reason=f'{harness} build started on {model_name}', evidence=f'terminal {address}')
@@ -1949,7 +1972,12 @@ def resume(ticket):
             slot_ask(ticket, 'resume', capacity)
         previous = fields['Terminal'].split()[0]
         harness = fields.get('Harness', 'pi')
-        model_name = fields['Model']
+        recorded = fallback.format_spec(harness, fields['Model'])
+        policy = loop_record.fields(loop_text).get('Model policy')
+        prefer = fallback.house()['complex_fallback'] if policy == 'complex' else None
+        target = available_model(ticket, recorded, prefer=prefer, harness=harness)
+        _, model_name = fallback.parse(target)
+        switched = f'{previous} {recorded} -> {target}: recorded model is limited' if target != recorded else None
         session_id = find_session_id(harness, previous, tree)
         if harness == 'agy':
             install_agy_guard(tree)
@@ -1965,6 +1993,9 @@ def resume(ticket):
             if not isinstance(address, str) or not address.strip():
                 raise ValueError('missing hc run address')
             loop_record.record_terminal(record, loop_text, previous, address)
+            if switched:
+                note(record, 'Fallback', switched)
+                note(record, 'Fallback model', model_name)
         except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
             return launch_error(record, exc), None
         registration.close()
@@ -1973,6 +2004,8 @@ def resume(ticket):
             confirm_resume(address, record, deadline)
         except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
             return launch_error(record, exc), address
+    if switched:
+        factory_event(ticket, 'fallback', reason='recorded model is limited', evidence=switched)
     return None, address
 
 
@@ -2081,6 +2114,9 @@ def switch(ticket):
                 raise ValueError(f'unconfirmed pinned model; inspect {address}')
         send('Continue the interrupted build from where you stopped. Follow the same brief.')
         print(f'{ticket} {address}: {old} -> {target}; continuation sent')
+    procedure = 'startup design fallback' if fields['Design'] == [DESIGN_ROUND] else 'startup fallback'
+    factory_step(ticket, procedure, reason='build continued after the startup limit',
+                 evidence=f'terminal {address} continued on {target}')
 
 
 def hold_limit(ticket, model, *, reason=None, until=None):
@@ -2242,7 +2278,7 @@ def main():
                 raise ValueError(f'{exc}; retry launch.py fill {args.ticket} --from <file> '
                                  f'then launch.py start {args.ticket}') from exc
             try:
-                return start(args.ticket, checked_model=checked_model)
+                return start(args.ticket, model=args.model, checked_model=checked_model)
             except ValueError as exc:
                 raise ValueError(f'{exc}; this build is already prepared; retry launch.py start {args.ticket}') from exc
     elif args.command == 'brief':
