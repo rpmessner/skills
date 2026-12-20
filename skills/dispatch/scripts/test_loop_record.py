@@ -225,6 +225,17 @@ class StageLogTallyTest(unittest.TestCase):
         self.assertEqual(new[-1], check)
         self.assertEqual(loop_record.current_stage(old), loop_record.current_stage(new))
 
+    def test_legacy_publish_row_without_a_pin_parses_and_tallies(self):
+        loop = _write_build(self.root, 'legacy', 0, _steps(FULL_FLOW))
+        text = loop.read_text()
+        rows = loop_record.parse_stage_log(text)
+        self.assertEqual((rows[5]['from'], rows[5]['to']), ('publish', 'merge-approval'))
+        self.assertNotIn('pull_pin', rows[5])
+        self.assertEqual(loop_record.tally([loop]), {
+            'builds': 1, 'whole_flow': 1, 'off_graph_steps': 0, 'off_graph_builds': 0,
+            'last5': {'builds': 1, 'clean': False},
+        })
+
     def test_last_five_clean_ignores_older_off_graph_builds(self):
         _write_build(self.root, 'a0', 0, _steps(OFF_SKIP, off={('select', 'build')}))
         for minute in range(1, 6):
@@ -581,6 +592,19 @@ else:
                  '--foreman', 't88', '--head', sha)  # not a head move: the head is not recorded
         entries = self.logged()
         self.assertEqual([e.get('head') for e in entries], [None, None, None, sha, sha, None])
+
+    def test_pull_pin_recovery_refuses_evidence_for_a_different_head(self):
+        for to in ('select', 'prepare', 'build', 'review', 'publish'):
+            self.stage_cmd(to)
+        before = self.loop.read_bytes()
+        pull = 'https://github.com/test/demo/pull/1'
+        pin = dict(pull=pull, head='a' * 40, target='main', base='b' * 40)
+        result = self.cli('stage', 'demo-1', '--to', 'merge-approval', '--reason', 'r',
+                          '--evidence', f"{pull} at {'c' * 40}", '--foreman', 't88',
+                          '--pull-pin', json.dumps(pin), code=2)
+        self.assertIn('pull pin pull and head must match the evidence', result)
+        self.assertEqual(self.loop.read_bytes(), before)
+        self.assertEqual(self.docket_stage(), 'publish')
 
     def test_stage_recovery_can_append_the_verdict_with_a_half_written_move(self):
         for to in ('select', 'prepare', 'build', 'review'):

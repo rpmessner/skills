@@ -1030,7 +1030,8 @@ def post_pull_request(a):
                 if target not in holds:
                     run('docket', 'hold', target, '--reason', 'Review the pull request', '--waits-on', url)
         LAUNCH['factory_step'](a.ticket, 'published', reason='pull request open for the owner\'s Approve',
-                               evidence=f'{url} at {a.head}')
+                               evidence=f'{url} at {a.head}',
+                               pull_pin=dict(pull=url, head=a.head, target=a.base, base=a.target))
 
 
 def owner_line(a):

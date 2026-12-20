@@ -2,6 +2,7 @@ import json
 import os
 import re
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -183,6 +184,7 @@ elif tool == 'docket':
         if (root/'reopened').exists(): design['design_approved'] = False
         print(json.dumps(design))
     elif args[0] == 'stage':
+        if args[2] == os.getenv('REFUSE_STAGE'): sys.exit('stage not saved')
         stages = json.loads((root/'stages').read_text()) if (root/'stages').exists() else {}
         stages[args[1]] = args[2]
         (root/'stages').write_text(json.dumps(stages))
@@ -3401,6 +3403,49 @@ class FactoryStageTest(CloseoutTest):
         self.assertTrue(all(s[2] == 'allowed' for s in self.stages()))
         self.assertEqual(json.loads((self.root/'stages').read_text())['x-1'], 'merge-approval')
 
+    def test_publish_pins_the_pull_and_its_target_base_on_the_merge_approval_row(self):
+        self.prepare('--self')
+        base = self.work_branch()
+        self.cli(*PUBLISH, '--gate', 'true')
+        pushed = self.git(self.remote, 'rev-parse', 'feat/demo')
+        pinned = [entry for entry in self.stage_log() if 'pull_pin' in entry]
+        self.assertEqual(len(pinned), 1)
+        row = pinned[0]
+        self.assertEqual((row['from'], row['to']), ('publish', 'merge-approval'))
+        self.assertEqual(row['pull_pin'], dict(pull=URL, head=pushed, target='work', base=base))
+        self.assertEqual(row['evidence'], f'{URL} at {pushed}')
+        self.assertRegex(row['at'], r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$')
+
+    def test_failed_pull_publication_leaves_no_pin_even_after_push(self):
+        self.prepare('--self')
+        self.env['PRS'] = json.dumps([dict(url=URL, baseRefName='wrong-base')])
+        out = self.cli(*PUBLISH, '--gate', 'true', code=1)
+        self.assertIn('existing PR targets a different base', out)
+        self.assertTrue(self.git(self.remote, 'rev-parse', 'feat/demo'))
+        self.assertEqual(self.stages()[-1][:2], ('review', 'publish'))
+        self.assertFalse(any('pull_pin' in entry for entry in self.stage_log()))
+
+    def test_printed_publish_recovery_keeps_the_original_pin(self):
+        self.prepare('--self')
+        base = self.git(self.remote, 'rev-parse', 'main')
+        self.env['REFUSE_STAGE'] = 'merge-approval'
+        out = self.cli(*PUBLISH, '--gate', 'true')
+        head = self.git(self.remote, 'rev-parse', 'feat/demo')
+        self.assertEqual(self.stages()[-1][:2], ('review', 'publish'))
+        # Both remote refs advance before the coordinator can run the printed command.
+        self.git(self.remote, 'update-ref', 'refs/heads/main', head)
+        self.git(self.tree, 'commit', '-qm', 'later head', '--allow-empty')
+        self.git(self.tree, 'push', '-q', 'origin', 'feat/demo')
+        del self.env['REFUSE_STAGE']
+        prefix = 'python3 "$D/loop_record.py" '
+        [command] = [line[len(prefix):] for line in out.splitlines() if line.startswith(prefix)]
+        subprocess.run([sys.executable, SCRIPT.with_name('loop_record.py'), *shlex.split(command)],
+                       cwd=self.repo, env=self.env, check=True, capture_output=True)
+        row = self.stage_log()[-1]
+        self.assertEqual((row['from'], row['to']), ('publish', 'merge-approval'))
+        self.assertEqual(row.get('pull_pin'), dict(pull=URL, head=head, target='main', base=base))
+        self.assertEqual(row['evidence'], f'{URL} at {head}')
+
     def test_review_start_records_entry_before_publish_without_duplicating_it(self):
         self.prepare('--self')
         command = [sys.executable, SCRIPT.with_name('launch.py'), 'review-start', 'x-1']
@@ -3471,6 +3516,8 @@ class FactoryStageTest(CloseoutTest):
         self.assertEqual([s[:2] for s in self.stages()[3:]],
                          [('build', 'review'), ('review', 'publish'), ('publish', 'merge-approval')])
         head = self.git(self.remote, 'rev-parse', 'feat/demo')
+        self.assertEqual(self.stage_log()[-1].get('pull_pin'),
+                         dict(pull=URL, head=head, target='main', base=moved))
         before_merge = self.git(self.tree, 'rev-parse', 'HEAD^1')
         checks = self.checks()
         self.assertEqual([(e['check'], e['head'], e['result'], e['stage']) for e in checks],
