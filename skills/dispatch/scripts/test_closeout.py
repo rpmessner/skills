@@ -1040,6 +1040,11 @@ class CloseoutTest(unittest.TestCase):
         self.body.write_bytes(body)
         return result
 
+    def default_worktree(self):
+        self.tree = self.repo.with_name(self.repo.name + '-worktrees') / 'build'
+        self.terminals[0]['cwd'] = str(self.tree)
+        self.env['TERMS'] = json.dumps(self.terminals)
+
     def mockups(self):
         self.env.update(DESIGN='{}', NO_PR='yes')
         brief = Path(self.prepare())
@@ -1145,6 +1150,18 @@ class CloseoutTest(unittest.TestCase):
         self.assertFalse(self.tree.exists())
         self.assertEqual(self.status.read_text(), 'open')
 
+    def test_design_discard_refuses_unrelated_live_terminal_in_worktree(self):
+        self.mockups()
+        rows = json.loads(self.terms.read_text())
+        rows.append(dict(address='t8', state='live', cwd=str(self.repo),
+                         foreground={'cwd': str(self.tree / 'child')}))
+        self.terms.write_text(json.dumps(rows))
+        out = self.cli('retire', 'x-1', '--design-round', '--discard-design-branch', code=1)
+        self.assertIn(f'keeping {self.tree}: live Herdr terminal t8', out)
+        self.assertTrue(self.tree.exists())
+        self.assertIn('feat/demo', self.git(self.repo, 'branch'))
+        self.assertNotIn('hc kill t8', self.calls.read_text())
+
     def test_round_retire_cannot_delete_reused_branch(self):
         self.mockups()
         retire = ('retire', 'x-1', '--design-round', '--discard-design-branch')
@@ -1206,6 +1223,7 @@ class CloseoutTest(unittest.TestCase):
             proposal=proposal, design_approved=True, approved_option='Keep colour', answer={'pick': ['Keep colour']},
             design_options={'Keep colour': {'badge': [url]}}))
         brief = Path(self.launch('prepare', 'x-1', '--name', 'build', '--branch', 'feat/demo'))
+        self.default_worktree()
         brief.write_text(f'## Design\n{line}\n')
         self.launch('start', 'x-1')
         self.assertEqual((self.tree/'code').read_text(), 'old')
@@ -1396,6 +1414,7 @@ No'''
         self.git(self.tree, 'push', '-q', 'origin', 'HEAD:main')
         self.cli(*RETIRE)
         second = Path(self.launch('prepare', 'x-1', '--name', 'build', '--branch', 'feat/demo'))
+        self.default_worktree()
         second.write_text(NONVISUAL)
         self.launch('start', 'x-1')
         corrected = self.docs/'report-r2.md'
@@ -1702,6 +1721,7 @@ No'''
         self.assertEqual(self.cli(*RETIRE).splitlines(), [
             'check_retire x-1: ok', 'sync_main main: ok', 'verify_merged feat/demo: ok',
             'ticket x-1: closed', 'build_previews build: ok', 'try_it_previews try-it-x-1: ok',
+            f'removed {self.tree}: merged into the remote base',
             f'remove_tree {self.tree}: ok', 'remove_branch feat/demo: ok',
             'stage x-1: merge-approval -> integrate', 'stage x-1: integrate -> close-out',
             'stage x-1: close-out -> end'])
@@ -2838,8 +2858,8 @@ fi
         self.assertNotIn('finished_epic', self.cli(*RETIRE))
 
     def test_retire(self):
-        (self.tree/'.pi').mkdir()
-        (self.tree/'.pi/log').touch()
+        unrelated = self.root / 'another-build'
+        self.git(self.repo, 'worktree', 'add', '-qb', 'another-build', unrelated)
         self.publish()
         self.git(self.tree, 'push', '-q', 'origin', 'HEAD:main')
         out = self.cli(*RETIRE)
@@ -2848,12 +2868,23 @@ fi
         self.assertIn('try_it_previews try-it-x-1: ok', out)
         self.assertIn('remove_terminals t1: ok removed t2 t1', out.splitlines())
         self.assertFalse(self.tree.exists())
+        self.assertTrue(unrelated.is_dir())
         self.assertNotIn('feat/demo', self.git(self.repo, 'branch'))
         self.assertEqual(self.terms.read_text(), '[]')
         self.assertEqual(self.status.read_text(), 'closed')
         self.assertEqual(self.git(self.repo, 'rev-parse', 'HEAD'), self.git(self.remote, 'rev-parse', 'main'))
         self.cli(*RETIRE)
         self.assertEqual(self.calls.read_text().count('docket close'), 1)
+
+    def test_retire_keeps_untracked_runtime_files(self):
+        self.build_without_pr()
+        runtime = self.tree / '.pi' / 'log'
+        runtime.parent.mkdir()
+        runtime.write_text('local data')
+        output = self.cli(*RETIRE)
+        self.assertIn(f'kept {self.tree}: untracked or ignored files', output)
+        self.assertEqual(runtime.read_text(), 'local data')
+        self.assertIn('feat/demo', self.git(self.repo, 'branch'))
 
     def test_retire_removes_earlier_attempts_only(self):
         self.build_without_pr()
@@ -2883,6 +2914,9 @@ fi
         self.assertIn('remove_terminals t3: ok removed t1c t1 t2 t3', out.splitlines())
         remaining = [row['address'] for row in json.loads(self.terms.read_text())]
         self.assertEqual(remaining, ['u1', 'u2', 'u3', 'u4'])
+        self.assertIn(f'kept {self.tree}: live Herdr terminal u4', out)
+        self.assertTrue(self.tree.exists())
+        self.assertIn('feat/demo', self.git(self.repo, 'branch'))
         calls = self.calls.read_text().splitlines()
         self.assertEqual([line for line in calls if line.startswith('hc kill ')], ['hc kill t3'])
 
@@ -2926,8 +2960,8 @@ fi
         tip = self.merge_base_locally()
         out = self.cli(*RETIRE)
         self.assertEqual(out.count(tip), 1)
-        self.assertFalse(self.tree.exists())
-        self.assertNotIn('feat/demo', self.git(self.repo, 'branch'))
+        self.assertIn(f'kept {self.tree}: commits not on any remote branch', out)
+        self.assertEqual(self.git(self.tree, 'rev-parse', 'HEAD'), tip)
 
     def test_retire_two_local_base_merges(self):
         self.merge_published()
@@ -2937,7 +2971,8 @@ fi
         out = self.cli(*RETIRE)
         self.assertCountEqual([line for line in out.splitlines() if 'accepted local merge' in line],
                               [f'accepted local merge {first}', f'accepted local merge {second}'])
-        self.assertFalse(self.tree.exists())
+        self.assertIn(f'kept {self.tree}: commits not on any remote branch', out)
+        self.assertEqual(self.git(self.tree, 'rev-parse', 'HEAD'), second)
 
     def assert_local_work_preserved(self):
         tip = self.git(self.tree, 'rev-parse', 'HEAD')

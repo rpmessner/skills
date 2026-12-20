@@ -27,6 +27,7 @@ import instruct
 import house_toml
 import loop_record
 import merge_queue
+import worktree_sweep
 from docket_query import config_path, query, unique_keys
 
 SCRIPTS = Path(__file__).resolve().parent
@@ -1652,7 +1653,16 @@ def release_self_slot(a):
 
 
 def remove_tree(a):
+    if a.command == 'retire' and not a.mockups:
+        a.sweep_action = worktree_sweep.sweep(CODE or Path.cwd(), (a.default, a.base), apply=True,
+                                             only=(a.tree, 'refs/heads/' + a.branch))
+        return
     if os.path.lexists(a.tree):
+        if a.command == 'retire':  # Explicit prototype discard, not the normal sweep.
+            issue = worktree_sweep.idle_issue(a.tree, worktree_sweep.terminal_snapshot())
+            require(not issue, f'keeping {a.tree}: {issue}')
+            row = next((row for row in worktree_sweep.worktrees(CODE or Path.cwd()) if row.path == a.tree), None)
+            require(row is not None and not row.locked and not row.prunable, 'cannot discard locked or invalid worktree')
         for runtime in clean(a):
             shutil.rmtree(runtime)
         if getattr(a, 'mockups', False) and not a.retiring_tip:
@@ -1664,9 +1674,10 @@ def remove_tree(a):
 
 def remove_branch(a):
     release_self_slot(a)  # Before the branch goes: the loop record is still there.
-    delete_branch(a)
-    # Retire's last step: the build has left the factory. A design round waits at design for the pick.
-    if not a.mockups:
+    if a.mockups:
+        delete_design_branch(a)
+    elif a.sweep_action != 'keep':
+        # Retire's last step: the build has left the factory. A design round waits at design for the pick.
         LAUNCH['factory_step'](a.ticket, 'abandoned' if a.unchanged else 'retired',
                                reason='retired without a pull request' if a.unchanged else 'build retired',
                                evidence=f"retire --close {a.close}" if a.close else f'retire --keep {a.keep}')
@@ -1676,29 +1687,12 @@ def remove_branch(a):
             print(f'scores not written for {a.ticket}: {exc}', file=sys.stderr)
 
 
-def delete_branch(a):
+def delete_design_branch(a):
     if git('.', 'branch', '--list', a.branch):
-        local_tip = getattr(a, 'local_merge_tip', None)
-        if a.mockups or a.separate or local_tip:
-            # branch -d checks the default checkout or upstream, neither of which
-            # contains a local-only merge. Delete only the tip verified above.
-            if local_tip:
-                tip = local_tip
-            elif a.mockups:
-                tip = a.tip
-            else:
-                tip = a.base_sha if a.unchanged else verify_merged(a)
-            ref = 'refs/heads/' + a.branch
-            require('branch ' + ref not in git('.', 'worktree', 'list', '--porcelain').splitlines(),
-                    'branch still checked out')
-            # Unlike branch -D, compare-and-delete only the inspected tip.
-            run('git', 'update-ref', '--no-deref', '-d', ref, tip)
-            return
-        if a.unchanged:
-            require(git('.', 'rev-parse', 'refs/heads/' + a.branch) == a.base_sha, 'branch moved during retire')
-        else:
-            verify_merged(a)
-        run('git', 'branch', '-d', a.branch)
+        ref = 'refs/heads/' + a.branch
+        require(all(row.branch != ref for row in worktree_sweep.worktrees(CODE or Path.cwd())), 'branch still checked out')
+        # Explicit design discard deletes only the tip verified above.
+        run('git', 'update-ref', '--no-deref', '-d', ref, a.tip)
 
 
 FOLDERS = {Path(folder).parts[0]: folder for folder in SYNC['FOLDERS']}
@@ -2119,8 +2113,11 @@ def execute(a):
                 result = 'open for design approval'
             elif effect is ticket:
                 result = 'closed' if a.close else 'open on hold' if a.waits_on else f"open, waiting on the owner ({', '.join(a.ask_ids)})"
-            if effect is remove_branch and a.unchanged:
-                result = 'retired a build with no changes'
+            if effect is remove_branch:
+                if not a.mockups and a.sweep_action == 'keep':
+                    result = 'kept the worktree and branch'
+                elif a.unchanged:
+                    result = 'retired a build with no changes'
             if effect not in (approved, queue) and (effect is not remove_issue_chats or detail):
                 print(f'{effect.__name__} {target(a, effect)}: {result}', flush=True)
             if effect is push and a.command == 'publish':

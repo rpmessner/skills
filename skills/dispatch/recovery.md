@@ -12,6 +12,8 @@
 
 **Stalled `--self` build on a provider limit:** run `python3 "$D/launch.py" brief <ticket> --from <fills file> --model <provider/model>` to brief the coordinator's loop, then `start` (see launch.md). Stop any live terminal in the worktree first; `brief` refuses while one runs.
 
+**Worktree location:** `resume`, `restart` and `round` use the path in `loop.md`. They work with both old sibling worktrees and new worktrees under `<repo>-worktrees/`. Do not move a recorded worktree by hand.
+
 **Closed build terminal worth keeping:** run `python3 "$D/launch.py" resume <ticket>` from the main checkout to reopen the build's own session in a new terminal and record it in `loop.md`; if already resumed by hand, record it with `python3 "$D/loop_record.py" update <ticket> --terminal <address>` (if it lacks `herdr.space`, follow **Build started by hand** instead).
 
 **Build started by hand (missing `herdr.space`):** Never relaunch a build with a bare `hc run` or put builds as tabs in the coordinator’s space. Every launch, relaunch, resume, fix round or harness change goes through `launch.py`, keeping each build in its own Herdr space (`herdr.space=<build name>`, folder = its worktree). Do not leave a hand-started spaceless build running or try to relabel it in place; inspect it with `hc get`/`hc read` and choose by worktree state:
@@ -22,3 +24,11 @@
 **Stage log:** When you hold a launched build by hand, run `loop_record.py event <ticket> hold --cause <cause> --state <state> --fact '<what happened and where>'`; after a manual recovery, use `event <ticket> recovery --outcome <resume|owner|abandon> --reason '<why>' --evidence '<proof>'` (add `--resume-at <state>` for `resume`); after a manual model fallback, use `event <ticket> fallback --reason '<why>' --evidence '<old and new model>'`. `hold-limit`, `retire --keep --waits-on`, `restart`, `resume`, and `fallback` write their own events.
 
 **Recovery:** after coordinator restart, find builds with `hc ls --all --label ticket=<ticket-id>` using ticket/loop records, not just the new terminal's children. Match address, labels, worktree and branch before taking ownership; ambiguous or unrelated terminals stay untouched. Read report files already written. Send each live owned build your new actual address, asking it to re-send any unanswered question or current report path. An `unreported` entry counts as a report message. Otherwise a file alone is recoverable evidence, not yet reported; for an exited build, raise it to Ryan rather than inventing a message. The original parent may still be recorded, so wait by build address after restart. Record the new coordinator and recovery note with `python3 "$D/loop_record.py" update <ticket> --coordinator "$HC_TERMINAL_ID" --recovery "<note>"`, then log the `recovery` event (Stage log above); never edit `loop.md` by hand. Surviving the coordinator is intentional; recovery after core loss is best effort, not permission to restart the core or blindly relaunch a build.
+
+## Sweep old worktrees
+
+Run `python3 "$D/worktree_sweep.py" <main-checkout>` to preview cleanup and the one-time move. It lists removals, moves and keeps, with a reason for each. Pass the ticket checkout for a repo with a separate code checkout.
+
+For a real run, wait for all coordinators to be idle, fetch the remote and review a fresh preview. `--apply` removes eligible worktrees; add `--move` to also migrate eligible siblings. `--move` alone does not change files. The sweep uses local remote-tracking refs: the docket work branch is the base when configured, otherwise `origin/HEAD` names the default. A branch is deleted only if its tip is on that base. The sweep prunes missing registrations only when Git can prune all of them safely; it leaves their branches alone.
+
+Migration keeps any worktree named in the checkout's build records, even if its commits are pushed. Moving it would break recovery at the recorded path. Once its branch is merged, the normal sweep can remove it.

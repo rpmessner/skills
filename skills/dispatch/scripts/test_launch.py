@@ -72,7 +72,7 @@ class LaunchTest(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name).resolve()
         self.repo = self.root / 'ticket repo'
-        self.tree = self.root / 'demo-build'
+        self.tree = self.root / 'ticket repo-worktrees' / 'demo-build'
         self.docs = self.repo / 'builds/demo-1'
         self.brief = self.docs / 'brief.md'
         self.loop = self.docs / 'loop.md'
@@ -2687,7 +2687,7 @@ else:
         self.git('update-ref', 'refs/remotes/origin/work', 'HEAD', cwd=code)
         self.env.update(OTHER=str(code), BRANCHES=json.dumps(dict(
             code_repo=str(code), work_branch='work', default_branch='main')))
-        self.tree = code.parent/'demo-build'
+        self.tree = code.parent/f'{code.name}-worktrees'/'demo-build'
         self.assertEqual(self.prepare(), str(self.brief))
         self.assertIn(str(self.tree), self.loop.read_text())
         self.assertIn(str(self.repo), self.brief.read_text())
@@ -2742,6 +2742,7 @@ else:
 
     def test_prepare(self):
         self.assertEqual(self.prepare(), str(self.brief))
+        self.assertTrue(self.tree.is_dir(), 'prepare should create ticket repo-worktrees/demo-build')
         self.assertEqual(self.git('branch', '--show-current', cwd=self.tree), 'feat/demo-1-launch')
         text = self.brief.read_text()
         self.assertIn('## Design\n<<FILL: Design>>\n\n## Done when', text)
@@ -3244,7 +3245,7 @@ else:
         self.assertEqual(self.cli('start', 'demo-2'), 't10')
         agy_run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
         self.assertIn('herdr.space=agy-build', self.run_labels(agy_run))
-        self.assertEqual(agy_run[agy_run.index('--cwd') + 1], str(self.root / 'agy-build'))
+        self.assertEqual(agy_run[agy_run.index('--cwd') + 1], str(self.tree.parent / 'agy-build'))
 
     def test_restart_sets_herdr_space_label_for_pi(self):
         self.failed_start()
@@ -3252,6 +3253,14 @@ else:
         run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
         self.assertIn('herdr.space=demo-build', self.run_labels(run))
         self.assertEqual(run[run.index('--cwd') + 1], str(self.tree))
+
+    def test_restart_uses_recorded_legacy_sibling(self):
+        self.tree = self.root / 'demo-build'
+        self.failed_start(('--model', 'first/model', '--worktree', self.tree))
+        self.assertEqual(self.cli('restart', 'demo-1', '--model', 'second/model'), 't10')
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertEqual(run[run.index('--cwd') + 1], str(self.tree))
+        self.assertIn('herdr.space=demo-build', run)
 
     def test_restart_sets_herdr_space_label_for_agy(self):
         self.failed_start()
@@ -3323,6 +3332,19 @@ else:
         loop = self.loop.read_text()
         self.assertIn('- Previous terminal: t9\n- Terminal: t10\n', loop)
         self.assertEqual(sum(1 for line in loop.splitlines() if line.startswith('- Terminal: ')), 1)
+
+    def test_resume_uses_recorded_legacy_sibling(self):
+        self.tree = self.root / 'demo-build'
+        self.prepare('--model', 'openai-codex/gpt-6.3-astra', '--worktree', self.tree)
+        self.fill()
+        self.cli('start', 'demo-1')
+        self.env.update(ADDRESS='t10', READ_SCREEN='pi --session legacy-session',
+                        GET='{"state":"live","status":{"app":"pi","state":"idle"},"turn":0}')
+        self.log.write_text('')
+        self.assertEqual(self.cli('resume', 'demo-1'), 't10')
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertEqual(run[run.index('--cwd') + 1], str(self.tree))
+        self.assertIn('legacy-session', run)
 
     def test_resume_agy_build_installs_guard_and_resumes_conversation(self):
         self.prepare('--model', 'agy:gemini-4-neon-medium')
