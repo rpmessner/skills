@@ -2,7 +2,7 @@
 id: sk-e7g
 title: "launch.py start ignores a model switch recorded on a prepared build"
 type: bug
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: sk-vk9
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-20
+close_reason: "Merged in PR #261: start honours a recorded model switch and skips limited models, with startup fallback in the stage-log model."
+stage: "end"
 ---
 
 ## For you
