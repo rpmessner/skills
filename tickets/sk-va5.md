@@ -2,7 +2,7 @@
 id: sk-va5
 title: "Tickets go under an epic by default"
 type: chore
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "merge-approval"
+closed: 2026-12-19
+close_reason: "Merged in PR #255"
+stage: "end"
 ---
 
 ## For you
