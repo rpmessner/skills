@@ -3739,14 +3739,35 @@ else:
         self.assertTrue(all(s[2] == 'allowed' for s in self.stages()))
         self.assertEqual(self.docket_stage(), 'correct')
 
+    def test_round_records_the_review_findings_for_the_round_head(self):
+        self.live_build('idle')
+        head = self.git('rev-parse', 'HEAD', cwd=self.tree)
+        source = self.root/'findings.md'
+        source.write_text('## This round\nFix the gate.')
+        self.cli('round', 'demo-1', '--from', source)
+        entries = [e for e in self.logged() if e['kind'] == 'check']
+        self.assertEqual(len(entries), 1)
+        entry = entries[0]
+        entry.pop('at')
+        self.assertEqual(entry, dict(kind='check', check='review', head=head, result='findings',
+                                     stage='review', foreman='t76', evidence=str(self.docs/'brief-r2.md')))
+
     def test_sent_back_round_returns_from_review_to_build(self):
         self.live_build('idle')
+        head = self.git('rev-parse', 'HEAD', cwd=self.tree)
         self.cli('review-start', 'demo-1')
+        self.assertFalse(any(e['kind'] == 'check' for e in self.logged()))
         source = self.root/'sent-back.md'
         source.write_text('## This round\nRerun the failed checks.')
         self.cli('round', 'demo-1', '--sent-back', '--from', source)
         self.assertEqual(self.stages()[-2:], [('build', 'review', 'allowed'), ('review', 'build', 'allowed')])
         self.assertEqual(self.docket_stage(), 'build')
+        checks = [e for e in self.logged() if e['kind'] == 'check']
+        self.assertEqual(len(checks), 1)
+        entry = checks[0]
+        entry.pop('at')
+        self.assertEqual(entry, dict(kind='check', check='review', head=head, result='sent-back',
+                                     stage='review', foreman='t76', evidence=str(self.docs/'brief-r2.md')))
 
     def test_sent_back_round_waits_in_review_until_its_grant(self):
         self.live_build('idle')

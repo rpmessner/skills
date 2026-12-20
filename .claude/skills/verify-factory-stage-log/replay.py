@@ -49,7 +49,8 @@ def main(steps):
             return loop_record.parse_stage_log(loop.read_text())
 
         def shown(new):
-            return ', '.join(f"{e['from']} -> {e['to']} ({e['graph']})" for e in new) or 'nothing logged'
+            return ', '.join(f"{e['from']} -> {e['to']} ({e['graph']})"
+                             for e in new if e['kind'] == 'stage') or 'nothing logged'
 
         loop_record._docket = fake_docket
         loop_record.check_coordinator = lambda address: None

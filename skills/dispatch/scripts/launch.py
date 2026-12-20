@@ -736,6 +736,9 @@ def _stage_args(ticket, entry):
             '--foreman', entry['foreman'] or 'ADDR']
     if entry.get('head'):
         args += ['--head', entry['head']]
+    if entry.get('review'):
+        result, path = entry['review']
+        args += ['--review-result', result, '--review-evidence', path]
     return args
 
 
@@ -757,16 +760,23 @@ def _keep_unlogged(ticket, entries):
         _UNLOGGED.pop(ticket, None)
 
 
-def _entries(stages, error, reason, evidence, foreman, prev=None, head=None):
-    """Pending stage entries; `prev` is the stage before the first one, so each entry knows its move's head."""
+def _entries(stages, reason, evidence, foreman, prev, head, review):
+    """Planned stage moves with their head and verdict when applicable, retained on retry."""
     entries = []
     for to in stages:
-        entry = dict(to=to, reason=reason, evidence=evidence, foreman=foreman, error=str(error))
-        if (prev, to) in loop_record.HEAD_MOVES and head:
+        entry = dict(to=to, reason=reason, evidence=evidence, foreman=foreman)
+        if review and loop_record.review_transition(prev, to, review[0]):
+            entry['review'] = (review[0], str(review[1]))
+        if head and ((prev, to) in loop_record.HEAD_MOVES or 'review' in entry):
             entry['head'] = head
         entries.append(entry)
         prev = to
     return entries
+
+
+def _record_stage(ticket, entry):
+    return loop_record.record_stage(ticket, entry['to'], reason=entry['reason'], evidence=entry['evidence'],
+                                    foreman=entry['foreman'], head=entry.get('head'), review=entry.get('review'))
 
 
 def _warn_unlogged(ticket, to, exc):
@@ -784,9 +794,7 @@ def _retry_unlogged(ticket, pending):
     while remaining:
         entry = remaining[0]
         try:
-            logged = loop_record.record_stage(ticket, entry['to'], reason=entry['reason'],
-                                              evidence=entry['evidence'], foreman=entry['foreman'],
-                                              head=entry.get('head'))
+            logged = _record_stage(ticket, entry)
         except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
             entry['error'] = str(exc)
             _warn_unlogged(ticket, entry['to'], exc)
@@ -797,11 +805,12 @@ def _retry_unlogged(ticket, pending):
     return remaining
 
 
-def factory_step(ticket, procedure, *, reason, evidence, head=None):
+def factory_step(ticket, procedure, *, reason, evidence, head=None, review=None):
     """Log the stage changes a procedure made. Phase 1 refuses nothing: a failure only warns.
     A stage this process could not log is retried by the next factory_step in the same process; what is
     still unlogged when the process exits is printed as recovery commands.
-    `head` is the full SHA of the build branch; the build -> review and review -> publish moves record it."""
+    `head` is the full SHA of the build branch; the build -> review and review -> publish moves record it.
+    `review` is the (verdict, document path) to record when leaving review."""
     foreman = os.environ.get('HC_TERMINAL_ID', '')
     try:
         current, recorded = logged_stage(ticket)
@@ -817,25 +826,25 @@ def factory_step(ticket, procedure, *, reason, evidence, head=None):
         if pending:
             # The log cannot take this procedure's steps yet: plan them behind the pending stages.
             stages = _steps_after(procedure, pending[-1]['to'])
-            _keep_unlogged(ticket, pending + _entries(stages, 'an earlier stage is still unlogged',
-                                                      reason, evidence, foreman, pending[-1]['to'], head))
+            entries = _entries(stages, reason, evidence, foreman, pending[-1]['to'], head, review)
+            _keep_unlogged(ticket, pending + [dict(e, error='an earlier stage is still unlogged') for e in entries])
             return
         current, recorded = logged_stage(ticket)
     if current is None and procedure != 'prepare':
         return  # A build with an empty log is only ever extended by prepare.
     stages = _steps_after(procedure, current)
+    entries = _entries(stages, reason, evidence, foreman, current, head, review)
     prev = current
-    for index, to in enumerate(stages):
-        move_head = head if (prev, to) in loop_record.HEAD_MOVES else None
-        if (prev, to) in loop_record.HEAD_MOVES and not head:
+    for index, planned in enumerate(entries):
+        to = planned['to']
+        if (prev, to) in loop_record.HEAD_MOVES and not head and 'review' not in planned:
             print(f'stage log for {ticket}: no head given for {prev} -> {to}; logged without one',
                   file=sys.stderr, flush=True)
         try:
-            entry = loop_record.record_stage(ticket, to, reason=reason, evidence=evidence, foreman=foreman,
-                                             head=move_head)
+            entry = _record_stage(ticket, planned)
         except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
             # The failed stage and every stage after it: none of them is in the log yet.
-            _keep_unlogged(ticket, pending + _entries(stages[index:], exc, reason, evidence, foreman, prev, head))
+            _keep_unlogged(ticket, pending + [dict(e, error=str(exc)) for e in entries[index:]])
             _warn_unlogged(ticket, to, exc)
             return
         mark = ' (off-graph)' if entry['graph'] == 'off-graph' else ''
@@ -2268,10 +2277,10 @@ def main():
                 head = None
             if args.sent_back:
                 factory_step(args.ticket, 'round sent back', reason='review sent the work back to build',
-                             evidence=str(brief), head=head)
+                             evidence=str(brief), head=head, review=('sent-back', brief))
             else:
                 factory_step(args.ticket, 'round', reason='review findings sent as a fix round', evidence=str(brief),
-                             head=head)
+                             head=head, review=('findings', brief))
 
         if not args.source:
             print(brief)

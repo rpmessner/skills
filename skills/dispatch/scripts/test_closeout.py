@@ -263,6 +263,11 @@ NONVISUAL = '## Design\nNone: nothing a user sees changes.\n'
 
 
 class CloseoutTest(unittest.TestCase):
+    def stage_log(self):
+        prefix = '- Stage log: '
+        return [json.loads(line[len(prefix):]) for line in (self.docs/'loop.md').read_text().splitlines()
+                if line.startswith(prefix)]
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -1219,6 +1224,13 @@ class CloseoutTest(unittest.TestCase):
                              f'## Evidence\nCaptured: {base} {head}\n\n| Change | Before | After |\n|---|---|---|\n'
                              f'| x-1/badge | ![]({before}) | ![]({after}) |\n## Merge Danger\nLow\n{FOOTER}\n')
         self.assertIn(URL, self.cli(*PUBLISH, '--gate', 'test -f builds/x-1/report-r2.md'))
+        tip = self.git(self.remote, 'rev-parse', 'feat/demo')
+        entries = self.stage_log()
+        i, = [i for i, e in enumerate(entries) if e.get('check') == 'review']
+        entry = entries[i]
+        self.assertEqual((entry['head'], entry['result'], entry['stage']), (tip, 'pass', 'review'))
+        self.assertEqual(entries[i+1]['to'], 'try-it')
+        self.assertEqual(entries[i+2]['to'], 'publish')
 
     def test_self_closeout(self):
         self.assertEqual(self.prepare('--self'), str(self.tree))
@@ -1318,6 +1330,7 @@ No'''
         self.launch('start', 'x-1')
         self.report.write_text('obsolete')
         self.terms.write_text('[]')
+        reviewed = self.git(self.tree, 'rev-parse', 'HEAD')
         brief = Path(self.launch('round', 'x-1'))
         self.assertEqual(brief, self.docs/'brief-r2.md')
         brief.write_text(NONVISUAL)
@@ -1325,6 +1338,13 @@ No'''
         (self.docs/'report-r2.md').write_text('verified')
         self.cli(*PUBLISH, '--gate', 'test -e builds/x-1/report.md')
         self.assertEqual(self.git(self.remote, 'show', 'feat/demo:builds/x-1/report-r2.md'), 'verified')
+        published = self.git(self.remote, 'rev-parse', 'feat/demo')
+        self.assertNotEqual(published, reviewed)
+        checks = [(e['check'], e['head'], e['result'], e['stage']) for e in self.stage_log()
+                  if e['kind'] == 'check']
+        self.assertEqual(checks, [('review', reviewed, 'findings', 'review'),
+                                  ('gate', published, 'pass', 'correct'),
+                                  ('review', published, 'pass', 'review')])
 
     def test_retire_rejects_invalid_docket_loop(self):
         self.env['LOOP'] = 'null'
@@ -3127,22 +3147,50 @@ class FactoryStageTest(CloseoutTest):
     """closeout.py logs the factory stage changes of publish, approval and retirement itself."""
 
     def stages(self):
-        prefix = '- Stage log: '
-        return [(e['from'], e['to'], e['graph'])
-                for e in (json.loads(line[len(prefix):]) for line in (self.docs/'loop.md').read_text().splitlines()
-                          if line.startswith(prefix)) if e['kind'] == 'stage']
+        return [(e['from'], e['to'], e['graph']) for e in self.stage_log() if e['kind'] == 'stage']
 
     def heads(self):
-        prefix = '- Stage log: '
-        return {(e['from'], e['to']): e.get('head')
-                for e in (json.loads(line[len(prefix):]) for line in (self.docs/'loop.md').read_text().splitlines()
-                          if line.startswith(prefix)) if e['kind'] == 'stage'}
+        return {(e['from'], e['to']): e.get('head') for e in self.stage_log() if e['kind'] == 'stage'}
 
     def by_hand(self, *stages):
         for to in stages:
             subprocess.run([sys.executable, SCRIPT.with_name('loop_record.py'), 'stage', 'x-1', '--to', to,
                             '--reason', 'test', '--evidence', 'test', '--foreman', 't9'],
                            cwd=self.repo, env=self.env, check=True, capture_output=True)
+
+    def checks(self):
+        return [e for e in self.stage_log() if e['kind'] == 'check']
+
+    def test_gate_logs_each_run_at_the_tested_head(self):
+        self.prepare('--self')
+        head = self.git(self.tree, 'rev-parse', 'HEAD')
+        self.cli('gate', 'x-1', '--gate', 'false', code=1)
+        self.cli('gate', 'x-1', '--gate', 'true')
+        self.cli('gate', 'x-1', '--gate', 'true')  # Reuse is not another run.
+        checks = self.checks()
+        self.assertEqual(len(checks), 2)
+        for entry, result, evidence in zip(checks, ['fail', 'pass'], ['gate-fail-1.log', 'gates.json']):
+            self.assertRegex(entry.pop('at'), r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$')
+            self.assertEqual(entry, dict(kind='check', check='gate', head=head, result=result,
+                                         stage='build', foreman='t9', evidence=f'builds/x-1/{evidence}'))
+        self.assertEqual(self.stages()[-1][:2], ('prepare', 'build'))
+
+    def test_gate_records_failure_when_the_command_invalidates_the_worktree(self):
+        self.prepare('--self')
+        head = self.git(self.tree, 'rev-parse', 'HEAD')
+        self.cli('gate', 'x-1', '--gate', 'touch dirty', code=1)
+        entry, = self.checks()
+        self.assertEqual((entry['head'], entry['result']), (head, 'fail'))
+        self.assertIn('dirty worktree', (self.repo/entry['evidence']).read_text())
+
+    def test_gate_refuses_a_worktree_without_a_head(self):
+        self.prepare('--self')
+        self.git(self.tree, 'switch', '-q', '--orphan', 'unborn')
+        self.git(self.tree, 'update-ref', '-d', 'refs/heads/feat/demo')
+        self.git(self.tree, 'symbolic-ref', 'HEAD', 'refs/heads/feat/demo')
+        self.cli('gate', 'x-1', '--gate', 'touch "$HOME/runs"', code=2)
+        self.assertFalse((self.root/'runs').exists())
+        self.assertEqual(self.checks(), [])
 
     def test_publish_logs_review_publish_and_merge_approval(self):
         self.prepare('--self')
@@ -3179,12 +3227,73 @@ class FactoryStageTest(CloseoutTest):
         self.assertEqual(heads[('review', 'publish')], head)
         self.assertEqual([k for k, v in heads.items() if v], [('build', 'review'), ('review', 'publish')])
 
+    def test_publish_records_its_gate_run_and_review_verdict(self):
+        self.prepare('--self')
+        self.cli(*PUBLISH, '--gate', 'true')
+        head = self.git(self.remote, 'rev-parse', 'feat/demo')
+        checks = self.checks()
+        self.assertEqual([(e['check'], e['head'], e['result'], e['stage']) for e in checks],
+                         [('gate', head, 'pass', 'build'), ('review', head, 'pass', 'review')])
+        self.assertTrue(all('tested' not in e for e in checks))
+
+    def test_publish_carries_a_gate_pass_across_a_tree_unchanged_merge_and_documents(self):
+        self.prepare('--self')
+        self.git(self.repo, 'commit', '-qm', 'new base', '--allow-empty')
+        self.git(self.repo, 'push', '-q', 'origin', 'main')
+        start = self.git(self.tree, 'rev-parse', 'HEAD')
+        command = 'git rev-parse HEAD >> "$HOME/runs"'
+        self.cli('gate', 'x-1', '--gate', command)
+        self.cli(*PUBLISH, '--gate', command)
+        head = self.git(self.remote, 'rev-parse', 'feat/demo')
+        self.assertNotEqual(head, start)
+        self.assertEqual((self.root/'runs').read_text().splitlines(), [start])
+        self.assertEqual([(e['head'], e.get('tested')) for e in self.checks() if e['check'] == 'gate'],
+                         [(start, None), (head, start)])
+
+    def test_publish_reruns_instead_of_carrying_when_the_initial_merge_changes_the_tree(self):
+        self.prepare('--self')
+        start = self.git(self.tree, 'rev-parse', 'HEAD')
+        command = 'git rev-parse HEAD >> "$HOME/runs"'
+        self.cli('gate', 'x-1', '--gate', command)
+        (self.repo/'other').write_text('from main')
+        self.git(self.repo, 'add', 'other')
+        self.git(self.repo, 'commit', '-qm', 'changed base')
+        self.git(self.repo, 'push', '-q', 'origin', 'main')
+        self.cli(*PUBLISH, '--gate', command)
+        head = self.git(self.remote, 'rev-parse', 'feat/demo')
+        self.assertEqual((self.root/'runs').read_text().splitlines(), [start, head])
+        self.assertEqual([(e['head'], e.get('tested')) for e in self.checks() if e['check'] == 'gate'],
+                         [(start, None), (head, None)])
+
     def test_moved_base_retry_logs_publish_once(self):
         self.prepare('--self')
         moved = self.side_commit('moved', 'other', 'from main')
         self.cli(*PUBLISH, '--gate', self.moving_gate('main', moved))
         self.assertEqual([s[:2] for s in self.stages()[3:]],
                          [('build', 'review'), ('review', 'publish'), ('publish', 'merge-approval')])
+        head = self.git(self.remote, 'rev-parse', 'feat/demo')
+        before_merge = self.git(self.tree, 'rev-parse', 'HEAD^1')
+        checks = self.checks()
+        self.assertEqual([(e['check'], e['head'], e['result'], e['stage']) for e in checks],
+                         [('gate', before_merge, 'pass', 'build'), ('review', before_merge, 'pass', 'review'),
+                          ('gate', head, 'pass', 'publish')])
+        self.assertTrue(all('tested' not in e for e in checks))
+
+    def test_regate_records_the_trial_merge_head_not_the_pr_head(self):
+        self.prepare('--self')
+        self.advance_base()
+        for result, status, command in [('pass', 0, 'true'), ('fail', 1, 'false')]:
+            before = len(self.checks())
+            self.cli('regate', 'x-1', '--gate', f'git rev-parse HEAD > "$HOME/trial"; {command}', code=status)
+            head = (self.root/'trial').read_text().strip()
+            self.assertNotEqual(head, self.tip)
+            evidence = 'gates.json' if status == 0 else 'gate-fail-1.log'
+            entry, = self.checks()[before:]
+            entry.pop('at')
+            self.assertEqual(entry, dict(kind='check', check='gate', head=head, result=result,
+                                         stage='merge-approval', foreman='t9', evidence=f'builds/x-1/{evidence}'))
+            if status:
+                self.assertIn(f'tip: {head}\n', (self.docs/evidence).read_text())
 
     def test_build_pull_request_never_carries_the_loop_record(self):
         self.prepare('--self')

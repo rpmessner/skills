@@ -459,11 +459,10 @@ def _set_docket_stage(ticket, before, target):
     raise ValueError('\n'.join(errors))
 
 
-def _append_entry(ticket, make_entry):
-    """Append one stage log entry under the loop lock. A stage entry sets the docket stage first,
-    so an unconfirmed stage change leaves the record unchanged; the append only adds to the end.
-    If the append failed after docket's stage was set, docket is one stage ahead: retrying that
-    same change appends it without setting docket again, and anything else names the retry."""
+def _append_entry(ticket, make_entry, *, make_check=None):
+    """Append under the loop lock, keeping a review check and its move in the same write.
+    Confirm the docket stage before appending. If the append fails after docket moves,
+    retry that move without setting docket again."""
     loop = Path(_docket('doc', 'path', 'loop', ticket).strip())
     if not loop.exists():
         raise ValueError(f'no build recorded for {ticket}')
@@ -484,11 +483,11 @@ def _append_entry(ticket, make_entry):
                 hint = (f'; if a change to {docket_stage} was half written, finish it first: '
                         f'loop_record.py stage {ticket} --to {docket_stage} --reason R --evidence E --foreman ADDR')
             raise ValueError(f'docket stage {docket_stage!r} does not match last logged stage {current!r}{hint}')
+        new_entries = [make_check(current), entry] if make_check else [entry]
         if entry['kind'] == 'stage' and not (entries and half_written):
             _set_docket_stage(ticket, docket_stage, entry['to'])
-        if text and not text.endswith('\n'):
-            record.write('\n')
-        record.write(STAGE_LOG_PREFIX + json.dumps(entry) + '\n')
+        prefix = '\n' if text and not text.endswith('\n') else ''
+        record.write(prefix + ''.join(STAGE_LOG_PREFIX + json.dumps(e) + '\n' for e in new_entries))
         record.flush()
     return entry
 
@@ -498,9 +497,9 @@ def _append_entry(ticket, make_entry):
 HEAD_MOVES = frozenset({('build', 'review'), ('review', 'publish')})
 
 
-def record_stage(ticket, to, *, reason, evidence, foreman, head=None):
-    """Log a stage change. Off-graph moves are recorded, but an already logged end is refused.
-    `head` is the full SHA of the build branch at the move; only HEAD_MOVES record it."""
+def record_stage(ticket, to, *, reason, evidence, foreman, head=None, review=None):
+    """Log a move and its optional review verdict. Refuse a second consecutive end.
+    `head` is the full branch SHA; only HEAD_MOVES put it on the move itself."""
     _ticket(ticket)
     if head is not None and not re.fullmatch(r'[0-9a-f]{40}', head):
         raise ValueError('head must be a full 40-character commit SHA')
@@ -522,7 +521,16 @@ def record_stage(ticket, to, *, reason, evidence, foreman, head=None):
         if head is not None and (frm, to) in HEAD_MOVES:
             entry['head'] = head
         return entry
-    return _append_entry(ticket, make)
+    make_check = None
+    if review is not None:
+        result, path = review
+        make_verdict = _check_entry('review', head=head, result=result, evidence=path, foreman=foreman)
+
+        def make_check(current):
+            if not review_transition(current, to, result):
+                raise ValueError(f'cannot record review {result} on {current!r} -> {to!r}')
+            return make_verdict(current)
+    return _append_entry(ticket, make, make_check=make_check)
 
 
 # docs/specs/factory-runner.md, decision 22
@@ -568,6 +576,52 @@ def record_event(ticket, event, *, foreman, reason=None, evidence=None, legacy=F
     def make(current):
         return {'at': utc_now(), 'kind': 'event', 'event': event, 'stage': current,
                 'foreman': foreman, **fields}
+    return _append_entry(ticket, make)
+
+
+REVIEW_EXITS = {
+    'pass': frozenset({('review', 'publish'), ('review', 'try-it')}),
+    'findings': frozenset({('review', 'correct'), ('try-it', 'build')}),
+    'sent-back': frozenset({('review', 'build'), ('try-it', 'build')}),
+}
+CHECK_RESULTS = {'gate': ('pass', 'fail'), 'review': tuple(REVIEW_EXITS)}
+
+
+def review_transition(frm, to, result):
+    return (frm, to) in REVIEW_EXITS[result]
+
+
+def check_head(head):
+    if not isinstance(head, str) or not re.fullmatch(r'[0-9a-f]{40}', head):
+        raise ValueError('check needs a full 40-character commit SHA')
+
+
+def _check_entry(check, *, head, result, evidence, foreman, tested=None):
+    check_head(head)
+    if result not in CHECK_RESULTS.get(check, ()):
+        raise ValueError(f'invalid {check} result {result!r}')
+    if tested is not None:
+        check_head(tested)
+        if check != 'gate' or result != 'pass':
+            raise ValueError('only a passing gate check can carry a tested head')
+    evidence = _note('evidence', evidence)
+
+    def make(current):
+        if current is None:
+            raise ValueError('cannot record a check without a logged stage')
+        entry = {'at': utc_now(), 'kind': 'check', 'check': check, 'head': head, 'result': result,
+                 'stage': current, 'foreman': foreman, 'evidence': evidence}
+        if tested is not None and tested != head:
+            entry['tested'] = tested
+        return entry
+    return make
+
+
+def record_check(ticket, check, *, head, result, evidence, foreman, tested=None):
+    """Append a gate run or review verdict without moving the stage."""
+    _ticket(ticket)
+    make = _check_entry(check, head=head, result=result, evidence=evidence, foreman=foreman, tested=tested)
+    check_coordinator(foreman)
     return _append_entry(ticket, make)
 
 
@@ -624,7 +678,9 @@ def main():
     stg.add_argument('--reason', required=True)
     stg.add_argument('--evidence', required=True)
     stg.add_argument('--foreman', required=True, help='live hc address of the foreman')
-    stg.add_argument('--head', help='full SHA of the build branch; only for build -> review and review -> publish')
+    stg.add_argument('--head', help='full SHA for a review check or a head-bound stage move')
+    stg.add_argument('--review-result', choices=CHECK_RESULTS['review'])
+    stg.add_argument('--review-evidence')
     evt = commands.add_parser('event', help='log a fallback, recovery, hold or needs-coordinator event')
     evt.add_argument('ticket')
     evt.add_argument('event', nargs='?', help='hold, recovery, fallback or needs-coordinator')
@@ -645,8 +701,13 @@ def main():
         update(args.ticket, model=args.model, coordinator=args.coordinator,
                recovery=args.recovery, terminal=args.terminal)
     elif args.command == 'stage':
+        review = None
+        if args.review_result is not None or args.review_evidence is not None:
+            if args.review_result is None or args.review_evidence is None:
+                raise ValueError('give --review-result and --review-evidence together')
+            review = (args.review_result, args.review_evidence)
         entry = record_stage(args.ticket, args.to, reason=args.reason, evidence=args.evidence,
-                             foreman=args.foreman, head=args.head)
+                             foreman=args.foreman, head=args.head, review=review)
         print(f"{args.ticket}: {entry['from']} -> {entry['to']} ({entry['graph']})")
     elif args.command == 'event':
         if bool(args.event) == bool(args.legacy_event):
