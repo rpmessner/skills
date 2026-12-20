@@ -22,6 +22,7 @@ SCRIPTS = ROOT / 'skills/dispatch/scripts'
 HOOK = Path.home() / '.claude/hooks/merge-approval.py'
 
 A, B = 'a' * 40, 'b' * 40
+SAME_TREE_AS_A = 'd' * 40
 HEADS = (A, B)
 NAME = {A: 'A', B: 'B'}
 OWNER_REPO, NUMBER = 'o/r', '7'
@@ -238,7 +239,7 @@ class World:
             return json.dumps(self.pr_view()).encode()
         if args[:2] == ['git', 'diff-tree'] and args[-2:] == [A, '--']:
             tested = args[-3]
-            if tested == f'{A}^{{commit}}':
+            if tested in (f'{A}^{{commit}}', f'{SAME_TREE_AS_A}^{{commit}}'):
                 return b''
             if tested == f'{B}^{{commit}}':
                 return b'builds/ticket-1/pr.md\0'
