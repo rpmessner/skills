@@ -233,9 +233,11 @@ RetireBranch ==
   /\ Log("retired")
   /\ UNCHANGED <<kind, commits, visible, pr, approval, builds>>
 
-\* closeout.py retire of a build whose branch never left Base SHA (a.unchanged).
+\* closeout.py retire at Base SHA (a.unchanged): a started build or a prepared-only
+\* build (last stage prepare, no Terminal). --self prepares and starts in one run.
 RetireUnchanged ==
-  /\ Idle /\ tree /\ launched /\ kind \notin Rounds /\ ~commits
+  /\ Idle /\ tree /\ kind \notin Rounds /\ ~commits
+  /\ (launched \/ (~SelfPending /\ stage = "prepare"))
   /\ tree' = FALSE /\ launched' = FALSE
   /\ pos' = "ended"
   /\ Log("abandoned")
