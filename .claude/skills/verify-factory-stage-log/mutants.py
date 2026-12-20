@@ -34,6 +34,8 @@ def drop_edge(frm, to):
 MUTANTS = (
     ('OnGraph', 'factory.yaml loses the edge merge-approval -> review', drop_edge('merge-approval', 'review')),
     ('StartTracked', "FACTORY_STEPS loses ('launch', 'prepare')", drop_row(('launch', 'prepare'))),
+    ('ReviewTracked', "FACTORY_STEPS loses ('review-start', 'build')", drop_row(('review-start', 'build'))),
+    ('StartTracked', "FACTORY_STEPS loses ('round sent back', 'review')", drop_row(('round sent back', 'review'))),
     ('FixRoundTracked', "FACTORY_STEPS loses ('round', 'build')", drop_row(('round', 'build'))),
     ('PublishTracked', "FACTORY_STEPS loses ('publish', 'build')", drop_row(('publish', 'build'))),
     ('AwaitingTracked', "FACTORY_STEPS loses ('published', 'publish')", drop_row(('published', 'publish'))),

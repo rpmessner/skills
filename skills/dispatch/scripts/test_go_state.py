@@ -20,7 +20,7 @@ class GoStateTest(unittest.TestCase):
     def run_script(self, tickets, queued=(), running=(), ready=(), pickup=None, builds=(),
                    published=(), holds=None, other=(), stalled=(), skipped=(), questions=(), steps=(),
                    why=None, board=None, labels=None, peer=None, scope=None, chats=(),
-                   reviewed=(), limits=None, home_paths=False):
+                   reviewed=(), limits=None, preparations=(), home_paths=False):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         subprocess.run(['git', 'init', '-q', temp.name], check=True)
@@ -29,6 +29,20 @@ class GoStateTest(unittest.TestCase):
             (root / 'other').mkdir()
             (root / 'config/docket').mkdir(parents=True)
             (root / 'config/docket/config.toml').write_text(f'repos = ["{root}/other"]\n')
+        for key, state in preparations:
+            folder = root / 'builds' / key
+            folder.mkdir(parents=True)
+            tree = root / 'worktrees' / key
+            if state != 'missing worktree':
+                tree.mkdir(parents=True)
+            brief = folder / 'brief.md'
+            if state != 'missing brief':
+                brief.write_text('<<FILL: Goal>>\n' if state == 'unfilled' else '## Goal\nRun the build.\n')
+            tree_path = f'~/worktrees/{key}' if home_paths else tree
+            brief_path = f'~/builds/{key}/brief.md' if home_paths else brief
+            (folder / 'loop.md').write_text(
+                f'- Tickets: {key}\n- Worktree: {tree_path}\n- Brief: {brief_path}\n'
+                + ('- Launch: started\n- Terminal: t0\n' if state == 'launched' else ''))
         terminals = []
         for key, status, current in builds:
             folder = root / 'builds' / key
@@ -468,6 +482,28 @@ else: sys.exit(2)
                 self.assertEqual(result.returncode, 4, result.stderr)
                 self.assertEqual(out['board'], 'empty')
                 self.assertEqual(out['needs_attention'], [])
+
+    def test_slot_wait_reports_whether_the_build_is_prepared(self):
+        board = dict(board='empty', stale_holds=[], finished_epics=[], go_outside_queue=[],
+                     needs_design=[], needs_attention=[], skipped_builds=[], unreported=[])
+        preparations = [('a-1', 'filled'), ('a-2', 'unfilled'), ('a-3', 'missing worktree'),
+                        ('a-4', 'missing brief'), ('a-5', 'launched')]
+        ids = [key for key, _ in preparations] + ['a-6']  # No loop for a-6.
+        stalled = [{'id': key, 'accounted': {'kind': 'waiting_for_slot', 'why': 'limit_reached'}}
+                   for key in ids]
+        for summary, home_paths in ((None, False), (None, True), (board, False), (board, True)):
+            with self.subTest(modern_board=summary is not None, home_paths=home_paths):
+                result, out = self.run_script(
+                    [ticket(key, 'open', go=GO) for key in ids], queued=ids if summary is None else None,
+                    pickup=dict.fromkeys(ids, 'waiting_for_slot'), stalled=stalled, board=summary,
+                    preparations=preparations, home_paths=home_paths)
+                self.assertEqual(result.returncode, 4, result.stderr)
+                self.assertEqual(out['board'], 'empty')
+                self.assertEqual(out.get('waiting_for_slot'), [
+                    {'id': 'a-1', 'prepared': True}, {'id': 'a-2', 'prepared': False},
+                    {'id': 'a-3', 'prepared': False}, {'id': 'a-4', 'prepared': False},
+                    {'id': 'a-5', 'prepared': False}, {'id': 'a-6', 'prepared': False},
+                ])
 
     def test_map_pickup_is_listed_under_map_not_work(self):
         result, out = self.run_script(

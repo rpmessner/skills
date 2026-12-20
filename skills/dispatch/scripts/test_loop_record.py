@@ -500,6 +500,22 @@ else:
         self.assertEqual(parsed['Model'], 'anthropic/claude-opus-5-5')
         self.assertEqual(parsed['Coordinator'], 't88')
 
+    @unittest.skipUnless(shutil.which('docket'), 'real docket binary required')
+    def test_docket_can_read_a_stage_entry_with_a_gate(self):
+        (self.repo / 'docket.toml').write_text('prefix = "demo"\n')
+        (self.repo / 'tickets').mkdir()
+        entry = {'at': '2026-12-18T10:00:00Z', 'kind': 'stage', 'from': 'design', 'to': 'build',
+                 'graph': 'allowed', 'gate': 'design-question'}
+        self.loop.write_text(BASE_LOOP + '- Stage log: ' + json.dumps(entry) + '\n')
+        result = subprocess.run(
+            [shutil.which('docket'), 'doc', 'show', 'loop', 'demo-1', '--json'],
+            cwd=self.repo, capture_output=True, text=True, timeout=10,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        logged, = json.loads(result.stdout)['stage_log']
+        self.assertEqual(logged['to'], 'build')
+        self.assertEqual(json.loads(logged['raw'])['gate'], 'design-question')
+
     def test_terminal_update_records_previous_and_current_terminal(self):
         terminals = {
             't88': {'address': 't88', 'state': 'live', 'cwd': '/tmp/demo-build',
@@ -600,6 +616,50 @@ else:
                 self.assertEqual(self.docket_stage(), 'select')
         self.assertEqual([e['kind'] for e in self.logged()], ['stage'] + ['event'] * 4)
         self.assertEqual(loop_record.current_stage(self.logged()), 'select')
+
+    def test_structured_hold_round_trips_beside_legacy_events(self):
+        self.stage_cmd('select')
+        self.event_cmd('hold')
+        old = self.logged()[-1]
+        self.cli('event', 'demo-1', 'hold', '--cause', 'missing-rule', '--state', 'dispatch',
+                 '--fact', 'gate result from worker', '--recovery', 't99', env={'HC_TERMINAL_ID': 't88'})
+        self.assertEqual(self.logged()[1], old)
+        self.assertEqual(len(self.logged()), 3)
+        entry = self.logged()[-1]
+        self.assertEqual({key: entry[key] for key in ('event', 'stage', 'cause', 'state', 'fact', 'recovery')},
+                         dict(event='hold', stage='select', cause='missing-rule', state='dispatch',
+                              fact='gate result from worker', recovery='t99'))
+        self.assertEqual(self.docket_stage(), 'select')
+
+    def test_hold_refuses_unknown_cause_without_appending(self):
+        self.stage_cmd('select')
+        before = self.loop.read_bytes()
+        error = self.cli('event', 'demo-1', 'hold', '--cause', 'coffee-break', '--state', 'dispatch',
+                         '--fact', 'gate result from worker', '--foreman', 't88', code=2)
+        self.assertIn('unknown hold cause', error)
+        self.assertEqual(self.loop.read_bytes(), before)
+
+    def test_recovery_records_outcome_and_resume_state(self):
+        self.stage_cmd('select')
+        flags = ('--reason', 'worker result', '--evidence', 'report.md', '--foreman', 't88')
+        for outcome in ('resume', 'owner', 'abandon'):
+            with self.subTest(outcome=outcome):
+                resume = ('--resume-at', 'dispatch') if outcome == 'resume' else ()
+                self.cli('event', 'demo-1', 'recovery', '--outcome', outcome, *resume, *flags)
+                entry = self.logged()[-1]
+                self.assertEqual((entry['event'], entry['outcome'], entry['reason'], entry['evidence']),
+                                 ('recovery', outcome, 'worker result', 'report.md'))
+                self.assertEqual(entry.get('resume_at'), 'dispatch' if resume else None)
+        self.assertEqual(len(self.logged()), 4)
+        self.assertEqual(self.docket_stage(), 'select')
+
+    def test_recovery_refuses_invalid_outcome_or_missing_resume_state(self):
+        for outcome, message in [('retry', 'unknown recovery outcome'), ('resume', 'requires resume_at')]:
+            with self.subTest(outcome=outcome):
+                error = self.cli('event', 'demo-1', 'recovery', '--outcome', outcome, '--reason', 'r',
+                                 '--evidence', 'e', '--foreman', 't88', code=2)
+                self.assertIn(message, error)
+                self.assertEqual(self.loop.read_text(), BASE_LOOP)
 
     def test_unknown_event_is_refused_without_writing(self):
         err = self.event_cmd('coffee-break', code=2)

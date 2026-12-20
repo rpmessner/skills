@@ -2,7 +2,7 @@
 id: sk-vk9
 title: "Dispatch reads docket's new 'granted' pickup (docket-nwi.13)"
 type: bug
-status: in_progress
+status: closed
 priority: 1
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "publish"
+closed: 2026-12-19
+close_reason: "Merged in PR 239: dispatch reads docket's granted pickup, asks for build, design and step-up slots and releases its own slot at retire. Haiku build; coordinator reviewed the slot paths. Not yet checked against a live docket with slot verbs."
+stage: "end"
 ---
 
 ## For you

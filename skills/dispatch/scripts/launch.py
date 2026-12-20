@@ -584,6 +584,75 @@ def restart_model(ticket, recorded):
     return chosen
 
 
+def launch_worker(name, ticket, round_number, packet):
+    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9.-]*', ticket) or round_number < 1:
+        raise ValueError('worker requires a valid ticket and positive round')
+    parent = os.environ.get('HC_TERMINAL_ID')
+    if not parent:
+        raise ValueError('run worker from its parent Herdr terminal')
+    tree = Path.cwd()
+    if tree != main_checkout(tree):
+        raise ValueError('run from the ticket repo main checkout')
+
+    factory = repo_factory.factory_dir()
+    checker = repo_factory.check_factory
+    manifest = checker.parse_yaml_mapping((factory / 'factory.yaml').read_text(encoding='utf-8'))
+    if name not in checker.runner_worker_names(manifest):
+        raise ValueError(f'unknown runner worker {name!r}')
+    text = (factory / 'workers' / name / 'worker.md').read_text(encoding='utf-8')
+    fm = checker.parse_frontmatter(text)
+    errors = checker.check_runner_worker(name, fm)
+    if errors:
+        raise ValueError(errors[0])
+    _, _, prompt = text.strip().partition('\n---\n')
+    if not prompt.strip():
+        raise ValueError(f'{name} worker.md needs a prompt body')
+    prompt = prompt.strip()
+    if packet is not None:
+        packet = packet.resolve(strict=True)
+        if not packet.is_file():
+            raise ValueError(f'expected a regular packet file: {packet}')
+        prompt += f'\n\nRead the runner packet at {json.dumps(str(packet), ensure_ascii=False)} and do what it says.'
+
+    harness = fm['harness']['type']
+    model = fm['harness']['model']
+    effort = fm['harness']['reasoningLevel']
+    selected = fallback.format_spec(harness, model)
+    if not fallback.valid(selected) or fallback.parse(selected) != (harness, model):
+        raise ValueError(f'{name}: invalid {harness} model {model!r}')
+    marks = fallback.limits()
+    if selected in marks:
+        rules = fallback.house()
+        prefer = rules['complex_fallback'] if selected == rules['complex'] else None
+        entries = rules['fallback'] + ([prefer] if prefer else [])
+        compatible = {kind for kind, levels in checker.RUNNER_REASONING.items() if effort in levels}
+        harnesses = sorted({fallback.parse(entry)[0] for entry in entries} & compatible)
+        selected = fallback.choose(ticket, fallback.catalog(harnesses), marks, selected, prefer=prefer)
+        harness, model = fallback.parse(selected)
+
+    if harness == 'agy':
+        hooks = tree / '.agents' / 'hooks.json'
+        if hooks.is_file() and hooks.read_text(encoding='utf-8') != agy_guard_payload():
+            raise ValueError(f'refusing to replace existing agy hooks at {hooks}')
+        install_agy_guard(tree)
+        settings = json.dumps({'trustedWorkspaces': [str(tree)]}, separators=(',', ':'))
+        run = ['agy', '--settings', settings, '--model', model, '--effort', effort,
+               '--dangerously-skip-permissions', '-i', prompt]
+    else:
+        guard = AGY_HOOK.with_name('index.ts')
+        if not guard.is_file():
+            raise ValueError(f'refusing unguarded Pi worker launch: missing {guard}')
+        run = ['pi', '--model', model, '--thinking', effort, '-e', str(guard), prompt]
+    result = json.loads(output('hc', 'run', '--bg', '--json', '--parent', parent, '--cwd', tree,
+                               '--label', f'ticket={ticket}', '--label', f'runner.worker={name}',
+                               '--label', f'runner.round={round_number}', '--', 'env', *run, timeout=60))
+    address = result['address']
+    if not isinstance(address, str) or not address.strip():
+        raise ValueError('missing hc run address')
+    print(json.dumps(dict(address=address, worker=name, harness=harness, model=model,
+                          round=round_number, timeout_seconds=fm['x-house']['timeoutSeconds'])))
+
+
 # Where each dispatch procedure moves a build in the factory (factory/factory.yaml):
 # (procedure, last logged stage) -> stages to log in order; '*' is any other stage.
 # Whether a step is allowed comes from the factory graph through loop_record, never from here.
@@ -594,6 +663,11 @@ FACTORY_STEPS = {
     ('launch', 'design'): ('build',),
     ('launch design round', 'prepare'): ('design',),
     ('launch design round', 'design'): ('design',),
+    ('review-start', 'build'): ('review',),
+    ('review-start', 'correct'): ('review',),
+    ('review-start', 'publish'): ('review',),
+    ('review-start', 'merge-approval'): ('review',),
+    ('review-start', 'integrate'): ('review',),
     # The coordinator reviews a report before it sends findings, so a round closes that review.
     ('round', 'build'): ('review', 'correct'),
     ('round', 'correct'): ('review', 'correct'),
@@ -602,6 +676,13 @@ FACTORY_STEPS = {
     ('round', 'merge-approval'): ('review', 'correct'),  # Sent back before Approve: the head changes, a fix round like integrate.
     ('round', 'publish'): ('review', 'correct'),  # Gates passed, no pull request yet: findings still come back first.
     ('round', 'integrate'): ('review', 'correct'),  # Sent back after approval: the merge is not made.
+    ('round sent back', 'build'): ('review', 'build'),
+    ('round sent back', 'correct'): ('review', 'build'),
+    ('round sent back', 'review'): ('build',),
+    ('round sent back', 'try-it'): ('build',),
+    ('round sent back', 'merge-approval'): ('review', 'build'),
+    ('round sent back', 'publish'): ('review', 'build'),
+    ('round sent back', 'integrate'): ('review', 'build'),
     ('publish', 'build'): ('review', 'publish'),
     ('publish', 'correct'): ('review', 'publish'),
     ('publish', 'review'): ('publish',),
@@ -637,7 +718,7 @@ def logged_stage(ticket):
 def _log_failed(ticket, commands, exc):
     """Print the loop_record.py command for each stage a procedure still had to log, in order.
     Each command's `from` is read from the log when it runs, so running them in order is on-graph."""
-    print(f'stage log not written for {ticket}: {exc}; log these by hand, in order: ',
+    print(f'stage log not written for {ticket}: {exc}\nlog these by hand, in order:',
           file=sys.stderr, flush=True)
     for args in commands:
         command = ' '.join(shlex.quote(str(a)) for a in args)
@@ -766,16 +847,31 @@ def _steps_after(procedure, current):
     return FACTORY_STEPS.get((procedure, current), FACTORY_STEPS.get((procedure, '*'), ()))
 
 
-def factory_event(ticket, event, *, reason, evidence):
-    """Log a fallback, recovery or hold inside the current stage of a build with a stage log."""
+def factory_event(ticket, event, **fields):
+    """Log an event without moving the stage. Dispatch uses the logged stage as its state."""
     foreman = os.environ.get('HC_TERMINAL_ID', '')
+    state_key = None
+    if event == 'hold':
+        state_key = 'state'
+    elif event == 'recovery' and fields.get('outcome') == 'resume':
+        state_key = 'resume_at'
+    for key in ('fact', 'reason', 'evidence'):
+        if key in fields:
+            fields[key] = ' '.join(fields[key].splitlines())
     try:
-        if logged_stage(ticket)[0] is None:
+        current, _ = logged_stage(ticket)
+        if current is None:
             return  # No stage log: never launched, or launched before the factory.
-        entry = loop_record.record_event(ticket, event, reason=reason, evidence=evidence, foreman=foreman)
+        if state_key:
+            fields.setdefault(state_key, current)
+        entry = loop_record.record_event(ticket, event, foreman=foreman, **fields)
     except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
-        _log_failed(ticket, [['event', ticket, '--event', event, '--reason', reason, '--evidence', evidence,
-                              '--foreman', foreman or 'ADDR']], exc)
+        if state_key and state_key not in fields:
+            fields[state_key] = 'STATE'
+            print(f'Inspect the loop and replace STATE with the stage for {event}.', file=sys.stderr)
+        args = ['event', ticket, event, '--foreman', foreman or 'ADDR']
+        args.extend(f'--{key.replace("_", "-")}={value}' for key, value in fields.items())
+        _log_failed(ticket, [args], exc)
         return
     print(f"event {ticket}: {event} at {entry['stage']}", file=sys.stderr, flush=True)
 
@@ -1405,6 +1501,23 @@ def restore_round(ticket, original, brief):
     brief.unlink(missing_ok=True)
 
 
+def build_command(ticket, name, tree, own, run_cmd):
+    # Each new terminal gets an empty gh directory, retired with the worktree's Git metadata.
+    gh_dir = tempfile.mkdtemp(prefix='dispatch-gh-', dir=git(tree, 'rev-parse', '--absolute-git-dir'))
+    unset = ('GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN',
+             'SSH_AUTH_SOCK', 'GIT_CONFIG_PARAMETERS')
+    ssh = ('ssh -F /dev/null -o IdentityFile=none -o IdentityAgent=none -o IdentitiesOnly=yes '
+           '-o BatchMode=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no')
+    # Reset HTTPS helpers without losing the ordinary Git config needed for local commits.
+    return ['hc', 'run', '--bg', '--outlive-parent', '--json', '--name', name,
+            '--cwd', tree, '--label', f'ticket={ticket}', '--label', f'herdr.space={name}',
+            *(['--label', f'scope={own}'] if own else []),
+            '--', 'env', *(f'-u{key}' for key in unset), f'DEVSERVE_OWNER={name}',
+            f'GH_CONFIG_DIR={gh_dir}', f'GIT_SSH_COMMAND={ssh}', 'GIT_TERMINAL_PROMPT=0',
+            'GIT_ASKPASS=', 'GIT_CONFIG_COUNT=1', 'GIT_CONFIG_KEY_0=credential.helper',
+            'GIT_CONFIG_VALUE_0=', *run_cmd]
+
+
 def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=None, slot_kind=None):
     event = 'restart' if restart else 'start'
     with ExitStack() as build, ExitStack() as registration:
@@ -1539,10 +1652,6 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
                        '--dangerously-skip-permissions', '-i', prompt]
         else:
             run_cmd = ['pi', '--model', model_name, prompt]
-        command = ['hc', 'run', '--bg', '--outlive-parent', '--json', '--name', name,
-                   '--cwd', tree, '--label', f'ticket={ticket}', '--label', f'herdr.space={name}',
-                   *(['--label', f'scope={own}'] if own else []),
-                   '--', 'env', f'DEVSERVE_OWNER={name}', *run_cmd]
         approved = check_approval(design, tickets, launching=not resuming, records=False)
         live_model = None
         if effect == 'send' and moving:
@@ -1606,7 +1715,8 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
             note(record, 'Launch', 'attempted')
         deadline = time.monotonic() + 60
         try:
-            address = live or json.loads(output(*command, timeout=60))['address']
+            address = live or json.loads(output(*build_command(ticket, name, tree, own, run_cmd),
+                                                timeout=60))['address']
             if not isinstance(address, str) or not address.strip():
                 raise ValueError('missing hc run address')
             note(record, 'Restart terminal' if restart else 'Terminal', address)
@@ -1637,11 +1747,13 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
                        '--waits-on', ticket)
                 note(record, 'Held', other)
             build.close()  # The stage log takes the loop lock itself.
+            design_round = design == [DESIGN_ROUND]
             if restart:
-                factory_event(ticket, 'recovery', reason='startup failed; restarted the untouched build',
-                              evidence=f'launch.py restart: {previous} -> {address}')
+                destination = {} if resuming else {'resume_at': 'design' if design_round else 'build'}
+                factory_event(ticket, 'recovery', outcome='resume', reason='startup failed; restarted the untouched build',
+                              evidence=f'launch.py restart: {previous} -> {address}', **destination)
             if not resuming:
-                factory_step(ticket, 'launch design round' if design == [DESIGN_ROUND] else 'launch',
+                factory_step(ticket, 'launch design round' if design_round else 'launch',
                              reason=f'{harness} build started on {model_name}', evidence=f'terminal {address}')
             if claim_failed:
                 return 1
@@ -1798,14 +1910,10 @@ def resume(ticket):
                        '--conversation', session_id, '--dangerously-skip-permissions']
         else:
             run_cmd = ['pi', '--model', model_name, '--session', session_id]
-        command = ['hc', 'run', '--bg', '--outlive-parent', '--json', '--name', name,
-                   '--cwd', tree, '--label', f'ticket={ticket}', '--label', f'herdr.space={name}',
-                   *(['--label', f'scope={own}'] if own else []),
-                   '--', 'env', f'DEVSERVE_OWNER={name}', *run_cmd]
         instruct.check_stops(tickets)
         deadline = time.monotonic() + 60
         try:
-            address = json.loads(output(*command, timeout=60))['address']
+            address = json.loads(output(*build_command(ticket, name, tree, own, run_cmd), timeout=60))['address']
             if not isinstance(address, str) or not address.strip():
                 raise ValueError('missing hc run address')
             loop_record.record_terminal(record, loop_text, previous, address)
@@ -1821,7 +1929,9 @@ def resume(ticket):
 
 
 def switch(ticket):
-    with ask.git_lock(), instruct.checkout_lock(), prepared(ticket, 'fallback') as build:
+    # Append confirmed fallback evidence after prepared releases the loop lock,
+    # even if the pin or the subsequent continuation fails.
+    with ask.git_lock(), instruct.checkout_lock(), ExitStack() as events, prepared(ticket, 'fallback') as build:
         record, fields, _, text, _ = build
         tickets = fields['Tickets'].split()
         check_scope(tickets)
@@ -1883,10 +1993,10 @@ def switch(ticket):
             note(record, 'Fallback attempt', event)
             harnesses = {fallback.parse(entry)[0] for entry in fallback.order() if fallback.valid(entry)} | {'pi'}
             target = fallback.choose(ticket, fallback.catalog(harnesses), marks, old)
-            # The stage log takes the loop lock itself, so the refusal is raised after this returns.
-            return (f'{address} {old} marked limited: {error}',
-                    f'marked {old} limited; new launches will use {target}; '
-                    f'running agy build {address} cannot switch harnesses in place')
+            events.callback(factory_event, ticket, 'fallback', reason='provider usage limit',
+                            evidence=f'{address} {old} marked limited: {error}')
+            raise ValueError(f'marked {old} limited; new launches will use {target}; '
+                             f'running agy build {address} cannot switch harnesses in place')
         listed = fallback.catalog()
         old, bifrost, body = fallback.screen(address, listed)
         status = json.loads(output('hc', 'get', address, '--json')).get('status') or {}
@@ -1912,6 +2022,8 @@ def switch(ticket):
         current, status = wait_screen(lambda m, _: m == target)
         if current != target:
             raise ValueError(f'unconfirmed model switch to {target}; inspect {address}')
+        events.callback(factory_event, ticket, 'fallback', reason='provider usage limit',
+                        evidence=f'{address} {old} -> {target}: {error}')
         note(record, 'Fallback', f'{ticket} {address} {old} -> {target}: {error}')
         note(record, 'Fallback model', target)
         if bifrost or status:
@@ -1921,7 +2033,6 @@ def switch(ticket):
                 raise ValueError(f'unconfirmed pinned model; inspect {address}')
         send('Continue the interrupted build from where you stopped. Follow the same brief.')
         print(f'{ticket} {address}: {old} -> {target}; continuation sent')
-        return f'{address} {old} -> {target}: {error}', None
 
 
 def hold_limit(ticket, model, *, reason=None, until=None):
@@ -1951,6 +2062,24 @@ def launch_error(record, exc):
     return 1
 
 
+def review_start(ticket):
+    loop = document(ticket, 'loop')
+    text = loop.read_text()
+    current = loop_record.current_stage(loop_record.parse_stage_log(text))
+    if current in (None, 'review'):
+        return  # Legacy build with no stage log, or review already started.
+    if not _steps_after('review-start', current):
+        raise ValueError(f'{ticket}: cannot start review from {current}')
+    fields = loop_record.read(ticket, text)
+    check_scope(fields['Tickets'].split())
+    tree = Path(fields['Worktree'])
+    if not tree.is_dir() or tree.resolve() != tree:
+        raise ValueError(f'inspect missing or invalid worktree: {tree}')
+    head = check_tree(tree, fields['Branch'])
+    factory_step(ticket, 'review-start', reason='coordinator started review', evidence=f'branch HEAD {head}',
+                 head=head)
+
+
 def prepare_build(args):
     with SYNC['locked_project']() as project:
         checked_model = prepare(args, project)
@@ -1973,6 +2102,11 @@ def prepare_build(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
+    worker = commands.add_parser('worker', help='start a factory runner worker as a child of the caller')
+    worker.add_argument('worker')
+    worker.add_argument('ticket')
+    worker.add_argument('--round', type=int, default=1)
+    worker.add_argument('--packet', type=Path, help='file for the worker to read in its first turn')
     model = commands.add_parser('model', help='manage the host default for new builds')
     actions = model.add_subparsers(dest='action')
     actions.add_parser('show', help='show default and live build launch models')
@@ -2004,8 +2138,10 @@ def main():
     restart_cmd = commands.add_parser('restart', help='retry an untouched build after startup failed')
     restart_cmd.add_argument('--model')
     resume_cmd = commands.add_parser('resume', help='reopen a finished build session in a new terminal')
+    commands.add_parser('review-start', help='log entry to review before reviewing the build').add_argument('ticket')
     round_cmd = commands.add_parser('round', help='prepare a fix round, or fill and start it with --from')
     round_cmd.add_argument('--from', dest='source', type=Path, help='findings under ## This round; other fills optional')
+    round_cmd.add_argument('--sent-back', action='store_true', help='return to build instead of correcting review findings')
     fallback_cmd = commands.add_parser('fallback', help='switch a stopped Pi build on provider limit evidence')
     hold_limit_cmd = commands.add_parser('hold-limit', help='hold a ticket until a limited model resets')
     hold_limit_cmd.add_argument('ticket')
@@ -2016,6 +2152,8 @@ def main():
     for command in (fill_cmd, design_cmd, start_cmd, restart_cmd, resume_cmd, round_cmd, fallback_cmd):
         command.add_argument('ticket')
     args = parser.parse_args()
+    if args.command == 'worker':
+        return launch_worker(args.worker, args.ticket, args.round, args.packet)
     if args.command == 'model':
         if args.action == 'set':
             raise ValueError('model set is gone: change harness.model in factory/workers/builder/worker.md; '
@@ -2050,13 +2188,11 @@ def main():
     elif args.command == 'brief':
         return adopt(args.ticket, args.source, args.model)
     elif args.command == 'fallback':
-        switched, message = switch(args.ticket)
-        factory_event(args.ticket, 'fallback', reason='provider usage limit', evidence=switched)
-        if message:
-            raise ValueError(message)
+        return switch(args.ticket)
     elif args.command == 'hold-limit':
         reason = hold_limit(args.ticket, args.model, reason=args.reason, until=args.until)
-        factory_event(args.ticket, 'hold', reason=reason, evidence='launch.py hold-limit')
+        factory_event(args.ticket, 'hold', cause='usage-limit', fact=reason,
+                      reason=reason, evidence='launch.py hold-limit')
     elif args.command == 'reset-limit':
         fallback.update(args.model)
     elif args.command == 'restart':
@@ -2064,9 +2200,11 @@ def main():
     elif args.command == 'resume':
         code, address = resume(args.ticket)
         if address and not code:
-            factory_event(args.ticket, 'recovery', reason='reopened the finished build session',
+            factory_event(args.ticket, 'recovery', outcome='resume', reason='reopened the finished build session',
                           evidence=f'launch.py resume: {address}')
         return code
+    elif args.command == 'review-start':
+        return review_start(args.ticket)
     elif args.command == 'round':
         with ask.git_lock():
             original, brief = prepare_round(args.ticket, args.source)
@@ -2077,9 +2215,13 @@ def main():
                 head = loop_record.read(args.ticket, document(args.ticket, 'loop').read_text()).get('Round HEAD')
             except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
                 head = None
-            factory_step(args.ticket, 'round', reason='review findings sent as a fix round',
-                         evidence=loop_record.home_relative(brief),
-                         head=head)
+            evidence = loop_record.home_relative(brief)
+            if args.sent_back:
+                factory_step(args.ticket, 'round sent back', reason='review sent the work back to build',
+                             evidence=evidence, head=head)
+            else:
+                factory_step(args.ticket, 'round', reason='review findings sent as a fix round',
+                             evidence=evidence, head=head)
 
         if not args.source:
             print(brief)
@@ -2096,8 +2238,9 @@ def main():
                 raise
             restore_round(args.ticket, original, brief)
             if isinstance(exc, ValueError):
+                sent_back = ' --sent-back' if args.sent_back else ''
                 raise ValueError(f'{exc}; round rolled back, loop.md unchanged; when the cause clears, rerun: '
-                                 f'launch.py round {args.ticket} --from {args.source}') from exc
+                                 f'launch.py round {args.ticket}{sent_back} --from {args.source}') from exc
             raise
         log_round()
         return code

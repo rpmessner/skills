@@ -16,9 +16,16 @@ Spec: `docs/specs/skillopt-first-experiment.md` (decisions 2–7, acceptance che
 
 A review ends with a fenced block whose info string is `findings`. Its body is a JSON list, one object per finding, with `axis` (`standards`, `spec` or `risk`), `rule`, `file` and `lines` (`"12"` or `"12-18"`). `[]` means no findings. A missing or unparsable block scores 0 as a format failure.
 
-## Commands
+## Gates
 
+    python3 scripts/check.py
     python3 -m unittest discover -s evals/code-review
+    uv run --python 3.9 --no-project python -m unittest discover -s evals/code-review
+
+The eval supports Python 3.9 and later. HookProof uses the installed hooks' own Python launcher.
+
+## Fixture commands
+
     python3 evals/code-review/build_fixtures.py --out <dir>   # build all twelve for inspection
     python3 evals/code-review/build_fixtures.py --freeze      # rewrite manifest.json
 
