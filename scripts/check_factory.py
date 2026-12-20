@@ -398,11 +398,11 @@ def _check_blueprint_graph(blueprint, errors):
     stages = blueprint.get("stages")
     if not isinstance(start, dict):
         errors.append("factory: blueprint.start must be a mapping")
-        return 0
+        return 0, set()
     _check_unknown_keys(start, START_KEYS, "blueprint.start", errors)
     if not isinstance(stages, dict) or not stages:
         errors.append("factory: blueprint.stages must be a non-empty mapping")
-        return 0
+        return 0, set()
 
     stage_names = list(stages.keys())
     stage_set = set(stage_names)
@@ -472,7 +472,9 @@ def _check_blueprint_graph(blueprint, errors):
         if name not in can_end:
             errors.append(f"factory: stage '{name}' cannot reach 'end'")
 
-    return len(stage_names)
+    edges = {("start", target) for target in start_targets if target in stage_set}
+    edges.update((stage, target) for stage, targets in adjacency.items() for target in targets)
+    return len(stage_names), edges
 
 
 def _stages_reaching_end(stage_names, adjacency):
@@ -624,6 +626,162 @@ def _check_merge_types(manifest, errors):
             errors.append(f"{label}.protectedPaths must include {required}")
 
 
+RUNNER_LABEL = "factory: factory.yaml: x-runner"
+RUNNER_INTERRUPTS = {"asked": "return_to", "held": "return_to"}
+RUNNER_SPECIAL_STATES = {"*", "target", "return_to", *RUNNER_INTERRUPTS}
+RUNNER_SOURCES = ("runner", "agent", "owner", "world")
+
+
+def _runner_names(value, label, errors):
+    if not isinstance(value, list) or not all(_nonempty(name) for name in value):
+        errors.append(f"{label} must be a list of names")
+        return []
+    return value
+
+
+def _runner_row_edges(row, sources, target, owners, abandon, label, errors):
+    """Project a row onto the stage graph; stage-preserving rows contribute no edges."""
+    via = row.get("via")
+    reenter = row.get("reenter", False)
+    if via is not None and (not _nonempty(via) or reenter or
+                            len(sources) != 1 or owners.get(sources[0]) != "start" or target not in owners):
+        errors.append(f"{label}: via is only for a path from the initial state through the start stage")
+        return set()
+    if reenter and (target not in owners or any(owners.get(state) != owners[target] for state in sources)):
+        errors.append(f"{label}: reenter requires a concrete stage self-edge")
+        return set()
+    if target in {"return_to", "target"}:
+        if (target == "return_to" and all(state in RUNNER_INTERRUPTS for state in sources)) or (
+            target == "target" and sources == ["held"] and row.get("guard") == "return_to_or_edge"
+        ):
+            # Recovery's named guard constrains its dynamic target to return_to or an
+            # existing edge. It cannot stand in for a concrete row that covers an edge.
+            return set()
+        errors.append(f"{label}: invalid dynamic target '{target}'")
+        return set()
+    if target in RUNNER_INTERRUPTS:
+        if any(owners.get(state) in {"start", "end"} for state in sources):
+            errors.append(f"{label}: cannot interrupt a start or end state")
+        return set()
+
+    moves = set()
+    for state in sources:
+        source_stage, target_stage = owners.get(state), owners[target]
+        if (row.get("event") == "abandoned" and row.get("source") == "owner" and target == "abandoned"
+                and isinstance(abandon, dict) and abandon.get("to") == target_stage == "end"
+                and (abandon.get("from") == "*" or (source_stage and abandon.get("from") == source_stage))
+                and source_stage not in {"start", "end"}):
+            continue  # The house abandon route is not a blueprint edge and cannot cover one.
+        if source_stage is None:
+            errors.append(f"{label}: interrupt '{state}' must leave via return_to or guarded recovery")
+        elif via is not None:
+            moves.update(((source_stage, via), (via, target_stage)))
+        elif source_stage != target_stage or reenter:
+            moves.add((source_stage, target_stage))
+    return moves
+
+
+def _check_runner(manifest, blueprint, edges, errors):
+    if "x-runner" not in manifest:
+        return
+    runner = manifest["x-runner"]
+    if not isinstance(runner, dict):
+        errors.append(f"{RUNNER_LABEL} must be a mapping")
+        return
+    _check_unknown_keys(runner, {"initial", "stages", "end_states", "interrupts", "rows"}, "x-runner", errors)
+    stages = blueprint.get("stages")
+    stage_states = runner.get("stages")
+    initial = runner.get("initial")
+    if not isinstance(stages, dict):
+        return  # Reported by the blueprint graph check.
+    if not isinstance(stage_states, dict):
+        errors.append(f"{RUNNER_LABEL}.stages must map blueprint stages to lists of states")
+        return
+    if not _nonempty(initial):
+        errors.append(f"{RUNNER_LABEL}.initial must name the state before start")
+        return
+    end_states = _runner_names(runner.get("end_states"), f"{RUNNER_LABEL}.end_states", errors)
+    for state in [initial, *end_states]:
+        if state in RUNNER_SPECIAL_STATES:
+            errors.append(f"{RUNNER_LABEL}: reserved runner state '{state}' cannot be initial or an end state")
+    if initial in end_states:
+        errors.append(f"{RUNNER_LABEL}: initial state '{initial}' cannot also be an end state")
+    if runner.get("interrupts") != RUNNER_INTERRUPTS:
+        errors.append(f"{RUNNER_LABEL}.interrupts must declare asked and held with return_to data")
+    owners = {initial: "start", **dict.fromkeys(end_states, "end")}
+    for stage, states in stage_states.items():
+        if stage not in stages:
+            errors.append(f"{RUNNER_LABEL}.stages: unknown blueprint stage '{stage}'")
+            continue
+        for state in _runner_names(states, f"{RUNNER_LABEL}.stages.{stage}", errors):
+            if state in RUNNER_INTERRUPTS:
+                errors.append(f"{RUNNER_LABEL}: interrupt '{state}' cannot belong to stage '{stage}'")
+            elif state in RUNNER_SPECIAL_STATES:
+                errors.append(f"{RUNNER_LABEL}: reserved runner state '{state}' cannot belong to stage '{stage}'")
+            elif state in owners:
+                errors.append(f"{RUNNER_LABEL}: state '{state}' is held by both '{owners[state]}' and '{stage}'")
+            else:
+                owners[state] = stage
+
+    rows = runner.get("rows")
+    if not isinstance(rows, list) or not rows:
+        errors.append(f"{RUNNER_LABEL}.rows must be a non-empty list")
+        return
+    house = manifest.get("x-house")
+    abandon = house.get("abandon") if isinstance(house, dict) else None
+    active = [state for state, stage in owners.items() if stage not in {"start", "end"}]
+    active.extend(RUNNER_INTERRUPTS)
+    covered = set()
+    for index, row in enumerate(rows, 1):
+        label = f"{RUNNER_LABEL} row {index}"
+        if not isinstance(row, dict):
+            errors.append(f"{label} must be a mapping")
+            continue
+        event = row.get("event")
+        label += f" ({event})"
+        start_errors = len(errors)
+        _check_unknown_keys(row, {"from", "event", "source", "guard", "to", "effects", "via", "reenter"},
+                            f"x-runner row {index}", errors)
+        events = _runner_names([event] if isinstance(event, str) else event, f"{label}.event", errors)
+        if not events:
+            errors.append(f"{label}: event must name at least one event")
+        source = row.get("source")
+        if source not in RUNNER_SOURCES:
+            errors.append(f"{label}: source must be one of {', '.join(RUNNER_SOURCES)}")
+        guard = row.get("guard", [])
+        guards = _runner_names([guard] if isinstance(guard, str) else guard, f"{label}.guard", errors)
+        if source == "runner" and "clear" not in guards:
+            errors.append(f"{label}: runner events require the 'clear' guard")
+        _runner_names(row.get("effects"), f"{label}.effects", errors)
+        if not isinstance(row.get("reenter", False), bool):
+            errors.append(f"{label}: reenter must be true or false")
+        sources = row.get("from")
+        if sources == "*":
+            sources = active
+        elif not isinstance(sources, list):
+            sources = [sources]
+        if not sources:
+            errors.append(f"{label}: from must name at least one state")
+        target = row.get("to")
+        for state in [*sources, target]:
+            if not _nonempty(state):
+                errors.append(f"{label}: from and to must name states")
+            elif state not in owners and state not in RUNNER_INTERRUPTS and state not in {"target", "return_to"}:
+                errors.append(f"{label}: state '{state}' has no stage")
+        if any(state in ("target", "return_to") for state in sources):
+            errors.append(f"{label}: from cannot use a dynamic target name")
+        if len(errors) != start_errors:
+            continue
+        moves = _runner_row_edges(row, sources, target, owners, abandon, label, errors)
+        for source_stage, target_stage in sorted(moves - edges):
+            errors.append(f"{label}: no blueprint edge '{source_stage}' -> '{target_stage}'")
+        covered.update(moves)
+    for source_stage, target_stage in sorted(edges - covered):
+        errors.append(f"{RUNNER_LABEL}: blueprint edge '{source_stage}' -> '{target_stage}' has no runner row")
+
+
+
+
 def runner_worker_names(manifest):
     house = manifest.get('x-house')
     names = house.get('runnerWorkers', []) if isinstance(house, dict) else []
@@ -695,7 +853,8 @@ def inspect_factory(factory_dir):
     scoring_config(manifest, errors, workers)
     blueprint = manifest.get("blueprint")
     if isinstance(blueprint, dict):
-        stage_count = _check_blueprint_graph(blueprint, errors)
+        stage_count, edges = _check_blueprint_graph(blueprint, errors)
+        _check_runner(manifest, blueprint, edges, errors)
         _check_approval_kinds(blueprint, errors)
         _check_workers_and_refs(factory_dir, blueprint, workers, errors)
     else:
