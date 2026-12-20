@@ -23,6 +23,8 @@ For a new delegated build waiting for a slot, use the same `go` command with rev
 
 Run `python3 "$D/ready-repos.py"` to list main-checkout frontiers. Report incomplete scans and failed reads; do not treat them as empty frontiers or substitute another tracker. Propose ticket, repo, build name and why each can run now. Omit epics, decision-blocked tickets and work needing Ryan live (logins, in-game probes) from proposals, not from the Go queue. Launch only approved work.
 
+**Run in parallel.** Keep building on shared files within capacity; apply [publish order](closeout.md#close-out) at close-out, not at launch.
+
 New builds start from the repo’s base (`docket branch`: the work branch, else the default branch). For a separate work branch, fetch origin before preparing. Neither branch can be a build branch.
 
 Pick a unique short kebab-case name. The new sibling worktree takes that name; Herdr uses the folder as the visible space title. For `--worktree <path>` (even in another repo), confirm sole ownership and supply its actual branch. Omit `--model` to use the factory's builder model (`python3 "$D/launch.py" model show`, from `factory/workers/builder/worker.md`), or the first unlimited entry of the factory's fallback list if marked limited, per [Billing and fallback](models.md#billing-and-fallback) (`provider/model` for Pi, `agy:<model>` for interactive `agy`; `loop.md` records both `Harness` and `Model`). Use `--also` for tickets carried by this build.
