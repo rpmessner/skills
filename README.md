@@ -156,6 +156,17 @@ Look for `0 errors` within the token budget. The checker compares the catalog wi
 
 Review new skills and missing paths too. Record decisions in tickets and give each `[[drop]]` a reason. Advance a source's pin only after you decide every change from that source. An early bump hides pending changes from the next report.
 
+## Measure a skill
+
+[evals/code-review/](evals/code-review/README.md) holds a fixed benchmark for the [code-review](skills/code-review/SKILL.md) skill, built for a SkillOpt experiment ([spec](docs/specs/skillopt-first-experiment.md)):
+
+- twelve seeded fixtures, split into train, selection and test sets;
+- frozen gold labels;
+- a deterministic scorer;
+- a runner that refuses to start while an API key variable is set, proves the house hooks against a scratch fixture, and runs Codex rollouts under those hooks without user MCP servers.
+
+Use it to compare two versions of the skill on the same fixtures before you change it.
+
 ## Chat and coordinator
 
 Each repo runs two sessions in its Herdr space. `coordinator-start --pair <repo>` starts or focuses both; add `--chat-agent pi` to run chat on Pi.

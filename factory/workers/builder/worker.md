@@ -40,6 +40,8 @@ For a registered app, use `devserve`. It finds the app folder from anywhere in t
 For an unregistered app, use separate ports and a database unique to this worktree. Registration needs operator approval.
 
 ## Build loop
+- Start the brief’s `closeout.py gate` command once in its own Herdr terminal with `hc run --bg`, then use `hc wait <terminal>` on that same terminal until it exits. Never run the gate itself in a timed tool call.
+
 Send material blockers to the coordinator with `hc send`. Work until every done criterion holds. Hand off early only near the context limit (above about 85%), at a clean, green point, with a precise list of what remains; a table without its executor is not a stopping point. A partial report must say partial.
 
 ## Report back
