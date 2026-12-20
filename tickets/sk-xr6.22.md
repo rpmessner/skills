@@ -2,7 +2,7 @@
 id: sk-xr6.22
 title: "Publish's reused gate receipt is refused by approved and regate at an unchanged head"
 type: bug
-status: open
+status: closed
 priority: 1
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-20
+close_reason: "Merged in PR #275: approved and regate refuse a legacy reused receipt (tested != tip, no documents) naming the regate command, and regate --gate replaces it."
+stage: "end"
 ---
 
 ## For you
