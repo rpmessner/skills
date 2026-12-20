@@ -424,7 +424,6 @@ else: sys.exit(2)
             f'tickets={tickets!r}\n'
             'if sys.argv[1:]==["ls","--json"]: print(json.dumps([dict({"body":""}, **t) for t in tickets]))\n'
             'elif sys.argv[1:]==["stalled","--json"]: print(json.dumps({"tickets":[],"skipped":[]}))\n'
-
             'elif sys.argv[1:] in (["question","ls","--json"],["step","list","--json"],["ready","--go","--json"],["ready","--json"]):\n'
             '    print("[]")\n'
             'elif sys.argv[1:]==["hold","--list","--json"]: print("{}")\n'

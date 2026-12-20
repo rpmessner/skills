@@ -87,11 +87,11 @@ Raise **needs coordinator** to Ryan in the same turn per **Owner asks**; the app
 | Line | Read and act |
 | --- | --- |
 | `[docket] ready: <ids>` or `[docket] Slot granted: <ticket>, <job>. Start it by <time>.` | Apply [Go queue → Slots](go-queue.md#slots): check `granted`, start or send the matching jobs, then prepare slot waits. |
-| `[docket] unparked` | Apply **Go queue**: run `go-state.py` and handle any `needs_attention` (including `gate_stalled`), `unreported`, `stale_holds`, or ready work. |
+| `[docket] unparked` | Apply **Go queue**: run `go-state.py --grants` and handle grants, `needs_attention` (including `gate_stalled`), `unreported`, `stale_holds`, or ready work. |
 | `[docket step <id>] done` or `cannot do` | Read `docket step show <id> --json`. If still done, verify the expected result yourself where possible, then resume the ticket named in `then`. On failed verification pause; on `cannot_do` read `reason` and replan. |
 | `[docket question <id>] answered ...` | Read `docket question show <id> --json`. If still answered, apply or relay the answer. Never merge from an answer. |
 | `[docket question <id>] reopened` | Read `docket question show <id> --json`. If open, pause the dependent action, notify the affected build and wait for a new answer. |
 | `[docket] <repo> #<n> sent back: <reason> at <sha>` | Follow **Sent back** in `closeout.md`. |
 | `[docket] <id>: the owner accepted the results` (optionally `· <next>`) | Docket already closed the research ticket. Run `docket question show <question>` from the notice's `Run:` line. Act on `<next>`: `file tickets` → propose follow-ups with `--discovered-from <id>`, each body citing `note#section`; `discuss` → raise it with Ryan this turn per **Owner asks**; `park` or no suffix → file nothing, keep the notes. See `closeout.md` → **Research results**. |
 | `[docket] <repo> #<n> merged` | Verify the PR merged and inspect the checkout. Finish close-out checks and recheck **Go queue**, including **Next Go**. |
-| `[dispatch] recheck: <items>` | Apply **Go queue** (`go-state.py` and `docket ready --go --json`); release cleared holds and act on every `ready_to_resume`, `stale_holds`, and `unclaimed` ID. |
+| `[dispatch] recheck: <items>` | Apply **Go queue** (`go-state.py --grants` and `docket ready --go --json`); release cleared holds and act on every `ready_to_resume`, `stale_holds`, and `unclaimed` ID. |
