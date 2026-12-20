@@ -261,8 +261,12 @@ try:
         protect(path)
         if raw != path:
             protect(raw)
+        owner = {}
         try:
-            runpy.run_path(str(HOOK))['file_write'](path, cwd)
+            owner = runpy.run_path(str(HOOK))
+            owner['file_write'](path, cwd)
+        except owner.get('QueryFailure', ()) as error:
+            sys.exit(str(error))
         except ValueError:
             sys.exit('Docket: ask the owner through a docket question.')
 except Exception as error:
