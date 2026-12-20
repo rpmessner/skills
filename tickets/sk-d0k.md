@@ -2,7 +2,7 @@
 id: sk-d0k
 title: "Pin the hc version and run a live Herdr contract check after upgrades"
 type: task
-status: open
+status: closed
 priority: 1
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-19
+close_reason: "Merged in PR #251"
+stage: "end"
 ---
 
 ## For you
@@ -39,3 +39,4 @@ No
 
 ## Notes
 - 2026-12-19 docket: Backlog: Created without an approved epic
+- 2026-12-19 user: Dotfiles part: dot-92g (blocked by sk-d0k). Dotfiles has no Herdr upgrade step, since upgrades come from omarchy or the package manager. So 'task doctor' runs hc-contract.py when hc is on PATH, and pacman.yml runs it once after a fresh install.
