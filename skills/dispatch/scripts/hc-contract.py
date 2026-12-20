@@ -2,6 +2,7 @@
 """Check Dispatch's live Herdr CLI contract on a throwaway terminal."""
 
 import json
+import os
 import subprocess
 import sys
 from uuid import uuid4
@@ -14,9 +15,14 @@ SHELL = 'while IFS= read -r line; do printf "received: %s\\n" "$line"; done'
 
 def hc(*args, missing_ok=False):
     call = f'hc {args[0]}'
+    env = None
+    if args[0] == 'wait':
+        # Check the explicit target, not messages to the terminal running this script.
+        env = os.environ.copy()
+        env.pop('HC_TERMINAL_ID', None)
     try:
         reply = subprocess.run(['hc', *args], capture_output=True, text=True,
-                               errors='replace', timeout=5)
+                               errors='replace', timeout=5, env=env)
     except (OSError, subprocess.SubprocessError) as exc:
         raise ValueError(f'{call}: {exc}') from exc
     if missing_ok and reply.returncode == 3:  # hc not_found
@@ -60,7 +66,8 @@ def check(name, labels, selectors):
     hc('send', address, name)
     wait = object_reply('wait', address, '--timeout', '1', '--json')
     require(wait.get('terminal') == address and wait.get('reason') == 'timeout'
-            and wait.get('ended') is False, 'hc wait: expected a timeout on the live terminal')
+            and wait.get('ended') is False,
+            f'hc wait: expected a timeout on the live terminal; got {json.dumps(wait, sort_keys=True)}')
     # A tty can echo the sent line even when the shell never receives it.
     expected = f'received: {name}'
     require(expected in hc('read', '--lines', '0', address).splitlines(),

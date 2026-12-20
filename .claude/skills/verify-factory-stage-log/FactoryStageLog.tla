@@ -18,7 +18,7 @@ VARIABLES
   pos,       \* where the build really is, from what the procedures did
   kind,      \* "build" | "self" (--self) | "round" (design round) | "selfround"
   tree,      \* the worktree and branch exist (prepared, not retired)
-  launched,  \* a build terminal was started, or the --self coordinator began
+  launched,  \* a build launch was confirmed, or the --self coordinator began
   commits,   \* the branch has moved off Base SHA
   visible,   \* the brief carries approved design picks (closeout.py a.marked)
   pr,        \* "none" | "open" | "merged"
@@ -138,19 +138,37 @@ SelfStart ==
         /\ Log(IF kind = "self" THEN "launch" ELSE "launch design round")
   /\ UNCHANGED <<kind, tree, commits, visible, pr, approval, builds>>
 
-\* launch.py start, first launch.
+\* launch.py start, first launch. prepared() refuses a second attempt.
 Launch ==
-  /\ Idle /\ tree /\ kind \notin Self /\ ~launched
+  /\ Idle /\ tree /\ kind \notin Self /\ ~launched /\ pos # "startup-failed"
   /\ launched' = TRUE
   /\ pos' = IF kind = "build" THEN "building" ELSE "design"
   /\ Log(IF kind = "build" THEN "launch" ELSE "launch design round")
   /\ UNCHANGED <<kind, tree, commits, visible, pr, approval, builds>>
 
+\* launch.py start, a terminal was recorded but confirm() failed at prepare.
+StartupFailed ==
+  /\ Idle /\ tree /\ kind \notin Self /\ pos = "prepared"
+  /\ pos' = "startup-failed"
+  /\ NoLog
+  /\ UNCHANGED <<kind, tree, launched, commits, visible, pr, approval, builds>>
+
+\* launch.py fallback: the switch and continuation succeeded after a startup limit.
+StartupFallback ==
+  /\ Idle /\ tree /\ pos = "startup-failed"
+  /\ launched' = TRUE
+  /\ pos' = IF kind = "build" THEN "building" ELSE "design"
+  /\ Log(IF kind = "build" THEN "startup fallback" ELSE "startup design fallback")
+  /\ UNCHANGED <<kind, tree, commits, visible, pr, approval, builds>>
+
 \* launch.py restart: only an untouched build (HEAD still Base SHA).
 Restart ==
-  /\ Idle /\ tree /\ kind \notin Self /\ launched /\ ~commits
+  /\ Idle /\ tree /\ kind \notin Self /\ ~commits
+  /\ launched \/ pos = "startup-failed"
+  /\ launched' = TRUE
+  /\ pos' = IF pos # "startup-failed" THEN pos ELSE IF kind = "build" THEN "building" ELSE "design"
   /\ Log(IF kind = "build" THEN "launch" ELSE "launch design round")
-  /\ UNCHANGED <<pos, kind, tree, launched, commits, visible, pr, approval, builds>>
+  /\ UNCHANGED <<kind, tree, commits, visible, pr, approval, builds>>
 
 \* The builder or the --self coordinator commits.
 Work ==
@@ -274,7 +292,7 @@ Finished == ~tree /\ builds = MaxBuilds /\ Idle /\ UNCHANGED vars
 
 Next ==
   \/ \E k \in {"build", "self", "round", "selfround"}, v \in BOOLEAN : Prepare(k, v)
-  \/ SelfStart \/ Launch \/ Restart \/ Work \/ ReviewStart \/ EnterTryIt
+  \/ SelfStart \/ Launch \/ StartupFailed \/ StartupFallback \/ Restart \/ Work \/ ReviewStart \/ EnterTryIt
   \/ \E sentBack \in BOOLEAN : Round(sentBack)
   \/ PublishGates \/ PublishPost \/ OwnerApproves \/ Approved \/ Merge
   \/ RetireTicket \/ RetireBranch \/ RetireUnchanged \/ RetireDesign
@@ -294,7 +312,7 @@ OnGraph == \A i \in 1..Len(logged) : Allowed(logged[i][1], logged[i][2])
 Settled == Idle /\ ~SelfPending
 At(p, stages) == (Settled /\ pos = p) => stage \in stages
 
-StartTracked    == /\ At("none", {"none"}) /\ At("prepared", {"prepare"})
+StartTracked    == /\ At("none", {"none"}) /\ At("prepared", {"prepare"}) /\ At("startup-failed", {"prepare"})
                    /\ At("design", {"design"}) /\ At("building", {"build"})
 ReviewTracked   == At("reviewing", {"review"})
 FixRoundTracked == At("fixing", {"correct"})

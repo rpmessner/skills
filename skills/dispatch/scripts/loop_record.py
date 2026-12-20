@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Read and append validated updates to a dispatch loop.md record: model and terminal
-changes, and the append-only stage log (stage changes, events, tally)."""
+changes, the append-only stage and runner logs, and tally."""
 import argparse
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import fcntl
 import json
@@ -259,6 +260,7 @@ def update(ticket, *, model=None, coordinator=None, recovery=None, terminal=None
 
 
 STAGE_LOG_PREFIX = '- Stage log: '
+RUNNER_LOG_PREFIX = '- Runner: '
 SCORES_PREFIX = '- Scores: '
 PHASE1_BUILDS = 10  # docs/specs/factory.md decision 6
 TALLY_WINDOW = 5    # the last builds that must have no off-graph step
@@ -328,6 +330,12 @@ def utc_now():
 def parse_stage_log(text):
     return [json.loads(line[len(STAGE_LOG_PREFIX):])
             for line in text.splitlines() if line.startswith(STAGE_LOG_PREFIX)]
+
+
+def parse_runner_log(text):
+    """Read Runner records in file order, independently of the stage log."""
+    return [json.loads(line[len(RUNNER_LOG_PREFIX):])
+            for line in text.splitlines() if line.startswith(RUNNER_LOG_PREFIX)]
 
 
 def current_stage(entries):
@@ -459,10 +467,8 @@ def _set_docket_stage(ticket, before, target):
     raise ValueError('\n'.join(errors))
 
 
-def _append_entry(ticket, make_entry, *, make_check=None):
-    """Append under the loop lock, keeping a review check and its move in the same write.
-    Confirm the docket stage before appending. If the append fails after docket moves,
-    retry that move without setting docket again."""
+@contextmanager
+def _locked_loop(ticket):
     loop = Path(_docket('doc', 'path', 'loop', ticket).strip())
     if not loop.exists():
         raise ValueError(f'no build recorded for {ticket}')
@@ -472,6 +478,14 @@ def _append_entry(ticket, make_entry, *, make_check=None):
         text = record.read()
         if os.fstat(record.fileno()).st_nlink != 1 or fields(text).get('Tickets', '').split()[:1] != [ticket]:
             raise ValueError(f'inspect existing build: {loop}')
+        yield record, text
+
+
+def _append_entry(ticket, make_entry, *, make_check=None):
+    """Append under the loop lock, keeping a review check and its move in the same write.
+    Confirm the docket stage before appending. If the append fails after docket moves,
+    retry that move without setting docket again."""
+    with _locked_loop(ticket) as (record, text):
         entries = parse_stage_log(text)
         current = current_stage(entries)
         docket_stage = _docket_stage(ticket)
@@ -579,6 +593,43 @@ def record_event(ticket, event, *, foreman, reason=None, evidence=None, legacy=F
     return _append_entry(ticket, make)
 
 
+# docs/specs/factory-runner.md, decision 23
+RUNNER_FIELDS = {
+    'watch': {'entry_at': str, 'from': str, 'coordinator_to': str, 'runner_to': (str, type(None)),
+              'agree': bool, 'facts': list, 'runner_version': str, 'factory_digest': str},
+    'agent': {'worker': str, 'harness': str, 'model': str, 'terminal': str, 'round': int,
+              'head': str, 'inputs': list},
+    'result': {'worker': str, 'path': str, 'outcome': str},
+}
+
+
+def record_runner(ticket, kind, details):
+    """Append one runner fact without reading or updating the docket stage."""
+    _ticket(ticket)
+    schema = RUNNER_FIELDS.get(kind)
+    if schema is None:
+        raise ValueError(f'unknown runner kind {kind!r}; expected one of {", ".join(RUNNER_FIELDS)}')
+    if not isinstance(details, dict):
+        raise ValueError(f'{kind} runner fields must be a JSON object')
+    missing = schema.keys() - details.keys()
+    if missing:
+        raise ValueError(f'{kind} runner record requires {", ".join(sorted(missing))}')
+    unexpected = details.keys() - schema.keys()
+    if unexpected:
+        raise ValueError(f'unexpected fields for {kind}: {", ".join(sorted(unexpected))}')
+    for key, expected in schema.items():
+        types = expected if isinstance(expected, tuple) else (expected,)
+        if type(details[key]) not in types:
+            raise ValueError(f'{kind} runner field {key} must be {" or ".join(t.__name__ for t in types)}')
+
+    with _locked_loop(ticket) as (record, text):
+        entry = {'at': utc_now(), 'kind': kind, **details}
+        line = RUNNER_LOG_PREFIX + json.dumps(entry, allow_nan=False) + '\n'
+        record.write(('\n' if text and not text.endswith('\n') else '') + line)
+        record.flush()
+    return entry
+
+
 REVIEW_EXITS = {
     'pass': frozenset({('review', 'publish'), ('review', 'try-it')}),
     'findings': frozenset({('review', 'correct'), ('try-it', 'build')}),
@@ -626,16 +677,23 @@ def record_check(ticket, check, *, head, result, evidence, foreman, tested=None)
 
 
 def tally(paths):
-    """Phase-1 progress over loop records, one per ticket file (a file can hold several builds):
-    whole-flow builds, off-graph steps, last builds clean."""
+    """Phase-1 progress over loop records, plus Phase W agreement when watch rows exist."""
     builds = []
-    for path in paths:
-        stages = [e for e in parse_stage_log(Path(path).read_text(encoding='utf-8')) if e.get('kind') == 'stage']
+    watch = {'agree': 0, 'disagree': 0, 'no_row': []}
+    for path in map(Path, paths):
+        text = path.read_text(encoding='utf-8')
+        for entry in parse_runner_log(text):
+            if entry['kind'] != 'watch':
+                continue
+            watch['agree' if entry['agree'] else 'disagree'] += 1
+            if entry['runner_to'] is None:
+                watch['no_row'].append({'ticket': path.parent.name, **entry})
+        stages = [e for e in parse_stage_log(text) if e.get('kind') == 'stage']
         if not stages:
             continue
         first = stages[0]
         builds.append({
-            'ticket': Path(path).parent.name,
+            'ticket': path.parent.name,
             'first_at': first['at'],
             'whole_flow': first['from'] == 'start' and first['to'] == 'select'
             and any(e['to'] == 'close-out' for e in stages),
@@ -643,7 +701,7 @@ def tally(paths):
         })
     builds.sort(key=lambda b: (b['first_at'], b['ticket']))
     last = builds[-TALLY_WINDOW:]
-    return {
+    summary = {
         'builds': len(builds),
         'whole_flow': sum(1 for b in builds if b['whole_flow']),
         'off_graph_steps': sum(b['off_graph'] for b in builds),
@@ -651,16 +709,24 @@ def tally(paths):
         'last5': {'builds': len(last),
                   'clean': len(last) == TALLY_WINDOW and all(b['off_graph'] == 0 for b in last)},
     }
+    if watch['agree'] or watch['disagree']:
+        summary['watch'] = watch
+    return summary
 
 
 def tally_text(summary):
     last = summary['last5']
-    return '\n'.join([
+    lines = [
         f"builds with a stage log: {summary['builds']}",
         f"whole flow (select through close-out): {summary['whole_flow']} of {PHASE1_BUILDS}",
         f"off-graph steps: {summary['off_graph_steps']} in {summary['off_graph_builds']} builds",
         f"last 5 builds clean: {'yes' if last['clean'] else 'no'} ({last['builds']} of {TALLY_WINDOW} available)",
-    ])
+    ]
+    if 'watch' in summary:
+        watch = summary['watch']
+        lines.append(f"runner watch: {watch['agree']} agree, {watch['disagree']} disagree "
+                     f"({len(watch['no_row'])} with no matching row)")
+    return '\n'.join(lines)
 
 
 def main():
@@ -692,7 +758,11 @@ def main():
     for keys in EVENT_DETAILS.values():
         for key in keys:
             evt.add_argument('--' + key.replace('_', '-'))
-    tal = commands.add_parser('tally', help='phase-1 progress over loop records')
+    run = commands.add_parser('runner', help='append a watch, agent or result record')
+    run.add_argument('ticket')
+    run.add_argument('kind')
+    run.add_argument('fields', metavar='JSON', type=json.loads, help='JSON object of fields for this kind')
+    tal = commands.add_parser('tally', help='stage progress and runner watch agreement over loop records')
     tal.add_argument('paths', nargs='*', help='loop.md files; default builds/*/loop.md')
     args = parser.parse_args()
     if Path.cwd().resolve() != main_checkout(Path.cwd()):
@@ -718,6 +788,9 @@ def main():
                              evidence=args.evidence, foreman=args.foreman,
                              legacy=bool(args.legacy_event) and not details, **details)
         print(f"{args.ticket}: {entry['event']} at {entry['stage']}")
+    elif args.command == 'runner':
+        entry = record_runner(args.ticket, args.kind, args.fields)
+        print(f"{args.ticket}: runner {entry['kind']}")
     elif args.command == 'tally':
         paths = [Path(p) for p in args.paths] or sorted(Path('builds').glob('*/loop.md'))
         print(tally_text(tally(paths)))
