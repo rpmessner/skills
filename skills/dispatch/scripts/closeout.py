@@ -984,6 +984,17 @@ def pull_request(a):
     return post_pull_request(a)
 
 
+def open_blockers(target):
+    ticket = json.loads(output('docket', 'show', target, '--json'))
+    foreign = ticket.get('foreign_blockers', {})
+    blockers = []
+    for blocker in ticket['blocked_by']:
+        row = foreign[blocker] if blocker in foreign else json.loads(output('docket', 'show', blocker, '--json'))
+        if row['status'] not in (None, 'closed'):
+            blockers.append(blocker)
+    return blockers
+
+
 def post_pull_request(a):
     prs = json.loads(output('gh', 'pr', 'list', '--head', a.branch, '--state', 'open',
                             '--json', 'url,baseRefName'))
@@ -1006,7 +1017,12 @@ def post_pull_request(a):
         with ask.checkout_lock():
             holds = json.loads(output('docket', 'hold', '--list', '--json'))
             for target in a.tickets:
-                if target not in holds:
+                if target in holds:
+                    continue
+                blockers = open_blockers(target)
+                if blockers:
+                    print(f'{target}: The pull request is the ask; the ticket waits on {", ".join(blockers)}.')
+                else:
                     run('docket', 'hold', target, '--reason', 'Review the pull request', '--waits-on', url)
         LAUNCH['factory_step'](a.ticket, 'published', reason='pull request open for the owner\'s Approve',
                                evidence=f'{url} at {a.head}')
