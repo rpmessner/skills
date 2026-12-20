@@ -2,7 +2,7 @@
 id: sk-xr6.13
 title: "Coordinators log hold, recovery and fallback events, and stamp review apart from build"
 type: task
-status: in_progress
+status: closed
 priority: 0
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-19
+close_reason: "Merged in PR #243"
+stage: "end"
 ---
 
 ## For you

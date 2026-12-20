@@ -2,7 +2,7 @@
 id: sk-xr6.19
 title: "A transient docket stage refusal leaves a launch's stage move unlogged"
 type: bug
-status: open
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-19
+close_reason: "Merged in PR #265"
+stage: "end"
 ---
 
 ## For you
