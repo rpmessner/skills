@@ -225,6 +225,17 @@ class Checker:
         texts += [('[]', False), ('not json', False), ('null', False),
                   (json.dumps(dict(tip=B, gates=w.GATES_OK))[:-1] + f', "tip": "{A}"}}', False)]
 
+        carried = dict(tip=A, gates=w.GATES_OK)
+        for tested, documents, exact in (
+            (A, ABSENT, True), (B, ABSENT, False), (B, [], False),
+            (B, ['builds/ticket-1/pr.md'], True), (B, ['builds/ticket-1/'], False),
+            (B, 'builds/ticket-1/pr.md', False), ('c' * 40, [], False), (None, [], False),
+        ):
+            record = dict(carried, tested=tested)
+            if documents is not ABSENT:
+                record['documents'] = documents
+            texts.append((json.dumps(record), exact))
+
         def setup(text):
             def apply(world):
                 world.gates_text = text

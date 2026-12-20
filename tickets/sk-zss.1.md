@@ -2,7 +2,7 @@
 id: sk-zss.1
 title: "Factory merge-types table and protected paths; stage log records the head"
 type: task
-status: open
+status: closed
 priority: 1
 parent: sk-zss
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-19
+close_reason: "Merged in PR 240: factory merge-types table and protected paths, checked by check_factory; stage log records head on build->review and review->publish."
+stage: "end"
 ---
 
 ## For you
@@ -43,3 +43,4 @@ No
 - 2026-12-19 user: Report reviewed. Publish waits for sk-uzq (main's dispatch suite is red) so its base merge is gated on green code.
 - 2026-12-19 user: [instruction 3a512ee9771f] Owner-chat: the owner sees three stalls, which are the finished builds sk-vk9 (t30f), sk-zss.1 (t30m) and sk-a8h (t30r); go-state lists all three as turn_ended. Their publishes waited on the main sync and sk-uzq. That is done now: #238 merged at 7743fb0, local main matches origin, and sk-vaj and sk-uzq are closed. Please review and publish all three now, or say what still blocks each. sk-vk9 report notes: it ran on Haiku although its notes asked for Opus, so the slot paths may need a closer review; and it did not check the nwi.13 JSON against live docket.
 - 2026-12-19 user: [instruction 3a512ee9771f acting] Reviewed all three reports; republishing sk-vk9, then sk-zss.1, then sk-a8h one after another (closeout.py publish, background) now that main is green at 7743fb0. sk-vk9's slot code was read by the coordinator (Haiku build); nwi.13 shapes unverified live, stated in its PR.
+- 2026-12-19 user: [instruction 3a512ee9771f done] sk-vk9 merged in PR 239 and sk-zss.1 in PR 240, both retired; sk-a8h republishing after resolving two doc conflicts with main.

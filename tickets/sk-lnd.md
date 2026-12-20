@@ -2,7 +2,7 @@
 id: sk-lnd
 title: "Builds whose question is refused send it as a file path and wait, never proceed alone"
 type: task
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: ["lesson"]
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "prepare"
+closed: 2026-12-19
+close_reason: "Merged in PR #245"
+stage: "end"
 ---
 
 ## For you
