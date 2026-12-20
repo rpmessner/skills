@@ -247,7 +247,9 @@ elif tool == 'hc':
         for t in terms: t.pop('labels', None)
         print(json.dumps(dict(terminals=terms)))
     elif args[0] == 'run':
-        path.write_text(os.environ['TERMS'])
+        launched = json.loads(os.environ['TERMS'])
+        launched[0]['name'] = args[args.index('--name') + 1]
+        path.write_text(json.dumps(launched))
         print('{"address":"t1"}')
     elif args == ['get', 't9', '--json']:
         print('{"labels":{"role":"coordinator"},"address":"t9","state":"live"}')
@@ -1710,7 +1712,7 @@ No'''
         self.git(self.tree, 'push', '-q', 'origin', 'HEAD:main')
         self.assertEqual(self.cli(*RETIRE).splitlines(), [
             'check_retire x-1: ok', 'sync_main main: ok', 'verify_merged feat/demo: ok',
-            'ticket x-1: closed', 'build_previews build: ok', 'try_it_previews try-it-x-1: ok',
+            'ticket x-1: closed', 'build_previews x-1-build: ok', 'try_it_previews try-it-x-1: ok',
             f'remove_tree {self.tree}: ok', 'remove_branch feat/demo: ok',
             'stage x-1: merge-approval -> integrate', 'stage x-1: integrate -> close-out',
             'stage x-1: close-out -> end'])
@@ -2957,12 +2959,12 @@ fi
             print('- Base SHA:', self.git(self.tree, 'rev-parse', 'HEAD'), file=loop)
         self.env.update(NO_PR='1', ANSWERS='[]')
 
-    def assert_retired_without_changes(self, out):
+    def assert_retired_without_changes(self, out, build_name='build'):
         self.assertIn('retired a build with no changes', out)
         self.assertNotIn('gh pr', self.calls.read_text())
         self.assertNotIn('verify_merged', out)
         self.assertIn('sync_main main: ok', out)
-        self.assertIn('build_previews build: ok', out)
+        self.assertIn(f'build_previews {build_name}: ok', out)
         self.assertIn('try_it_previews try-it-x-1: ok', out)
         self.assertEqual(self.terms.read_text(), '[]')
         self.assertFalse(self.tree.exists())
@@ -3629,7 +3631,7 @@ class FactoryStageTest(CloseoutTest):
 
         out = self.cli(*RETIRE)
 
-        self.assert_retired_without_changes(out)
+        self.assert_retired_without_changes(out, build_name='x-1-build')
         self.assertEqual(self.status.read_text(), 'closed')
         self.assertEqual(self.stages(), [('start', 'select', 'allowed'), ('select', 'prepare', 'allowed'),
                                          ('prepare', 'end', 'allowed')])
@@ -3645,7 +3647,7 @@ class FactoryStageTest(CloseoutTest):
 
         out = self.cli(*KEEP, '--question', 'Proceed?')
 
-        self.assert_retired_without_changes(out)
+        self.assert_retired_without_changes(out, build_name='x-1-build')
         self.assertEqual(self.status.read_text(), 'open')
         self.assertIn('x-1: x-q-123', out)
         calls = self.calls.read_text()
