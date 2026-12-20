@@ -10,6 +10,7 @@ read (which can lift a project pause). stdout is JSON:
   map               Go'd wayfinder tickets and map epics, worked by their map session:
                     never work, slot, outside queue or stalled
   unreported        stopped builds with a current report but no open PR
+  send_back         research reports returned for revision (id, question), if any
   stale_holds       duplicate asks, owner holds beside a pull in review, closed targets, cleared limit holds, or rescope holds over an hour old
   limit_holds       holds waiting on an active provider usage limit in limited.json, if any
   ready_to_resume   limit holds whose model mark has cleared or expired, if any
@@ -20,7 +21,7 @@ read (which can lift a project pause). stdout is JSON:
                     build has a filled brief and an existing recorded worktree
   needs_attention   stopped builds not covered by a wait or review
   skipped           stopped builds needing manual PR checks, if any
-  board             work for grants, finished_epics, needs_design, needs_attention, skipped or unclaimed/unapproved ready tickets, else empty
+  board             work for grants, finished_epics, needs_design, needs_attention, skipped, send_back or unclaimed/unapproved ready tickets, else empty
 Exit 1: read failed (unknown). Hidden marks (3) take precedence over empty (4).
 Exit 0: work with no hidden marks.
 """
@@ -73,7 +74,7 @@ def is_map(row):
     return any(label.startswith('wayfinder:') for label in labels)
 
 
-def hold_time(stamp):
+def docket_time(stamp):
     # Before 3.11 fromisoformat needs an explicit offset and 3 or 6 fractional
     # digits. Match newer Python's truncation of docket's nanoseconds.
     if sys.version_info < (3, 11) and isinstance(stamp, str):
@@ -144,7 +145,7 @@ def hold_state(tickets, asks, in_review, holds):
                    if statuses.get(target) != 'closed')
     stale = []
     for key, hold in holds.items():
-        age = now - hold_time(hold['at'])
+        age = now - docket_time(hold['at'])
         duplicate = hold.get('other_open_ask')
         # The pull request on the owner's Pull requests tab is already the ask.
         beside_pull = hold['waits_on'] == 'owner' and key in in_review
@@ -305,11 +306,43 @@ def board_limit_holds(report):
         holds = active_holds()
         for key in missing:
             model, reason = cleared[key]
-            age_minutes = ((now - hold_time(holds[key]['at'])) // timedelta(minutes=1)
+            age_minutes = ((now - docket_time(holds[key]['at'])) // timedelta(minutes=1)
                            if key in holds and 'at' in holds[key] else 0)
             stale.append({'id': key, 'reason': reason, 'age_minutes': age_minutes,
                           'limit_cleared': True, 'model': model})
     return reports, stale, limit_holds, ready_to_resume
+
+
+def research_send_backs(reports, questions):
+    candidates = {row['id'] for row in reports}
+    latest = {}
+    for question in questions:
+        key = question.get('ticket')
+        if key not in candidates or question.get('kind') != 'review':
+            continue
+        order = (question['created'], question['id'])
+        if key not in latest or order > latest[key][0]:
+            latest[key] = (order, question)
+
+    send_back = {}
+    for row in reports:
+        key = row['id']
+        if key not in latest:
+            continue
+        _, question = latest[key]
+        if question['status'] != 'answered':
+            continue
+        verdict = (question.get('answer') or {}).get('review') or {}
+        if verdict.get('decision') != 'send_back':
+            continue
+        try:
+            modified = Path(row['report']).stat().st_mtime
+        except FileNotFoundError:
+            continue
+        # Docket's verdict has no round or report path. A later report is new work to review.
+        if modified <= docket_time(question['answered']).timestamp():
+            send_back[key] = question['id']
+    return send_back
 
 
 def build_prepared(ticket):
@@ -336,9 +369,16 @@ def build_prepared(ticket):
 
 
 def emit(pending, work, outside, needs_design, attention, skipped, reports, stale, finished,
-         limit_holds=(), ready_to_resume=(), maps=(), slot_waits=(), grants=()):
+         limit_holds=(), ready_to_resume=(), maps=(), slot_waits=(), grants=(), questions=None):
     work = work or bool(grants)
     reports = [row for row in reports if not publishing(row['id']) and not reviewed(row['id'])]
+    send_back = {}
+    if reports:
+        if questions is None:
+            questions = ticket_rows('question', 'ls')
+        send_back = research_send_backs(reports, questions)
+        reports = [row for row in reports if row['id'] not in send_back]
+    work = work or bool(send_back)
     waiting_for_slot = [{'id': key, 'prepared': build_prepared(key)} for key in slot_waits]
     print(json.dumps({"pending_instructions": pending, "go_outside_queue": outside, "board": "work" if work else "empty",
                       **({'granted': grants} if grants else {}),
@@ -347,6 +387,8 @@ def emit(pending, work, outside, needs_design, attention, skipped, reports, stal
                       **({'needs_design': needs_design} if needs_design else {}),
                       "needs_attention": attention, **({'skipped': skipped} if skipped else {}),
                       "unreported": reports, "stale_holds": stale,
+                      **({'send_back': [{'id': key, 'question': question} for key, question in send_back.items()]}
+                         if send_back else {}),
                       **({'limit_holds': list(limit_holds)} if limit_holds else {}),
                       **({'ready_to_resume': list(ready_to_resume)} if ready_to_resume else {}),
                       "finished_epics": finished}, indent=2))
@@ -463,8 +505,8 @@ def main():
         # A second failed PR read must not hide builds flagged for manual checks.
         excluded = {row['id'] for row in skipped}
         asks = {}
-        for rows, field in ((ticket_rows('question', 'ls'), 'status'),
-                            (ticket_rows('step', 'list'), 'state')):
+        questions = ticket_rows('question', 'ls')
+        for rows, field in ((questions, 'status'), (ticket_rows('step', 'list'), 'state')):
             for row in rows:
                 is_open = row[field] == 'open'
                 if 'id' in row:
@@ -483,7 +525,7 @@ def main():
         slot_waits = (key for key, pickup in queued.items() if pickup == 'waiting_for_slot')
         return emit(pending, work, outside, needs_design, attention, skipped, reports, stale, finished,
                     limit_holds=limit_holds, ready_to_resume=ready_to_resume, maps=maps,
-                    slot_waits=slot_waits, grants=grants)
+                    slot_waits=slot_waits, grants=grants, questions=questions)
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
         print(f"go-state: {error}", file=sys.stderr)
         return 1

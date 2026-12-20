@@ -2,7 +2,7 @@
 id: sk-xr6.14
 title: "x-runner rows in factory.yaml, and the factory check enforces the runner house rules"
 type: task
-status: open
+status: closed
 priority: 0
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "merge-approval"
+closed: 2026-12-19
+close_reason: "Merged in PR #246"
+stage: "end"
 ---
 
 ## For you
