@@ -435,7 +435,7 @@ class ModelFallbackTest(unittest.TestCase):
 
     def test_house_refuses_factory_without_x_house_models_block(self):
         manifest = self.factory / 'factory.yaml'
-        manifest.write_text(re.sub(r'(?ms)^x-house:\n.*\Z', '', manifest.read_text()))
+        manifest.write_text(re.sub(r'(?ms)^  models:\n.*?(?=^  \S|^\S|\Z)', '', manifest.read_text()))
         with self.assertRaisesRegex(ValueError, 'missing x-house.models block'):
             fb.house()
 
