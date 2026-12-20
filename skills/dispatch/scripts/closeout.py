@@ -1356,7 +1356,7 @@ def check_retire(a):
     build(a)
     require(a.design_round == a.mockups and (not a.discard_design_branch or a.mockups),
             'use --design-round only and always for a design round')
-    require(a.mockups or (a.close or a.keep or '').strip(), 'supply a reason')
+    require(a.mockups or a.spec_epic or (a.close or a.keep or '').strip(), 'supply a reason')
     if a.waits_on:
         require(a.waits_on not in ([a.ticket] if a.only_primary else a.tickets), 'cannot wait on itself')
         # Like docket hold, accept an open ticket of any configured repo.
@@ -1390,6 +1390,13 @@ def check_retire(a):
     elif not a.unchanged:
         a.merged_pr = merged_pull(a)
         a.merged_url = a.merged_pr['url']
+    if a.spec_epic:
+        require(not a.unchanged and a.tickets == [a.ticket], '--spec-epic needs a merged single-ticket build')
+        epic = json.loads(output('docket', 'show', a.ticket, '--json'))
+        require(epic.get('type') == 'epic' and epic['status'] != 'closed', '--spec-epic needs an open epic')
+        tickets = json.loads(output('docket', 'ls', '--json'))
+        require(any(row.get('parent') == a.ticket and row['status'] != 'closed' for row in tickets),
+                '--spec-epic needs an unfinished child')
     if os.path.lexists(a.tree):
         clean(a)
     if a.terminal:
@@ -1560,6 +1567,9 @@ def ticket(a):
                 holds = json.loads(output('docket', 'hold', '--list', '--json'))
                 if holds.get(target, {}).get('waits_on') == a.merged_url:
                     run('docket', 'release', target)
+    if a.spec_epic:
+        run('docket', 'check')
+        return
     if a.step or a.question:
         # Check every target before changing any ticket.
         for target in targets:
@@ -1720,9 +1730,11 @@ def remove_branch(a):
     delete_branch(a)
     # Retire's last step: the build has left the factory. A design round waits at design for the pick.
     if not a.mockups:
+        evidence = 'retire --spec-epic' if a.spec_epic else (
+            f'retire --close {a.close}' if a.close else f'retire --keep {a.keep}')
         LAUNCH['factory_step'](a.ticket, 'abandoned' if a.unchanged else 'retired',
                                reason='retired without a pull request' if a.unchanged else 'build retired',
-                               evidence=f"retire --close {a.close}" if a.close else f'retire --keep {a.keep}')
+                               evidence=evidence)
         try:
             loop_record.append_scores(document(a.ticket, 'loop'), a.ticket, a.branch)
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
@@ -2238,6 +2250,7 @@ def main():
     tip_target.add_argument('--pull', metavar='URL', help='select an open PR with a build loop')
     reason = retire.add_mutually_exclusive_group(required=True)
     reason.add_argument('--close')
+    reason.add_argument('--spec-epic', action='store_true', help='retire a merged spec build whose ticket became the epic')
     reason.add_argument('--design-round', action='store_true', help='keep tickets open after mockups')
     retire.add_argument('--discard-design-branch', action='store_true', help='discard mockups without image proof')
     forms = '--keep requires exactly one of --step, --question or --waits-on'
@@ -2318,6 +2331,8 @@ def execute(a):
                 result += ' removed ' + ' '.join(detail)
             if effect is ticket and a.mockups:
                 result = 'open for design approval'
+            elif effect is ticket and a.spec_epic:
+                result = 'open for its children'
             elif effect is ticket:
                 result = 'closed' if a.close else 'open on hold' if a.waits_on else f"open, waiting on the owner ({', '.join(a.ask_ids)})"
             if effect is remove_branch and a.unchanged:

@@ -198,12 +198,14 @@ elif tool == 'docket':
         labels = ['design'] if os.getenv('DESIGN') else []
         specified = args[1] in os.getenv('SPECIFIED', '').split()
         print(json.dumps(dict(id=args[1], labels=labels, status=status, parent=os.getenv('EPIC'),
+                              type=os.getenv('PRIMARY_TYPE', 'task') if args[1] == 'x-1' else 'task',
                               visual='specified' if specified else 'yes' if labels else 'no',
                               visual_quote='Align left.\\nKeep it blue.' if specified else None,
                               body=(root/'notes').read_text() if (root/'notes').exists() else '',
                               **({'stage': json.loads((root/'stages').read_text()).get(args[1])}
                                  if (root/'stages').exists() else {}))))
     elif args == ['ls', '--json'] and os.getenv('BOARD_TEST'): print('[]')
+    elif args == ['ls', '--json'] and 'TICKET_ROWS' in os.environ: print(os.environ['TICKET_ROWS'])
     elif args == ['ls', '--json']:
         if os.getenv('FAIL_LS'): sys.exit(96)
         parent = os.environ['EPIC']
@@ -223,6 +225,8 @@ elif tool == 'docket':
             if args[0] == 'release':
                 del holds[args[1]]
             else:
+                if args[1] == 'x-1' and os.getenv('PRIMARY_TYPE') == 'epic':
+                    sys.exit('hold requires a ready approved ticket')
                 holds[args[1]] = dict(reason=args[3], waits_on=args[5])
             path.write_text(json.dumps(holds))
     elif args[0] == 'note' and os.getenv('SAVE_NOTES'):
@@ -3558,6 +3562,82 @@ class FactoryStageTest(CloseoutTest):
                          [('merge-approval', 'integrate'), ('integrate', 'close-out'), ('close-out', 'end')])
         self.assertTrue(all(s[2] == 'allowed' for s in self.stages()))
         self.assertEqual(json.loads((self.root/'stages').read_text())['x-1'], 'end')
+
+    def merge_started_build(self):
+        Path(self.prepare()).write_text(NONVISUAL)
+        self.launch('start', 'x-1')
+        self.report.write_text('tested')
+        self.cli(*PUBLISH, '--gate', 'true')
+        self.git(self.remote, 'update-ref', 'refs/heads/main', 'feat/demo')
+        self.git(self.tree, 'branch', '--unset-upstream')
+
+    def test_retire_merged_spec_epic_keeps_the_epic_open(self):
+        self.merge_started_build()
+        self.status.write_text('open')
+        self.env.update(PRIMARY_TYPE='epic', TICKET_ROWS=json.dumps([
+            dict(id='x-2', parent='x-1', type='task', status='open'),
+        ]))
+        self.assertEqual(json.loads((self.root/'holds').read_text())['x-1']['waits_on'], URL)
+        self.calls.write_text('')
+
+        self.assertIn('ticket x-1: open for its children', self.cli('retire', 'x-1', '--spec-epic'))
+
+        self.assertEqual(self.status.read_text(), 'open')
+        self.assertEqual(json.loads((self.root/'holds').read_text()), {})
+        self.assertNotIn('docket hold x-1 ', self.calls.read_text())
+        self.assertFalse(self.tree.exists())
+        self.assertFalse(self.git(self.repo, 'branch', '--list', 'feat/demo'))
+        self.assertEqual(json.loads(self.terms.read_text()), [])
+        self.assertEqual([s[:2] for s in self.stages()[-3:]],
+                         [('merge-approval', 'integrate'), ('integrate', 'close-out'), ('close-out', 'end')])
+        self.assertTrue(all(s[2] == 'allowed' for s in self.stages()))
+        self.assertEqual(self.stage_log()[-1]['evidence'], 'retire --spec-epic')
+
+    def test_retire_does_not_infer_spec_provenance_from_epic_children(self):
+        self.merge_started_build()
+        self.status.write_text('open')
+        self.env.update(PRIMARY_TYPE='epic', TICKET_ROWS=json.dumps([
+            dict(id='x-2', parent='x-1', type='task', status='open'),
+        ]))
+
+        out = self.cli(*KEEP, '--waits-on', 'x-2', code=1)
+
+        self.assertIn('hold requires a ready approved ticket', out)
+        self.assertTrue(self.tree.exists())
+        self.assertEqual(self.status.read_text(), 'open')
+        self.assertNotEqual(self.stages()[-1][1], 'end')
+
+    def test_spec_epic_refuses_a_build_without_a_pull_request(self):
+        self.prepare_without_start()
+        self.env.update(PRIMARY_TYPE='epic', TICKET_ROWS=json.dumps([
+            dict(id='x-2', parent='x-1', type='task', status='open'),
+        ]))
+
+        self.assertIn('--spec-epic needs a merged single-ticket build',
+                      self.cli('retire', 'x-1', '--spec-epic', code=2))
+
+        self.assertTrue(self.tree.exists())
+
+    def test_spec_epic_refuses_a_code_ticket(self):
+        self.merge_started_build()
+        self.calls.write_text('')
+
+        self.assertIn('--spec-epic needs an open epic', self.cli('retire', 'x-1', '--spec-epic', code=2))
+
+        self.assertTrue(self.tree.exists())
+        self.assertNotEqual(self.stages()[-1][1], 'end')
+
+    def test_spec_epic_refuses_when_only_unrelated_children_are_open(self):
+        self.merge_started_build()
+        self.calls.write_text('')
+        self.env.update(PRIMARY_TYPE='epic', TICKET_ROWS=json.dumps([
+            dict(id='x-2', parent='x-1', type='task', status='closed'),
+            dict(id='x-3', parent='x-9', type='task', status='open'),
+        ]))
+
+        self.assertIn('--spec-epic needs an unfinished child', self.cli('retire', 'x-1', '--spec-epic', code=2))
+
+        self.assertTrue(self.tree.exists())
 
     def test_retire_records_declared_scores_from_the_first_publish(self):
         self.prepare('--self')
