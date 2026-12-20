@@ -160,6 +160,30 @@ x-house:
     - recovery
     - follow-up
     - presenter
+  # OFS scorer files describe judge classifications and benchmark suites replay tasks.
+  # These house declarations use deterministic measurements of recorded builds instead.
+  scorers:
+    first_pass_clean:
+      description: Reached the first publish stage without a fix round.
+      source: first_publish_no_fix
+    fix_rounds:
+      description: Total Fix rounds recorded at retirement.
+      source: recorded_fix_rounds
+    minutes_to_publish:
+      description: Elapsed wall-clock minutes from first build to first publish stage.
+      source: build_to_publish_minutes
+    model_switches:
+      description: Number of Switch model and Fallback model lines.
+      source: model_change_lines
+  benchmark:
+    name: Recent build outcomes
+    worker: builder
+    last: 20
+    scorers:
+      - first_pass_clean
+      - fix_rounds
+      - minutes_to_publish
+      - model_switches
   models:
     fallback:
       - harness: pi

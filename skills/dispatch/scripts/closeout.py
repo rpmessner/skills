@@ -1653,6 +1653,10 @@ def remove_branch(a):
         LAUNCH['factory_step'](a.ticket, 'abandoned' if a.unchanged else 'retired',
                                reason='retired without a pull request' if a.unchanged else 'build retired',
                                evidence=f"retire --close {a.close}" if a.close else f'retire --keep {a.keep}')
+        try:
+            loop_record.append_scores(document(a.ticket, 'loop'), a.ticket, a.branch)
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            print(f'scores not written for {a.ticket}: {exc}', file=sys.stderr)
 
 
 def delete_branch(a):

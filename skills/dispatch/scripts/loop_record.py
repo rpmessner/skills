@@ -259,6 +259,7 @@ def update(ticket, *, model=None, coordinator=None, recovery=None, terminal=None
 
 
 STAGE_LOG_PREFIX = '- Stage log: '
+SCORES_PREFIX = '- Scores: '
 PHASE1_BUILDS = 10  # docs/specs/factory.md decision 6
 TALLY_WINDOW = 5    # the last builds that must have no off-graph step
 
@@ -334,6 +335,76 @@ def current_stage(entries):
         if entry.get('kind') == 'stage':
             return entry['to']
     return None
+
+
+def score_config(factory_dir=FACTORY_DIR):
+    check = _check_factory()
+    manifest = check.parse_yaml_mapping((factory_dir / 'factory.yaml').read_text(encoding='utf-8'))
+    errors = []
+    config = check.scoring_config(manifest, errors)
+    if errors:
+        raise ValueError('; '.join(errors))
+    return config
+
+
+def build_stages(text):
+    """Only the latest build: prepare keeps old stage logs but replaces the build fields."""
+    entries = parse_stage_log(text)
+    if not all(isinstance(entry, dict) for entry in entries):
+        raise ValueError('Stage log entries must be JSON objects')
+    stages = [entry for entry in entries if entry.get('kind') == 'stage']
+    for index in range(len(stages) - 2, -1, -1):
+        if stages[index].get('to') == 'end':
+            return stages[index + 1:]
+    return stages
+
+
+def _publish_minutes(start, publish):
+    try:
+        times = [datetime.strptime(entry['at'], '%Y-%m-%dT%H:%M:%SZ') for entry in (start, publish)]
+    except (KeyError, TypeError, ValueError):
+        return None
+    seconds = (times[1] - times[0]).total_seconds()
+    return seconds / 60 if seconds >= 0 else None
+
+
+def measure_scores(text, stages, sources):
+    build = next((i for i, entry in enumerate(stages) if entry.get('to') == 'build'), None)
+    publish = next((i for i, entry in enumerate(stages) if entry.get('to') == 'publish'), None)
+    clean = minutes = None
+    if build is not None and publish is not None and build < publish:
+        clean = not any(entry.get('to') == 'correct'
+                        or (entry.get('from'), entry.get('to')) == ('try-it', 'build')
+                        for entry in stages[build + 1:publish])
+        minutes = _publish_minutes(stages[build], stages[publish])
+    # Legacy records may say e.g. "1 (round 2: review findings)".
+    rounds = re.search(r'^- Fix rounds: ([0-9]+)(?: \([^\n]*\))?$', text, re.M)
+    values = {
+        'first_publish_no_fix': clean,
+        'recorded_fix_rounds': int(rounds[1]) if rounds else None,
+        'build_to_publish_minutes': minutes,
+        'model_change_lines': len(re.findall(r'^- (?:Switch|Fallback) model: .+$', text, re.M)),
+    }
+    return {name: values[source] for name, source in sources.items()}
+
+
+def append_scores(loop, ticket, branch):
+    sources, _ = score_config()
+    if not sources:
+        return
+    with loop.open('r+', encoding='utf-8') as record:
+        fcntl.flock(record, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        text = record.read()
+        current = fields(text)
+        tickets = current.get('Tickets', current.get('Ticket', ''))
+        if (os.fstat(record.fileno()).st_nlink != 1 or tickets.split()[:1] != [ticket]
+                or current.get('Branch') != branch):
+            raise ValueError(f'inspect existing build: {loop}')
+        if 'Scores' not in current:
+            scores = measure_scores(text, build_stages(text), sources)
+            if text and not text.endswith('\n'):
+                record.write('\n')
+            record.write(SCORES_PREFIX + json.dumps(scores) + '\n')
 
 
 def _note(label, value):
