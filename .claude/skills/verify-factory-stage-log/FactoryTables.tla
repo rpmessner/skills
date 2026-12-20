@@ -57,6 +57,11 @@ StepRows ==
   (<<"publish visible", "try-it">> :> <<"publish">>) @@
   (<<"published", "publish">> :> <<"merge-approval">>) @@
   (<<"retired", "close-out">> :> <<"end">>) @@
+  (<<"review-start", "build">> :> <<"review">>) @@
+  (<<"review-start", "correct">> :> <<"review">>) @@
+  (<<"review-start", "integrate">> :> <<"review">>) @@
+  (<<"review-start", "merge-approval">> :> <<"review">>) @@
+  (<<"review-start", "publish">> :> <<"review">>) @@
   (<<"round", "build">> :> <<"review", "correct">>) @@
   (<<"round", "correct">> :> <<"review", "correct">>) @@
   (<<"round", "integrate">> :> <<"review", "correct">>) @@
@@ -64,6 +69,13 @@ StepRows ==
   (<<"round", "publish">> :> <<"review", "correct">>) @@
   (<<"round", "review">> :> <<"correct">>) @@
   (<<"round", "try-it">> :> <<"build">>) @@
+  (<<"round sent back", "build">> :> <<"review", "build">>) @@
+  (<<"round sent back", "correct">> :> <<"review", "build">>) @@
+  (<<"round sent back", "integrate">> :> <<"review", "build">>) @@
+  (<<"round sent back", "merge-approval">> :> <<"review", "build">>) @@
+  (<<"round sent back", "publish">> :> <<"review", "build">>) @@
+  (<<"round sent back", "review">> :> <<"build">>) @@
+  (<<"round sent back", "try-it">> :> <<"build">>) @@
   (<<"startup design fallback", "prepare">> :> <<"design">>) @@
   (<<"startup fallback", "prepare">> :> <<"build">>)
 ====

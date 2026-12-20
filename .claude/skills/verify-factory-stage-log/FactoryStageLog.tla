@@ -177,16 +177,21 @@ Work ==
   /\ NoLog
   /\ UNCHANGED <<pos, kind, tree, launched, visible, pr, approval, builds>>
 
+\* launch.py review-start: only moves from stages with an edge to review.
+\* At review already, a repeated call is a no-op (stuttering).
+ReviewStart ==
+  /\ Idle /\ tree /\ launched /\ kind \notin Rounds /\ pr # "merged"
+  /\ pos \in {"building", "fixing", "publishing", "awaiting", "approved"}
+  /\ pos' = "reviewing"
+  /\ Log("review-start")
+  /\ UNCHANGED <<kind, tree, launched, commits, visible, pr, approval, builds>>
+
 \* launch.py round: prepared() refuses --self builds and design rounds.
-\* Findings on a report are a fix round (the factory's correct stage). A build
-\* that was already published is sent back to the factory's build stage. Gates
-\* passed with no pull request yet (publishing) is a fix round: correct.
-\* sent back at merge-approval or integrate (before or after Approve) is a fix
-\* round too: correct (FACTORY_STEPS).
-Round ==
+\* Findings lead to correct; an explicit --sent-back returns to build.
+Round(sentBack) ==
   /\ Idle /\ tree /\ launched /\ kind = "build" /\ pr # "merged"
-  /\ pos' = "fixing"
-  /\ Log("round")
+  /\ pos' = IF sentBack THEN "building" ELSE "fixing"
+  /\ Log(IF sentBack THEN "round sent back" ELSE "round")
   /\ UNCHANGED <<kind, tree, launched, commits, visible, pr, approval, builds>>
 
 \* closeout.py publish through its gates step; read_build refuses design rounds.
@@ -246,9 +251,11 @@ RetireBranch ==
   /\ Log("retired")
   /\ UNCHANGED <<kind, commits, visible, pr, approval, builds>>
 
-\* closeout.py retire of a build whose branch never left Base SHA (a.unchanged).
+\* closeout.py retire at Base SHA (a.unchanged): a started build or a prepared-only
+\* build (last stage prepare, no Terminal). --self prepares and starts in one run.
 RetireUnchanged ==
-  /\ Idle /\ tree /\ launched /\ kind \notin Rounds /\ ~commits
+  /\ Idle /\ tree /\ kind \notin Rounds /\ ~commits
+  /\ (launched \/ (~SelfPending /\ stage = "prepare"))
   /\ tree' = FALSE /\ launched' = FALSE
   /\ pos' = "ended"
   /\ Log("abandoned")
@@ -273,7 +280,8 @@ Finished == ~tree /\ builds = MaxBuilds /\ Idle /\ UNCHANGED vars
 
 Next ==
   \/ \E k \in {"build", "self", "round", "selfround"}, v \in BOOLEAN : Prepare(k, v)
-  \/ SelfStart \/ Launch \/ StartupFailed \/ StartupFallback \/ Restart \/ Work \/ Round
+  \/ SelfStart \/ Launch \/ StartupFailed \/ StartupFallback \/ Restart \/ Work \/ ReviewStart
+  \/ \E sentBack \in BOOLEAN : Round(sentBack)
   \/ PublishGates \/ PublishPost \/ OwnerApproves \/ Approved \/ Merge
   \/ RetireTicket \/ RetireBranch \/ RetireUnchanged \/ RetireDesign
   \/ Exit \/ RunPrintedCommand \/ Finished
@@ -294,6 +302,7 @@ At(p, stages) == (Settled /\ pos = p) => stage \in stages
 
 StartTracked    == /\ At("none", {"none"}) /\ At("prepared", {"prepare"}) /\ At("startup-failed", {"prepare"})
                    /\ At("design", {"design"}) /\ At("building", {"build"})
+ReviewTracked   == At("reviewing", {"review"})
 FixRoundTracked == At("fixing", {"correct"})
 PublishTracked  == At("publishing", {"publish"})
 AwaitingTracked == At("awaiting", {"merge-approval"})

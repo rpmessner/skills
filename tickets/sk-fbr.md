@@ -2,7 +2,7 @@
 id: sk-fbr
 title: "Lesson: git commit in a build worktree fails on a held index lock right after git add"
 type: chore
-status: open
+status: closed
 priority: 3
 parent: null
 blocked_by: []
@@ -11,8 +11,9 @@ supersedes: []
 discovered_from: sk-ujc
 labels: ["lesson"]
 created: 2026-12-19
-closed: null
-close_reason: null
+closed: 2026-12-19
+close_reason: "Merged in PR #264"
+stage: "end"
 ---
 
 ## For you

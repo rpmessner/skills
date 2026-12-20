@@ -14,17 +14,20 @@ For `docket ready` and `docket stalled` throughout dispatch, use `--scope <epic>
 
 ## Build
 
-Build without asking again. Run `docket capacity --json` in-repo before and after each launch. Start only `unclaimed` IDs in `next`, and `granted` ones (a held slot), except for design rounds with available capacity per `launch.md`. Null `remaining` grants no slots. Null `running`: Herdr unreadable, retry. Never set Go or limits.
+Build without asking again. Run `docket capacity --json` in-repo before and after each launch. Start only with an unexpired `granted` entry for the ticket and job; see [Launch → Checks and recovery](launch.md#checks-and-recovery). Null `running`: Herdr unreadable, retry. Never set Go or limits.
 
 - `map` pickups (Go'd `wayfinder:*` tickets and their map epics) are worked by the map session: don't launch, hold or count them. Until docket-pvj ships, hold one with `--waits-on <map id>`, never `--waits-on owner`, which files a meaningless owner step.
 
 ### Slots
 
-Leave capacity waits (`waiting_for_slot`) to docket; no hold or owner step. `global limit unset`: tell Ryan once in one line nothing can launch until he sets a build limit.
+1. **Start granted builds first.** On `[docket] Slot granted: <ticket>`, or when `docket capacity --json` lists a matching `granted` entry, run only `python3 "$D/launch.py" start <ticket>` for the prepared build. Start even if `[docket] ready:` names another ticket or `ready --go` still says `waiting_for_slot`. A place in `next` is not a grant. Check the existing `loop.md` for the filled brief and worktree if the pickup has changed to `unclaimed`.
+2. **Prepare while waiting.** For each new delegated Go build with `waiting_for_slot` and no grant or preparation yet, write and review the fills and run the normal [`launch.py go … --from <fills file>`](launch.md#launch-a-build-or-fix-round) this wake. If `go` stops for lack of a slot (for example, `limit reached`), confirm `prepared: true` under `waiting_for_slot` in `go-state.py`. Leave the brief and worktree in place for the grant. If a slot opens during preparation and `go` launches, verify the terminal instead.
+
+Capacity waits need no hold or owner step. `global limit unset`: tell Ryan once in one line nothing can launch until he sets a build limit.
 
 ### Hold
 
-Hold for facts or tickets: `docket hold <id> --reason "<plain words>"`, never `docket stage` (the stage log sets it). For a launched build also log the `hold` event (`SKILL.md` → **Factory**); `hold-limit` logs its own. Keeps Go; no owner flag. Recheck each wake; release ended holds (`docket release <id>`) before launch even if in `next`.
+Hold for facts or tickets: `docket hold <id> --reason "<plain words>"`, never `docket stage` (the stage log sets it). For a launched build also log the `hold` event (`SKILL.md` → **Factory**); `hold-limit` logs its own. Keeps Go; no owner flag. Recheck each wake; release ended holds (`docket release <id>`) before launch even if a slot has been granted.
 
 - An open pull request, question or step on that ticket already counts as waiting on Ryan: never add another ask or an owner hold.
 - Model or harness question: hold only each ticket whose launch depends on the answer with `docket hold <id> --reason "<plain words>" --waits-on <question id>` (never `--waits-on owner` or an unlinked reason), so docket releases it when the question is answered. Never hold unrelated Go tickets or the whole queue; launch other approved work on the next available model per `launch_model()`.

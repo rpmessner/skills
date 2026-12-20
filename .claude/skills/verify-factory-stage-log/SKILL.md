@@ -17,6 +17,7 @@ Rule 1 is the invariant `OnGraph`. Rule 2 is one invariant per place a build can
 | Invariant | The build is | The log must say |
 |---|---|---|
 | `StartTracked` | prepared / in or after a design round / building | `prepare` / `design` / `build` |
+| `ReviewTracked` | in an explicitly started review | `review` |
 | `FixRoundTracked` | in a fix round on review findings | `correct` |
 | `PublishTracked` | past publish's gates, pull request not posted | `publish` |
 | `AwaitingTracked` | waiting for Approve | `merge-approval` |
@@ -36,7 +37,8 @@ Yes if it changes any row here. The first two rows are generated from the code o
 | `From`, `Allowed` | `record_stage` (its `make`), `classify` in `skills/dispatch/scripts/loop_record.py` |
 | `Prepare`, `SelfStart` | `launch.py` `main` (`prepare`/`go` branch), `prepare`, `check_retired` |
 | `Launch`, `Restart` | `launch.py` `start` (its `factory_step` call), `LIFECYCLE` |
-| `Round` | `launch.py` `main` (`round` branch), `prepared`, `prepare_round` |
+| `ReviewStart` | `launch.py review-start` |
+| `Round` | `launch.py` `main` (`round` branch, including `--sent-back`), `prepared`, `prepare_round` |
 | `PublishGates` | `gates`, `read_build` in `skills/dispatch/scripts/closeout.py` |
 | `PublishPost` | `closeout.py` `push`, `post_pull_request` |
 | `Approved` | `closeout.py` `approved`, `require_approval` |
@@ -77,7 +79,7 @@ About 2 seconds. It rewrites `V/FactoryTables.tla` from the code, runs TLC 1.7.4
    python3 .claude/skills/verify-factory-stage-log/replay.py prepare launch publish published approved publish published
    ```
 
-   Procedure names: `prepare`, `launch`, `launch design round`, `round`, `publish`, `publish visible`, `published`, `approved`, `merged`, `retired`, `abandoned`. `FAIL` before a name makes that procedure's next log write fail; `hand:<stage>` runs the printed command. Steps that log nothing (a commit, Ryan's Approve, the merge) have no word.
+   Procedure names: `prepare`, `launch`, `launch design round`, `review-start`, `round`, `round sent back`, `publish`, `publish visible`, `published`, `approved`, `merged`, `retired`, `abandoned`. `FAIL` before a name makes that procedure's next log write fail; `hand:<stage>` runs the printed command. Steps that log nothing (a commit, Ryan's Approve, the merge) have no word.
 3. Decide:
    - The replay shows the same log as the path, and each step can really be run in that order (check the guard in the code the table above names): **a bug in the code.** Report it with the path. Do not edit the model, the rules or `known-findings.txt` to make it pass.
    - A step cannot happen in the code (a guard refuses it), or the replay logs something else: **the model is wrong.** Fix the action's guard in `FactoryStageLog.tla` from the code and say what was wrong.
@@ -107,7 +109,7 @@ No finding is open at this sync commit. Each was replayed on the real code with 
 
 ## Scope
 
-Checked: every order of the actions above for one ticket, up to 2 builds on it and at most 1 failed log write (302 and 1,530 states).
+Checked: every order of the actions above for one ticket, up to 2 builds on it and at most 1 failed log write.
 
 Assumed, not checked:
 - The coordinator logs nothing by hand except the commands an exit report prints, and runs them, in order, before the next procedure.
