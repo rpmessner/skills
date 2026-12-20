@@ -33,7 +33,7 @@ if tool == 'docket' and args[:1] == ['slot']:
         print(' '.join(args), file=calls)
     if args == ['slot', '--help']:
         sys.exit(0 if os.getenv('SLOT') else 2)
-    if args == ['slot', 'ask', 'x-1', 'fix_round', '--json']:
+    if args[:3] == ['slot', 'ask', 'x-1'] and args[3:] in (['fix_round', '--json'], ['after_pick', '--json']):
         print(os.environ['SLOT_REPLY'])
         sys.exit(0)
     if args[1] == 'release':
@@ -1026,11 +1026,11 @@ class CloseoutTest(unittest.TestCase):
         self.assertIn(URL, self.publish())
         self.assertNotIn('create', self.calls.read_text())
 
-    def launch(self, *args):
+    def launch(self, *args, code=0):
         p = subprocess.run([sys.executable, SCRIPT.with_name('launch.py'), *args], cwd=self.repo,
                            env=self.env, capture_output=True, text=True, timeout=10)
-        self.assertEqual(p.returncode, 0, p.stderr)
-        return p.stdout.strip()
+        self.assertEqual(p.returncode, code, p.stdout + p.stderr)
+        return (p.stderr if code else p.stdout).strip()
 
     def prepare(self, *args):
         if '--self' in args and '--design' not in args:
@@ -1054,6 +1054,12 @@ class CloseoutTest(unittest.TestCase):
         self.launch('start', 'x-1')
         (self.tree/'code').write_text('prototype')
         self.git(self.tree, 'commit', '-qam', 'throwaway')
+        self.finish_mockup_terminal()
+
+    def finish_mockup_terminal(self):
+        terms = json.loads(self.terms.read_text())
+        terms[0]['state'] = 'finished'
+        self.terms.write_text(json.dumps(terms))
 
     def test_round_from_unmerged_origin_with_origin_merge(self):
         self.git(self.repo, 'worktree', 'remove', self.tree)
@@ -1069,6 +1075,7 @@ class CloseoutTest(unittest.TestCase):
         self.launch('start', 'x-1')
         self.git(self.tree, 'merge', '-q', '--no-edit', 'origin/viewer')
         self.git(self.tree, 'commit', '-qm', 'prototype', '--allow-empty')
+        self.finish_mockup_terminal()
 
         assets = self.root/'assets'
         self.git(self.repo, 'worktree', 'add', '--quiet', '--detach', assets)
@@ -1162,9 +1169,7 @@ class CloseoutTest(unittest.TestCase):
         self.cli(*retire, code=2)
         self.assertTrue(self.git(self.repo, 'branch', '--list', 'feat/demo'))
 
-    def test_round_to_publish(self):
-        self.mockups()
-        retire = ('retire', 'x-1', '--design-round')
+    def round_image(self):
         asset = self.root/'assets'
         self.git(self.repo, 'worktree', 'add', '--quiet', '--detach', asset)
         self.git(asset, 'switch', '-q', '--orphan', 'pr-assets')
@@ -1174,7 +1179,75 @@ class CloseoutTest(unittest.TestCase):
         self.git(asset, 'add', '.')
         self.git(asset, 'commit', '-qm', 'mockups')
         pin = self.git(asset, 'rev-parse', 'HEAD')
-        url = f'https://github.com/test/demo/blob/{pin}/x-1/badge/plan.png?raw=true'
+        return asset, f'https://github.com/test/demo/blob/{pin}/x-1/badge/plan.png?raw=true'
+
+    def answered_round(self):
+        self.mockups()
+        asset, url = self.round_image()
+        self.git(asset, 'push', '-q', 'origin', 'pr-assets')
+        self.report.write_text(f'Image: {url}\n')
+        proposal = 'e' * 64
+        question = dict(id='x-q-1', ticket='x-1', kind='design', status='answered',
+                        answer={'pick': ['Keep colour']}, evidence=[url],
+                        design_options={'Keep colour': {'badge': {'after': url}}})
+        self.env.update(ANSWERS=json.dumps([question]), DESIGN=json.dumps(dict(
+            question, proposal=proposal, design_approved=True, approved_option='Keep colour')))
+        return f'x-1 x-q-1 {proposal} Keep colour'
+
+    def test_design_retire_does_not_overwrite_an_earlier_archive(self):
+        self.answered_round()
+        earlier = self.git(self.repo, 'rev-parse', 'HEAD')
+        self.git(self.repo, 'branch', 'archive/feat/demo', earlier)
+        tip = self.git(self.tree, 'rev-parse', 'HEAD')
+        self.cli('retire', 'x-1', '--design-round')
+        self.assertEqual(self.git(self.repo, 'rev-parse', 'refs/heads/archive/feat/demo'), earlier)
+        self.assertEqual(self.git(self.repo, 'rev-parse', 'refs/heads/archive/feat/demo-2'), tip)
+
+    def test_go_after_pick_names_the_retire_command_then_launches(self):
+        pick = self.answered_round()
+        self.env.update(SLOT='1', SLOT_JOB='after_pick', SLOT_REPLY='{"state":"granted"}')
+        fills = self.root/'fills.md'
+        template = (SCRIPT.parents[1]/'brief-template.md').read_text()
+        fills.write_text(''.join(f'## {heading}\n{pick if heading == "Design" else heading}\n'
+                                 for heading in re.findall(r'<<FILL: (.*?)>>', template)))
+        go = ('go', 'x-1', '--name', 'build', '--branch', 'feat/demo', '--from', str(fills))
+        loop = self.docs/'loop.md'
+        previous = loop.read_text()
+        self.assertIn('closeout.py retire x-1 --design-round', self.launch(*go, code=2))
+        self.assertEqual(loop.read_text(), previous)
+        self.assertEqual((self.tree/'code').read_text(), 'prototype')
+        tip = self.git(self.tree, 'rev-parse', 'HEAD')
+        self.assertIn('archived as archive/feat/demo', self.cli('retire', 'x-1', '--design-round'))
+        self.assertEqual(self.git(self.repo, 'rev-parse', 'refs/heads/archive/feat/demo'), tip)
+        self.assertEqual(self.launch(*go).splitlines()[-1], 't1')
+        self.assertEqual((self.tree/'code').read_text(), 'old')
+        self.assertEqual(self.stage_log()[-1]['to'], 'build')
+        self.assertEqual(json.loads(self.terms.read_text())[0]['state'], 'live')
+
+    def test_retire_keeps_a_dirty_answered_design_round(self):
+        self.answered_round()
+        self.terms.write_text('[]')
+        (self.tree/'code').write_text('unsaved prototype edits')
+        refusal = self.cli('retire', 'x-1', '--design-round', code=2)
+        self.assertIn('dirty worktree', refusal)
+        self.assertEqual((self.tree/'code').read_text(), 'unsaved prototype edits')
+        self.assertFalse(self.git(self.repo, 'branch', '--list', 'archive/feat/demo'))
+
+    def test_retire_keeps_a_live_answered_design_round(self):
+        self.answered_round()
+        self.terms.write_text(json.dumps(self.terminals))
+        terms = self.terms.read_text()
+        refusal = self.cli('retire', 'x-1', '--design-round', code=2)
+        self.assertIn('live terminal t1', refusal)
+        self.assertEqual(self.terms.read_text(), terms)
+        self.assertTrue(self.tree.is_dir())
+        self.assertFalse(self.git(self.repo, 'branch', '--list', 'archive/feat/demo'))
+
+    def test_round_to_publish(self):
+        self.mockups()
+        retire = ('retire', 'x-1', '--design-round')
+        asset, url = self.round_image()
+        pin = self.git(asset, 'rev-parse', 'HEAD')
         self.report.write_text(f'Image: {url}\n')
         self.cli(*retire, code=2)  # local only
         self.git(asset, 'push', '-q', 'origin', 'pr-assets')
@@ -1189,7 +1262,7 @@ class CloseoutTest(unittest.TestCase):
         loop = self.docs/'loop.md'
         before_retire = loop.read_text()
         question = dict(id='x-q-1', ticket='x-1', kind='design', status='open')
-        for questions in ([], [dict(question, status='answered')], [dict(question, kind='confirm')]):
+        for questions in ([], [dict(question, status='withdrawn')], [dict(question, kind='confirm')]):
             with self.subTest(questions=questions):
                 self.env['ANSWERS'] = json.dumps(questions)
                 refusal = self.cli(*retire, code=2)
