@@ -2,7 +2,7 @@
 id: sk-xr6.28
 title: "Builder rules: run the recorded gates in their own terminal"
 type: task
-status: open
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-20
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-20
+close_reason: "Merged in PR #271: builder rules run the recorded gates in their own terminal; drill 1/3 to 3/3."
+stage: "end"
 ---
 
 ## For you
