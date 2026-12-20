@@ -8,11 +8,14 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import signal
 import subprocess
 import sys
 import time
 from uuid import uuid4
+
+from hc_version import TESTED_HC_VERSION, hc_version
 
 
 REPO_PROMPT = (
@@ -376,6 +379,19 @@ def start(repo, name, role, space, session, agent, model, headless, scope, *, ti
     return json.loads(result)['address']
 
 
+def warn_untested_hc():
+    try:
+        version = hc_version()
+    except (OSError, subprocess.SubprocessError, ValueError):
+        warning = 'could not read hc --version'
+    else:
+        if version == TESTED_HC_VERSION:
+            return
+        warning = f'untested {version} (tested: {TESTED_HC_VERSION})'
+    check = shlex.quote(str(Path(__file__).resolve().with_name('hc-contract.py')))
+    print(f'coordinator-start: warning: {warning}; run python3 {check}', file=sys.stderr)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('repo', nargs='?')
@@ -430,6 +446,8 @@ def main():
         parser.error('--global cannot be used with a repo')
     if args.issue and args.headless:
         return headless_issue(args)
+    if not args.issue:
+        warn_untested_hc()
     launch(args)
 
 
