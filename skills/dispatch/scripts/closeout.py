@@ -463,6 +463,10 @@ def check_captures(a, approvals):
 
 def lock_build(a):
     build(a)
+    lock_build_tickets(a)
+
+
+def lock_build_tickets(a):
     for ticket_id in sorted(set(a.tickets)):
         path = safe_path(Path.cwd(), Path('.git') / f'dispatch-publish-{ticket_id}.lock')
         lock = a.locks.enter_context(path.open('a'))
@@ -844,7 +848,7 @@ def carry_pass(a, tip):
     save_record(record, dict(a.receipt, tested=tested, base=a.target, tip=tip))
 
 
-def gates(a):
+def gates(a, *, record_path=None):
     if a.receipt:
         clean(a)
         require(git(a.tree, 'rev-parse', 'HEAD') == a.head, 'commit changed before reuse')
@@ -854,7 +858,7 @@ def gates(a):
                 gate_check(a, a.head, 'pass', a.pr.parent/'gates.json', tested=tested)
             carry_pass(a, a.head)
     else:
-        record = safe_path(Path.cwd(), a.pr.parent/'gates.json')
+        record = record_path if record_path is not None else safe_path(Path.cwd(), a.pr.parent/'gates.json')
         record.unlink(missing_ok=True)  # A failed rerun must not leave a green receipt.
         results = run_gates(a, a.tree, a.branch, a.head)
         base_source = 'local_tracking_ref' if a.command == 'gate' else 'origin'
@@ -1114,11 +1118,10 @@ def passing(check):
 
 
 RECORDS_ONLY = 'records_only'
+APPROVAL_CARRIED = 'approval_carried'
 
 
-def require_approval(a, url, *, listed_head=None):
-    """Return the pinned merge command and the approval: the owner's approved_at (parsed for queue),
-    or RECORDS_ONLY when docket allowed the head without an owner."""
+def pull_target(url):
     pull = re.fullmatch(r'https://github\.com/([A-Za-z0-9_-]+)/([A-Za-z0-9_.-]+)/pull/([1-9][0-9]*)', url)
     require(pull and pull[2] not in ('.', '..') and int(pull[3]) < 2**64, 'invalid pull request URL')
     target = query('pull', 'checkout', url)
@@ -1135,8 +1138,25 @@ def require_approval(a, url, *, listed_head=None):
     # GH_REPO or gh's default remote can redirect a bare PR number.
     target_url = output('gh', 'repo', 'view', '--json', 'url', '--jq', '.url')
     require(target_url == url.rsplit('/pull/', 1)[0], 'gh target differs from the pull request repo')
-    repo = f'{pull[1]}/{pull[2]}'
-    view = json.loads(output('gh', 'pr', 'view', pull[3], '--repo', repo, '--json',
+    return f'{pull[1]}/{pull[2]}', pull[3]
+
+
+def report_blockers(record, url, head):
+    if not isinstance(record, dict) or record.keys() != {
+            'version', 'pull', 'head', 'approved', 'reason', 'approved_at', 'blockers'}:
+        return
+    blockers = record['blockers']
+    if (type(record['version']) is int and record['version'] == 1 and record['pull'] == url
+            and record['head'] == head and record['approved'] is False and record['reason'] == 'blocked'
+            and record['approved_at'] is None and isinstance(blockers, list) and blockers
+            and all(isinstance(b, str) and re.fullmatch(r'[\w][\w.-]*', b) for b in blockers)):
+        raise ValueError(f'{url}: blocked by {", ".join(blockers)}')
+
+
+def require_approval(a, url, *, listed_head=None):
+    """Return the pinned command and the owner time (parsed for queue), or an approved verdict marker."""
+    repo, number = pull_target(url)
+    view = json.loads(output('gh', 'pr', 'view', number, '--repo', repo, '--json',
                              'state,baseRefName,baseRefOid,headRefName,headRefOid,statusCheckRollup'))
     require(view['state'] == 'OPEN' and view['baseRefName'] == a.base, 'need an open PR into ' + a.base)
     if a.pull is None:
@@ -1149,11 +1169,18 @@ def require_approval(a, url, *, listed_head=None):
     if a.command != 'queue':
         require(checks_pass, 'PR checks missing, pending or failed')
     need = f"{url}: owner must press Approve on docket's Pull requests tab for the current head"
+    lookup_error = None
     try:
-        raw = subprocess.check_output(['docket', 'pull', 'show', url, '--json'], stderr=subprocess.PIPE, timeout=10)
+        try:
+            raw = subprocess.check_output(['docket', 'pull', 'show', url, '--json'], stderr=subprocess.PIPE, timeout=10)
+        except subprocess.CalledProcessError as exc:
+            raw, lookup_error = exc.stdout or b'', exc
         record = json.loads(raw.decode('utf-8'), object_pairs_hook=unique_keys)
     except (OSError, subprocess.SubprocessError, ValueError, RecursionError) as exc:
         raise ValueError(f'approval lookup failed; {need}') from exc
+    report_blockers(record, url, view['headRefOid'])
+    if lookup_error is not None:
+        raise ValueError(f'approval lookup failed; {need}') from lookup_error
     if (a.command == 'queue' and isinstance(record, dict) and record.get('approved') is False
             and record.get('reason') in ('missing', 'stale') and record.get('pull') == url):
         return None, None
@@ -1161,8 +1188,10 @@ def require_approval(a, url, *, listed_head=None):
     # docket-0my: records_only allows a pull changing only records into the work branch of a
     # project with records_merge on, once its required checks pass. No owner time applies.
     # Only `approved` takes it; hand-over and queue still need the owner's Approve.
-    allowed = ('owner_approved', RECORDS_ONLY) if a.command == 'approved' else ('owner_approved',)
-    require(isinstance(record, dict) and record.keys() - {'approved_at'} == required
+    allowed = ('owner_approved', RECORDS_ONLY, APPROVAL_CARRIED) if a.command == 'approved' else ('owner_approved',)
+    carried = isinstance(record, dict) and record.get('reason') == APPROVAL_CARRIED
+    optional = {'approved_at', 'approved_head'} if carried else {'approved_at'}
+    require(isinstance(record, dict) and record.keys() - optional == required
             and type(record['version']) is int and record['version'] == 1 and record['pull'] == url
             and isinstance(record['head'], str) and re.fullmatch('[0-9a-f]{40}', record['head'])
             and record['head'] == view['headRefOid']
@@ -1173,9 +1202,13 @@ def require_approval(a, url, *, listed_head=None):
         at = RECORDS_ONLY
     elif a.command == 'queue' or at is not None:
         at = merge_queue.parse_approved_at(url, at)
+    if carried:
+        source = record.get('approved_head')
+        require(isinstance(source, str) and re.fullmatch('[0-9a-f]{40}', source), need)
+        at = APPROVAL_CARRIED
     if a.command == 'queue':
         require(checks_pass, f'{url}: PR checks missing, pending or failed')
-    return f"gh pr merge {pull[3]} --merge --repo {repo} --match-head-commit {record['head']}", at
+    return f"gh pr merge {number} --merge --repo {repo} --match-head-commit {record['head']}", at
 
 
 def build_pull(a):
@@ -1192,13 +1225,13 @@ def build_pull(a):
     return pr
 
 
-def session_scope(*, coordinator=False):
+def session_scope(*, coordinator=None):
     address = os.environ.get('HC_TERMINAL_ID')
     if not address:
         return None
     labels = LAUNCH['terminal_labels'](address)
     if coordinator:
-        require(labels.get('role') == 'coordinator', 'hand-over requires a coordinator')
+        require(labels.get('role') == 'coordinator', f'{coordinator} requires a coordinator')
     return LAUNCH['initiative'](address, labels)
 
 
@@ -1220,7 +1253,8 @@ def approved(a):
             print(f'already merged {url}')
             return
         command, at = require_approval(a, url, listed_head=pr['headRefOid'])
-        reason = 'docket allowed this head as records only' if at == RECORDS_ONLY else 'owner approved this head'
+        reason = {RECORDS_ONLY: 'docket allowed this head as records only',
+                  APPROVAL_CARRIED: 'docket carried owner approval to this head'}.get(at, 'owner approved this head')
         LAUNCH['factory_step'](a.ticket, 'approved', reason=reason,
                                evidence=f"{url} at {pr['headRefOid']}")
     print(f'approved {url}')
@@ -1244,7 +1278,7 @@ def handover_note(url, head):
 
 
 def hand_over(a):
-    scope = session_scope(coordinator=True)
+    scope = session_scope(coordinator='hand-over')
     require(scope, 'hand-over requires an initiative coordinator')
     with git_phase(a):
         build(a)
@@ -1873,6 +1907,141 @@ def trial_tree(a, start):
                     run('git', 'worktree', 'remove', '--force', tree)
 
 
+def tip_merge_view(a):
+    repo, number = pull_target(a.url)
+    view = json.loads(output('gh', 'pr', 'view', number, '--repo', repo, '--json',
+                             'url,state,baseRefName,headRefName,headRefOid,isCrossRepository,'
+                             'mergeStateStatus,statusCheckRollup'))
+    require(view['url'] == a.url and view['state'] == 'OPEN' and view['isCrossRepository'] is False
+            and view['baseRefName'] == a.base, f'need an open same-repo PR into {a.base}')
+    return view
+
+
+def build_ticket_for_branch(branch):
+    tickets = [path.parent.name for path in Path('builds').glob('*/loop.md')
+               if loop_record.fields(safe_path(Path.cwd(), path).read_text()).get('Branch') == branch]
+    require(len(tickets) == 1, f'need exactly one build loop for {branch}')
+    return tickets[0]
+
+
+def check_tip_merge_need(view):
+    state, checks = view.get('mergeStateStatus'), view.get('statusCheckRollup')
+    if state == 'DIRTY':
+        return
+    if isinstance(checks, list) and all(isinstance(c, dict) for c in checks):
+        failed = any(c.get('state') in ('FAILURE', 'ERROR') or (
+            c.get('status') == 'COMPLETED' and c.get('conclusion') in (
+                'FAILURE', 'CANCELLED', 'TIMED_OUT', 'ACTION_REQUIRED', 'STALE', 'STARTUP_FAILURE')) for c in checks)
+        if failed and state in ('BEHIND', 'BLOCKED', 'UNSTABLE'):
+            return
+        if state == 'BEHIND' and not failed and all(passing(c) or c.get('state') in ('PENDING', 'EXPECTED')
+                or c.get('status') in ('IN_PROGRESS', 'QUEUED', 'PENDING', 'WAITING', 'REQUESTED') for c in checks):
+            raise ValueError('only behind; nothing to do')
+    raise ValueError(f'cannot confirm a conflict or failing checks (GitHub merge state: {state})')
+
+
+def check_tip_merge_head(a, view):
+    require(view['headRefName'] == a.branch and view['headRefOid'] == a.head
+            and git('.', 'rev-parse', 'refs/remotes/origin/' + a.branch) == a.head,
+            'PR head differs from origin or the recorded head; review and publish again')
+    clean(a)
+    require(git(a.tree, 'rev-parse', 'HEAD') == a.head, 'build head differs from the PR; review and publish again')
+
+
+def check_tip_merge(a):
+    scope = session_scope(coordinator='tip-merge')
+    if a.pull is not None:
+        checkout(a)
+        a.url = a.pull
+        view = tip_merge_view(a)
+        a.ticket = build_ticket_for_branch(view['headRefName'])
+        require(re.fullmatch(r'[a-zA-Z0-9][\w.-]*', a.ticket), 'invalid ticket in build path')
+        read_build(a)
+        lock_build_tickets(a)
+        a.head = view['headRefOid']
+    else:
+        lock_build(a)
+        listed = build_pull(a)
+        a.url, a.head = listed['url'], listed['headRefOid']
+        view = tip_merge_view(a)
+    require(a.scope == scope, 'build outside coordinator scope')
+    require(not a.mockups, 'a design round never publishes')
+    instruct.check_stops(a.tickets)
+    require(isinstance(a.head, str) and re.fullmatch('[0-9a-f]{40}', a.head), 'invalid PR head')
+    check_tip_merge_need(view)
+    check_tip_merge_head(a, view)
+    require(git(a.tree, 'merge-base', a.head, a.target) != a.target, 'PR already includes the base tip')
+    a.gate = require_gates(a, a.head)
+
+
+def tip_merge_round(a, detail):
+    message = f'Tip merge of {a.base} at {a.target} into {a.url} at {a.head} failed. Nothing was pushed.'
+    if not a.terminal:
+        raise ValueError(f'{message} No build terminal; fix and publish again.\n{detail}')
+    with tempfile.TemporaryDirectory() as folder:
+        findings = Path(folder)/'findings.md'
+        excerpt = '\n'.join('    ' + line for line in detail.splitlines())
+        findings.write_text(f'## This round\n{message}\nFix the failure in the build worktree and report again.\n\n'
+                            f'{excerpt}\n', encoding='utf-8')
+        try:
+            output(sys.executable, str(SCRIPTS/'launch.py'), 'round', a.ticket, '--from', str(findings))
+        except subprocess.CalledProcessError as exc:
+            error = os.fsdecode((exc.stdout or b'') + (exc.stderr or b'')).strip()
+            raise ValueError(f'{message}\n{detail}\nCould not send a fix round: {error}') from exc
+    raise ValueError(f'{message} Sent a fix round to {a.ticket}.\n{detail}')
+
+
+def gate_tip_merge(a):
+    instruct.check_stops(a.tickets)
+    try:
+        with trial_tree(a, a.head) as tree:
+            try:
+                run('git', 'merge', '--no-ff', '--no-edit', a.target, cwd=tree)
+            except subprocess.CalledProcessError as exc:
+                if Path(git(tree, 'rev-parse', '--absolute-git-dir'), 'MERGE_HEAD').exists():
+                    run('git', 'merge', '--abort', cwd=tree)
+                detail = os.fsdecode((exc.stdout or b'') + (exc.stderr or b'')).strip()
+                raise TipMergeFailure(f'git merge failed:\n{detail}') from exc
+            a.merged = git(tree, 'rev-parse', 'HEAD')
+            require(git(tree, 'show', '-s', '--format=%P', a.merged) == f'{a.head} {a.target}',
+                    'expected exactly one merge commit')
+            trial = argparse.Namespace(**vars(a))
+            trial.tree, trial.branch, trial.head, trial.receipt = tree, '', a.merged, None
+            receipt = tree.parent/'gates.json'
+            try:
+                clean(trial)
+                gates(trial, record_path=receipt)
+            except GateFailure as exc:
+                raise TipMergeFailure(f'gate failed at {a.merged}; log: {Path.cwd()/exc.path}') from exc
+            except ValueError as exc:
+                raise TipMergeFailure(f'gate invalidated {a.merged}: {exc}') from exc
+            a.merge_receipt = json.loads(receipt.read_text())
+    except TipMergeFailure as exc:
+        tip_merge_round(a, str(exc))
+
+
+class TipMergeFailure(ValueError):
+    """A merge or gate failure to send back after the trial worktree is removed."""
+
+
+def push_tip_merge(a):
+    require(checkout_base(a, refresh=True) == (a.default, a.base, a.target), 'base moved; rerun tip-merge')
+    view = tip_merge_view(a)
+    check_tip_merge_head(a, view)
+    check_tip_merge_need(view)
+    receipt = safe_path(Path.cwd(), a.pr.parent/'gates.json')
+    ref = 'refs/heads/' + a.branch
+    require(git(a.tree, 'ls-remote', '--heads', 'origin', ref) == f'{a.head}\t{ref}',
+            'origin PR branch moved; inspect it before retrying')
+    instruct.check_stops(a.tickets)
+    run('git', 'merge', '--ff-only', a.merged, cwd=a.tree)
+    clean(a)
+    require(git(a.tree, 'rev-parse', 'HEAD') == a.merged, 'gated commit changed before push')
+    submit(a, 'git', 'push', '-u', 'origin', f'{a.branch}:{a.branch}', cwd=a.tree)
+    save_record(receipt, a.merge_receipt)
+    print(f'{a.url} pushed at {a.merged}')
+
+
 def regate(a):
     path = safe_path(Path.cwd(), a.pr.parent/'gates.json')
     path.unlink(missing_ok=True)  # Even a same-base rerun can fail.
@@ -1999,6 +2168,7 @@ PLANS = {
     'install': (check_install, install),
     'gate': (check_gate, gates),
     'regate': (check_regate, regate),
+    'tip-merge': (check_tip_merge, gate_tip_merge, push_tip_merge),
     'publish': (check_publish, merge, documents, gates, push, pull_request),
     'records': (check_records, records_tree, records_commit, push, pull_request, remove_tree),
     'retire': (check_retire, sync_main, verify_merged, ticket, remove_issue_chats, build_previews, try_it_previews,
@@ -2048,6 +2218,10 @@ def main():
     approval = commands.add_parser('approved').add_mutually_exclusive_group(required=True)
     approval.add_argument('ticket', nargs='?')
     approval.add_argument('--pull', metavar='URL', help='check a pull request without a build loop')
+    tip = commands.add_parser('tip-merge', help='gate and push a clean merge of the base into an open build PR')
+    tip_target = tip.add_mutually_exclusive_group(required=True)
+    tip_target.add_argument('ticket', nargs='?')
+    tip_target.add_argument('--pull', metavar='URL', help='select an open PR with a build loop')
     reason = retire.add_mutually_exclusive_group(required=True)
     reason.add_argument('--close')
     reason.add_argument('--design-round', action='store_true', help='keep tickets open after mockups')
@@ -2105,8 +2279,9 @@ def execute(a):
         try:
             # Keep a consistent checkout across adjacent Git steps. Sync takes
             # its own lock; gates and waits must not retain the checkout.
-            if effect in (queue, hand_over, documents, gates, regate, install, sync_main, ticket, build_previews,
-                          try_it_previews, remove_issue_chats, remove_terminals, remove_scratch, pull_request):
+            if effect in (queue, hand_over, documents, gates, gate_tip_merge, regate, install, sync_main, ticket,
+                          build_previews, try_it_previews, remove_issue_chats, remove_terminals, remove_scratch,
+                          pull_request):
                 if checkout_phase:
                     checkout_phase.close()
                     checkout_phase = None

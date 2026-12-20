@@ -6,7 +6,7 @@ explorer in check.py may let the world change. What each fake answers is copied 
   gh pr list / gh pr view     GitHub: one open or closed pull request with one head
   docket pull show            docket crates/docket-cli/src/pull.rs `lookup` and `show`,
                               crates/docket-core/src/pull/receipt/store.rs `check`,
-                              `merge_verdict` and `allows_records` (docket-0my)
+                              `merge_verdict`, `approval_pull`, `allows_pull`, `allows_records` and `open_blockers`
   gh pr merge --match-head-commit   GitHub merges only an open pull request whose head is the pin
 """
 import importlib.util
@@ -29,6 +29,7 @@ OWNER_REPO, NUMBER = 'o/r', '7'
 URL = f'https://github.com/{OWNER_REPO}/pull/{NUMBER}'
 BASE, BRANCH, TICKET = 'main', 'feat/t-1-change', 't-1'
 AT = '2026-12-19T10:00:00.123456789Z'
+BLOCKERS = ['t-2', 'other-1.3']
 GREEN = [{'status': 'COMPLETED', 'conclusion': 'SUCCESS'}, {'state': 'SUCCESS'}]
 RED = [{'status': 'COMPLETED', 'conclusion': 'SUCCESS'}, {'status': 'IN_PROGRESS', 'conclusion': ''}]
 GATES_OK = [{'command': 'python3 scripts/check.py', 'exit': 0, 'time': '1s'}]
@@ -39,10 +40,11 @@ class Unmodelled(Exception):
 
 
 class Start(tuple):
-    """live head, open, base, approved heads, green heads, gates.json tip, records-only heads.
-    A records-only head changes nothing outside records; a push cannot change what a commit holds."""
+    """Live head, state, base, receipts, green heads, gated tip, records-only heads, whether B
+    can carry A on BASE, the checkout policy and blocker state. Commit facts never change on push."""
     __slots__ = ()
-    live, open, base, receipts, green, gates, records = (property(lambda s, i=i: s[i]) for i in range(7))
+    live, open, base, receipts, green, gates, records, clean_merge, policy, blockers = (
+        property(lambda s, i=i: s[i]) for i in range(10))
 
     def words(self):
         def names(heads):
@@ -50,15 +52,20 @@ class Start(tuple):
         return (f"start: head {NAME[self.live]}, {'open' if self.open else 'closed'} into {self.base}; "
                 f"owner approved: {names(self.receipts)}; checks pass on: {names(self.green)}; "
                 f"gates.json: {'passing at ' + NAME[self.gates] if self.gates else 'absent'}; "
-                f"records only: {names(self.records)}")
+                f"records only: {names(self.records)}; B can carry A: {self.clean_merge}; "
+                f"{self.policy} checkout; blockers: {self.blockers}")
 
 
 def starts():
     subsets = [frozenset(s) for s in ((), (A,), (B,), HEADS)]
-    return [Start((A, is_open, base, receipts, green, gates, records))
+    empty = subsets[0]
+    shapes = [(A, empty, False, 'open', 'none'), (A, subsets[1], False, 'recorded', 'open'),
+              (A, subsets[2], False, 'unrecorded', 'none'), (B, empty, True, 'open', 'none'),
+              (B, empty, True, 'recorded', 'unreadable')]
+    return [Start((head, is_open, base, receipts, green, gates, records, clean_merge, policy, blockers))
             for is_open in (True, False) for base in (BASE, 'release')
             for receipts in subsets for green in subsets for gates in (None, A, B)
-            for records in subsets[:3]]
+            for head, records, clean_merge, policy, blockers in shapes]
 
 
 class World:
@@ -67,13 +74,15 @@ class World:
         self.pick, self.budget = pick, budget
         self.live, self.open, self.base = start.live, start.open, start.base
         self.receipts, self.green, self.records = set(start.receipts), set(start.green), start.records
+        self.clean_merge, self.policy, self.blockers = start.clean_merge, start.policy, start.blockers
+        self.was_allowed = set()
         self.gates = None
         self.merged = None
         self.trace = [start.words()]
         self.changes = 0
         self.reads = 0
         # Facts that were true at some moment. A pin is judged against these.
-        self.was_green, self.was_gated, self.was_head, self.was_records = set(), set(), set(), set()
+        self.was_green, self.was_gated, self.was_head = set(), set(), set()
         self.docket_answer = self.gates_text = self.view_edit = None
         self.set_gates(start.gates)
         self.note()
@@ -84,9 +93,6 @@ class World:
             self.was_gated.add(self.gates)
         if self.open and self.base == BASE:
             self.was_head.add(self.live)
-            # BASE stands for the work branch of a project with records_merge on.
-            if self.live in self.records and self.live in self.green:
-                self.was_records.add(self.live)
 
     on_disk = None  # (folder, text) last written, to skip rewriting the same file
 
@@ -124,6 +130,10 @@ class World:
         if self.merged is None:
             acts.append((f"the pull request is {'closed' if self.open else 'reopened'}",
                          lambda: setattr(self, 'open', not self.open)))
+        if self.blockers == 'unreadable':
+            acts.append(('a foreign blocker becomes readable (open)', lambda: setattr(self, 'blockers', 'open')))
+        if self.blockers == 'open':
+            acts.append(('the ticket blockers close', lambda: setattr(self, 'blockers', 'none')))
         new_base = 'release' if self.base == BASE else BASE
         acts.append((f'the pull request is retargeted to {new_base}', lambda: setattr(self, 'base', new_base)))
         return acts
@@ -173,17 +183,38 @@ class World:
         say = self.read('docket pull show (approval records)')
         if state != 'OPEN':
             reason = 'closed'
+        elif self.policy == 'unrecorded':
+            reason = 'unrecorded'
+        elif self.policy == 'recorded' and base != BASE:
+            reason = 'wrong_target'
         elif head in self.receipts:
             reason = 'owner_approved'
+        elif base == BASE and head == B and self.clean_merge and A in self.receipts:
+            reason = 'approval_carried'
         else:
             reason = 'stale' if self.receipts else 'missing'
-            # allows_records: the owner refusal gives way only into the work branch, for a
-            # pull changing only records, and then the required checks decide.
-            if base == BASE and head in self.records:
-                reason = 'records_only' if green else 'checks_pending'
-        say(f'head {NAME[head]}, {reason}')
-        return json.dumps(dict(version=1, pull=URL, head=head, approved=reason in ('owner_approved', 'records_only'),
-                               approved_at=AT if reason == 'owner_approved' else None, reason=reason)).encode()
+        # `records` marks a nonempty file list wholly under tickets/ or builds/. A work-branch
+        # project can allow it even for an unrecorded pull, but not off-target or before checks pass.
+        if reason in ('missing', 'stale', 'unrecorded') and base == BASE and head in self.records:
+            reason = 'records_only' if green else 'checks_pending'
+        say(f'head {NAME[head]}, {reason} before blocker check')
+        if reason in ('owner_approved', 'approval_carried'):
+            say = self.read('docket pull show (blockers)')
+            reason = {'open': 'blocked', 'unreadable': 'unavailable'}.get(self.blockers, reason)
+            say(reason)
+        owner = reason in ('owner_approved', 'approval_carried')
+        record = dict(version=1, pull=URL, head=head, approved=owner or reason == 'records_only',
+                      approved_at=AT if owner else None, reason=reason)
+        if reason == 'approval_carried':
+            record['approved_head'] = A
+        if reason == 'blocked':
+            record['blockers'] = BLOCKERS
+        if record['approved']:
+            self.was_allowed.add(head)
+        encoded = json.dumps(record).encode()
+        if reason == 'unavailable':
+            raise subprocess.CalledProcessError(1, 'docket', output=encoded)
+        return encoded
 
     def merge(self, pin):
         say = self.read(f'gh pr merge --match-head-commit {NAME.get(pin, pin)}')
