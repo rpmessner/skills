@@ -913,6 +913,7 @@ else:
                         SCREEN='Error: 429 Too Many Requests\n───── /tmp ─\n─────\n49K (18.0%) • 55 tok/s    gpt-6.3-astra • medium\nBifrost · on',
                         AFTER_MODEL='───── /tmp ─\n─────\nCurrent model: anthropic/claude-opus-5-5\nBifrost · on',
                         AFTER_PIN='Current model: anthropic/claude-opus-5-5\njev: ok  Bifrost · pinned')
+        self.grants(('demo-1', 'resume', '2099-01-01T00:00:00Z'))
 
     def typed_commands(self):
         commands = []
@@ -971,6 +972,7 @@ else:
                         DETAILS=json.dumps({'t9': old, 't10': dict(state='live', turn=0,
                                                                   status=dict(app='pi', state='idle'))}),
                         READ_SCREEN='To resume this session: pi --session saved-pi-session')
+        self.grants(('demo-1', 'resume', '2099-01-01T00:00:00Z'))
         encoded = '--' + str(self.tree).lstrip('/').replace('/', '-') + '--'
         sdir = self.root/'.pi'/'agent'/'sessions'/encoded
         sdir.mkdir(parents=True)
@@ -990,6 +992,8 @@ else:
         work.write_text('keep this work')
         head = self.git('rev-parse', 'HEAD', cwd=self.tree)
         branch = self.git('branch', '--show-current', cwd=self.tree)
+        self.env['GRANT_AFTER_ASK'] = self.env['CAPACITY']
+        self.grants()
         self.cli('fallback', 'demo-1')
         run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
         self.assertEqual(run[run.index('--cwd') + 1], str(self.tree))
@@ -1037,7 +1041,8 @@ else:
 
     def test_fallback_waits_for_resume_slot_before_relaunching_stopped_pi(self):
         self.finished_pi_build(CREDIT_ERROR)
-        self.env['SLOT_REPLY'] = '{"state":"waiting"}'
+        self.slots(reply='{"state":"waiting"}')
+        self.grants()
         before = self.loop.read_text()
         self.assertIn('waiting for a slot', self.cli('fallback', 'demo-1', code=2))
         self.assertEqual(self.slot_calls(), [['ask', 'demo-1', 'resume', '--json']])
@@ -1052,12 +1057,28 @@ else:
 
     def test_fallback_waits_for_resume_slot_before_switching_live_pi(self):
         self.limited_build()
-        self.env.update(SLOT='1', SLOT_REPLY='{"state":"waiting"}')
+        self.slots(reply='{"state":"waiting"}')
+        self.grants()
         before = self.loop.read_text()
         self.assertIn('waiting for a slot', self.cli('fallback', 'demo-1', code=2))
         self.assertEqual(self.slot_calls(), [['ask', 'demo-1', 'resume', '--json']])
         self.assertFalse(any(c[:2] in (['hc', 'run'], ['hc', 'send'], ['hc', 'keys']) for c in self.calls))
         self.assertEqual(self.loop.read_text(), before)
+
+    def test_fallback_refuses_to_switch_live_pi_without_a_matching_live_resume_grant(self):
+        self.limited_build()
+        self.slots()
+        before = self.loop.read_text()
+        for grant, message in (
+                (('demo-1', 'resume', '2000-01-01T00:00:00Z'), 'grant for resume lapsed'),
+                (('demo-1', 'fix_round', '2099-01-01T00:00:00Z'), 'granted to fix_round, not resume'),
+                (('demo-2', 'resume', '2099-01-01T00:00:00Z'), 'no slot granted for resume')):
+            with self.subTest(grant=grant):
+                self.grants(grant)
+                self.log.write_text('')
+                self.assertIn(message, self.cli('fallback', 'demo-1', code=2))
+                self.assertFalse(any(c[:2] in (['hc', 'run'], ['hc', 'send'], ['hc', 'keys']) for c in self.calls))
+                self.assertEqual(self.loop.read_text(), before)
 
     def test_fallback_new_build_uses_first_listed_unlimited_then_reset_restores_default(self):
         self.limited_build()
@@ -1396,6 +1417,7 @@ else:
                         SCREEN='\n'.join(textwrap.wrap(CREDIT_ERROR, 96))
                         + '\nIf this looks like a pi bug, use /bug to send a report to the developers.'
                         + f'\n───── /tmp ─\n─────\n49K (18.0%)    (anthropic) {model} • medium')
+        self.grants(('demo-1', 'resume', '2099-01-01T00:00:00Z'))
 
     def test_credit_error_limits_all_anthropic_models_and_switches_to_sol(self):
         self.credit_build()
@@ -3438,6 +3460,8 @@ else:
                                                      (old, 'anthropic/claude-sonnet-5-5')}))
         self.env.update(ADDRESS='t10', READ_SCREEN='To resume this session: pi --session saved-pi-session',
                         GET='{"state":"live","status":{"app":"pi","state":"idle"},"turn":0}')
+        self.slots()
+        self.grants(('demo-1', 'resume', '2099-01-01T00:00:00Z'))
         self.log.write_text('')
         self.assertEqual(self.cli('resume', 'demo-1'), 't10')
         run, = [c for c in self.calls if c[:2] == ['hc', 'run']]

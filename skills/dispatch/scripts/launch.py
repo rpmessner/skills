@@ -2142,7 +2142,7 @@ def switch(ticket):
             old, bifrost, body = fallback.screen(address, listed)
             status = json.loads(output('hc', 'get', address, '--json')).get('status') or {}
             error = fallback.refusal(body, status.get('msg') if status.get('state') == 'error' else None)
-        slot_ask(ticket, 'resume')
+        slot_ask(ticket, 'resume', read_capacity(ticket))
         if guard() != snapshot:
             raise ValueError('build turn changed; inspect before recording a limit')
         marks = fallback.update(old, error)
