@@ -1299,18 +1299,35 @@ def check_round_history(a):
     require(not unsafe, f'unprotected design round commits: {", ".join(unsafe[:3])}; {advice}')
 
 
+def research_reviews(a):
+    """Read the current review for each ticket; an old Accept cannot finish a later review."""
+    questions = ask.rows(ask.docket('question', 'ls'))
+    waiting, accepted = [], []
+    for target in ([a.ticket] if a.only_primary else a.tickets):
+        current = ask.docket('show', target)
+        require('wayfinder:research' in current['labels'], f'{target} is not a research ticket')
+        reviews = [q for q in questions if q.get('kind') == 'review' and q.get('ticket') == target]
+        latest = max(reviews, key=lambda q: (q['created'], ask.record_id(q)), default=None)
+        open_reviews = [q for q in reviews if ask.open_for(q, target, 'status')]
+        answer = latest.get('answer') if latest and latest.get('status') == 'answered' else None
+        verdict = answer.get('review') if isinstance(answer, dict) else None
+        if (not open_reviews and current['status'] == 'closed' and isinstance(verdict, dict)
+                and verdict.get('decision') == 'accept'):
+            accepted.append(ask.record_id(latest))
+        else:
+            require(latest is not None and open_reviews == [latest] and current['status'] != 'closed',
+                    f'{target} needs exactly one open review question or a verified Accept for --review')
+            waiting.append(ask.record_id(latest))
+    return waiting, accepted
+
+
 def check_retire(a):
     build(a)
     require(a.design_round == a.mockups and (not a.discard_design_branch or a.mockups),
             'use --design-round only and always for a design round')
     require(a.mockups or a.review or (a.close or a.keep or '').strip(), 'supply a reason')
     if a.review:
-        questions = ask.rows(ask.docket('question', 'ls'))
-        a.ask_ids = []
-        for target in ([a.ticket] if a.only_primary else a.tickets):
-            reviews = [q for q in questions if q.get('kind') == 'review' and ask.open_for(q, target, 'status')]
-            require(len(reviews) == 1, f'{target} needs exactly one open review question for --review')
-            a.ask_ids.append(ask.record_id(reviews[0]))
+        a.ask_ids, a.accepted_reviews = research_reviews(a)
     if a.waits_on:
         require(a.waits_on not in ([a.ticket] if a.only_primary else a.tickets), 'cannot wait on itself')
         # Like docket hold, accept an open ticket of any configured repo.
@@ -1324,8 +1341,11 @@ def check_retire(a):
         if dependency is None:
             raise missing
         require(dependency['status'] != 'closed', f'{a.waits_on} is closed')
-    a.unchanged = (bool(a.base_sha) and bool(git('.', 'branch', '--list', a.branch))
-                   and git('.', 'rev-parse', 'refs/heads/' + a.branch) == a.base_sha)
+    branch_exists = bool(a.base_sha) and bool(git('.', 'branch', '--list', a.branch))
+    a.unchanged = branch_exists and git('.', 'rev-parse', 'refs/heads/' + a.branch) == a.base_sha
+    if a.review and not a.ask_ids and a.base_sha and not branch_exists and not os.path.lexists(a.tree):
+        # An earlier --review may have retired the build while the review was open.
+        a.unchanged = True
     if a.mockups:
         require(not a.only_primary and a.branch != 'pr-assets', 'retire the entire prototype branch only')
         a.tip = git('.', 'rev-parse', 'refs/heads/' + a.branch)
@@ -1675,14 +1695,18 @@ def remove_tree(a):
 def remove_branch(a):
     release_self_slot(a)  # Before the branch goes: the loop record is still there.
     delete_branch(a)
-    if not (a.mockups or a.review):
-        LAUNCH['factory_step'](a.ticket, 'abandoned' if a.unchanged else 'retired',
-                               reason='retired without a pull request' if a.unchanged else 'build retired',
-                               evidence=f"retire --close {a.close}" if a.close else f'retire --keep {a.keep}')
-        try:
-            loop_record.append_scores(document(a.ticket, 'loop'), a.ticket, a.branch)
-        except (OSError, ValueError, subprocess.SubprocessError) as exc:
-            print(f'scores not written for {a.ticket}: {exc}', file=sys.stderr)
+    if a.review and not a.ask_ids:
+        LAUNCH['factory_step'](a.ticket, 'research accepted', reason='owner accepted the research results',
+                               evidence=', '.join(a.accepted_reviews), head=a.base_sha if a.unchanged else None)
+    if a.mockups or a.review:
+        return
+    LAUNCH['factory_step'](a.ticket, 'abandoned' if a.unchanged else 'retired',
+                           reason='retired without a pull request' if a.unchanged else 'build retired',
+                           evidence=f"retire --close {a.close}" if a.close else f'retire --keep {a.keep}')
+    try:
+        loop_record.append_scores(document(a.ticket, 'loop'), a.ticket, a.branch)
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        print(f'scores not written for {a.ticket}: {exc}', file=sys.stderr)
 
 
 def delete_branch(a):
@@ -2048,7 +2072,7 @@ def main():
     reason = retire.add_mutually_exclusive_group(required=True)
     reason.add_argument('--close')
     reason.add_argument('--design-round', action='store_true', help='keep tickets open after mockups')
-    reason.add_argument('--review', action='store_true', help='keep tickets on their existing research review')
+    reason.add_argument('--review', action='store_true', help='retire a research build and finish its log after Accept')
     retire.add_argument('--discard-design-branch', action='store_true', help='discard mockups without image proof')
     forms = '--keep requires exactly one of --step, --question or --waits-on'
     reason.add_argument('--keep', metavar='REASON', help=forms)
@@ -2128,7 +2152,10 @@ def execute(a):
             if effect is ticket and a.mockups:
                 result = 'open for design approval'
             elif effect is ticket and a.review:
-                result = f"unchanged, waiting on research review ({', '.join(a.ask_ids)})"
+                if a.ask_ids:
+                    result = f"unchanged, waiting on research review ({', '.join(a.ask_ids)})"
+                else:
+                    result = f"already closed by research Accept ({', '.join(a.accepted_reviews)})"
             elif effect is ticket:
                 result = 'closed' if a.close else 'open on hold' if a.waits_on else f"open, waiting on the owner ({', '.join(a.ask_ids)})"
             if effect is remove_branch and a.unchanged:

@@ -700,6 +700,10 @@ FACTORY_STEPS = {
     ('merged', 'merge-approval'): ('integrate', 'close-out'),  # Merged through the queue or a hand-over.
     ('merged', 'integrate'): ('close-out',),
     ('retired', 'close-out'): ('end',),
+    ('research accepted', 'build'): ('review', 'close-out', 'end'),  # Review was not explicitly logged.
+    ('research accepted', 'correct'): ('review', 'close-out', 'end'),
+    ('research accepted', 'review'): ('close-out', 'end'),
+    ('research accepted', 'close-out'): ('end',),  # Retry after a partial write.
     ('abandoned', '*'): ('end',),
     ('abandoned', 'end'): (),
 }

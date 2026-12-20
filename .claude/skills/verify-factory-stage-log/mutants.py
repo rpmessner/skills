@@ -16,6 +16,13 @@ def drop_row(key):
     return apply
 
 
+def skip_research_close_out():
+    key = ('research accepted', 'review')
+    saved = launch.FACTORY_STEPS[key]
+    launch.FACTORY_STEPS[key] = ('end',)
+    return lambda: launch.FACTORY_STEPS.__setitem__(key, saved)
+
+
 def drop_edge(frm, to):
     def apply():
         real = loop_record.stage_graph
@@ -44,6 +51,10 @@ MUTANTS = (
      drop_row(('approved', 'merge-approval'))),
     ('MergedTracked', "FACTORY_STEPS loses ('merged', 'integrate')", drop_row(('merged', 'integrate'))),
     ('EndTracked', "FACTORY_STEPS loses ('retired', 'close-out')", drop_row(('retired', 'close-out'))),
+    ('OnGraph', 'factory.yaml loses the edge review -> close-out', drop_edge('review', 'close-out')),
+    ('EndTracked', "FACTORY_STEPS loses ('research accepted', 'review')",
+     drop_row(('research accepted', 'review'))),
+    ('EndTracked', 'research Accept logs end without close-out', skip_research_close_out),
 )
 
 

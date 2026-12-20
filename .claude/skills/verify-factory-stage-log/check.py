@@ -65,8 +65,9 @@ def findings(out, graph):
         state = dict(re.findall(r'^/\\ (\w+) = (.*)$', last, re.M))
         if rule == 'OnGraph':
             entries = re.findall(r'<<"([^"]+)", "([^"]+)">>', state['logged'])
+            labels = ('wayfinder:research',) if state['kind'] == '"research"' else ()
             bad = [f'{frm} -> {to}' for frm, to in entries
-                   if loop_record.classify(graph, frm, to) != 'allowed']
+                   if loop_record.classify(graph, frm, to, labels=labels) != 'allowed']
             found.add((rule, state['pos'].strip('"'), 'logs ' + ', '.join(bad)))
         else:
             found.add((rule, state['pos'].strip('"'), 'log says ' + state['stage'].strip('"')))

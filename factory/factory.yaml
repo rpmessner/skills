@@ -81,6 +81,10 @@ blueprint:
           when: Review passes and the ticket has a user-visible change.
         - stage: publish
           when: Review passes and the ticket has no user-visible change.
+        - stage: close-out
+          when: The owner accepts the research results.
+          x-house:
+            ticketLabel: wayfinder:research
 
     correct:
       worker: builder
@@ -321,6 +325,13 @@ x-runner:
       effects:
         - log_publish
         - start_pr_writer
+    - from: reviewing
+      event: research_accepted
+      source: owner
+      guard: research_ticket
+      to: closing
+      effects:
+        - retire_research
     - from: reviewing
       event: verdict_findings
       source: agent

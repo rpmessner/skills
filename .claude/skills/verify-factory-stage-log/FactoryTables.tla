@@ -27,6 +27,8 @@ Edges == {
   <<"try-it", "publish">>
 }
 
+ResearchEdges == {<<"review", "close-out">>}
+
 Wildcard == {"end"}
 
 RetryUnlogged == TRUE
@@ -56,6 +58,10 @@ StepRows ==
   (<<"publish visible", "review">> :> <<"try-it", "publish">>) @@
   (<<"publish visible", "try-it">> :> <<"publish">>) @@
   (<<"published", "publish">> :> <<"merge-approval">>) @@
+  (<<"research accepted", "build">> :> <<"review", "close-out", "end">>) @@
+  (<<"research accepted", "close-out">> :> <<"end">>) @@
+  (<<"research accepted", "correct">> :> <<"review", "close-out", "end">>) @@
+  (<<"research accepted", "review">> :> <<"close-out", "end">>) @@
   (<<"retired", "close-out">> :> <<"end">>) @@
   (<<"review-start", "build">> :> <<"review">>) @@
   (<<"review-start", "correct">> :> <<"review">>) @@

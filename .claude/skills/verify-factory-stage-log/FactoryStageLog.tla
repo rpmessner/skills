@@ -16,7 +16,7 @@ CONSTANTS MaxBuilds,  \* builds prepared on the one ticket
 VARIABLES
   stage,     \* last stage in the log: loop_record.current_stage ("none" = empty log)
   pos,       \* where the build really is, from what the procedures did
-  kind,      \* "build" | "self" (--self) | "round" (design round) | "selfround"
+  kind,      \* "build" | "self" (--self) | "round" (design round) | "selfround" | "research"
   tree,      \* the worktree and branch exist (prepared, not retired)
   launched,  \* a build terminal was started, or the --self coordinator began
   commits,   \* the branch has moved off Base SHA
@@ -39,6 +39,7 @@ From(s) == IF s \in {"none", "end"} THEN "start" ELSE s
 
 \* loop_record.classify
 Allowed(f, t) == <<f, t>> \in Edges \/ (f # "start" /\ t \in Wildcard)
+                \/ (kind = "research" /\ <<f, t>> \in ResearchEdges)
 
 \* launch.py factory_step: FACTORY_STEPS.get((procedure, current),
 \* FACTORY_STEPS.get((procedure, '*'), ())); a build with an empty log is only
@@ -118,7 +119,8 @@ Init ==
 \* After a design round the build stays at design, waiting for the pick.
 Prepare(k, v) ==
   /\ Idle /\ ~tree /\ builds < MaxBuilds
-  /\ k \in Rounds => ~v
+  /\ pos \in {"none", "design", "ended", "research-ended"}
+  /\ k \in (Rounds \cup {"research"}) => ~v
   /\ kind' = k /\ visible' = v
   /\ tree' = TRUE /\ launched' = FALSE /\ commits' = FALSE
   /\ pr' = "none" /\ approval' = FALSE
@@ -142,19 +144,19 @@ SelfStart ==
 Launch ==
   /\ Idle /\ tree /\ kind \notin Self /\ ~launched
   /\ launched' = TRUE
-  /\ pos' = IF kind = "build" THEN "building" ELSE "design"
-  /\ Log(IF kind = "build" THEN "launch" ELSE "launch design round")
+  /\ pos' = IF kind \in Rounds THEN "design" ELSE "building"
+  /\ Log(IF kind \in Rounds THEN "launch design round" ELSE "launch")
   /\ UNCHANGED <<kind, tree, commits, visible, pr, approval, builds>>
 
 \* launch.py restart: only an untouched build (HEAD still Base SHA).
 Restart ==
   /\ Idle /\ tree /\ kind \notin Self /\ launched /\ ~commits
-  /\ Log(IF kind = "build" THEN "launch" ELSE "launch design round")
+  /\ Log(IF kind \in Rounds THEN "launch design round" ELSE "launch")
   /\ UNCHANGED <<pos, kind, tree, launched, commits, visible, pr, approval, builds>>
 
 \* The builder or the --self coordinator commits.
 Work ==
-  /\ tree /\ launched /\ ~commits
+  /\ tree /\ launched /\ ~commits /\ kind # "research"
   /\ commits' = TRUE
   /\ NoLog
   /\ UNCHANGED <<pos, kind, tree, launched, visible, pr, approval, builds>>
@@ -172,7 +174,7 @@ ReviewStart ==
 \* Findings lead to correct; --sent-back or a try-it problem returns to build
 \* (factory.yaml, closeout.md Try it), independent of the logging table.
 Round(sentBack) ==
-  /\ Idle /\ tree /\ launched /\ kind = "build" /\ pr # "merged"
+  /\ Idle /\ tree /\ launched /\ kind \in {"build", "research"} /\ pr # "merged"
   /\ pos' = IF sentBack \/ pos = "try-it" THEN "building" ELSE "fixing"
   /\ Log(IF sentBack THEN "round sent back" ELSE "round")
   /\ UNCHANGED <<kind, tree, launched, commits, visible, pr, approval, builds>>
@@ -190,7 +192,7 @@ EnterTryIt ==
 
 \* closeout.py publish through its gates step; read_build refuses design rounds.
 PublishGates ==
-  /\ Idle /\ tree /\ launched /\ kind \notin Rounds /\ pr # "merged"
+  /\ Idle /\ tree /\ launched /\ kind \notin (Rounds \cup {"research"}) /\ pr # "merged"
   /\ commits' = TRUE
   /\ pos' = "publishing"
   /\ Log(IF visible THEN "publish visible" ELSE "publish")
@@ -262,6 +264,23 @@ RetireDesign ==
   /\ NoLog
   /\ UNCHANGED <<pos, kind, commits, visible, pr, approval, builds>>
 
+\* closeout.py retire --review before Accept: cleanup leaves the review log alone.
+\* An older build may not have explicitly logged review-start yet.
+RetireResearchWaiting ==
+  /\ Idle /\ tree /\ launched /\ kind = "research"
+  /\ pos \in {"building", "fixing", "reviewing"}
+  /\ tree' = FALSE /\ launched' = FALSE
+  /\ NoLog
+  /\ UNCHANGED <<pos, kind, commits, visible, pr, approval, builds>>
+
+\* closeout.py retire --review after verified Accept: the worktree may already be gone.
+RetireResearchAccepted ==
+  /\ Idle /\ kind = "research" /\ pos \in {"building", "fixing", "reviewing"}
+  /\ tree' = FALSE /\ launched' = FALSE
+  /\ pos' = "research-ended"
+  /\ Log("research accepted")
+  /\ UNCHANGED <<kind, commits, visible, pr, approval, builds>>
+
 \* The coordinator runs the printed loop_record.py stage command.
 RunPrintedCommand ==
   /\ repair # <<>> /\ ~SelfPending
@@ -273,11 +292,12 @@ RunPrintedCommand ==
 Finished == ~tree /\ builds = MaxBuilds /\ Idle /\ UNCHANGED vars
 
 Next ==
-  \/ \E k \in {"build", "self", "round", "selfround"}, v \in BOOLEAN : Prepare(k, v)
+  \/ \E k \in {"build", "self", "round", "selfround", "research"}, v \in BOOLEAN : Prepare(k, v)
   \/ SelfStart \/ Launch \/ Restart \/ Work \/ ReviewStart \/ EnterTryIt
   \/ \E sentBack \in BOOLEAN : Round(sentBack)
   \/ PublishGates \/ PublishPost \/ OwnerApproves \/ Approved \/ Merge
   \/ RetireTicket \/ RetireBranch \/ RetireUnchanged \/ RetireDesign
+  \/ RetireResearchWaiting \/ RetireResearchAccepted
   \/ Exit \/ RunPrintedCommand \/ Finished
 
 Spec == Init /\ [][Next]_vars
@@ -303,5 +323,7 @@ PublishTracked  == At("publishing", {"publish"})
 AwaitingTracked == At("awaiting", {"merge-approval"})
 ApprovedTracked == At("approved", {"integrate"})
 MergedTracked   == At("merged", {"close-out"})
-EndTracked      == At("ended", {"end"})
+EndTracked      == /\ At("ended", {"end"}) /\ At("research-ended", {"end"})
+                   /\ (pos = "research-ended" =>
+                         \A i \in 1..Len(logged) : logged[i][2] = "end" => logged[i][1] = "close-out")
 ====

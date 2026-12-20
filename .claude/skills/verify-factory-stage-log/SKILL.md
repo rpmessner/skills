@@ -32,7 +32,7 @@ Yes if it changes any row here. The first two rows are generated from the code o
 
 | Model (`V/FactoryStageLog.tla`) | Code |
 |---|---|
-| `Edges`, `Wildcard` (generated) | `factory/factory.yaml` stages, `to:` edges, `x-house.abandon`, read by `loop_record.stage_graph` |
+| `Edges`, `ResearchEdges`, `Wildcard` (generated) | `factory/factory.yaml` stage graph, research ticket label condition, and `x-house.abandon`, read by `loop_record.stage_graph` |
 | `StepRows` (generated) | `FACTORY_STEPS` in `skills/dispatch/scripts/launch.py` |
 | `Steps`, `Log`, `RetryLog`, `Exit` | `factory_step`, `_retry_unlogged`, `_warn_unlogged`, `report_unlogged` in `launch.py` (`RETRY_UNLOGGED` generated as `RetryUnlogged`) |
 | `From`, `Allowed` | `record_stage` (its `make`), `classify` in `skills/dispatch/scripts/loop_record.py` |
@@ -45,7 +45,7 @@ Yes if it changes any row here. The first two rows are generated from the code o
 | `PublishPost` | `closeout.py` `push`, `post_pull_request` |
 | `Approved` | `closeout.py` `approved`, `require_approval` |
 | `RetireTicket` | `closeout.py` `check_retire`, `ticket` |
-| `RetireBranch`, `RetireUnchanged`, `RetireDesign` | `closeout.py` `remove_branch`, `check_retire` |
+| `RetireBranch`, `RetireUnchanged`, `RetireDesign`, `RetireResearchWaiting`, `RetireResearchAccepted` | `closeout.py` `remove_branch`, `check_retire`, `research_reviews` |
 | `RunPrintedCommand` | `report_unlogged`; `skills/dispatch/SKILL.md` → Factory ("run the commands it prints, in order") |
 
 A new `factory_step` call site, or a new condition on an existing one, is a change to the hand-written rows even when no table changed.
@@ -124,5 +124,5 @@ Not covered:
 - Two procedures at once on one ticket (`factory_step` reads the stage before it takes the loop lock).
 - Events (`fallback`, `recovery`, `hold`, `needs-coordinator`), `launch.py resume` and `brief`, the tally arithmetic.
 - The other state tables: `LIFECYCLE` and `STARTUP` in `launch.py`, `QUEUE` in `merge_queue.py`, `PLANS` in `closeout.py`.
-- Whether an approval is real: `require_approval` and the pinned merge command.
+- Whether an approval is real: `require_approval` and the pinned merge command, or `research_reviews` and docket's Accept. The research model covers retirement with resources present or already removed. It does not cover a fresh build after research is sent back and the original resources were already removed.
 - Builds prepared before the factory (no stage log), and the `--also` tickets of a build.
