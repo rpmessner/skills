@@ -1719,6 +1719,20 @@ else:
         self.assertIn('`<main checkout>/builds/<ticket>/evidence/design-pack.md`', self.worker_body())
         self.assertNotIn('under <main checkout>/builds/<ticket>/ ', self.worker_body())
 
+    def test_launch_prompt_carries_question_file_fallback_once(self):
+        self.prepare()
+        self.fill()
+        self.cli('start', 'demo-1')
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        prompt = run[-1]
+        path = '<worktree>/builds/<ticket>/question.md'
+        self.assertEqual(prompt.count(path), 1)
+        self.assertIn(f'write the question to `{path}`', prompt)
+        self.assertIn('send only `[<ticket> question] <path>`', prompt)
+        self.assertIn('If the path-only send is refused too, stop and wait.', prompt)
+        self.assertIn('For all other send refusals or failures', prompt)
+        self.assertNotIn('question.md', self.brief.read_text())
+
     def test_round_requires_all_labels(self):
         self.env['MARKED'] = 'demo-1'
         self.prepare('--also', 'demo-2')
