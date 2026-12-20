@@ -597,9 +597,10 @@ def check_copied_documents(a):
             continue
         message = '{file}: {reason}; {command}'.format(**error)
         path = Path(error['file'])
-        if (error['reason'] == 'not a document layout path'
-                and len(path.parts) == 3 and path.parts[0] == 'builds' and path.name == 'design-pack.md'):
-            message += f' (move it under {path.parent / "evidence"}/)'
+        if error['reason'] == 'not a document layout path' and len(path.parts) >= 3 and path.parts[0] == 'builds':
+            if len(path.parts) == 3 and path.name == 'design-pack.md':
+                message += f' (move it under {path.parent / "evidence"}/)'
+            message += ' (for abandoned attempts, see skills/dispatch/recovery.md → Abandoned attempt records)'
         failures.append(message)
     if failures:
         raise ValueError('\n'.join(failures))
