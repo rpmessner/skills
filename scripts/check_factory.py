@@ -36,6 +36,8 @@ HARNESS_KEYS = frozenset({"type", "model", "reasoningLevel", "auth"})
 HARNESS_AUTH_KEYS = frozenset({"source", "secretName"})
 WORKER_ROLES = frozenset({"foreman", "triage", "spec", "implement", "review", "verify", "custom", None})
 RESERVED_STAGES = frozenset({"start", "end", "foreman"})
+# docs/specs/factory-runner.md decision 13: each docket owner approval kind is consumed by exactly one gate.
+APPROVAL_KINDS = ("go", "design", "pull-approve")
 
 # A tracked repo's factory file: an OFS 0.2.0 import file (schemas/import.schema.json) at
 # REPO_FILE in the repo's main checkout, selecting the shared factory, plus x-house differences.
@@ -480,6 +482,41 @@ def _stages_reaching_end(stage_names, adjacency):
     return can_end
 
 
+def _check_approval_kinds(blueprint, errors):
+    """Every gate names one approval kind (x-approval), and each kind is named by exactly one gate."""
+    stages = blueprint.get("stages")
+    if not isinstance(stages, dict):
+        return
+    by_kind = {kind: [] for kind in APPROVAL_KINDS}
+    pending = list(stages.items())
+    while pending:
+        path, stage = pending.pop()
+        if not isinstance(stage, dict):
+            continue
+        nested = stage.get("stages")
+        if isinstance(nested, dict):
+            pending.extend((f"{path}.stages.{name}", child) for name, child in nested.items())
+        gates = stage.get("gates")
+        if not isinstance(gates, dict):
+            continue
+        for name, gate in gates.items():
+            label = f"{path}.gates.{name}"
+            kind = gate.get("x-approval") if isinstance(gate, dict) else None
+            if kind is None:
+                errors.append(f"factory: gate '{label}' has no x-approval kind (one of {', '.join(APPROVAL_KINDS)})")
+            elif kind not in APPROVAL_KINDS:
+                errors.append(f"factory: gate '{label}': unknown approval kind {kind!r} (one of {', '.join(APPROVAL_KINDS)})")
+            else:
+                by_kind[kind].append(label)
+    for kind in APPROVAL_KINDS:
+        found = by_kind[kind]
+        if len(found) != 1:
+            errors.append(
+                f"factory: approval kind '{kind}' must map to exactly one gate, found {len(found)}"
+                + (f" ({', '.join(found)})" if found else "")
+            )
+
+
 def _check_workers_and_refs(factory_dir, blueprint, workers, errors):
     if not workers:
         errors.append("factory: at least one worker is required under workers/")
@@ -599,6 +636,7 @@ def inspect_factory(factory_dir):
     blueprint = manifest.get("blueprint")
     if isinstance(blueprint, dict):
         stage_count = _check_blueprint_graph(blueprint, errors)
+        _check_approval_kinds(blueprint, errors)
         _check_workers_and_refs(factory_dir, blueprint, workers, errors)
     else:
         errors.append("factory: missing 'blueprint' mapping")

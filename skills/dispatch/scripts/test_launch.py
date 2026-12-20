@@ -3440,11 +3440,13 @@ else:
 
     def test_real_build_after_a_design_round_logs_design_to_build(self):
         self.retired_loop(('start', 'select'), ('select', 'prepare'), ('prepare', 'design'))
+        self.env.update(MARKED='demo-1', QUESTION=json.dumps(QUESTION))
         self.prepare()
         self.assertEqual(self.stages()[-1][:2], ('prepare', 'design'))
-        self.fill()
+        self.fill(LINE)
         self.cli('start', 'demo-1')
         self.assertEqual(self.stages()[-1], ('design', 'build', 'allowed'))
+        self.assertEqual(self.logged()[-1].get('gate'), 'design-question')
         self.assertEqual(self.docket_stage(), 'build')
 
 

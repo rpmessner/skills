@@ -3,7 +3,7 @@ id: sk-uht
 title: "Factory check: each owner approval kind maps to exactly one gate"
 type: task
 status: open
-priority: 2
+priority: 1
 parent: null
 blocked_by: []
 related: []
@@ -13,6 +13,7 @@ labels: []
 created: 2026-12-19
 closed: null
 close_reason: null
+stage: "build"
 ---
 
 ## For you
@@ -38,3 +39,4 @@ No
 
 ## Notes
 - 2026-12-19 docket: Backlog: Created without an approved epic
+- 2026-12-19 user: Coordinator decision on the build's question: record the approval gate in the loop stage log when a design pick is recorded (option A). Docket's questions and steps have no gate field, so they carry none.
