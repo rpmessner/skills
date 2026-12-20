@@ -2,7 +2,7 @@
 id: sk-s7s
 title: "Builds start with no GitHub credentials"
 type: task
-status: open
+status: closed
 priority: 1
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-19
+close_reason: "Merged in PR #254"
+stage: "end"
 ---
 
 ## For you
