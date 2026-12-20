@@ -3407,7 +3407,7 @@ class FactoryStageTest(CloseoutTest):
         for index, line in enumerate(lines):
             if line.startswith(prefix):
                 entry = json.loads(line[len(prefix):])
-                if entry['to'] in ('build', 'publish'):
+                if entry.get('to') in ('build', 'publish'):
                     entry['at'] = ('2026-12-19T10:00:00Z' if entry['to'] == 'build'
                                    else '2026-12-19T10:12:30Z')
                     lines[index] = prefix + json.dumps(entry)
