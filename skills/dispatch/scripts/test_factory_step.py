@@ -174,6 +174,21 @@ SHA = 'f' * 40
 
 
 class FactoryStepHeadTest(FactoryStepFailureTest):
+    def test_retry_records_one_verdict_at_the_review_boundary(self):
+        self.step('prepare')
+        self.step('launch')
+        self.fail_write(1)  # The transition into review is pending.
+        self.fail_write(3)  # The first attempt to leave review also fails.
+        with contextlib.redirect_stderr(io.StringIO()):
+            launch.factory_step(TICKET, 'publish visible', reason='r', evidence='e', head=SHA,
+                                review=('pass', 'review.md'))
+        self.step('published')
+        self.step('published')
+        self.assertEqual(self.stage(), 'merge-approval')
+        entry, = [e for e in self.entries() if e['kind'] == 'check']
+        self.assertEqual((entry['check'], entry['head'], entry['stage'], entry['result']),
+                         ('review', SHA, 'review', 'pass'))
+
     def test_review_and_publish_moves_carry_the_head_others_do_not(self):
         self.step('prepare')
         self.step('launch')

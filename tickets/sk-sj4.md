@@ -2,7 +2,7 @@
 id: sk-sj4
 title: "dispatch launcher starts a build only with a live docket grant"
 type: task
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
+closed: 2026-12-19
+close_reason: "Merged in PR #249"
+stage: "end"
 ---
 
 ## For you

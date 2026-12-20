@@ -211,6 +211,19 @@ class StageLogTallyTest(unittest.TestCase):
             'last5': {'builds': 5, 'clean': False},
         })
 
+    def test_tally_and_stage_readers_ignore_checks(self):
+        steps = _steps(FULL_FLOW)
+        check = dict(at='2026-12-18T10:01:20Z', kind='check', check='gate', head='a' * 40,
+                     result='pass', stage='close-out', evidence='gates.json', foreman='t88')
+        legacy = _write_build(self.root, 'legacy', 0, steps)
+        modern = _write_build(self.root, 'modern', 1, steps,
+                              extra=loop_record.STAGE_LOG_PREFIX + json.dumps(check) + '\n')
+        self.assertEqual(loop_record.tally([legacy]), loop_record.tally([modern]))
+        old = loop_record.parse_stage_log(legacy.read_text())
+        new = loop_record.parse_stage_log(modern.read_text())
+        self.assertEqual(new[-1], check)
+        self.assertEqual(loop_record.current_stage(old), loop_record.current_stage(new))
+
     def test_last_five_clean_ignores_older_off_graph_builds(self):
         _write_build(self.root, 'a0', 0, _steps(OFF_SKIP, off={('select', 'build')}))
         for minute in range(1, 6):
@@ -567,6 +580,20 @@ else:
                  '--foreman', 't88', '--head', sha)  # not a head move: the head is not recorded
         entries = self.logged()
         self.assertEqual([e.get('head') for e in entries], [None, None, None, sha, sha, None])
+
+    def test_stage_recovery_can_append_the_verdict_with_a_half_written_move(self):
+        for to in ('select', 'prepare', 'build', 'review'):
+            self.stage_cmd(to)
+        self.stage_file.write_text('try-it')  # Docket moved before the log was written.
+        sha = 'a' * 40
+        self.cli('stage', 'demo-1', '--to', 'try-it', '--reason', 'r', '--evidence', 'e',
+                 '--foreman', 't88', '--head', sha, '--review-result', 'pass', '--review-evidence', 'review.md')
+        check, move = self.logged()[-2:]
+        self.assertEqual((check['kind'], check['head'], check['result'], check['stage']),
+                         ('check', sha, 'pass', 'review'))
+        self.assertEqual(move['to'], 'try-it')
+        self.assertNotIn('head', move)
+        self.assertEqual(self.docket_stage(), 'try-it')
 
     def test_head_must_be_a_full_sha(self):
         for to in ('select', 'prepare', 'build'):
