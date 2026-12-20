@@ -2,7 +2,7 @@
 id: sk-0kq.8
 title: "Credit fallback: resume skips a limited model, and fallback accepts a build stopped on the credit error"
 type: bug
-status: open
+status: closed
 priority: 1
 parent: sk-0kq
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-20
+close_reason: "Merged in PR #250: a credit-limited build resumes on a fallback model only after docket grants the resume, through the shared resume path."
+stage: "end"
 ---
 
 ## For you

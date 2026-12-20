@@ -2629,6 +2629,14 @@ else:
         self.env['READY'] = '[{"id":"demo-1","pickup":"granted"}]'
         self.assertEqual(self.cli('restart', 'demo-1'), 't10')
 
+    def test_restart_names_the_ask_for_a_mismatched_grant(self):
+        self.failed_start()
+        self.slots()
+        self.grants(('demo-1', 'new', '2099-01-01T00:00:00Z'))
+        self.env['READY'] = '[{"id":"demo-1","pickup":"granted"}]'
+        self.unchanged('restart', 'run docket slot ask demo-1 resume')
+        self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
+
     def test_restart_after_idle_start(self):
         self.failed_start()
         self.unchanged('start', 'already attempted')
@@ -2641,11 +2649,12 @@ else:
         self.assertEqual(self.cli('restart', 'demo-1', '--model', 'second/model'), 't10')
         run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
         self.assertEqual(run[-3:], ['--model', 'second/model', self.prompt(self.brief)])
+        self.assertIn('?? .pi/session', self.brief.read_text())
         text = self.loop.read_text()
         self.assertTrue(text.startswith(before))
         self.assertIn('- Model: first/model', before)
         self.assertIn('- Terminal: t9', before)
-        self.assertRegex(text, r'- Restart: \S+ previous terminal t9, reason startup failed')
+        self.assertRegex(text, r'- Restart: \S+ previous terminal t9, reason terminal gone')
         self.assertIn('- Restart model: second/model', text)
         self.assertIn('- Restart terminal: t10', text)
         self.assertIn('status=working', text[len(before):])
@@ -2677,13 +2686,58 @@ else:
         report = self.docs/'report.md'
         report.touch()
         self.unchanged('restart', 'existing report')
-        report.unlink()
-        (self.tree/'work').touch()
-        self.unchanged('restart', 'dirty worktree')
-        (self.tree/'work').unlink()
+        self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
+
+    def test_restart_keeps_descendant_head_and_records_it(self):
+        self.failed_start()
+        self.slots()
+        self.grants(('demo-1', 'resume', '2099-01-01T00:00:00Z'))
+        self.env['READY'] = '[{"id":"demo-1","pickup":"granted"}]'
+        base = self.git('rev-parse', 'HEAD', cwd=self.tree)
         self.git('-c', 'user.name=Test', '-c', 'user.email=test@example.org',
                  'commit', '-qm', 'work', '--allow-empty', cwd=self.tree)
-        self.unchanged('restart', 'base')
+        head = self.git('rev-parse', 'HEAD', cwd=self.tree)
+        self.assertEqual(self.cli('restart', 'demo-1'), 't10')
+        self.assertEqual(self.git('rev-parse', 'HEAD', cwd=self.tree), head)
+        self.assertIn(f'- Base SHA: {base}\n', self.loop.read_text())
+        self.assertIn(f'- Restart HEAD: {head}\n', self.loop.read_text())
+
+    def test_restart_keeps_dirty_work_and_lists_it_in_the_brief(self):
+        self.prepare()
+        self.fill()
+        self.cli('start', 'demo-1')
+        self.log.write_text('')
+        self.env.update(ADDRESS='t10', BRIEF_SUFFIX='-r2')
+        self.slots()
+        self.grants(('demo-1', 'resume', '2099-01-01T00:00:00Z'))
+        self.env['READY'] = '[{"id":"demo-1","pickup":"granted"}]'
+        self.git('-c', 'user.name=Test', '-c', 'user.email=test@example.org',
+                 'commit', '-qm', 'work', '--allow-empty', cwd=self.tree)
+        staged = self.tree/'in progress.txt'
+        staged.write_text('staged')
+        self.git('add', 'in progress.txt', cwd=self.tree)
+        staged.write_text('staged plus edits')
+        untracked = self.tree/'new.txt'
+        untracked.write_text('untracked')
+
+        self.assertEqual(self.cli('restart', 'demo-1'), 't10')
+
+        self.assertEqual(self.git('show', ':in progress.txt', cwd=self.tree), 'staged')
+        self.assertEqual(staged.read_text(), 'staged plus edits')
+        self.assertEqual(untracked.read_text(), 'untracked')
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertEqual(run[-1], self.prompt(self.brief))
+        self.assertIn('## Restart worktree', self.brief.read_text())
+        self.assertIn('    AM "in progress.txt"\n    ?? new.txt', self.brief.read_text())
+
+    def test_restart_refuses_diverged_head(self):
+        self.git('-c', 'user.name=Test', '-c', 'user.email=test@example.org',
+                 'commit', '-qm', 'recorded base', '--allow-empty')
+        self.failed_start()
+        self.git('reset', '--soft', 'HEAD^', cwd=self.tree)
+        self.git('-c', 'user.name=Test', '-c', 'user.email=test@example.org',
+                 'commit', '-qm', 'diverged branch', '--allow-empty', cwd=self.tree)
+        self.unchanged('restart', 'worktree HEAD does not descend from recorded base')
         self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
 
     def test_restart_finished_stale_claim(self):
@@ -2699,7 +2753,11 @@ else:
         t10 = dict(address='t10', name='demo-build', state='finished', cwd=str(self.tree))
         self.env.update(GET='{"state":"live","turn":0,"status":{"state":"idle"}}',
                         TERMINALS=json.dumps([t9]))
+        pending = self.tree/'old <<FILL: status>>'
+        pending.touch()
         self.cli('restart', 'demo-1', code=1)
+        self.assertIn(pending.name, self.brief.read_text())
+        pending.unlink()
         del self.env['GET']
         self.env.update(
             ADDRESS='t11',
@@ -2711,6 +2769,7 @@ else:
             }),
         )
         self.assertEqual(self.cli('restart', 'demo-1'), 't11')
+        self.assertNotIn('## Restart worktree', self.brief.read_text())
         self.assertIn('- Restart terminal: t11', self.loop.read_text())
 
     def test_restart_refuses_unrelated_same_name_terminal(self):
