@@ -1285,6 +1285,11 @@ def check_retire(a):
         check_round_history(a)
         if not a.discard_design_branch:
             verify_images(a)
+            questions = ask.rows(ask.docket('question', 'ls'))
+            missing = [ticket for ticket in a.tickets if not any(
+                q.get('kind') == 'design' and ask.open_for(q, ticket, 'status') for q in questions)]
+            require(not missing, 'missing open design question; file the pictured questions per to-tickets: '
+                    + '; '.join(f'docket question new --ticket {ticket} --kind design' for ticket in missing))
     elif not a.unchanged:
         a.merged_pr = merged_pull(a)
         a.merged_url = a.merged_pr['url']
