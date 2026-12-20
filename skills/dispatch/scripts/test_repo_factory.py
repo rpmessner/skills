@@ -101,8 +101,8 @@ class RepoFactoryTest(unittest.TestCase):
         self.refused(VALID.replace('rpmessner/skills', 'rpmessner/skills@main'), "pins ref 'main'")
 
     def test_refuses_selectors_the_shared_factory_does_not_export(self):
-        self.refused(VALID.replace('    - builder\n', '    - builder\n    - reviewer\n'),
-                     "selects 'reviewer'")
+        self.refused(VALID.replace('    - builder\n', '    - builder\n    - missing-worker\n'),
+                     "selects 'missing-worker'")
         self.refused(VALID + 'skills:\n  include:\n    - tdd\n', "'skills' is not exported")
         self.refused(VALID.replace('workers:\n  include:\n    - coordinator\n    - builder\n', ''),
                      'workers must be a selector')

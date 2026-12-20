@@ -17,6 +17,12 @@ Choose in the repo that owns the tickets or documents, not necessarily the code 
 
 Across skills, `$TICKETS ready` lists unblocked work, not approval. Inspect warnings and run `$TICKETS check` after edits. The coordinator creates tickets in the main checkout and closes them after verification and any authorized commit. Builders report new work and send questions to the coordinator (`dispatch`), who raises them with the owner and waits for an answer.
 
+### Epic-first filing
+
+Before filing, check open epics with `docket ls --type epic --status open --json`. Use a fitting open epic and pass `--parent <epic-id>`.
+If no epic fits and the request produces several tickets, create the epic first (`docket new … --type epic`), then file its children.
+File standalone only for a one-off fix or work that neither splits into several tickets nor fits a current epic.
+
 ### Docket approval parts
 
 File every ticket, even chores and epic children, with `docket new "$title" --body "$proposal"` (see `docket new --help`). Write a specific answer below each exact heading in order, before any `## Notes`:
@@ -65,6 +71,10 @@ One ask, one record. In the main checkout, both owner chat and the coordinator f
 On `[docket step <id>] done` or `cannot do`, read `docket step show <id> --json`. If done, independently check the result where possible before resuming the ticket in `then`. If the check fails, stop. For `cannot_do`, read `reason` and replan.
 
 Use `docket hold <id> --reason '<text>'` for approved work waiting on a fact. For just a fact from Ryan with no open pull request, question or step, add `--waits-on owner`. He sees the reason as an action: write his instruction, not a note to yourself. Beside an existing ask, use only `--waits-on <question-id|step-id>`. For a ticket dependency add `--waits-on <ticket-id>`. A hold ends on release, a linked owner step’s outcome or settled closure, not merely a queue refresh.
+
+### Research results (docket)
+
+A `wayfinder:research` ticket is finished with `docket review report <id> --note <path>…` (notes relative to the main checkout), not `docket close`. Docket refuses the close and any follow-up (`--discovered-from`, gap questions, briefs for its children) until the owner accepts in the window. Accept closes it. Follow-up tickets cite note sections as `note#section`; no `derived_from` or `cites` keys.
 
 ### Fallback: `tickets/` without `docket.toml`
 

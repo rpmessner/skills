@@ -1,8 +1,12 @@
 ## Launch a build or fix round
 
-`launch.py` logs the factory stage changes and events it causes, including the real build's return from a design round (`SKILL.md` → **Factory**).
+`launch.py` logs the factory stage changes and events it causes, including the real build's return from a design round (`SKILL.md` → **Factory**). The design → build entry carries `gate: design-question`, the gate whose approval kind is `design` (`factory/factory.yaml`, `x-approval`).
+
+The runner uses `launch.py worker NAME TICKET [--round N] [--packet FILE]` in the ticket repo's main checkout. The call starts a child in the caller's space and prints a JSON launch receipt; its initial message starts with the worker prompt and names the absolute packet path. Keep the packet file until the agent ends.
 
 A `ticket=<id>` terminal with `role=issue-chat` is a conversation, not a build or evidence of a claim. Exclude it when checking pickup, ownership or recovery.
+
+New build terminals start without GitHub authentication for `gh` and Git; the coordinator handles authenticated GitHub reads and publication.
 
 From the coordinator’s Herdr terminal in the main checkout, launch sequentially. Every build launch, relaunch, resume, fix round or harness change (Pi or `agy:`) goes **only** through `launch.py` (`go`, `restart [--model <provider/model|agy:model>]`, `resume`, `round`, `fallback`), never a bare `hc run`. Each build keeps its own Herdr space (`herdr.space=<build name>`, folder = its worktree), nested under the repo in the Herdr sidebar; never launch builds as tabs in the coordinator’s space. Pick one:
 
@@ -14,6 +18,8 @@ python3 "$D/launch.py" round <ticket> --from <findings file>
 # Resume a finished build's own session in a new terminal
 python3 "$D/launch.py" resume <ticket>
 ```
+
+For a new delegated build waiting for a slot, use the same `go` command with reviewed fills now. If `go` stops for lack of a slot, it leaves a filled brief and worktree, with no terminal. Keep both; run `python3 "$D/launch.py" start <ticket>` on `[docket] Slot granted: <ticket>` or a matching `granted` entry in `docket capacity --json`. See [Go queue → Slots](go-queue.md#slots) for wake order.
 
 Run `python3 "$D/ready-repos.py"` to list main-checkout frontiers. Report incomplete scans and failed reads; do not treat them as empty frontiers or substitute another tracker. Propose ticket, repo, build name and why each can run now. Omit epics, decision-blocked tickets and work needing Ryan live (logins, in-game probes) from proposals, not from the Go queue. Launch only approved work.
 
@@ -36,11 +42,11 @@ Write a `## <blank name>` heading for every `<<FILL: …>>` line in [brief-templ
 - **Visible after launch:** a build launched with `None` whose change turns out visible stops there. Label the ticket `design`, get the owner's pick (a design round in its own worktree, or mockups from this build filed as the design question), then record it: `python3 "$D/launch.py" design <ticket> --design 'TICKET QUESTION PROPOSAL OPTION'` (repeat per design ticket). It runs the launch check. Never edit `loop.md`’s Design lines by hand. Send the build the pick. It cannot drop a design or serve a design round.
 - Done when: checkable criteria, exact gate, expected result, tests and evidence. When a gate takes a shared lock, put `timeout` inside the lock (`flock <lock> timeout <limit> <command>`) so the lock is released on expiry; add `flock -w <seconds>` when waiters should fail instead of queueing.
 
-**Fix round:** Commit the work, finish the report and wait for the terminal to finish or disappear. Reuse the clean worktree and branch without changing HEAD. In the findings file write `## This round` (what changed and what to do now). Omitted fills carry over. Design comes from `loop.md`'s Design lines (the latest pick from `design`), so leave `## Design` out of the findings file; `round --from` refuses one that disagrees. Replacing `None` with an approved pick goes through `design`, not a fix round. A live terminal does not waive the grant check. For a live `agy` build, `round` closes any open quota menu with Escape and confirms an empty editor before sending (refusing otherwise).
+**Fix round:** Commit the work, finish the report and wait for the terminal to finish or disappear. Reuse the clean worktree and branch without changing HEAD. In the findings file write `## This round` (what changed and what to do now). Omitted fills carry over. A research send-back round (`closeout.md` → **Research results**) names the review question in `## This round` and tells the build to read every comment with `docket question show <question>` before revising; each comment names a note and a section. Its report goes through `docket review report` again, not a close. Design comes from `loop.md`'s Design lines (the latest pick from `design`), so leave `## Design` out of the findings file; `round --from` refuses one that disagrees. Replacing `None` with an approved pick goes through `design`, not a fix round. A live terminal does not waive the grant check. For a live `agy` build, `round` closes any open quota menu with Escape and confirms an empty editor before sending (refusing otherwise).
 
 ## Checks and recovery
 
-For a first launch, use `docket ready --go --json` to confirm pickup. `granted` and `waiting_for_slot` can reflect different reads than capacity; only capacity admits the job. A mockup round can also take `needs_design` for `missing`, `incomplete` or `not_approved`. Never start over a pending question.
+For a first launch, use `docket ready --go --json` to confirm pickup. It may still say `unclaimed` or `waiting_for_slot` after a grant. Only a mockup round may take `needs_design` (`missing`, `incomplete` or revision after `not_approved`). Never start over a pending question.
 
 `docket capacity --json` must list an unexpired `granted` entry for the primary ticket and the job. New builds (`new`) and mockups (`design_round`) queue automatically. The launcher asks for finishing jobs: `fix_round`, `step_up`, `resume` (also for `restart`), or `after_pick`. Wait for `[docket] Slot granted` and rerun the same command. `next` and `remaining` do not admit work on docket versions with `slot`; older docket keeps its previous pickup and capacity checks.
 
@@ -50,4 +56,4 @@ A `--self` start takes its matching grant with `docket slot self <ticket>` and r
 - **2:** refused. On capacity status `parked`, stop silently: no launch, hold or message. Only the owner runs `docket park --owner` or `docket unpark --owner`; never ask for a return. For `turn_ended`, `build_blocked` or `build_error`, never start a second build. Follow **Wake-ups** for `needs_attention` and `skipped`: read the terminal now for a report, question or error; on a provider usage limit run `python3 "$D/launch.py" fallback <ticket>` per `models.md`. Use `go-state.py` to distinguish waits and reviews that offline pickup misses. For a build limit refusal, follow **Go queue → Slots**. Otherwise resolve the reported prerequisite before starting.
 - **1:** launch attempted, startup, claim or hold unconfirmed. After confirmed first startup, launch claims each build ticket listed as `unclaimed` before launch. If a claim fails, claim the named ticket by hand. Inspect the ticket’s `loop` document and `hc get <address>`; use `hc read` to diagnose (e.g. missing provider authentication). Never blindly resend or relaunch. If startup failed and the terminal is gone or finished, with no report and a clean worktree at base, run `python3 "$D/launch.py" restart <ticket> [--model <provider/model|agy:model>]` to retry the same brief (including Pi ↔ `agy:` harness changes; this preserves `herdr.space=<build name>` and installs the `agy` guard).
 
-**Failed `go`:** Resume at the failed stage. `prepare` creates the worktree and brief (same flags without `--from`). Fix missing or unknown sections and retry `python3 "$D/launch.py" fill <ticket> --from <fills file>`. With a complete brief and no live build, run `python3 "$D/launch.py" start <ticket>`.
+**Failed `go`:** Resume at the failed stage. `prepare` creates the worktree and brief (same flags without `--from`). Fix missing or unknown sections and retry `python3 "$D/launch.py" fill <ticket> --from <fills file>`. With a complete brief and no live build, run `python3 "$D/launch.py" start <ticket>` on the slot grant per [Go queue → Slots](go-queue.md#slots).

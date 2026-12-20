@@ -14,6 +14,8 @@ Run in a docket repo's main checkout. stdout is JSON:
   ready_to_resume   limit holds whose model mark has cleared or expired, if any
   finished_epics    unclosed epics with at least one child and all descendants closed
   needs_design      Go tickets needing a proposal or revision (id, why), if any
+  waiting_for_slot  slot waits (id, prepared), if any; prepared means an unlaunched
+                    build has a filled brief and an existing recorded worktree
   needs_attention   stopped builds not covered by a wait or review
   skipped           stopped builds needing manual PR checks, if any
   board             work for finished_epics, needs_design, needs_attention, skipped or unclaimed/unapproved ready tickets, else empty
@@ -307,10 +309,35 @@ def board_limit_holds(report):
     return reports, stale, limit_holds, ready_to_resume
 
 
+def build_prepared(ticket):
+    if not re.fullmatch(r'[a-zA-Z0-9][\w.-]*', ticket):
+        return False
+    loop = Path.cwd() / 'builds' / ticket / 'loop.md'
+    try:
+        if not loop.is_file() or loop.resolve() != loop:
+            return False
+        fields = loop_record.fields(loop.read_text())
+        if (fields.get('Tickets', '').split()[:1] != [ticket] or fields.get('Author') == 'coordinator'
+                or {'Launch', 'Terminal', 'Round HEAD'} & fields.keys()
+                or not all(fields.get(key) for key in ('Brief', 'Worktree'))):
+            return False
+        brief = Path(fields['Brief']).expanduser()
+        tree = Path(fields['Worktree']).expanduser()
+        if (brief.parent != loop.parent or brief.is_symlink() or not brief.is_file()
+                or not tree.is_absolute() or not tree.is_dir()):
+            return False
+        text = brief.read_text()
+        return bool(text.strip()) and '<<FILL:' not in text
+    except FileNotFoundError:
+        return False  # Preparation or retirement can race this read.
+
+
 def emit(pending, work, outside, needs_design, attention, skipped, reports, stale, finished,
-         limit_holds=(), ready_to_resume=(), maps=()):
+         limit_holds=(), ready_to_resume=(), maps=(), slot_waits=()):
     reports = [row for row in reports if not publishing(row['id']) and not reviewed(row['id'])]
+    waiting_for_slot = [{'id': key, 'prepared': build_prepared(key)} for key in slot_waits]
     print(json.dumps({"pending_instructions": pending, "go_outside_queue": outside, "board": "work" if work else "empty",
+                      **({'waiting_for_slot': waiting_for_slot} if waiting_for_slot else {}),
                       **({'map': list(maps)} if maps else {}),
                       **({'needs_design': needs_design} if needs_design else {}),
                       "needs_attention": attention, **({'skipped': skipped} if skipped else {}),
@@ -345,10 +372,12 @@ def main():
                 raise ValueError('invalid docket stalled board')
             reports, stale, limit_holds, ready_to_resume = board_limit_holds(report)
             work = report['board'] == 'work' or bool(ready_to_resume)
+            slot_waits = (row['id'] for row in report.get('tickets', ())
+                          if (row.get('accounted') or {}).get('kind') == 'waiting_for_slot')
             return emit(pending, work, report['go_outside_queue'], report['needs_design'],
                         report['needs_attention'], report['skipped_builds'], reports, stale,
                         report['finished_epics'], limit_holds=limit_holds, ready_to_resume=ready_to_resume,
-                        maps=())
+                        slot_waits=slot_waits)
 
         # Legacy docket: reconstruct the board from the original stalled rows.
         all_tickets = tickets = ticket_rows("ls")
@@ -424,8 +453,9 @@ def main():
         reports = unreported(tickets, excluded | waiting)
         finished = finished_epics(tickets)
         work = work or bool(finished or ready_to_resume)
+        slot_waits = (key for key, pickup in queued.items() if pickup == 'waiting_for_slot')
         return emit(pending, work, outside, needs_design, attention, skipped, reports, stale, finished,
-                    limit_holds=limit_holds, ready_to_resume=ready_to_resume, maps=maps)
+                    limit_holds=limit_holds, ready_to_resume=ready_to_resume, maps=maps, slot_waits=slot_waits)
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
         print(f"go-state: {error}", file=sys.stderr)
         return 1

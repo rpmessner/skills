@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 from typing import NamedTuple
 
 _SCRIPTS = str(Path(__file__).resolve().parent)
@@ -267,6 +268,7 @@ class StageGraph(NamedTuple):
     edges: dict
     wildcard: frozenset
     events: tuple
+    design_gates: dict
 
 
 def _targets(to):
@@ -297,13 +299,17 @@ def stage_graph(factory_dir=FACTORY_DIR):
     blueprint = manifest['blueprint']
     stages = blueprint['stages']
     edges = {'start': frozenset(_targets(blueprint['start']['to']))}
+    design_gates = {}
     for name, stage in stages.items():
         edges[name] = frozenset(_targets(stage.get('to')))
+        for gname, gate in (stage.get('gates') or {}).items():
+            if isinstance(gate, dict) and gate.get('x-approval') == 'design':
+                design_gates[name] = gname
     house = manifest.get('x-house') or {}
     abandon = house.get('abandon') or {}
     to = abandon.get('to')
     wildcard = frozenset([to]) if abandon.get('from') == '*' and isinstance(to, str) else frozenset()
-    return StageGraph(frozenset(stages), edges, wildcard, tuple(house.get('stageEvents') or ()))
+    return StageGraph(frozenset(stages), edges, wildcard, tuple(house.get('stageEvents') or ()), design_gates)
 
 
 def classify(graph, frm, to):
@@ -348,7 +354,8 @@ def _ticket(ticket):
 def _docket(*args):
     proc = subprocess.run(['docket', *args], text=True, capture_output=True, timeout=15)
     if proc.returncode:
-        raise ValueError(f'docket {args[0]} failed: {(proc.stderr or proc.stdout).strip()}')
+        detail = (proc.stderr or proc.stdout).rstrip('\n')
+        raise ValueError(f'docket {args[0]} failed: {detail}')
     return proc.stdout
 
 
@@ -356,9 +363,34 @@ def _docket_stage(ticket):
     return json.loads(_docket('show', ticket, '--json')).get('stage')
 
 
+def _set_docket_stage(ticket, before, target):
+    errors = []
+    for attempt in range(2):
+        try:
+            _docket('stage', ticket, target)
+            return
+        except (OSError, subprocess.SubprocessError, ValueError) as exc:
+            errors.append(str(exc))
+            if not isinstance(exc, ValueError):
+                break
+        try:
+            observed = _docket_stage(ticket)
+        except (OSError, subprocess.SubprocessError, ValueError, AttributeError) as exc:
+            errors.append(f'could not read docket stage back: {exc}')
+            break
+        if observed == target:
+            return
+        if observed != before:
+            errors.append(f'docket stage changed from {before!r} to {observed!r}, not {target!r}')
+            break
+        if attempt == 0:
+            time.sleep(2)
+    raise ValueError('\n'.join(errors))
+
+
 def _append_entry(ticket, make_entry):
     """Append one stage log entry under the loop lock. A stage entry sets the docket stage first,
-    so a failed docket call leaves the record unchanged; the append only ever adds to the end.
+    so an unconfirmed stage change leaves the record unchanged; the append only adds to the end.
     If the append failed after docket's stage was set, docket is one stage ahead: retrying that
     same change appends it without setting docket again, and anything else names the retry."""
     loop = Path(_docket('doc', 'path', 'loop', ticket).strip())
@@ -382,7 +414,7 @@ def _append_entry(ticket, make_entry):
                         f'loop_record.py stage {ticket} --to {docket_stage} --reason R --evidence E --foreman ADDR')
             raise ValueError(f'docket stage {docket_stage!r} does not match last logged stage {current!r}{hint}')
         if entry['kind'] == 'stage' and not (entries and half_written):
-            _docket('stage', ticket, entry['to'])
+            _set_docket_stage(ticket, docket_stage, entry['to'])
         if text and not text.endswith('\n'):
             record.write('\n')
         record.write(STAGE_LOG_PREFIX + json.dumps(entry) + '\n')
@@ -396,7 +428,7 @@ HEAD_MOVES = frozenset({('build', 'review'), ('review', 'publish')})
 
 
 def record_stage(ticket, to, *, reason, evidence, foreman, head=None):
-    """Log a stage change. A step the factory does not allow is logged as off-graph, not refused.
+    """Log a stage change. Off-graph moves are recorded, but an already logged end is refused.
     `head` is the full SHA of the build branch at the move; only HEAD_MOVES record it."""
     _ticket(ticket)
     if head is not None and not re.fullmatch(r'[0-9a-f]{40}', head):
@@ -408,28 +440,63 @@ def record_stage(ticket, to, *, reason, evidence, foreman, head=None):
     check_coordinator(foreman)
 
     def make(current):
+        if current == to == 'end':
+            raise ValueError(f'{ticket}: end is already logged')
         # A ticket's loop keeps every build's log; a stage after end starts its next build.
         frm = 'start' if current in (None, 'end') else current
         entry = {'at': utc_now(), 'kind': 'stage', 'from': frm, 'to': to, 'graph': classify(graph, frm, to),
                  'reason': reason, 'evidence': evidence, 'foreman': foreman}
+        if to == 'build' and entry['graph'] == 'allowed' and frm in graph.design_gates:
+            entry['gate'] = graph.design_gates[frm]
         if head is not None and (frm, to) in HEAD_MOVES:
             entry['head'] = head
         return entry
     return _append_entry(ticket, make)
 
 
-def record_event(ticket, event, *, reason, evidence, foreman):
-    """Log a fallback, recovery, hold or needs-coordinator event. The stage does not change."""
+# docs/specs/factory-runner.md, decision 22
+HOLD_CAUSES = ('missing-rule', 'timeout', 'result-unknown', 'agent-failed', 'launch-failed',
+               'install-failed', 'usage-limit', 'rebuild', 'owner')
+RECOVERY_OUTCOMES = ('resume', 'owner', 'abandon')
+EVENT_DETAILS = {'hold': ('cause', 'state', 'fact', 'recovery'), 'recovery': ('outcome', 'resume_at')}
+
+
+def record_event(ticket, event, *, foreman, reason=None, evidence=None, legacy=False, **details):
+    """Append one event without moving the docket stage. Legacy --event rows lack decision-22 fields."""
     _ticket(ticket)
     graph = stage_graph()
     if event not in graph.events:
         raise ValueError(f'unknown event {event!r}; expected one of {", ".join(graph.events)}')
-    reason, evidence = _note('reason', reason), _note('evidence', evidence)
+    unexpected = details.keys() - set(EVENT_DETAILS.get(event, ()))
+    if unexpected:
+        raise ValueError(f'unexpected fields for {event}: {", ".join(sorted(unexpected))}')
+    fields = {key: _note(key, value) for key, value in details.items()}
+    required = ['reason', 'evidence']
+    if event == 'hold' and not legacy:
+        cause = fields.get('cause')
+        if cause is not None and cause not in HOLD_CAUSES:
+            raise ValueError(f'unknown hold cause {cause!r}; expected one of {", ".join(HOLD_CAUSES)}')
+        required = ['cause', 'state', 'fact']
+    if event == 'recovery' and not legacy:
+        outcome = fields.get('outcome')
+        if outcome is not None and outcome not in RECOVERY_OUTCOMES:
+            raise ValueError(f'unknown recovery outcome {outcome!r}; expected one of {", ".join(RECOVERY_OUTCOMES)}')
+        required.append('outcome')
+        if outcome == 'resume':
+            required.append('resume_at')
+        elif 'resume_at' in fields:
+            raise ValueError('resume_at is only for recovery outcome resume')
+    for key, value in (('reason', reason), ('evidence', evidence)):
+        if value is not None:
+            fields[key] = _note(key, value)
+    missing = [key for key in required if key not in fields]
+    if missing:
+        raise ValueError(f'{event} event requires {", ".join(missing)}')
     check_coordinator(foreman)
 
     def make(current):
         return {'at': utc_now(), 'kind': 'event', 'event': event, 'stage': current,
-                'reason': reason, 'evidence': evidence, 'foreman': foreman}
+                'foreman': foreman, **fields}
     return _append_entry(ticket, make)
 
 
@@ -489,10 +556,15 @@ def main():
     stg.add_argument('--head', help='full SHA of the build branch; only for build -> review and review -> publish')
     evt = commands.add_parser('event', help='log a fallback, recovery, hold or needs-coordinator event')
     evt.add_argument('ticket')
-    evt.add_argument('--event', required=True)
-    evt.add_argument('--reason', required=True)
-    evt.add_argument('--evidence', required=True)
-    evt.add_argument('--foreman', required=True, help='live hc address of the foreman')
+    evt.add_argument('event', nargs='?', help='hold, recovery, fallback or needs-coordinator')
+    evt.add_argument('--event', dest='legacy_event', help='legacy event syntax')
+    evt.add_argument('--reason')
+    evt.add_argument('--evidence')
+    evt.add_argument('--foreman', default=os.environ.get('HC_TERMINAL_ID', ''),
+                     help='live hc address of the foreman (default: current terminal)')
+    for keys in EVENT_DETAILS.values():
+        for key in keys:
+            evt.add_argument('--' + key.replace('_', '-'))
     tal = commands.add_parser('tally', help='phase-1 progress over loop records')
     tal.add_argument('paths', nargs='*', help='loop.md files; default builds/*/loop.md')
     args = parser.parse_args()
@@ -506,8 +578,13 @@ def main():
                              foreman=args.foreman, head=args.head)
         print(f"{args.ticket}: {entry['from']} -> {entry['to']} ({entry['graph']})")
     elif args.command == 'event':
-        entry = record_event(args.ticket, args.event, reason=args.reason, evidence=args.evidence,
-                             foreman=args.foreman)
+        if bool(args.event) == bool(args.legacy_event):
+            evt.error('specify an event name, either positional or with --event')
+        details = {key: getattr(args, key) for keys in EVENT_DETAILS.values() for key in keys
+                   if getattr(args, key) is not None}
+        entry = record_event(args.ticket, args.event or args.legacy_event, reason=args.reason,
+                             evidence=args.evidence, foreman=args.foreman,
+                             legacy=bool(args.legacy_event) and not details, **details)
         print(f"{args.ticket}: {entry['event']} at {entry['stage']}")
     elif args.command == 'tally':
         paths = [Path(p) for p in args.paths] or sorted(Path('builds').glob('*/loop.md'))
