@@ -2,7 +2,7 @@
 id: sk-e7g
 title: "launch.py start ignores a model switch recorded on a prepared build"
 type: bug
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,9 @@ supersedes: []
 discovered_from: sk-vk9
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
+closed: 2026-12-20
+close_reason: "Merged in PR #261: start honours a recorded model switch and skips limited models, with startup fallback in the stage-log model."
+stage: "end"
 ---
 
 ## For you
@@ -38,3 +39,4 @@ No
 
 ## Notes
 - 2026-12-19 docket: Backlog: Created without an approved epic
+- 2026-12-19 user: 2026-12-19: same family. sk-rjs was prepared on anthropic/claude-sonnet-5-5 before the credits ran out. launch.py start used that model although every anthropic model was marked limited, and failed at startup. Then fallback continued it but left the stage at prepare, so the coordinator logged prepare → build by hand. start should skip a limited recorded model, as restart does, and a startup fallback should log the build stage.

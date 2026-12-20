@@ -23,6 +23,7 @@ def reply(**value):
 if args == ['--version']:
     print('hc 0.1.23')
 elif args[:2] == ['run', '--bg'] and '--json' in args:
+    assert os.environ.get('HC_TERMINAL_ID') == 't8'
     labels = dict(args[i+1].split('=', 1) for i, arg in enumerate(args) if arg == '--label')
     assert labels['ticket'] == 'sk-d0k-check' and labels['scratch'] == '1'
     row = dict(address='t9', name=args[args.index('--name')+1], state='live', labels=labels,
@@ -51,7 +52,12 @@ elif args == ['read', '--lines', '0', 't9']:
 elif args == ['read', 't9', '--json']:
     reply(complete=True, how='screen', text='received: ' + row['received'])
 elif args == ['wait', 't9', '--timeout', '1', '--json']:
-    reply(reason='timeout', ended=False, terminal='t9', status=None, turn=0)
+    if os.getenv('BROKEN') == 'wait':
+        reply(reason='exit', ended=True, terminal='t9', exit_code=0)
+    elif os.getenv('BUSY_CALLER') and os.getenv('HC_TERMINAL_ID'):
+        reply(reason='message', ended=False, terminal='t9', **{'from': 't7'})
+    else:
+        reply(reason='timeout', ended=False, terminal='t9', status=None, turn=0)
 elif args == ['kill', row['name']]:
     row['state'] = 'finished'
     record.write_text(json.dumps(row))
@@ -72,7 +78,7 @@ class HcContractTest(unittest.TestCase):
             stub.write_text(f'#!{sys.executable}\n' + FAKE)
             stub.chmod(0o755)
             record = Path(tmp, 'terminal')
-            env = dict(os.environ, PATH=tmp, RECORD=str(record), **overrides)
+            env = dict(os.environ, PATH=tmp, RECORD=str(record), HC_TERMINAL_ID='t8', **overrides)
             result = subprocess.run([sys.executable, SCRIPT], env=env, check=False,
                                     capture_output=True, text=True, timeout=10)
             self.assertFalse(record.exists(), 'the check left a terminal record behind')
@@ -83,6 +89,17 @@ class HcContractTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('hc 0.1.23', result.stdout)
         self.assertIn('t9', result.stdout)
+
+    def test_caller_messages_do_not_interrupt_the_target_timeout(self):
+        result = self.run_contract(BUSY_CALLER='1')
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_wait_on_finished_terminal_names_the_reply(self):
+        result = self.run_contract(BROKEN='wait')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('hc wait: expected a timeout on the live terminal', result.stderr)
+        self.assertIn('{"ended": true, "exit_code": 0, "reason": "exit", "terminal": "t9"}',
+                      result.stderr)
 
     def test_wrong_label_listing_names_the_failed_call(self):
         result = self.run_contract(BROKEN='ls')

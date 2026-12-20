@@ -470,11 +470,17 @@ def wrapped_error(body, most=8):
     return None
 
 
+def native_refusal(native):
+    """Return the limit error from hc's native error message, or None."""
+    if isinstance(native, str) and LIMIT.search(native):
+        return f'Error: {native.strip()}'
+
+
 def refusal(body, native=None):
     """Return the limit error from hc's native error message, else from the screen's last line."""
     # Pi's own error text is not screen prose, and a wrapped screen error is split across lines.
-    if isinstance(native, str) and LIMIT.search(native):
-        return f'Error: {native.strip()}'
+    if error := native_refusal(native):
+        return error
     if body and PI_HINT.fullmatch(body[-1]):
         body = body[:-1]
     while body and (AGY_QUOTA_OPTION.fullmatch(body[-1]) or AGY_QUOTA_TAIL.fullmatch(body[-1])):
@@ -496,8 +502,8 @@ def refusal(body, native=None):
 def startup_refusal(address, status=None):
     """Return a usage-limit refusal from startup status or visible screen, else None."""
     native = status.get('msg') if isinstance(status, dict) and status.get('state') == 'error' else None
-    if isinstance(native, str) and LIMIT.search(native):
-        return f'Error: {native.strip()}'
+    if error := native_refusal(native):
+        return error
     try:
         view = subprocess.check_output(['hc', 'read', '--lines', '0', address], text=True, timeout=10)
     except (OSError, subprocess.SubprocessError):

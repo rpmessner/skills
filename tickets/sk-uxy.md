@@ -2,7 +2,7 @@
 id: sk-uxy
 title: "verify-factory-stage-log: model the try-it stage and its fix round"
 type: task
-status: open
+status: closed
 priority: 3
 parent: null
 blocked_by: []
@@ -11,8 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
+closed: 2026-12-19
+close_reason: "Merged in PR #260"
+stage: "end"
 ---
 
 ## For you
