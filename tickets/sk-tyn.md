@@ -2,7 +2,7 @@
 id: sk-tyn
 title: "go-state: a research ticket sent back for changes doesn't read as an unhandled report"
 type: bug
-status: open
+status: closed
 priority: 3
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: sk-a8h
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-20
+close_reason: "Merged in PR #266: go-state reads docket's sent-back record instead of guessing from file times."
+stage: "end"
 ---
 
 ## For you

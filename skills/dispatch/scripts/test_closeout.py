@@ -33,6 +33,9 @@ if tool == 'docket' and args[:1] == ['slot']:
         print(' '.join(args), file=calls)
     if args == ['slot', '--help']:
         sys.exit(0 if os.getenv('SLOT') else 2)
+    if args == ['slot', 'ask', 'x-1', 'fix_round', '--json']:
+        print(os.environ['SLOT_REPLY'])
+        sys.exit(0)
     if args[1] == 'release':
         sys.exit(int(os.getenv('SLOT_RELEASE_EXIT', '0')))
     sys.exit(0 if os.getenv('SLOT') and args == ['slot', 'self', 'x-1', '--json'] else 2)
@@ -159,9 +162,13 @@ elif tool == 'docket':
         suffix = '-r2' if '--next' in args and args[2] in ('brief','report') and (docs/'report.md').exists() else ''
         print(docs/(args[2]+suffix+'.md'))
     elif args[0] == 'capacity':
-        capacity = dict(running=0, next=['x-1'])
-        if os.getenv('SLOT'):
-            capacity['granted'] = [dict(ticket='x-1', job='new', expires='2099-01-01T00:00:00Z')]
+        capacity = dict(running=0, next=['x-1'], granted=[])
+        job = os.getenv('SLOT_JOB', 'new')
+        calls = root/'slot-calls'
+        asked = calls.exists() and f'slot ask x-1 {job} --json' in calls.read_text().splitlines()
+        # A finishing job is granted only after its ask, and only when docket answered granted.
+        if os.getenv('SLOT') and (job == 'new' or (asked and '"granted"' in os.getenv('SLOT_REPLY', ''))):
+            capacity['granted'] = [dict(ticket='x-1', job=job, expires='2099-01-01T00:00:00Z')]
         print(json.dumps(capacity))
     elif args[:2] == ['step', 'list']: print(os.getenv('STEPS', '[]'))
     elif args[:2] == ['step', 'create']: print('{"id":"x-s-123"}')
@@ -2203,6 +2210,114 @@ fi
         self.env.update(PRS=json.dumps([pr]), VIEW=json.dumps(pr), URL=PULL, RECORD=RECORD.replace(HEAD, self.tip),
                         CHECKOUT=json.dumps(dict(checkout=str(self.repo), reason='tracked')))
 
+    def tip_merge_view(self, state, checks=()):
+        self.env['VIEW'] = json.dumps(dict(json.loads(self.env['VIEW']), mergeStateStatus=state,
+                                           statusCheckRollup=list(checks)))
+
+    def test_tip_merge_pushes_one_merge_after_gating_its_head(self):
+        self.advance_base()
+        self.tip_merge_view('DIRTY')  # GitHub's conflict snapshot can lag the fetched base.
+        receipt = json.loads(self.receipt.read_text())
+        receipt['gates'].append(dict(command='test -f other && git rev-parse HEAD > "$HOME/tested-tip"',
+                                     exit=0, time='2026-12-17T10:00:00Z'))
+        self.receipt.write_text(json.dumps(receipt))
+        self.cli('tip-merge', '--pull', PULL)
+        head = self.git(self.remote, 'rev-parse', 'feat/demo')
+        self.assertEqual(head, self.git(self.tree, 'rev-parse', 'HEAD'))
+        self.assertEqual(f'{self.tip} {self.base}', self.git(self.repo, 'show', '-s', '--format=%P', head))
+        self.assertEqual('other', self.git(self.repo, 'diff', '--name-only', self.tip, head))
+        self.assertEqual(head, (self.root/'tested-tip').read_text().strip())
+        self.assertEqual(head, json.loads(self.receipt.read_text())['tip'])
+        self.assertEqual(self.worktrees, self.git(self.repo, 'worktree', 'list', '--porcelain')
+                         .replace(f'HEAD {head}', f'HEAD {self.tip}'))
+
+    def test_tip_merge_refuses_only_behind(self):
+        self.advance_base()
+        self.tip_merge_view('BEHIND')
+        receipt = self.receipt.read_bytes()
+        self.assertIn('only behind; nothing to do', self.cli('tip-merge', 'x-1', code=2))
+        self.assertEqual(receipt, self.receipt.read_bytes())
+        self.assertEqual(self.tip, self.git(self.remote, 'rev-parse', 'feat/demo'))
+        self.assertEqual(self.tip, self.git(self.tree, 'rev-parse', 'HEAD'))
+
+    def test_tip_merge_refuses_an_unknown_merge_state(self):
+        self.advance_base()
+        self.tip_merge_view('UNKNOWN')
+        self.assertIn('GitHub merge state: UNKNOWN', self.cli('tip-merge', 'x-1', code=2))
+        self.assertEqual(self.tip, self.git(self.remote, 'rev-parse', 'feat/demo'))
+
+    def test_tip_merge_refuses_if_base_moves_while_gating(self):
+        self.advance_base()
+        self.tip_merge_view('DIRTY')
+        self.git(self.repo, 'commit', '-qm', 'next base', '--allow-empty')
+        next_base = self.git(self.repo, 'rev-parse', 'HEAD')
+        # Add the object to the bare remote without moving main until the gate.
+        self.git(self.repo, 'push', '-q', 'origin', f'{next_base}:refs/heads/next-base')
+        receipt = json.loads(self.receipt.read_text())
+        receipt['gates'].append(dict(command=f'git --git-dir="$HOME/origin.git" update-ref refs/heads/main {next_base}',
+                                     exit=0, time='2026-12-17T10:00:00Z'))
+        self.receipt.write_text(json.dumps(receipt))
+        self.assertIn('base moved; rerun tip-merge', self.cli('tip-merge', 'x-1', code=1))
+        self.assertEqual(next_base, self.git(self.remote, 'rev-parse', 'main'))
+        self.assertEqual(self.tip, self.git(self.remote, 'rev-parse', 'feat/demo'))
+        self.assertEqual(self.tip, self.git(self.tree, 'rev-parse', 'HEAD'))
+        self.assertEqual(receipt, json.loads(self.receipt.read_text()))
+
+    def prepare_tip_merge_round(self, *, conflict):
+        self.use_real_documents()
+        brief = Path(self.prepare())
+        brief.write_text(re.sub(r'<<FILL: (.*?)>>', 'Verified fixture.', brief.read_text())
+                         .replace('## Design\nVerified fixture.', NONVISUAL.rstrip()))
+        self.launch('start', 'x-1')
+        self.report.write_text('tested before the base moved')
+        self.advance_base(conflict=conflict)
+        self.terms.write_text('[]')  # The original build has ended; round must restart it.
+        self.env.update(SLOT='1', SLOT_JOB='fix_round', SLOT_REPLY='{"state":"granted"}')
+
+    def assert_tip_merge_sent_round_without_pushing(self, out):
+        self.assertIn('Sent a fix round to x-1', out)
+        self.assertIn('slot ask x-1 fix_round --json', (self.root/'slot-calls').read_text().splitlines())
+        self.assertTrue(json.loads(self.terms.read_text()))
+        self.assertEqual(self.tip, self.git(self.remote, 'rev-parse', 'feat/demo'))
+        self.assertEqual(self.tip, self.git(self.tree, 'rev-parse', 'HEAD'))
+        self.assertEqual('', self.git(self.tree, 'status', '--short'))
+        self.assertEqual(self.worktrees, self.git(self.repo, 'worktree', 'list', '--porcelain'))
+        self.assertIn(f'- Report: {self.docs}/report-r2.md', (self.docs/'loop.md').read_text())
+        return (self.docs/'brief-r2.md').read_text()
+
+    def test_tip_merge_conflict_aborts_and_sends_git_output(self):
+        self.prepare_tip_merge_round(conflict=True)
+        self.tip_merge_view('DIRTY')
+        out = self.cli('tip-merge', 'x-1', code=1)
+        self.assertIn('CONFLICT (content): Merge conflict in code', self.assert_tip_merge_sent_round_without_pushing(out))
+
+    def test_tip_merge_failing_gate_aborts_and_sends_the_log(self):
+        self.prepare_tip_merge_round(conflict=False)
+        self.tip_merge_view('BEHIND', [dict(status='COMPLETED', conclusion='FAILURE')])
+        receipt = json.loads(self.receipt.read_text())
+        receipt['gates'].append(dict(command='touch dirt; echo broken >&2; exit 7', exit=0,
+                                     time='2026-12-17T10:00:00Z'))
+        self.receipt.write_text(json.dumps(receipt))
+        out = self.cli('tip-merge', 'x-1', code=1)
+        log = self.docs/'gate-fail-1.log'
+        self.assertIn(str(log), self.assert_tip_merge_sent_round_without_pushing(out))
+        self.assertIn('stderr:\nbroken', log.read_text())
+        self.assertEqual(self.tip, json.loads(self.receipt.read_text())['tip'])
+
+    def test_tip_merge_does_not_restart_a_round_when_the_slot_is_waiting(self):
+        self.prepare_tip_merge_round(conflict=True)
+        self.tip_merge_view('DIRTY')
+        self.env['SLOT_REPLY'] = '{"state":"waiting"}'
+        loop = self.docs/'loop.md'
+        before = loop.read_bytes()
+        out = self.cli('tip-merge', 'x-1', code=1)
+        self.assertIn('waiting for a slot; nothing sent', out)
+        self.assertNotIn('Sent a fix round', out)
+        self.assertEqual(before, loop.read_bytes())
+        self.assertEqual([], json.loads(self.terms.read_text()))
+        self.assertFalse((self.docs/'brief-r2.md').exists())
+        self.assertEqual(self.tip, self.git(self.remote, 'rev-parse', 'feat/demo'))
+
     def test_regate_preserves_approval(self):
         self.advance_base()
         (self.root/'gated').unlink()
@@ -2550,6 +2665,36 @@ fi
         self.env['RECORD'] = json.dumps(records)
         self.env['VIEW'] = json.dumps(dict(self.view, headRefOid='b' * 40))
         self.assertNotIn('gh pr merge', self.cli('approved', '--pull', PULL, code=2))
+
+    def test_approved_carried_pins_the_current_head(self):
+        self.approval_build()
+        self.env['RECORD'] = json.dumps(dict(json.loads(RECORD), reason='approval_carried', approved_head='b' * 40,
+                                             approved_at='2026-12-17T10:00:00Z'))
+        for target in (('x-1',), ('--pull', PULL)):
+            with self.subTest(target=target):
+                self.assertEqual(self.cli('approved', *target),
+                                 f'approved {PULL}\ngh pr merge 7 --merge --repo demo/alpha --match-head-commit {HEAD}\n')
+
+    def test_approved_carried_refuses_a_bad_source_or_wrong_head(self):
+        self.approval_build()
+        record = dict(json.loads(RECORD), reason='approval_carried', approved_at='2026-12-17T10:00:00Z')
+        for change in ({}, {'approved_head': None}, {'approved_head': 'bad'}, {'approved_head': 'g' * 40},
+                       {'approved_head': 'b' * 40, 'head': 'c' * 40}):
+            with self.subTest(change=change):
+                self.env['RECORD'] = json.dumps(dict(record, **change))
+                self.assertNotIn('gh pr merge', self.cli('approved', '--pull', PULL, code=2))
+
+    def test_approved_names_blockers_from_a_nonzero_verdict(self):
+        self.approval_build()
+        self.env['RECORD'] = json.dumps(dict(json.loads(RECORD), approved=False, reason='blocked',
+                                            approved_at=None, blockers=['sk-12', 'docket-p9m.10']))
+        for exit_code in ('1', '0'):
+            with self.subTest(exit=exit_code):
+                self.env['EXIT'] = exit_code
+                out = self.cli('approved', 'x-1', code=2)
+                self.assertIn(f'{PULL}: blocked by sk-12, docket-p9m.10', out)
+                self.assertNotIn('gh pr merge', out)
+                self.assertNotIn('press Approve', out)
 
     def test_approved_refusals(self):
         self.approval_build()
