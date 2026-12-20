@@ -26,6 +26,7 @@ blueprint:
         go:
           prompt: Confirm the ticket (or its epic) carries Ryan's Go mark in docket before selection.
           outputs: "'go' when Go is granted; otherwise wait in the backlog."
+          x-approval: go
       to: prepare
 
     prepare:
@@ -50,6 +51,7 @@ blueprint:
         design-question:
           prompt: File the pictured --kind design question in docket so Ryan can pick an option or ask for another round.
           outputs: "'picked' with approved option and proposal hash, or 'revise' for another mockup round."
+          x-approval: design
       to:
         - stage: build
           when: Ryan picks a pictured option at the design-question gate.
@@ -122,6 +124,7 @@ blueprint:
         approve:
           prompt: Present the pull request link so Ryan can press Approve on docket's Pull requests screen for the current head SHA.
           outputs: "'approved' for the current head SHA, or 'changed' if the PR head moved."
+          x-approval: pull-approve
       to:
         - stage: integrate
           when: Ryan approves this exact head SHA at the approve gate.
@@ -149,6 +152,14 @@ blueprint:
       to: end
 
 x-house:
+  runnerWorkers:
+    - reviewer
+    - briefer
+    - writer
+    - answerer
+    - recovery
+    - follow-up
+    - presenter
   # OFS scorer files describe judge classifications and benchmark suites replay tasks.
   # These house declarations use deterministic measurements of recorded builds instead.
   scorers:
