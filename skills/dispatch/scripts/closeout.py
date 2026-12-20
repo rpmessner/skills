@@ -1453,19 +1453,30 @@ def typed_merge_notice(a):
         return False
     loop_record.check_head(head)
     run('git', 'merge-base', '--is-ancestor', head, a.protected)
+    lock_path = safe_path(Path.cwd(), Path('.git/dispatch-merge-notice.lock'))
+    with lock_path.open('a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise ValueError('a merge notice is still being filed; retry retire') from exc
+        file_merge_notice(a.ticket, a.merged_url, head, lock.fileno())
+        receipt.unlink()
+    return True
+
+
+def file_merge_notice(ticket_id, url, head, lock_fd):
     title = 'Merged by the personal rule'
     author = 'dispatch'
-    # The checkout lock serializes retires. Look in Inbox before posting so a retry
-    # after docket saved the message (even before it returned) does not duplicate it.
     messages = ask.rows(ask.docket('message', 'ls'))
-    if not any(row.get('author') == author and row.get('title') == title
-               and row.get('evidence') == [a.merged_url] for row in messages):
-        body = (f'{a.merged_url}\n\nHead: `{head}`\n\n'
-                'To undo the merge, use **Revert** on the GitHub pull request to open a revert pull request.')
-        run('docket', 'message', 'new', '--from', author, '--ticket', a.ticket,
-            '--title', title, '--body', body, '--evidence', a.merged_url)
-    receipt.unlink()
-    return True
+    if any(row.get('author') == author and row.get('title') == title
+           and row.get('evidence') == [url] for row in messages):
+        return
+    body = (f'{url}\n\nHead: `{head}`\n\n'
+            'To undo the merge, use **Revert** on the GitHub pull request to open a revert pull request.')
+    # Keep the lock in the writer so a retry cannot race it if retire is killed.
+    subprocess.run(['docket', 'message', 'new', '--from', author, '--ticket', ticket_id,
+                    '--title', title, '--body', body, '--evidence', url],
+                   check=True, capture_output=True, pass_fds=(lock_fd,))
 
 
 def report_finished_epics(parents, scope):

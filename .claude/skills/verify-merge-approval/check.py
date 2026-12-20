@@ -211,8 +211,9 @@ class Checker:
                                   (dict(approved=False), False), (dict(reason='type_unknown'), False),
                                   (dict(approved_head=B), False)):
                 text = json.dumps(dict(verdict, **change))
-                self.one('ExactRecord', text, exact, lambda world: setattr(world, 'docket_answer', text.encode()),
-                         ticket=False, guard=True)
+                for ticket in (False, True):
+                    self.one('ExactRecord', text, exact, lambda world: setattr(world, 'docket_answer', text.encode()),
+                             ticket=ticket, guard=not ticket)
         carried = dict(ok, reason='approval_carried', approved_head=B, approved_at=w.AT)
         variants = [carried, dict(carried, approved_at=None), {k: v for k, v in carried.items() if k != 'approved_at'}]
         invalid = [dict(carried, approved_head=s) for s in (None, '', B[:39], B.upper(), 'g' * 40, True)]
@@ -317,6 +318,7 @@ def collect(closeout=None, hook=None, changes=2, rules=RULES):
     with tempfile.TemporaryDirectory() as folder:
         folder = Path(folder).resolve()
         (folder / 'builds' / w.TICKET).mkdir(parents=True)
+        (folder / '.git').mkdir()  # approved <ticket> stores its local typed observation here.
         os.chdir(folder)
         os.environ.clear()  # the guard copies the environment on every read; nothing here runs a program
         try:
