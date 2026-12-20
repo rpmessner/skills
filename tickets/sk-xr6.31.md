@@ -2,7 +2,7 @@
 id: sk-xr6.31
 title: "Recovery: restart a dead build whose worktree moved past its base"
 type: bug
-status: open
+status: closed
 priority: 1
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-20
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-20
+close_reason: "Merged in PR #274: restart resumes a dead build whose HEAD descends from its base, keeping dirty work in place; wrong-job grants name the slot ask."
+stage: "end"
 ---
 
 ## For you
