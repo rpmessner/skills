@@ -86,7 +86,7 @@ Raise **needs coordinator** to Ryan in the same turn per **Owner asks**; the app
 
 | Line | Read and act |
 | --- | --- |
-| `[docket] ready: <ids>` | Apply **Go queue** to all current IDs. |
+| `[docket] ready: <ids>` or `[docket] Slot granted: <ticket>` | Apply **Go queue → Slots**: start prepared builds on the slot grant notice or a matching `granted` entry in `docket capacity --json`, then prepare slot waits. Ready IDs are not grants. |
 | `[docket] unparked` | Apply **Go queue**: run `go-state.py` and handle any `needs_attention` (including `gate_stalled`), `unreported`, `stale_holds`, or ready work. |
 | `[docket step <id>] done` or `cannot do` | Read `docket step show <id> --json`. If still done, verify the expected result yourself where possible, then resume the ticket named in `then`. On failed verification pause; on `cannot_do` read `reason` and replan. |
 | `[docket question <id>] answered ...` | Read `docket question show <id> --json`. If still answered, apply or relay the answer. Never merge from an answer. |
