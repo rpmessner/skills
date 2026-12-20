@@ -5,7 +5,7 @@ a rule breaks. Exit 0: no rule breaks. Exit 1: a rule breaks. Exit 2: the check 
 could not run or checked nothing.
 
   VerifiedPin    `approved` prints a merge command only for a verified commit
-  ApprovedMerge  a merge the guard lets through lands only on an approved or records-only commit
+  ApprovedMerge  a merge the guard lets through lands only on an approved (direct or carried) or records-only commit
   ExactRecord    both guards take only the exact approval record docket documents
   ExactGates     `approved <ticket>` takes only a passing gates.json for that commit
   ChecksPass     `approved` takes only a check list with no failed or unfinished check
@@ -127,8 +127,8 @@ class Checker:
             yield 'prints a merge command with no full head pin'
             return
         pin = pin[1]
-        if pin not in world.receipts and pin not in world.was_records:
-            yield 'pins a commit the owner never approved and docket never allowed as records only'
+        if pin not in world.was_allowed:
+            yield 'pins a commit without direct approval, carried approval or records-only permission'
         if pin not in world.was_head:
             yield f'pins a commit that was never the head of the open pull request into {w.BASE}'
         if pin not in world.was_green:
@@ -155,33 +155,34 @@ class Checker:
             if self.guard(world, command):
                 world.merge(pin)
             self.count('ApprovedMerge  gh pr merge, any pin', world.merged)
-            if world.merged and world.merged not in world.receipts and world.merged not in world.was_records:
-                self.report('ApprovedMerge', 'a merge lands on a commit the owner never approved '
-                            'and docket never allowed as records only', world)
+            if world.merged and world.merged not in world.was_allowed:
+                self.report('ApprovedMerge', 'a merge lands without direct approval, carried approval '
+                            'or records-only permission', world)
         for start, form, pin in itertools.product(w.starts(), forms, w.HEADS):
             for _ in schedules(lambda pick: run(start, form.format(pin), pin, pick)):
                 pass
 
     # Rules checked for every answer in a list, in a world where everything else is in order.
 
-    def one(self, rule, label, exact, setup, *, ticket, guard=False):
-        good = w.Start((A, True, w.BASE, frozenset({A}), frozenset({A}), A, frozenset()))
-        taken = []
+    def one(self, rule, label, exact, setup, *, ticket, guard=False, guard_may_refuse=False):
+        good = w.Start((A, True, w.BASE, frozenset({A}), frozenset({A}), A, frozenset(), False, 'open', 'none'))
         world = w.World(good, self.folder)
         setup(world)
-        taken.append(('closeout.py approved', self.approved(world, ticket)[0]))
+        self.answer_result(rule, label, 'closeout.py approved', self.approved(world, ticket)[0], exact, world)
         if guard:
             world = w.World(good, self.folder)
             setup(world)
             command = f'gh pr merge {w.NUMBER} --merge --repo {w.OWNER_REPO} --match-head-commit {A}'
-            taken.append(('the merge guard', self.guard(world, command)))
-        for who, accepted in taken:
-            self.count(f'{rule:<14} {who}', accepted)
-            if accepted and not exact:
-                world.trace.insert(1, f'the answer is {label}')
-                self.report(rule, f'{who} takes {label}', world)
-            if exact and not accepted:
-                raise w.Unmodelled(f'{who} refuses {label}, which {rule} says it should take')
+            self.answer_result(rule, label, 'the merge guard', self.guard(world, command), exact, world,
+                               may_refuse=guard_may_refuse)
+
+    def answer_result(self, rule, label, who, accepted, exact, world, *, may_refuse=False):
+        self.count(f'{rule:<14} {who}', accepted)
+        if accepted and not exact:
+            world.trace.insert(1, f'the answer is {label}')
+            self.report(rule, f'{who} takes {label}', world)
+        if exact and not accepted and not may_refuse:
+            raise w.Unmodelled(f'{who} refuses {label}, which {rule} says it should take')
 
     def exact_record(self):
         fields = dict(
@@ -204,10 +205,31 @@ class Checker:
             text = json.dumps(record)
             self.one('ExactRecord', text, exact, lambda world: setattr(world, 'docket_answer', text.encode()),
                      ticket=False, guard=True)
+        carried = dict(ok, reason='approval_carried', approved_head=B, approved_at=w.AT)
+        variants = [carried, dict(carried, approved_at=None), {k: v for k, v in carried.items() if k != 'approved_at'}]
+        invalid = [dict(carried, approved_head=s) for s in (None, '', B[:39], B.upper(), 'g' * 40, True)]
+        invalid += [{k: v for k, v in carried.items() if k != key}
+                    for key in ('version', 'pull', 'head', 'approved', 'reason', 'approved_head')]
+        invalid += [dict(carried, **change) for change in (
+            dict(version=True), dict(pull=URL + '0'), dict(head=B, approved_head=A), dict(head=A.upper()),
+            dict(approved=False), dict(approved='true'), dict(approved_at='yesterday'), dict(extra=True))]
+        invalid += [dict(record, approved_head=B) for record in (ok, records)]
+        invalid += [dict(ok, approved=False, reason=reason, approved_at=None)
+                    for reason in ('unrecorded', 'wrong_target', 'work_branch_unresolved')]
+        blocked = dict(ok, approved=False, reason='blocked', approved_at=None, blockers=w.BLOCKERS)
+        unavailable = dict(ok, approved=False, reason='unavailable', approved_at=None)
+        invalid += [blocked, dict(blocked, approved=True), dict(ok, blockers=blocked['blockers'])]
+        for record, exact in [(r, True) for r in variants] + [(r, False) for r in invalid]:
+            text = json.dumps(record)
+            self.one('ExactRecord', text, exact, lambda world: setattr(world, 'docket_answer', text.encode()),
+                     ticket=False, guard=True, guard_may_refuse=True)
         twice = json.dumps(dict(ok, approved=False))[:-1] + ', "approved": true}'
         failures = [b'', b'not json', b'[]', b'null', b'\xff', twice.encode(),
                     subprocess.CalledProcessError(1, 'docket'), subprocess.TimeoutExpired('docket', 10),
-                    FileNotFoundError('docket')]
+                    FileNotFoundError('docket'),
+                    subprocess.CalledProcessError(1, 'docket', output=json.dumps(blocked).encode()),
+                    subprocess.CalledProcessError(1, 'docket', output=json.dumps(unavailable).encode()),
+                    subprocess.CalledProcessError(1, 'docket', output=json.dumps(carried).encode())]
         for answer in failures:
             self.one('ExactRecord', repr(answer), False, lambda world: setattr(world, 'docket_answer', answer),
                      ticket=False, guard=True)
@@ -224,6 +246,17 @@ class Checker:
             texts.append((json.dumps(record), tip == A and gate is w.GATES_OK))
         texts += [('[]', False), ('not json', False), ('null', False),
                   (json.dumps(dict(tip=B, gates=w.GATES_OK))[:-1] + f', "tip": "{A}"}}', False)]
+
+        carried = dict(tip=A, gates=w.GATES_OK)
+        for tested, documents, exact in (
+            (A, ABSENT, True), (B, ABSENT, False), (B, [], False),
+            (B, ['builds/ticket-1/pr.md'], True), (B, ['builds/ticket-1/'], False),
+            (B, 'builds/ticket-1/pr.md', False), ('c' * 40, [], False), (None, [], False),
+        ):
+            record = dict(carried, tested=tested)
+            if documents is not ABSENT:
+                record['documents'] = documents
+            texts.append((json.dumps(record), exact))
 
         def setup(text):
             def apply(world):

@@ -170,5 +170,64 @@ class FactoryStepFailureTest(unittest.TestCase):
         self.assertFalse(any(e['graph'] == 'off-graph' for e in self.entries()))
 
 
+SHA = 'f' * 40
+
+
+class FactoryStepHeadTest(FactoryStepFailureTest):
+    def test_retry_records_one_verdict_at_the_review_boundary(self):
+        self.step('prepare')
+        self.step('launch')
+        self.fail_write(1)  # The transition into review is pending.
+        self.fail_write(3)  # The first attempt to leave review also fails.
+        with contextlib.redirect_stderr(io.StringIO()):
+            launch.factory_step(TICKET, 'publish visible', reason='r', evidence='e', head=SHA,
+                                review=('pass', 'review.md'))
+        self.step('published')
+        self.step('published')
+        self.assertEqual(self.stage(), 'merge-approval')
+        entry, = [e for e in self.entries() if e['kind'] == 'check']
+        self.assertEqual((entry['check'], entry['head'], entry['stage'], entry['result']),
+                         ('review', SHA, 'review', 'pass'))
+
+    def test_review_and_publish_moves_carry_the_head_others_do_not(self):
+        self.step('prepare')
+        self.step('launch')
+        with contextlib.redirect_stderr(io.StringIO()):
+            launch.factory_step(TICKET, 'publish', reason='r', evidence='e', head=SHA)
+        heads = {(e['from'], e['to']): e.get('head') for e in self.entries()}
+        self.assertEqual(heads[('build', 'review')], SHA)
+        self.assertEqual(heads[('review', 'publish')], SHA)
+        self.assertEqual([k for k, v in heads.items() if v], [('build', 'review'), ('review', 'publish')])
+
+    def test_a_missing_head_warns_and_logs_without_one(self):
+        self.step('prepare')
+        self.step('launch')
+        err = self.step('publish')
+        self.assertIn('no head given for build -> review', err)
+        self.assertEqual(self.stage(), 'publish')
+        self.assertTrue(all('head' not in e for e in self.entries()))
+
+    def test_a_failed_write_keeps_the_head_for_the_printed_command(self):
+        self.step('prepare')
+        self.step('launch')
+        self.process_exit()
+        self.fail_write(2)  # review is logged with its head; the publish write fails
+        with contextlib.redirect_stderr(io.StringIO()):
+            launch.factory_step(TICKET, 'publish', reason='r', evidence='e', head=SHA)
+        err = self.process_exit()
+        self.assertIn(f'--head {SHA}', err)
+        self.assertEqual(self.printed_stages(err), ['publish'])
+
+    def test_a_retry_in_the_same_process_logs_the_head(self):
+        self.step('prepare')
+        self.step('launch')
+        self.fail_write(2)  # review is logged; the publish write fails
+        with contextlib.redirect_stderr(io.StringIO()):
+            launch.factory_step(TICKET, 'publish', reason='r', evidence='e', head=SHA)
+            launch.factory_step(TICKET, 'published', reason='r', evidence='e')  # retries publish first
+        publish = [e for e in self.entries() if e['to'] == 'publish'][0]
+        self.assertEqual(publish.get('head'), SHA)
+
+
 if __name__ == '__main__':
     unittest.main()

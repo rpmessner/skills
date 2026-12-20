@@ -34,8 +34,17 @@ WORKER_KEYS = frozenset({
 })
 HARNESS_KEYS = frozenset({"type", "model", "reasoningLevel", "auth"})
 HARNESS_AUTH_KEYS = frozenset({"source", "secretName"})
+RUNNER_REASONING = {
+    'pi': frozenset({'off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'}),
+    'agy': frozenset({'none', 'low', 'medium', 'high', 'xhigh', 'max'}),
+}
+WORKER_NAME = re.compile(r'[a-z0-9]+(?:-[a-z0-9]+)*')
 WORKER_ROLES = frozenset({"foreman", "triage", "spec", "implement", "review", "verify", "custom", None})
 RESERVED_STAGES = frozenset({"start", "end", "foreman"})
+# docs/specs/factory-runner.md decision 13: each docket owner approval kind is consumed by exactly one gate.
+APPROVAL_KINDS = ("go", "design", "pull-approve")
+SCORE_SOURCES = frozenset({"first_publish_no_fix", "recorded_fix_rounds",
+                           "build_to_publish_minutes", "model_change_lines"})
 
 # A tracked repo's factory file: an OFS 0.2.0 import file (schemas/import.schema.json) at
 # REPO_FILE in the repo's main checkout, selecting the shared factory, plus x-house differences.
@@ -389,11 +398,11 @@ def _check_blueprint_graph(blueprint, errors):
     stages = blueprint.get("stages")
     if not isinstance(start, dict):
         errors.append("factory: blueprint.start must be a mapping")
-        return 0
+        return 0, set()
     _check_unknown_keys(start, START_KEYS, "blueprint.start", errors)
     if not isinstance(stages, dict) or not stages:
         errors.append("factory: blueprint.stages must be a non-empty mapping")
-        return 0
+        return 0, set()
 
     stage_names = list(stages.keys())
     stage_set = set(stage_names)
@@ -463,7 +472,9 @@ def _check_blueprint_graph(blueprint, errors):
         if name not in can_end:
             errors.append(f"factory: stage '{name}' cannot reach 'end'")
 
-    return len(stage_names)
+    edges = {("start", target) for target in start_targets if target in stage_set}
+    edges.update((stage, target) for stage, targets in adjacency.items() for target in targets)
+    return len(stage_names), edges
 
 
 def _stages_reaching_end(stage_names, adjacency):
@@ -478,6 +489,41 @@ def _stages_reaching_end(stage_names, adjacency):
                 can_end.add(name)
                 changed = True
     return can_end
+
+
+def _check_approval_kinds(blueprint, errors):
+    """Every gate names one approval kind (x-approval), and each kind is named by exactly one gate."""
+    stages = blueprint.get("stages")
+    if not isinstance(stages, dict):
+        return
+    by_kind = {kind: [] for kind in APPROVAL_KINDS}
+    pending = list(stages.items())
+    while pending:
+        path, stage = pending.pop()
+        if not isinstance(stage, dict):
+            continue
+        nested = stage.get("stages")
+        if isinstance(nested, dict):
+            pending.extend((f"{path}.stages.{name}", child) for name, child in nested.items())
+        gates = stage.get("gates")
+        if not isinstance(gates, dict):
+            continue
+        for name, gate in gates.items():
+            label = f"{path}.gates.{name}"
+            kind = gate.get("x-approval") if isinstance(gate, dict) else None
+            if kind is None:
+                errors.append(f"factory: gate '{label}' has no x-approval kind (one of {', '.join(APPROVAL_KINDS)})")
+            elif kind not in APPROVAL_KINDS:
+                errors.append(f"factory: gate '{label}': unknown approval kind {kind!r} (one of {', '.join(APPROVAL_KINDS)})")
+            else:
+                by_kind[kind].append(label)
+    for kind in APPROVAL_KINDS:
+        found = by_kind[kind]
+        if len(found) != 1:
+            errors.append(
+                f"factory: approval kind '{kind}' must map to exactly one gate, found {len(found)}"
+                + (f" ({', '.join(found)})" if found else "")
+            )
 
 
 def _check_workers_and_refs(factory_dir, blueprint, workers, errors):
@@ -532,6 +578,261 @@ def _check_workers_and_refs(factory_dir, blueprint, workers, errors):
                 errors.append(f"factory: stage '{name}': prompt file '{rel}' does not exist inside factory root")
 
 
+MERGE_TYPE_KEYS = frozenset({"owner_approve", "review", "gate"})
+MERGE_GATES = frozenset({"full", "builds-and-tests"})
+MERGE_TYPES_KEYS = frozenset({"types", "protectedPaths"})
+# Always production, whatever the type (docs/specs/merge-types.md, decision 6).
+REQUIRED_PROTECTED_PATHS = ("agents/claude-hooks/", "pi/house-guard/", "factory/", ".factory/")
+
+
+def _check_merge_types(manifest, errors):
+    """x-house.merge-types: the named merge rules and the always-protected paths. Checked whenever
+    the manifest carries x-house, so the house factory cannot lose the table."""
+    house = manifest.get("x-house")
+    if house is None:
+        return
+    label = "factory: factory.yaml: x-house.merge-types"
+    table = house.get("merge-types") if isinstance(house, dict) else None
+    if not isinstance(table, dict):
+        errors.append(f"{label} mapping is required (types and protectedPaths)")
+        return
+    _check_unknown_keys(table, MERGE_TYPES_KEYS, "x-house.merge-types", errors)
+    types = table.get("types")
+    if not isinstance(types, dict) or not types:
+        errors.append(f"{label}.types must be a mapping of type name to rule")
+    else:
+        if "production" not in types:
+            errors.append(f"{label}.types: production is required (a project with no type is production)")
+        for name, rule in types.items():
+            where = f"{label}.types.{name}"
+            if not isinstance(rule, dict):
+                errors.append(f"{where} must be a mapping")
+                continue
+            _check_unknown_keys(rule, MERGE_TYPE_KEYS, f"x-house.merge-types.types.{name}", errors)
+            for field in ("owner_approve", "review"):
+                if not isinstance(rule.get(field), bool):
+                    errors.append(f"{where}.{field} is required and must be true or false")
+            if rule.get("gate") not in MERGE_GATES:
+                errors.append(f"{where}.gate is required: one of {', '.join(sorted(MERGE_GATES))}")
+        production = types.get("production")
+        if isinstance(production, dict) and production.get("owner_approve") is not True:
+            errors.append(f"{label}.types.production.owner_approve must be true")
+    paths = table.get("protectedPaths")
+    if not isinstance(paths, list) or not all(isinstance(p, str) and p.strip() for p in paths):
+        errors.append(f"{label}.protectedPaths must be a list of paths")
+        return
+    for required in REQUIRED_PROTECTED_PATHS:
+        if required not in paths:
+            errors.append(f"{label}.protectedPaths must include {required}")
+
+
+RUNNER_LABEL = "factory: factory.yaml: x-runner"
+RUNNER_INTERRUPTS = {"asked": "return_to", "held": "return_to"}
+RUNNER_SPECIAL_STATES = {"*", "target", "return_to", *RUNNER_INTERRUPTS}
+RUNNER_SOURCES = ("runner", "agent", "owner", "world")
+
+
+def _runner_names(value, label, errors):
+    if not isinstance(value, list) or not all(_nonempty(name) for name in value):
+        errors.append(f"{label} must be a list of names")
+        return []
+    return value
+
+
+def _runner_row_edges(row, sources, target, owners, abandon, label, errors):
+    """Project a row onto the stage graph; stage-preserving rows contribute no edges."""
+    via = row.get("via")
+    reenter = row.get("reenter", False)
+    if via is not None and (not _nonempty(via) or reenter or
+                            len(sources) != 1 or owners.get(sources[0]) != "start" or target not in owners):
+        errors.append(f"{label}: via is only for a path from the initial state through the start stage")
+        return set()
+    if reenter and (target not in owners or any(owners.get(state) != owners[target] for state in sources)):
+        errors.append(f"{label}: reenter requires a concrete stage self-edge")
+        return set()
+    if target in {"return_to", "target"}:
+        if (target == "return_to" and all(state in RUNNER_INTERRUPTS for state in sources)) or (
+            target == "target" and sources == ["held"] and row.get("guard") == "return_to_or_edge"
+        ):
+            # Recovery's named guard constrains its dynamic target to return_to or an
+            # existing edge. It cannot stand in for a concrete row that covers an edge.
+            return set()
+        errors.append(f"{label}: invalid dynamic target '{target}'")
+        return set()
+    if target in RUNNER_INTERRUPTS:
+        if any(owners.get(state) in {"start", "end"} for state in sources):
+            errors.append(f"{label}: cannot interrupt a start or end state")
+        return set()
+
+    moves = set()
+    for state in sources:
+        source_stage, target_stage = owners.get(state), owners[target]
+        if (row.get("event") == "abandoned" and row.get("source") == "owner" and target == "abandoned"
+                and isinstance(abandon, dict) and abandon.get("to") == target_stage == "end"
+                and (abandon.get("from") == "*" or (source_stage and abandon.get("from") == source_stage))
+                and source_stage not in {"start", "end"}):
+            continue  # The house abandon route is not a blueprint edge and cannot cover one.
+        if source_stage is None:
+            errors.append(f"{label}: interrupt '{state}' must leave via return_to or guarded recovery")
+        elif via is not None:
+            moves.update(((source_stage, via), (via, target_stage)))
+        elif source_stage != target_stage or reenter:
+            moves.add((source_stage, target_stage))
+    return moves
+
+
+def _check_runner(manifest, blueprint, edges, errors):
+    if "x-runner" not in manifest:
+        return
+    runner = manifest["x-runner"]
+    if not isinstance(runner, dict):
+        errors.append(f"{RUNNER_LABEL} must be a mapping")
+        return
+    _check_unknown_keys(runner, {"initial", "stages", "end_states", "interrupts", "rows"}, "x-runner", errors)
+    stages = blueprint.get("stages")
+    stage_states = runner.get("stages")
+    initial = runner.get("initial")
+    if not isinstance(stages, dict):
+        return  # Reported by the blueprint graph check.
+    if not isinstance(stage_states, dict):
+        errors.append(f"{RUNNER_LABEL}.stages must map blueprint stages to lists of states")
+        return
+    if not _nonempty(initial):
+        errors.append(f"{RUNNER_LABEL}.initial must name the state before start")
+        return
+    end_states = _runner_names(runner.get("end_states"), f"{RUNNER_LABEL}.end_states", errors)
+    for state in [initial, *end_states]:
+        if state in RUNNER_SPECIAL_STATES:
+            errors.append(f"{RUNNER_LABEL}: reserved runner state '{state}' cannot be initial or an end state")
+    if initial in end_states:
+        errors.append(f"{RUNNER_LABEL}: initial state '{initial}' cannot also be an end state")
+    if runner.get("interrupts") != RUNNER_INTERRUPTS:
+        errors.append(f"{RUNNER_LABEL}.interrupts must declare asked and held with return_to data")
+    owners = {initial: "start", **dict.fromkeys(end_states, "end")}
+    for stage, states in stage_states.items():
+        if stage not in stages:
+            errors.append(f"{RUNNER_LABEL}.stages: unknown blueprint stage '{stage}'")
+            continue
+        for state in _runner_names(states, f"{RUNNER_LABEL}.stages.{stage}", errors):
+            if state in RUNNER_INTERRUPTS:
+                errors.append(f"{RUNNER_LABEL}: interrupt '{state}' cannot belong to stage '{stage}'")
+            elif state in RUNNER_SPECIAL_STATES:
+                errors.append(f"{RUNNER_LABEL}: reserved runner state '{state}' cannot belong to stage '{stage}'")
+            elif state in owners:
+                errors.append(f"{RUNNER_LABEL}: state '{state}' is held by both '{owners[state]}' and '{stage}'")
+            else:
+                owners[state] = stage
+
+    rows = runner.get("rows")
+    if not isinstance(rows, list) or not rows:
+        errors.append(f"{RUNNER_LABEL}.rows must be a non-empty list")
+        return
+    house = manifest.get("x-house")
+    abandon = house.get("abandon") if isinstance(house, dict) else None
+    active = [state for state, stage in owners.items() if stage not in {"start", "end"}]
+    active.extend(RUNNER_INTERRUPTS)
+    covered = set()
+    for index, row in enumerate(rows, 1):
+        label = f"{RUNNER_LABEL} row {index}"
+        if not isinstance(row, dict):
+            errors.append(f"{label} must be a mapping")
+            continue
+        event = row.get("event")
+        label += f" ({event})"
+        start_errors = len(errors)
+        _check_unknown_keys(row, {"from", "event", "source", "guard", "to", "effects", "via", "reenter"},
+                            f"x-runner row {index}", errors)
+        events = _runner_names([event] if isinstance(event, str) else event, f"{label}.event", errors)
+        if not events:
+            errors.append(f"{label}: event must name at least one event")
+        source = row.get("source")
+        if source not in RUNNER_SOURCES:
+            errors.append(f"{label}: source must be one of {', '.join(RUNNER_SOURCES)}")
+        guard = row.get("guard", [])
+        guards = _runner_names([guard] if isinstance(guard, str) else guard, f"{label}.guard", errors)
+        if source == "runner" and "clear" not in guards:
+            errors.append(f"{label}: runner events require the 'clear' guard")
+        _runner_names(row.get("effects"), f"{label}.effects", errors)
+        if not isinstance(row.get("reenter", False), bool):
+            errors.append(f"{label}: reenter must be true or false")
+        sources = row.get("from")
+        if sources == "*":
+            sources = active
+        elif not isinstance(sources, list):
+            sources = [sources]
+        if not sources:
+            errors.append(f"{label}: from must name at least one state")
+        target = row.get("to")
+        for state in [*sources, target]:
+            if not _nonempty(state):
+                errors.append(f"{label}: from and to must name states")
+            elif state not in owners and state not in RUNNER_INTERRUPTS and state not in {"target", "return_to"}:
+                errors.append(f"{label}: state '{state}' has no stage")
+        if any(state in ("target", "return_to") for state in sources):
+            errors.append(f"{label}: from cannot use a dynamic target name")
+        if len(errors) != start_errors:
+            continue
+        moves = _runner_row_edges(row, sources, target, owners, abandon, label, errors)
+        for source_stage, target_stage in sorted(moves - edges):
+            errors.append(f"{label}: no blueprint edge '{source_stage}' -> '{target_stage}'")
+        covered.update(moves)
+    for source_stage, target_stage in sorted(edges - covered):
+        errors.append(f"{RUNNER_LABEL}: blueprint edge '{source_stage}' -> '{target_stage}' has no runner row")
+
+
+
+
+def runner_worker_names(manifest):
+    house = manifest.get('x-house')
+    names = house.get('runnerWorkers', []) if isinstance(house, dict) else []
+    if (not isinstance(names, list)
+            or not all(isinstance(name, str) and WORKER_NAME.fullmatch(name) for name in names)
+            or len(set(names)) != len(names)):
+        raise ValueError('x-house.runnerWorkers must be a list of unique worker names')
+    if {'builder', 'coordinator'}.intersection(names):
+        raise ValueError('x-house.runnerWorkers must not include builder or coordinator')
+    return names
+
+
+def _check_runner_workers(manifest, workers, errors):
+    try:
+        names = runner_worker_names(manifest)
+    except ValueError as exc:
+        errors.append(f'factory: factory.yaml: {exc}')
+        return
+    for name in names:
+        label = f'factory: workers/{name}/worker.md'
+        if name not in workers:
+            errors.append(f'{label}: missing runner worker')
+            continue
+        errors.extend(check_runner_worker(name, workers[name]))
+
+
+def check_runner_worker(name, fm):
+    label = f'factory: workers/{name}/worker.md'
+    errors = []
+    harness = fm.get('harness')
+    if harness is None:
+        errors.append(f'{label}: harness is required')
+    elif not isinstance(harness, dict):
+        errors.append(f'{label}: harness must be a mapping')
+    else:
+        for field in ('type', 'model', 'reasoningLevel'):
+            if not _nonempty(harness.get(field)):
+                errors.append(f'{label}: harness.{field} is required')
+        kind = harness.get('type')
+        effort = harness.get('reasoningLevel')
+        if _nonempty(kind) and kind not in RUNNER_REASONING:
+            errors.append(f'{label}: unsupported runner harness {kind!r}')
+        elif _nonempty(kind) and _nonempty(effort) and effort not in RUNNER_REASONING[kind]:
+            errors.append(f'{label}: unsupported reasoning level {effort!r} for {kind}')
+    house = fm.get('x-house')
+    timeout = house.get('timeoutSeconds') if isinstance(house, dict) else None
+    if type(timeout) is not int or timeout < 1:
+        errors.append(f'{label}: x-house.timeoutSeconds must be a positive integer')
+    return errors
+
+
 def inspect_factory(factory_dir):
     errors = []
     manifest_path = os.path.join(factory_dir, "factory.yaml")
@@ -546,10 +847,15 @@ def inspect_factory(factory_dir):
         return errors, 0, 0
 
     _check_manifest_structure(manifest, errors)
+    _check_merge_types(manifest, errors)
     workers = load_workers(factory_dir, errors)
+    _check_runner_workers(manifest, workers, errors)
+    scoring_config(manifest, errors, workers)
     blueprint = manifest.get("blueprint")
     if isinstance(blueprint, dict):
-        stage_count = _check_blueprint_graph(blueprint, errors)
+        stage_count, edges = _check_blueprint_graph(blueprint, errors)
+        _check_runner(manifest, blueprint, edges, errors)
+        _check_approval_kinds(blueprint, errors)
         _check_workers_and_refs(factory_dir, blueprint, workers, errors)
     else:
         errors.append("factory: missing 'blueprint' mapping")
@@ -564,6 +870,52 @@ def check_factory(factory_dir):
 
 def _nonempty(value):
     return isinstance(value, str) and bool(value.strip())
+
+
+def scoring_config(manifest, errors, workers=None):
+    """Read and check the house's deterministic scorer and benchmark declarations."""
+    house = manifest.get('x-house')
+    if not isinstance(house, dict):
+        return {}, None
+    scorers = house.get('scorers', {})
+    prefix = 'factory: x-house'
+    sources = {}
+    if not isinstance(scorers, dict):
+        errors.append(f'{prefix}.scorers: expected a mapping')
+    else:
+        for name, scorer in scorers.items():
+            label = f'{prefix}.scorers.{name}'
+            if not isinstance(name, str) or not re.fullmatch(r'[a-z][a-z0-9_]*', name):
+                errors.append(f'{label}: expected a snake_case scorer ID')
+                continue
+            if not isinstance(scorer, dict):
+                errors.append(f'{label}: expected a mapping')
+                continue
+            source = scorer.get('source')
+            if not isinstance(source, str) or source not in SCORE_SOURCES:
+                errors.append(f'{label}.source: unknown source {source!r}')
+                continue
+            sources[name] = source
+    benchmark = house.get('benchmark')
+    if 'benchmark' in house:
+        label = f'{prefix}.benchmark'
+        if not isinstance(benchmark, dict):
+            errors.append(f'{label}: expected a mapping')
+        else:
+            if not _nonempty(benchmark.get('name')):
+                errors.append(f'{label}.name: expected a non-empty string')
+            worker = benchmark.get('worker')
+            if not _nonempty(worker) or (workers is not None and worker not in workers):
+                errors.append(f'{label}.worker: expected a declared worker, got {worker!r}')
+            last = benchmark.get('last')
+            if type(last) is not int or last < 1:
+                errors.append(f'{label}.last: expected a positive integer')
+            metrics = benchmark.get('scorers')
+            if (not isinstance(metrics, list) or not metrics
+                    or any(not isinstance(name, str) or name not in sources for name in metrics)
+                    or len(set(metrics)) != len(metrics)):
+                errors.append(f'{label}.scorers: expected distinct declared scorer IDs')
+    return sources, benchmark
 
 
 def _import_source(source, where, errors):

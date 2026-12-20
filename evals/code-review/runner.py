@@ -45,6 +45,9 @@ HOOKS_DIR = os.environ.get("HOUSE_GUARD_HOOKS_DIR") or os.path.join(os.path.expa
 SKILLOPT_PIN = "1bbd79713ced71f8e1e82a8ece8b55f57f7dcfdc"
 
 REFUSAL_VARS = ("OPENAI_API_KEY", "ANTHROPIC_API_KEY")
+# Every episode runs at this reasoning effort, pinned per invocation. The spec names no value; medium is the choice
+# (see README). A user's config.toml can set another effort, so the pin must be on the command line.
+REASONING_EFFORT = "medium"
 ATTEMPT_CAP = 30  # decision 14, counts retries
 OPTIMIZER_CAP = 3  # decision 14
 INFRA_ATTEMPTS = 2  # decision 16: one retry, a second failure halts
@@ -134,12 +137,15 @@ def codex_hook_override(hooks_dir):
 def exec_argv(codex_bin, repo, prompt, hooks_dir=HOOKS_DIR, model=None, config=()):
     """argv for one `codex exec`: read-only sandbox, JSON events, the house shell guard on, no approval prompts.
 
+    --ignore-user-config skips $CODEX_HOME/config.toml, so the user's MCP servers never start and their reasoning
+    effort never applies; auth still comes from CODEX_HOME. Everything the episode needs is passed here instead.
     --dangerously-bypass-hook-trust lets the per-invocation hook run without trust persisted in ~/.codex; without
     it Codex skips the hook. approval_policy=never makes a sandbox refusal final instead of asking a reviewer.
     """
     argv = [codex_bin, "exec", "--json", "--sandbox", "read-only", "--cd", repo,
-            "--dangerously-bypass-hook-trust",
-            "-c", codex_hook_override(hooks_dir), "-c", 'approval_policy="never"']
+            "--ignore-user-config", "--dangerously-bypass-hook-trust",
+            "-c", codex_hook_override(hooks_dir), "-c", 'approval_policy="never"',
+            "-c", 'model_reasoning_effort="%s"' % REASONING_EFFORT]
     for override in config:
         argv += ["-c", override]
     if model:
@@ -341,7 +347,9 @@ def hook_proof(scratch_repo, hooks_dir=HOOKS_DIR, environ=None):
     """
     env = dict(os.environ if environ is None else environ)
     bash_hook = {"argv": ["bash", os.path.join(hooks_dir, "block-dangerous-shell.sh")]}
-    edit_hook = {"argv": ["python3", "-I", os.path.join(hooks_dir, "block-file-write.py")]}
+    # Match Claude's hook command so the edit hook uses its own Python requirement.
+    edit_hook = {"argv": [os.path.join(hooks_dir, "hook-python.sh"),
+                          os.path.join(hooks_dir, "block-file-write.py")]}
     cwd = os.path.abspath(scratch_repo)
     cases = [
         ("bash-planted-rm", "bash", bash_hook,

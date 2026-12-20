@@ -4,6 +4,7 @@ from pathlib import Path
 import re
 import shutil
 import tempfile
+import textwrap
 import unittest
 from unittest.mock import patch
 
@@ -37,6 +38,26 @@ REAL_AGY_QUOTA_SCREEN = (
     '\n'
     '                                                                                                     auto · Gemini 4 Carbon · medium\n'
 )
+
+
+# What Pi shows when Anthropic refuses for credit: its SDK puts the status before the JSON body
+# (APIError.makeMessage), and Pi's assistant component prefixes 'Error: '. Read from the installed
+# pi-coding-agent bundle; no credits were spent to trigger it.
+CREDIT_ERROR = ('Error: 400 {"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance '
+                'is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase '
+                'credits."},"request_id":"req_011CWq9Xb7r4fGhNnYyZ1aBc"}')
+CREDIT_SCREEN = (
+    '● Edited 1 file (launch.py)\n'
+    '\n'
+    + '\n'.join(textwrap.wrap(CREDIT_ERROR, 96)) + '\n'
+    'If this looks like a pi bug, use /bug to send a report to the developers.\n'
+    '────────────────────────────────────────────────────────────────────────────────────────────────\n'
+    '────────────────────────────────────────────────────────────────────────────────────────────────\n'
+    '12K (1.2%) • 40 tok/s    (anthropic) claude-sonnet-5-5 • medium\n'
+)
+ANTHROPIC_LISTING = {'anthropic/claude-haiku-5-5', 'anthropic/claude-sonnet-5-5', 'anthropic/claude-opus-5-5',
+                     'anthropic/claude-fable-5-2', 'openai-codex/gpt-6.2-sol', 'openai-codex/gpt-6.3-astra',
+                     'openai-codex/gpt-6-luna'}
 
 
 class ModelFallbackTest(unittest.TestCase):
@@ -340,9 +361,11 @@ class ModelFallbackTest(unittest.TestCase):
         house = fb.house()
         self.assertEqual(house['builder'], 'anthropic/claude-haiku-5-5')
         self.assertEqual(house['fallback'], ['anthropic/claude-haiku-5-5', 'anthropic/claude-sonnet-5-5',
-                                             'openai-codex/gpt-6.3-astra',
-                                             'anthropic/claude-opus-5-5'])
+                                             'anthropic/claude-opus-5-5', 'openai-codex/gpt-6.2-sol'])
         self.assertEqual(house['complex'], 'anthropic/claude-opus-5-5')
+        self.assertEqual(house['complex_fallback'], 'openai-codex/gpt-6.3-astra')
+        self.assertEqual((house['step_from'], house['step_to'], house['step_at']),
+                         ('openai-codex/gpt-6.2-sol', 'openai-codex/gpt-6.3-astra', 2))
         self.assertEqual(house['stuck_after'], 3)
         self.assertEqual(fb.order(), house['fallback'])
 
@@ -352,13 +375,67 @@ class ModelFallbackTest(unittest.TestCase):
                                                      'model: openai-codex/gpt-6.1-sol'))
         self.assertEqual(fb.house()['builder'], 'openai-codex/gpt-6.1-sol')
         manifest = self.factory / 'factory.yaml'
-        manifest.write_text(re.sub(r'(?ms)^    complexSlice:\n.*?(?=^    stuckReview:)', '', manifest.read_text()))
+        manifest.write_text(re.sub(r'(?ms)^    complexSlice:\n.*?(?=^    stepUp:)', '', manifest.read_text()))
         with self.assertRaisesRegex(ValueError, 'complexSlice'):
             fb.house()
 
+    def test_house_refuses_a_step_up_without_its_fix_round(self):
+        manifest = self.factory / 'factory.yaml'
+        manifest.write_text(manifest.read_text().replace('      atFixRound: 2\n', ''))
+        with self.assertRaisesRegex(ValueError, 'stepUp.atFixRound'):
+            fb.house()
+
+    def test_credit_screen_is_limit_evidence_and_limits_every_anthropic_model(self):
+        with patch.object(fb.subprocess, 'check_output', return_value=CREDIT_SCREEN):
+            error = fb.startup_refusal('t9', {'state': 'error'})
+            model, _, body = fb.screen('t9', ANTHROPIC_LISTING)
+        self.assertEqual(error, CREDIT_ERROR)
+        self.assertEqual(model, 'anthropic/claude-sonnet-5-5')
+        self.assertEqual(fb.refusal(body), CREDIT_ERROR)
+        fb.update('openai-codex/gpt-6-luna', 'Error: 429 Too Many Requests')
+        with patch.object(fb, 'pi_catalog', return_value=ANTHROPIC_LISTING):
+            marks = fb.update(model, error)
+        anthropic = sorted(name for name in ANTHROPIC_LISTING if name.startswith('anthropic/'))
+        self.assertEqual(sorted(name for name in marks if name.startswith('anthropic/')), anthropic)
+        self.assertTrue(all(marks[name] == dict(reason=CREDIT_ERROR, until=None) for name in anthropic))
+        self.assertNotIn('openai-codex/gpt-6.2-sol', marks)
+        self.assertEqual(sorted(fb.limits()), sorted([*anthropic, 'openai-codex/gpt-6-luna']))
+        # A normal launch goes on with Sol; a complex slice with Astra.
+        self.assertEqual(fb.choose('sk-1', ANTHROPIC_LISTING, marks, 'anthropic/claude-haiku-5-5'),
+                         'openai-codex/gpt-6.2-sol')
+        self.assertEqual(fb.choose('sk-1', ANTHROPIC_LISTING, marks, 'anthropic/claude-opus-5-5',
+                                   prefer=fb.house()['complex_fallback']), 'openai-codex/gpt-6.3-astra')
+        # The owner tops up: one reset clears the provider's credit marks, not other limits.
+        marks = fb.update('anthropic/claude-haiku-5-5')
+        self.assertEqual(sorted(marks), ['openai-codex/gpt-6-luna'])
+
+    def test_credit_error_from_native_status_needs_no_screen(self):
+        native = CREDIT_ERROR.removeprefix('Error: ')
+        with patch.object(fb.subprocess, 'check_output', side_effect=AssertionError('should not read screen')):
+            self.assertEqual(fb.startup_refusal('t9', {'state': 'error', 'msg': native}), CREDIT_ERROR)
+
+    def test_credit_marks_cover_factory_models_when_pi_cannot_list(self):
+        with patch.object(fb, 'pi_catalog', side_effect=OSError('no pi')):
+            marks = fb.update('anthropic/claude-haiku-5-5', CREDIT_ERROR)
+        self.assertEqual(sorted(marks), ['anthropic/claude-haiku-5-5', 'anthropic/claude-opus-5-5',
+                                         'anthropic/claude-sonnet-5-5'])
+
+    def test_wrapped_error_is_refused_when_quoted_or_followed_by_later_output(self):
+        wrapped = textwrap.wrap(CREDIT_ERROR, 96)
+        for body in (['For example:', *wrapped], [*wrapped, 'I checked the billing page.'],
+                     ['Error: 401 authentication failure', 'see the docs']):
+            with self.subTest(body=body[-1]):
+                with self.assertRaisesRegex(ValueError, 'no current provider limit'):
+                    fb.refusal(body)
+
+    def test_complex_fallback_unavailable_uses_the_fallback_list(self):
+        marks = {'anthropic/claude-opus-5-5': {}, 'openai-codex/gpt-6.3-astra': {}}
+        self.assertEqual(fb.choose('sk-1', ANTHROPIC_LISTING, marks, 'anthropic/claude-opus-5-5',
+                                   prefer='openai-codex/gpt-6.3-astra'), 'openai-codex/gpt-6.2-sol')
+
     def test_house_refuses_factory_without_x_house_models_block(self):
         manifest = self.factory / 'factory.yaml'
-        manifest.write_text(re.sub(r'(?ms)^x-house:\n.*\Z', '', manifest.read_text()))
+        manifest.write_text(re.sub(r'(?ms)^  models:\n.*?(?=^  \S|^\S|\Z)', '', manifest.read_text()))
         with self.assertRaisesRegex(ValueError, 'missing x-house.models block'):
             fb.house()
 

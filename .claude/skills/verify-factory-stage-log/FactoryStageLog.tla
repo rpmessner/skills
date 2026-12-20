@@ -18,7 +18,7 @@ VARIABLES
   pos,       \* where the build really is, from what the procedures did
   kind,      \* "build" | "self" (--self) | "round" (design round) | "selfround"
   tree,      \* the worktree and branch exist (prepared, not retired)
-  launched,  \* a build terminal was started, or the --self coordinator began
+  launched,  \* a build launch was confirmed, or the --self coordinator began
   commits,   \* the branch has moved off Base SHA
   visible,   \* the brief carries approved design picks (closeout.py a.marked)
   pr,        \* "none" | "open" | "merged"
@@ -138,19 +138,37 @@ SelfStart ==
         /\ Log(IF kind = "self" THEN "launch" ELSE "launch design round")
   /\ UNCHANGED <<kind, tree, commits, visible, pr, approval, builds>>
 
-\* launch.py start, first launch.
+\* launch.py start, first launch. prepared() refuses a second attempt.
 Launch ==
-  /\ Idle /\ tree /\ kind \notin Self /\ ~launched
+  /\ Idle /\ tree /\ kind \notin Self /\ ~launched /\ pos # "startup-failed"
   /\ launched' = TRUE
   /\ pos' = IF kind = "build" THEN "building" ELSE "design"
   /\ Log(IF kind = "build" THEN "launch" ELSE "launch design round")
   /\ UNCHANGED <<kind, tree, commits, visible, pr, approval, builds>>
 
+\* launch.py start, a terminal was recorded but confirm() failed at prepare.
+StartupFailed ==
+  /\ Idle /\ tree /\ kind \notin Self /\ pos = "prepared"
+  /\ pos' = "startup-failed"
+  /\ NoLog
+  /\ UNCHANGED <<kind, tree, launched, commits, visible, pr, approval, builds>>
+
+\* launch.py fallback: the switch and continuation succeeded after a startup limit.
+StartupFallback ==
+  /\ Idle /\ tree /\ pos = "startup-failed"
+  /\ launched' = TRUE
+  /\ pos' = IF kind = "build" THEN "building" ELSE "design"
+  /\ Log(IF kind = "build" THEN "startup fallback" ELSE "startup design fallback")
+  /\ UNCHANGED <<kind, tree, commits, visible, pr, approval, builds>>
+
 \* launch.py restart: only an untouched build (HEAD still Base SHA).
 Restart ==
-  /\ Idle /\ tree /\ kind \notin Self /\ launched /\ ~commits
+  /\ Idle /\ tree /\ kind \notin Self /\ ~commits
+  /\ launched \/ pos = "startup-failed"
+  /\ launched' = TRUE
+  /\ pos' = IF pos # "startup-failed" THEN pos ELSE IF kind = "build" THEN "building" ELSE "design"
   /\ Log(IF kind = "build" THEN "launch" ELSE "launch design round")
-  /\ UNCHANGED <<pos, kind, tree, launched, commits, visible, pr, approval, builds>>
+  /\ UNCHANGED <<kind, tree, commits, visible, pr, approval, builds>>
 
 \* The builder or the --self coordinator commits.
 Work ==
@@ -159,17 +177,34 @@ Work ==
   /\ NoLog
   /\ UNCHANGED <<pos, kind, tree, launched, visible, pr, approval, builds>>
 
-\* launch.py round: prepared() refuses --self builds and design rounds.
-\* Findings on a report are a fix round (the factory's correct stage). A build
-\* that was already published is sent back to the factory's build stage. Gates
-\* passed with no pull request yet (publishing) is a fix round: correct.
-\* sent back at merge-approval or integrate (before or after Approve) is a fix
-\* round too: correct (FACTORY_STEPS).
-Round ==
-  /\ Idle /\ tree /\ launched /\ kind = "build" /\ pr # "merged"
-  /\ pos' = "fixing"
-  /\ Log("round")
+\* launch.py review-start: only moves from stages with an edge to review.
+\* At review already, a repeated call is a no-op (stuttering).
+ReviewStart ==
+  /\ Idle /\ tree /\ launched /\ kind \notin Rounds /\ pr # "merged"
+  /\ pos \in {"building", "fixing", "publishing", "awaiting", "approved"}
+  /\ pos' = "reviewing"
+  /\ Log("review-start")
   /\ UNCHANGED <<kind, tree, launched, commits, visible, pr, approval, builds>>
+
+\* launch.py round: prepared() refuses --self builds and design rounds.
+\* Findings lead to correct; --sent-back or a try-it problem returns to build
+\* (factory.yaml, closeout.md Try it), independent of the logging table.
+Round(sentBack) ==
+  /\ Idle /\ tree /\ launched /\ kind = "build" /\ pr # "merged"
+  /\ pos' = IF sentBack \/ pos = "try-it" THEN "building" ELSE "fixing"
+  /\ Log(IF sentBack THEN "round sent back" ELSE "round")
+  /\ UNCHANGED <<kind, tree, launched, commits, visible, pr, approval, builds>>
+
+\* closeout.md Try it before publish; dispatch/SKILL.md lets the coordinator
+\* record unscripted steps with loop_record.py stage. A specified visible
+\* change can try it without a design pick.
+EnterTryIt ==
+  /\ Idle /\ tree /\ launched /\ commits /\ kind \notin Rounds /\ pr # "merged"
+  /\ pos = "reviewing"
+  /\ pos' = "try-it"
+  /\ stage' = "try-it"
+  /\ logged' = Entries(stage, <<"try-it">>)
+  /\ UNCHANGED <<kind, tree, launched, commits, visible, pr, approval, builds, faults, unlogged, repair>>
 
 \* closeout.py publish through its gates step; read_build refuses design rounds.
 PublishGates ==
@@ -180,7 +215,9 @@ PublishGates ==
   /\ UNCHANGED <<kind, tree, launched, visible, pr, approval, builds>>
 
 \* closeout.py publish, push and pull_request. Not taking this step is a
-\* publish that failed after its gates passed.
+\* publish that failed after its gates passed. A base that moved during the
+\* gates is merged and the gates rerun inside this step; the rerun logs
+\* nothing (gates skips factory_step once a.moved is set).
 PublishPost ==
   /\ Idle /\ tree /\ pos = "publishing"
   /\ pr' = "open" /\ approval' = FALSE
@@ -226,9 +263,11 @@ RetireBranch ==
   /\ Log("retired")
   /\ UNCHANGED <<kind, commits, visible, pr, approval, builds>>
 
-\* closeout.py retire of a build whose branch never left Base SHA (a.unchanged).
+\* closeout.py retire at Base SHA (a.unchanged): a started build or a prepared-only
+\* build (last stage prepare, no Terminal). --self prepares and starts in one run.
 RetireUnchanged ==
-  /\ Idle /\ tree /\ launched /\ kind \notin Rounds /\ ~commits
+  /\ Idle /\ tree /\ kind \notin Rounds /\ ~commits
+  /\ (launched \/ (~SelfPending /\ stage = "prepare"))
   /\ tree' = FALSE /\ launched' = FALSE
   /\ pos' = "ended"
   /\ Log("abandoned")
@@ -253,7 +292,8 @@ Finished == ~tree /\ builds = MaxBuilds /\ Idle /\ UNCHANGED vars
 
 Next ==
   \/ \E k \in {"build", "self", "round", "selfround"}, v \in BOOLEAN : Prepare(k, v)
-  \/ SelfStart \/ Launch \/ Restart \/ Work \/ Round
+  \/ SelfStart \/ Launch \/ StartupFailed \/ StartupFallback \/ Restart \/ Work \/ ReviewStart \/ EnterTryIt
+  \/ \E sentBack \in BOOLEAN : Round(sentBack)
   \/ PublishGates \/ PublishPost \/ OwnerApproves \/ Approved \/ Merge
   \/ RetireTicket \/ RetireBranch \/ RetireUnchanged \/ RetireDesign
   \/ Exit \/ RunPrintedCommand \/ Finished
@@ -272,9 +312,11 @@ OnGraph == \A i \in 1..Len(logged) : Allowed(logged[i][1], logged[i][2])
 Settled == Idle /\ ~SelfPending
 At(p, stages) == (Settled /\ pos = p) => stage \in stages
 
-StartTracked    == /\ At("none", {"none"}) /\ At("prepared", {"prepare"})
+StartTracked    == /\ At("none", {"none"}) /\ At("prepared", {"prepare"}) /\ At("startup-failed", {"prepare"})
                    /\ At("design", {"design"}) /\ At("building", {"build"})
+ReviewTracked   == At("reviewing", {"review"})
 FixRoundTracked == At("fixing", {"correct"})
+TryItTracked    == At("try-it", {"try-it"})
 PublishTracked  == At("publishing", {"publish"})
 AwaitingTracked == At("awaiting", {"merge-approval"})
 ApprovedTracked == At("approved", {"integrate"})

@@ -23,10 +23,24 @@ VALID_FACTORY = textwrap.dedent("""\
         select:
           worker: coordinator
           prompt: Pick work.
+          gates:
+            go:
+              prompt: Confirm Go.
+              outputs: go
+              x-approval: go
           to: build
         build:
           worker: builder
           prompt: Build work.
+          gates:
+            design-question:
+              prompt: Pick a design.
+              outputs: picked or revise
+              x-approval: design
+            approve:
+              prompt: Approve the PR.
+              outputs: approved or changed
+              x-approval: pull-approve
           to: end
 """)
 
@@ -76,7 +90,188 @@ class CheckFactoryCliTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("0 errors", result.stdout)
         self.assertIn("11 stages", result.stdout)
-        self.assertIn("2 workers", result.stdout)
+        self.assertIn("9 workers", result.stdout)
+
+    def test_runner_worker_requires_explicit_launch_fields(self):
+        manifest = VALID_FACTORY + self.MERGE_TYPES + '  runnerWorkers:\n    - reviewer\n'
+        for field, lines in (
+            ('harness', ''),
+            ('harness.model', 'harness:\n  type: pi\n  reasoningLevel: high\n'),
+            ('harness.reasoningLevel', 'harness:\n  type: pi\n  model: anthropic/claude-opus-5-5\n'),
+        ):
+            with self.subTest(field=field):
+                root = self.make_factory(manifest=manifest, workers={
+                    'coordinator': COORDINATOR_MD, 'builder': BUILDER_MD,
+                    'reviewer': f'---\nworkerRole: review\n{lines}x-house:\n  timeoutSeconds: 900\n---\nReview.\n',
+                })
+                result = self.run_cli(str(root))
+                self.assertIn(f'workers/reviewer/worker.md: {field} is required', result.stdout)
+                self.assertEqual(result.returncode, 1)
+
+    RUNNER = textwrap.dedent("""\
+        x-runner:
+          initial: waiting
+          stages:
+            select: []
+            build:
+              - building
+          end_states:
+            - done
+            - abandoned
+          interrupts:
+            asked: return_to
+            held: return_to
+          rows:
+            - from: waiting
+              event: go_ready
+              source: world
+              via: select
+              guard: go_ready
+              to: building
+              effects: []
+            - from: building
+              event: retired
+              source: runner
+              guard: clear
+              to: done
+              effects: []
+    """)
+
+    def runner_result(self, runner, manifest=VALID_FACTORY):
+        return self.run_cli(str(self.make_factory(manifest=manifest + runner)))
+
+    def test_runner_row_names_state_with_no_stage(self):
+        result = self.runner_result(self.RUNNER.replace("- building", "- other"))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("state 'building' has no stage", result.stdout)
+
+    def test_runner_names_state_held_by_two_stages(self):
+        result = self.runner_result(self.RUNNER.replace("select: []", "select:\n      - building"))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("state 'building' is held by both 'select' and 'build'", result.stdout)
+
+    def test_runner_names_interrupt_declared_as_stage_state(self):
+        for state in ("asked", "held"):
+            with self.subTest(state=state):
+                result = self.runner_result(self.RUNNER.replace("- building", f"- building\n      - {state}"))
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(f"interrupt '{state}' cannot belong to stage 'build'", result.stdout)
+
+    def test_runner_names_cross_stage_row_without_edge(self):
+        runner = self.RUNNER.replace("event: retired", "event: sent_back").replace("to: done", "to: selected")
+        runner = runner.replace("select: []", "select:\n      - selected")
+        result = self.runner_result(runner)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("row 2 (sent_back): no blueprint edge 'build' -> 'select'", result.stdout)
+
+    def test_runner_names_blueprint_edge_without_row(self):
+        manifest = VALID_FACTORY.replace("to: build", "to:\n        - stage: build\n          when: started\n"
+                                         "        - stage: end\n          when: skipped")
+        result = self.runner_result(self.RUNNER, manifest)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("blueprint edge 'select' -> 'end' has no runner row", result.stdout)
+
+    def test_runner_does_not_count_internal_row_for_self_edge(self):
+        manifest = VALID_FACTORY.replace("to: end", "to:\n        - stage: end\n          when: done\n"
+                                       "        - stage: build\n          when: retry")
+        retry = textwrap.indent(textwrap.dedent("""\
+            - from: building
+              event: retry
+              source: world
+              to: building
+              effects: []
+        """), "    ")
+        result = self.runner_result(self.RUNNER + retry, manifest)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("blueprint edge 'build' -> 'build' has no runner row", result.stdout)
+        self.assertEqual(self.runner_result(self.RUNNER + retry + "      reenter: true\n", manifest).returncode, 0)
+
+    def test_runner_abandon_uses_house_extension_without_covering_close_edge(self):
+        house = self.MERGE_TYPES + '  abandon:\n    from: "*"\n    to: end\n'
+        manifest = VALID_FACTORY + house
+        abandon = textwrap.indent(textwrap.dedent("""\
+            - from: "*"
+              event: abandoned
+              source: owner
+              to: abandoned
+              effects: []
+        """), "    ")
+        runner = self.RUNNER + abandon
+        result = self.runner_result(runner, manifest)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        result = self.runner_result(runner.replace("to: done", "to: building"), manifest)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("blueprint edge 'build' -> 'end' has no runner row", result.stdout)
+        self.assertEqual(self.runner_result(runner, VALID_FACTORY).returncode, 1)
+
+    def test_runner_names_row_missing_clear_guard(self):
+        result = self.runner_result(self.RUNNER.replace("\n      guard: clear", ""))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("row 2 (retired): runner events require the 'clear' guard", result.stdout)
+
+    def test_missing_approval_kind_fails_by_name(self):
+        broken = VALID_FACTORY.replace(textwrap.indent(textwrap.dedent("""\
+            design-question:
+              prompt: Pick a design.
+              outputs: picked or revise
+              x-approval: design
+        """), "        "), "")
+        root = self.make_factory(manifest=broken)
+        result = self.run_cli(str(root))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("approval kind 'design' must map to exactly one gate, found 0", result.stdout)
+
+    def test_two_gates_for_one_kind_fails_by_name(self):
+        broken = VALID_FACTORY.replace(
+            "          x-approval: go\n",
+            "          x-approval: go\n        go-again:\n          prompt: Confirm again.\n          outputs: go\n          x-approval: go\n",
+        )
+        root = self.make_factory(manifest=broken)
+        result = self.run_cli(str(root))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("approval kind 'go' must map to exactly one gate, found 2", result.stdout)
+        self.assertIn("select.gates.go", result.stdout)
+
+    def test_nested_gate_also_counts_toward_kind(self):
+        nested = textwrap.indent(textwrap.dedent("""\
+            stages:
+              nested:
+                worker: builder
+                prompt: Build nested work.
+                gates:
+                  go-again:
+                    prompt: Confirm again.
+                    outputs: go
+                    x-approval: go
+                to: end
+        """), "      ")
+        root = self.make_factory(manifest=VALID_FACTORY + nested)
+        result = self.run_cli(str(root))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("approval kind 'go' must map to exactly one gate, found 2", result.stdout)
+        self.assertIn("build.stages.nested.gates.go-again", result.stdout)
+
+    def test_gate_with_unknown_kind_fails(self):
+        broken = VALID_FACTORY.replace("x-approval: pull-approve", "x-approval: merge")
+        root = self.make_factory(manifest=broken)
+        result = self.run_cli(str(root))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("build.gates.approve", result.stdout)
+        self.assertIn("unknown approval kind 'merge'", result.stdout)
+        self.assertIn("approval kind 'pull-approve' must map to exactly one gate, found 0", result.stdout)
+
+    def test_scorer_with_unknown_source_fails(self):
+        root = self.make_factory(manifest=VALID_FACTORY + textwrap.dedent('''\
+            x-house:
+              scorers:
+                minutes_to_publish:
+                  description: Build-to-publish time.
+                  source: imaginary_clock
+        '''))
+        result = self.run_cli(str(root))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('scorers.minutes_to_publish.source', result.stdout)
+        self.assertIn("unknown source 'imaginary_clock'", result.stdout)
 
     def test_unreachable_stage_fails(self):
         orphan = textwrap.indent(textwrap.dedent("""\
@@ -122,6 +317,80 @@ class CheckFactoryCliTest(unittest.TestCase):
         self.assertIn("bogusKey", result.stdout)
         self.assertIn("notAllowed", result.stdout)
 
+    MERGE_TYPES = textwrap.dedent("""\
+        x-house:
+          merge-types:
+            protectedPaths:
+              - agents/claude-hooks/
+              - pi/house-guard/
+              - factory/
+              - .factory/
+            types:
+              production:
+                owner_approve: true
+                review: true
+                gate: full
+              personal:
+                owner_approve: false
+                review: true
+                gate: full
+    """)
+
+    def merge_types_result(self, table):
+        return self.run_cli(str(self.make_factory(manifest=VALID_FACTORY + table)))
+
+    def test_merge_types_table_passes(self):
+        result = self.merge_types_result(self.MERGE_TYPES)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_real_factory_has_merge_types(self):
+        text = (ROOT / "factory" / "factory.yaml").read_text(encoding="utf-8")
+        for name in ("production", "personal", "prototyping"):
+            self.assertIn(f"      {name}:\n", text)
+
+    def test_house_without_merge_types_fails(self):
+        result = self.merge_types_result("x-house:\n  stageEvents:\n    - hold\n")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("merge-types", result.stdout)
+
+    def test_type_missing_a_field_fails(self):
+        for field in ("owner_approve", "review", "gate"):
+            with self.subTest(field=field):
+                table = "\n".join(
+                    line for line in self.MERGE_TYPES.splitlines()
+                    if not line.strip().startswith(field + ":")
+                ) + "\n"
+                result = self.merge_types_result(table)
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn(field, result.stdout)
+
+    def test_bad_field_values_fail(self):
+        result = self.merge_types_result(self.MERGE_TYPES.replace("gate: full", "gate: nope", 1))
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("gate", result.stdout)
+        result = self.merge_types_result(self.MERGE_TYPES.replace("review: true", "review: maybe", 1))
+        self.assertEqual(result.returncode, 1, result.stdout)
+
+    def test_missing_production_type_fails(self):
+        result = self.merge_types_result(self.MERGE_TYPES.replace("  production:", "  other:"))
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("production", result.stdout)
+
+    def test_production_must_need_owner_approve(self):
+        result = self.merge_types_result(self.MERGE_TYPES.replace("owner_approve: true", "owner_approve: false"))
+        self.assertEqual(result.returncode, 1, result.stdout)
+
+    def test_factory_must_be_protected(self):
+        for path in ("factory/", ".factory/", "agents/claude-hooks/", "pi/house-guard/"):
+            with self.subTest(path=path):
+                result = self.merge_types_result(self.MERGE_TYPES.replace(f"      - {path}\n", ""))
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn(path, result.stdout)
+
+    def test_unknown_type_key_fails(self):
+        result = self.merge_types_result(self.MERGE_TYPES.replace("gate: full", "gate: full\n        extra: 1", 1))
+        self.assertEqual(result.returncode, 1, result.stdout)
+
     def test_x_prefixed_extension_keys_pass(self):
         extended = VALID_FACTORY + "x-extra:\n  note: allowed\n"
         ext_worker = BUILDER_MD.replace("workerRole: implement", "workerRole: implement\nx-note: ok")
@@ -164,7 +433,7 @@ class CheckFactoryCliTest(unittest.TestCase):
     def test_default_cli_argument_checks_repo_factory(self):
         result = self.run_cli()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("11 stages, 2 workers, 0 errors", result.stdout)
+        self.assertIn("11 stages, 9 workers, 0 errors", result.stdout)
 
     def test_yaml_parser_matches_pyyaml_when_available(self):
         try:

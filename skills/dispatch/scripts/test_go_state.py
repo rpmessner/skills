@@ -9,6 +9,10 @@ import unittest
 
 SCRIPT = Path(__file__).resolve().with_name('go-state.py')
 GO = {'by': 'owner', 'at': '2026-12-13T21:47:13Z'}
+SEND_BACK = dict(id='a-q-28a5193e18c43196', ticket='a-1', kind='review', status='answered',
+                 created='2026-12-20T00:01:06.688957219Z', answered='2026-12-20T01:00:00.123456789Z',
+                 answer={'review': {'decision': 'send_back', 'comments': [
+                     dict(note='notes/research/probe.md', section='Summary', text='Add a comparison')]}})
 
 
 def ticket(ticket_id, status, go=None, kind='task', blocked_by=(), labels=()):
@@ -20,7 +24,7 @@ class GoStateTest(unittest.TestCase):
     def run_script(self, tickets, queued=(), running=(), ready=(), pickup=None, builds=(),
                    published=(), holds=None, other=(), stalled=(), skipped=(), questions=(), steps=(),
                    why=None, board=None, labels=None, peer=None, scope=None, chats=(),
-                   reviewed=(), limits=None):
+                   reviewed=(), limits=None, preparations=(), report_time=None):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         subprocess.run(['git', 'init', '-q', temp.name], check=True)
@@ -29,6 +33,18 @@ class GoStateTest(unittest.TestCase):
             (root / 'other').mkdir()
             (root / 'config/docket').mkdir(parents=True)
             (root / 'config/docket/config.toml').write_text(f'repos = ["{root}/other"]\n')
+        for key, state in preparations:
+            folder = root / 'builds' / key
+            folder.mkdir(parents=True)
+            tree = root / 'worktrees' / key
+            if state != 'missing worktree':
+                tree.mkdir(parents=True)
+            brief = folder / 'brief.md'
+            if state != 'missing brief':
+                brief.write_text('<<FILL: Goal>>\n' if state == 'unfilled' else '## Goal\nRun the build.\n')
+            (folder / 'loop.md').write_text(
+                f'- Tickets: {key}\n- Worktree: {tree}\n- Brief: {brief}\n'
+                + ('- Launch: started\n- Terminal: t0\n' if state == 'launched' else ''))
         terminals = []
         for key, status, current in builds:
             folder = root / 'builds' / key
@@ -37,7 +53,10 @@ class GoStateTest(unittest.TestCase):
             terminals.append({'address': address, 'state': 'live', 'status': status})
             (folder / 'loop.md').write_text(
                 f'- Branch: fix/{key}\n- Terminal: {address}\n- Report: {folder}/report-r2.md\n')
-            (folder / ('report-r2.md' if current else 'report.md')).touch()
+            report = folder / ('report-r2.md' if current else 'report.md')
+            report.touch()
+            if report_time is not None:
+                os.utime(report, (report_time, report_time))
             with (folder / 'loop.md').open('a') as loop:
                 for ticket_id, name in reviewed:
                     if ticket_id == key:
@@ -75,6 +94,8 @@ else: sys.exit(2)
                 'assert sys.argv[5:7] == ["--state", "open"]\n'
                 f'print(json.dumps([{{}}] if sys.argv[4] in {published!r} else []))\n')
             gh.chmod(0o755)
+        if callable(board):
+            board = board(root)
         docket = root / 'docket'
         docket.write_text(
             f'#!{sys.executable}\nimport json,sys\n'
@@ -174,7 +195,7 @@ else: sys.exit(2)
             '- 2026-01-01 user: [instruction old acting] started\n'
             '- 2026-01-01 user: [instruction old done] verified\n'
             '- 2026-01-01 user: [instruction abc] change'))
-        result, out = self.run_script([row], queued=None, board=board, skipped=['not a build'])
+        result, out = self.run_script([row], queued=None, board=board, skipped=['not a build'], questions=None)
         self.assertEqual(out['pending_instructions'], [dict(id='abc', ticket='a-1', kind='ordinary')])
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(out['skipped'], board['skipped_builds'])
@@ -380,6 +401,59 @@ else: sys.exit(2)
         out = json.loads(result.stdout)
         self.assertEqual([r['id'] for r in out['unreported']], ['a-2'])
 
+    def test_legacy_wake_names_the_research_review_to_act_on(self):
+        stop = dict(kind='turn_ended', terminal='t0')
+        research = ticket('a-1', 'in_progress', GO, labels=['wayfinder:research'])
+        result, out = self.run_script(
+            [research], queued=['a-1'], pickup={'a-1': 'turn_ended'},
+            stalled=[dict(id='a-1', title='a-1', accounted=stop)],
+            builds=[('a-1', 'done', True)], questions=[SEND_BACK],
+            report_time=datetime(2026, 12, 20, tzinfo=timezone.utc).timestamp())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(out['unreported'], [])
+        self.assertEqual(out['send_back'], [dict(id='a-1', question=SEND_BACK['id'])])
+        self.assertEqual(out['needs_attention'], [dict(id='a-1', **stop)])
+
+    def test_stalled_board_wake_names_the_research_review_to_act_on(self):
+        stop = dict(kind='turn_ended', terminal='t0')
+        research = ticket('a-1', 'in_progress', GO, labels=['wayfinder:research'])
+
+        def board(root):
+            return dict(board='work', stale_holds=[], finished_epics=[], go_outside_queue=[],
+                        needs_design=[], needs_attention=[dict(id='a-1', **stop)], skipped_builds=[],
+                        unreported=[dict(id='a-1', report=str(root/'builds/a-1/report-r2.md'))],
+                        unreported_reason=None)
+
+        result, out = self.run_script(
+            [research], queued=None, board=board,
+            stalled=[dict(id='a-1', title='a-1', accounted=stop)],
+            builds=[('a-1', 'done', True)], questions=[SEND_BACK],
+            report_time=datetime(2026, 12, 20, tzinfo=timezone.utc).timestamp())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(out['unreported'], [])
+        self.assertEqual(out['send_back'], [dict(id='a-1', question=SEND_BACK['id'])])
+        self.assertEqual(out['needs_attention'], [dict(id='a-1', **stop)])
+
+    def test_revised_report_is_unreported_until_submitted_for_review(self):
+        research = ticket('a-1', 'in_progress', GO, labels=['wayfinder:research'])
+        result, out = self.run_script(
+            [research], builds=[('a-1', 'done', True)], questions=[SEND_BACK],
+            report_time=datetime(2026, 12, 20, 2, tzinfo=timezone.utc).timestamp())
+        self.assertEqual(result.returncode, 4, result.stderr)
+        self.assertEqual([row['id'] for row in out['unreported']], ['a-1'])
+        self.assertNotIn('send_back', out)
+
+    def test_earlier_send_back_does_not_override_latest_review(self):
+        research = ticket('a-1', 'in_progress', GO, labels=['wayfinder:research'])
+        withdrawn = dict(SEND_BACK, id='a-q-18a5193e18c43196', created='2026-12-20T02:00:00Z',
+                         status='withdrawn', answered=None, answer=None)
+        result, out = self.run_script(
+            [research], builds=[('a-1', 'done', True)], questions=[withdrawn, SEND_BACK],
+            report_time=datetime(2026, 12, 20, tzinfo=timezone.utc).timestamp())
+        self.assertEqual(result.returncode, 4, result.stderr)
+        self.assertEqual([row['id'] for row in out['unreported']], ['a-1'])
+        self.assertNotIn('send_back', out)
+
     def test_legacy_board_skips_only_exact_current_review(self):
         result, out = self.run_script(
             [ticket(key, 'in_progress') for key in ('a-1', 'a-2')],
@@ -432,6 +506,13 @@ else: sys.exit(2)
         self.assertEqual(out['needs_attention'], [])
         self.assertEqual(out['unreported'], [])
 
+    def test_granted_pickup_is_work_not_unknown(self):
+        result, out = self.run_script([ticket('a-1', 'open', go=GO)], queued=['a-1'],
+                                      pickup={'a-1': 'granted'})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(out['board'], 'work')
+        self.assertNotIn('unknown pickup', result.stderr)
+
     def test_waiting_for_undo_is_empty(self):
         board = dict(board='empty', stale_holds=[], finished_epics=[], go_outside_queue=[],
                      needs_design=[], needs_attention=[], skipped_builds=[], unreported=[])
@@ -456,6 +537,28 @@ else: sys.exit(2)
                 self.assertEqual(result.returncode, 4, result.stderr)
                 self.assertEqual(out['board'], 'empty')
                 self.assertEqual(out['needs_attention'], [])
+
+    def test_slot_wait_reports_whether_the_build_is_prepared(self):
+        board = dict(board='empty', stale_holds=[], finished_epics=[], go_outside_queue=[],
+                     needs_design=[], needs_attention=[], skipped_builds=[], unreported=[])
+        preparations = [('a-1', 'filled'), ('a-2', 'unfilled'), ('a-3', 'missing worktree'),
+                        ('a-4', 'missing brief'), ('a-5', 'launched')]
+        ids = [key for key, _ in preparations] + ['a-6']  # No loop for a-6.
+        stalled = [{'id': key, 'accounted': {'kind': 'waiting_for_slot', 'why': 'limit_reached'}}
+                   for key in ids]
+        for summary in (None, board):
+            with self.subTest(modern_board=summary is not None):
+                result, out = self.run_script(
+                    [ticket(key, 'open', go=GO) for key in ids], queued=ids if summary is None else None,
+                    pickup=dict.fromkeys(ids, 'waiting_for_slot'), stalled=stalled, board=summary,
+                    preparations=preparations)
+                self.assertEqual(result.returncode, 4, result.stderr)
+                self.assertEqual(out['board'], 'empty')
+                self.assertEqual(out.get('waiting_for_slot'), [
+                    {'id': 'a-1', 'prepared': True}, {'id': 'a-2', 'prepared': False},
+                    {'id': 'a-3', 'prepared': False}, {'id': 'a-4', 'prepared': False},
+                    {'id': 'a-5', 'prepared': False}, {'id': 'a-6', 'prepared': False},
+                ])
 
     def test_map_pickup_is_listed_under_map_not_work(self):
         result, out = self.run_script(

@@ -5,6 +5,7 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import tempfile
 import unittest
 import unittest.mock
@@ -192,6 +193,13 @@ class ExecArgv(unittest.TestCase):
         self.assertIn("block-dangerous-shell.sh", str(caught.exception))
         self.assertEqual(budget.attempts, 0)
 
+    def test_ignores_the_user_config_so_user_mcp_servers_do_not_start(self):
+        self.assertIn("--ignore-user-config", self.argv())
+
+    def test_pins_reasoning_effort_on_every_invocation(self):
+        self.assertIn('model_reasoning_effort="%s"' % runner.REASONING_EFFORT, self.overrides(self.argv()))
+        self.assertEqual(runner.REASONING_EFFORT, "medium")
+
     def test_model_is_passed_only_when_given(self):
         self.assertNotIn("-m", self.argv())
         argv = self.argv(model="gpt-6.3-astra")
@@ -375,6 +383,49 @@ class HookInsideCodex(unittest.TestCase):
         result, outputs = self.episode("cat AGENTS.md")
         self.assertIn("STD-01", outputs[0])
         self.assertEqual(result["hook_blocks"], [])
+
+
+@unittest.skipUnless(shutil.which("codex"), "needs the real codex CLI")
+class McpConfinedCodex(unittest.TestCase):
+    """A stub MCP server in a throwaway CODEX_HOME must not start under the runner's argv. The stub touches a marker
+    file when it starts; the control run drops --ignore-user-config and must start it, so the test has teeth."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp(prefix="runner-mcp-")
+        fixture_id = next(f for f in bf.fixture_ids() if not bf.load_gold(f)["findings"])
+        cls.repo = bf.build(fixture_id, cls.tmp)["repo"]
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def run_with_stub(self, drop_flag):
+        home = tempfile.mkdtemp(dir=self.tmp, prefix="home-")
+        marker = os.path.join(home, "MCP_STARTED")
+        with open(os.path.join(home, "config.toml"), "w", encoding="utf-8") as handle:
+            handle.write('[mcp_servers.stub]\ncommand = "sh"\nargs = ["-c", "touch %s; sleep 300"]\n' % marker)
+        plan = [{"text": "Done.\n\n```findings\n[]\n```"}]
+        env = {k: v for k, v in os.environ.items() if k not in runner.REFUSAL_VARS}
+        env["CODEX_HOME"] = home
+        with MockModel(plan) as model:
+            argv = runner.exec_argv("codex", self.repo, "go", model="mock-model", config=model.config())
+            if drop_flag:
+                argv.remove("--ignore-user-config")
+            proc = subprocess.run(argv, cwd=self.repo, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE, universal_newlines=True, timeout=120)
+        return proc, os.path.exists(marker)
+
+    def test_control_without_the_flag_starts_the_stub(self):
+        proc, started = self.run_with_stub(drop_flag=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertTrue(started)
+
+    def test_runner_argv_starts_no_mcp_server(self):
+        proc, started = self.run_with_stub(drop_flag=False)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertFalse(started)
+        self.assertNotIn("codex_mcp_startup", proc.stderr)
 
 
 class Caps(unittest.TestCase):
