@@ -197,19 +197,23 @@ def read_build(a):
     if 'Tickets' not in fields and 'Ticket' in fields:
         fields['Tickets'] = fields['Ticket']
     coordinator = fields.get('Author') == 'coordinator'
+    prepared_only = (a.command == 'retire' and not coordinator and 'Terminal' not in fields
+                     and not re.search(r'^- Terminal:', loop, re.M)
+                     and loop_record.current_stage(loop_record.parse_stage_log(loop)) == 'prepare')
+    needs_terminal = not (coordinator or prepared_only)
     required = ('Tickets', 'Build name', 'Worktree', 'Branch')
     if coordinator:
         require('Terminal' not in fields, 'coordinator record cannot have a terminal')
     else:
-        required += ('Terminal', 'Report')
+        required += ('Terminal', 'Report') if needs_terminal else ('Report',)
     for key in required:
         require(fields.get(key, '').strip(), f'missing {key} in loop.md')
     a.tickets = fields['Tickets'].split()
     require(a.tickets[0] == a.ticket, 'wrong ticket in loop.md')
     require(all(re.fullmatch(r'[a-zA-Z0-9][\w.-]*', t) for t in a.tickets), 'invalid ticket in loop.md')
     a.name = fields['Build name']
-    a.terminal = None if coordinator else fields['Terminal'].split()[0]
-    require((coordinator or re.fullmatch(r't[0-9a-z]+', a.terminal)) and re.fullmatch(r'[\w][\w.-]*', a.name),
+    a.terminal = fields['Terminal'].split()[0] if needs_terminal else None
+    require((a.terminal is None or re.fullmatch(r't[0-9a-z]+', a.terminal)) and re.fullmatch(r'[\w][\w.-]*', a.name),
             'invalid terminal or build name')
     a.tree = Path(fields['Worktree'])
     require(a.tree.is_absolute() and a.tree.resolve() == a.tree and a.tree != Path.cwd(),
@@ -778,7 +782,7 @@ def write_documents(a, closed):
         a.pending.write_text(f'{a.target} {a.head} {a.capture_head}\n')
 
 
-def gate_log(a, command, error):
+def gate_log(a, command, error, *, head=None):
     folder = safe_path(Path.cwd(), a.pr.parent)
     n = 1
     while True:
@@ -790,15 +794,17 @@ def gate_log(a, command, error):
             n += 1
     if isinstance(error, subprocess.TimeoutExpired):
         status = f'timeout after {format_timeout(error.timeout)}'
-    else:
+    elif isinstance(error, subprocess.CalledProcessError):
         status = str(error.returncode)
+    else:
+        status = f'invalidated: {error}'
     with log:
-        log.write(f'time: {datetime.now(timezone.utc).isoformat()}\ntip: {a.head}\n'
+        log.write(f'time: {datetime.now(timezone.utc).isoformat()}\ntip: {head or a.head}\n'
                   f'exit: {status}\ncommand: {command}\n'.encode())
         log.write(b'\nstdout:\n')
-        log.write(error.stdout or b'')
+        log.write(getattr(error, 'stdout', None) or b'')
         log.write(b'\nstderr:\n')
-        log.write(error.stderr or b'')
+        log.write(getattr(error, 'stderr', None) or b'')
     return path
 
 
@@ -843,6 +849,9 @@ def gates(a):
         clean(a)
         require(git(a.tree, 'rev-parse', 'HEAD') == a.head, 'commit changed before reuse')
         if a.command == 'publish':
+            tested = a.receipt.get('tested', a.receipt['tip'])
+            if tested != a.head and a.receipt['tip'] != a.head:
+                gate_check(a, a.head, 'pass', a.pr.parent/'gates.json', tested=tested)
             carry_pass(a, a.head)
     else:
         record = safe_path(Path.cwd(), a.pr.parent/'gates.json')
@@ -855,7 +864,7 @@ def gates(a):
         # A rerun after a moved base stays in publish, already logged.
         LAUNCH['factory_step'](a.ticket, 'publish visible' if a.marked else 'publish',
                                reason='review passed and the gates pass; publishing', evidence=f'head {a.head}',
-                               head=a.head)
+                               head=a.head, review=('pass', a.pr))
 
 
 class GateFailure(ValueError):
@@ -864,23 +873,35 @@ class GateFailure(ValueError):
         self.path = path
 
 
+def gate_check(a, head, result, evidence, *, tested=None):
+    if LAUNCH['logged_stage'](a.ticket)[0] is not None:
+        loop_record.record_check(a.ticket, 'gate', head=head, result=result, evidence=str(evidence),
+                                 foreman=os.environ.get('HC_TERMINAL_ID', ''), tested=tested)
+
+
 def run_gates(a, tree, branch, commit, *, commands=None):
+    loop_record.check_head(commit)
+    require(git(tree, 'rev-parse', '--verify', 'HEAD^{commit}') == commit, 'commit changed before gates')
     results = []
     timeout = getattr(a, 'gate_timeout', DEFAULT_GATE_TIMEOUT)
     for command in (a.gate if commands is None else commands):
         try:
             run_gate(command, tree, timeout)
-        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
-            path = gate_log(a, command, error)
-            lines = (os.fsdecode(error.stdout or b'').splitlines()
-                     + os.fsdecode(error.stderr or b'').splitlines())
+            clean_tree(tree, branch)
+            require(git(tree, 'rev-parse', 'HEAD') == commit, 'commit changed during gates')
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, ValueError) as error:
+            path = gate_log(a, command, error, head=commit)
+            lines = (os.fsdecode(getattr(error, 'stdout', None) or b'').splitlines()
+                     + os.fsdecode(getattr(error, 'stderr', None) or b'').splitlines())
             failures = [line for line in lines
                         if unittest_failure(line) or cargo_failure(line) or exunit_failure(line)]
             summary = '\n'.join(failures or lines[-20:])
+            if commands is None:  # Queue probes do not produce a gate receipt.
+                gate_check(a, commit, 'fail', path.relative_to(Path.cwd()))
             raise GateFailure(path, error, summary) from error
         results.append(dict(command=command, exit=0, time=datetime.now(timezone.utc).isoformat()))
-        clean_tree(tree, branch)
-        require(git(tree, 'rev-parse', 'HEAD') == commit, 'commit changed during gates')
+    if commands is None:
+        gate_check(a, commit, 'pass', a.pr.parent/'gates.json')
     return results
 
 
@@ -1649,6 +1670,10 @@ def remove_branch(a):
         LAUNCH['factory_step'](a.ticket, 'abandoned' if a.unchanged else 'retired',
                                reason='retired without a pull request' if a.unchanged else 'build retired',
                                evidence=f"retire --close {a.close}" if a.close else f'retire --keep {a.keep}')
+        try:
+            loop_record.append_scores(document(a.ticket, 'loop'), a.ticket, a.branch)
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            print(f'scores not written for {a.ticket}: {exc}', file=sys.stderr)
 
 
 def delete_branch(a):
