@@ -301,6 +301,25 @@ RetireUnchanged ==
   /\ Log("abandoned")
   /\ UNCHANGED <<kind, commits, visible, pr, approval, builds>>
 
+\* Runner row 34: only proceed to retirement after its stage command logs end.
+\* If that write fails, the runner stops without retiring any artifacts.
+LogAbandon ==
+  /\ Idle /\ tree /\ stage \notin {"none", "end"}
+  /\ pos' = "abandoning"
+  /\ stage' = "end"
+  /\ logged' = Entries(stage, <<"end">>)
+  /\ UNCHANGED <<kind, tree, launched, commits, visible, pr, approval, builds, faults, unlogged, repair>>
+
+\* closeout.py retire --keep --abandon: require the recorded end and the
+\* usual safe branch. Reuse end instead of logging merged or retired stages.
+RetireAbandon ==
+  /\ Idle /\ tree /\ pos = "abandoning" /\ stage = "end" /\ kind \notin Rounds
+  /\ ~commits \/ pr = "merged"
+  /\ tree' = FALSE /\ launched' = FALSE
+  /\ pos' = "ended"
+  /\ NoLog
+  /\ UNCHANGED <<kind, commits, visible, pr, approval, builds>>
+
 \* closeout.py retire --design-round: logs nothing. A launched round waits at
 \* design. A round whose startup was never confirmed has a Terminal, so it
 \* retires as well (with --discard-design-branch there are no images to prove);
@@ -321,7 +340,7 @@ RunPrintedCommand ==
 
 Finished == ~tree /\ builds = MaxBuilds /\ Idle /\ UNCHANGED vars
 
-Next ==
+RegularNext ==
   \/ \E k \in {"build", "self", "round", "selfround"}, v \in BOOLEAN : Prepare(k, v)
   \/ SelfStart \/ Launch \/ StartupFailed \/ StartupFallback \/ Restart \/ Work \/ ReviewStart \/ EnterTryIt
   \/ \E sentBack \in BOOLEAN : Round(sentBack)
@@ -329,6 +348,10 @@ Next ==
   \/ PublishPost \/ OwnerApproves \/ Approved \/ Merge
   \/ RetireTicket \/ RetireBranch \/ RetireUnchanged \/ RetireDesign
   \/ Exit \/ RunPrintedCommand \/ Finished
+  \/ LogAbandon
+
+\* A refused retire leaves the artifacts intact. The abandoned runner does not resume work.
+Next == IF pos = "abandoning" THEN RetireAbandon \/ UNCHANGED vars ELSE RegularNext
 
 Spec == Init /\ [][Next]_vars
 

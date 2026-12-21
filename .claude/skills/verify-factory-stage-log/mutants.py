@@ -46,7 +46,19 @@ def drop_edge(frm, to):
     return apply
 
 
+def drop_abandon_wildcard():
+    real = loop_record.stage_graph
+
+    def broken(*args, **kwargs):
+        graph = real(*args, **kwargs)
+        return graph._replace(wildcard=graph.wildcard - {'end'})
+
+    loop_record.stage_graph = broken
+    return lambda: setattr(loop_record, 'stage_graph', real)
+
+
 MUTANTS = (
+    ('OnGraph', 'factory.yaml loses the wildcard to end used by runner abandon', drop_abandon_wildcard),
     ('OnGraph', 'factory.yaml loses the edge merge-approval -> review', drop_edge('merge-approval', 'review')),
     ('OnGraph', 'factory.yaml loses the edge build -> publish', drop_edge('build', 'publish')),
     ('StartTracked', "FACTORY_STEPS loses ('launch', 'prepare')", drop_row(('launch', 'prepare'))),
