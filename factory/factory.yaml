@@ -474,7 +474,9 @@ x-runner:
       event: owner_hold
       source: owner
       to: held
-      effects: []
+      effects:
+        - log_hold
+        - instruct_stop # Only for a stop instruction; it writes the instruction-linked Docket hold.
     - from: held
       event: recovery_resume
       source: agent
@@ -496,6 +498,14 @@ x-runner:
       source: owner
       to: return_to
       effects:
+        - log_recovery
+    - from: held
+      event: owner_resume # A pending instruction of kind resume, not an observed release.
+      source: owner
+      guard: matching_owner_stop # The current hold is linked to this build's completed stop; the resume follows it.
+      to: return_to
+      effects:
+        - instruct_resume # Record the outcome with instruct.py and verify the hold cleared before advancing.
         - log_recovery
 
 x-house:
