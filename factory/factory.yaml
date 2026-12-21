@@ -392,22 +392,22 @@ x-runner:
       effects:
         - log_review
         - start_reviewer
+    # 29-30: run closeout.py regate once per merge_failed event, before choosing a row.
     - from: merging
       event: merge_failed
       source: runner
       guard:
         - clear
-        - regate_passes
+        - regate_passes # uses the shared closeout.py regate result
       to: merging
       effects:
-        - regate
         - approved
     - from: merging
       event: merge_failed
       source: runner
       guard:
         - clear
-        - regate_fails
+        - regate_fails # uses the shared closeout.py regate result
       to: reviewing
       effects:
         - log_review
