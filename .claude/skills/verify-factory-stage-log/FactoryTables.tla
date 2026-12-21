@@ -4,6 +4,7 @@
 EXTENDS TLC
 
 Edges == {
+  <<"build", "publish">>,
   <<"build", "review">>,
   <<"close-out", "end">>,
   <<"correct", "review">>,
@@ -44,6 +45,7 @@ StepRows ==
   (<<"prepare", "*">> :> <<"select", "prepare">>) @@
   (<<"prepare", "design">> :> <<>>) @@
   (<<"publish", "build">> :> <<"review", "publish">>) @@
+  (<<"publish", "build", "skip review">> :> <<"publish">>) @@
   (<<"publish", "correct">> :> <<"review", "publish">>) @@
   (<<"publish", "integrate">> :> <<"review", "publish">>) @@
   (<<"publish", "merge-approval">> :> <<"review", "publish">>) @@
