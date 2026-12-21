@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import docket_query
 
 ASK_LOCK_TIMEOUT = 60
+GIT_LOCK_TIMEOUT = 5
 
 
 def ask_lock_timeout():
@@ -32,11 +33,11 @@ def checkout_lock():
     return repo_lock('dispatch-ask.lock', 'owner ask', ask_lock_timeout())
 
 
-def git_lock():
+def git_lock(timeout=GIT_LOCK_TIMEOUT):
     # Git before registration/submission. Stop requests take only the ask lock.
     # A stable inode even for read-only records --list. Docket locks the
     # common directory itself, so never take that inode across its CLI.
-    return repo_lock('objects', 'main checkout', 5, directory=True)
+    return repo_lock('objects', 'main checkout', timeout, directory=True)
 
 
 @contextmanager
@@ -53,12 +54,14 @@ def repo_lock(name, purpose, timeout, *, directory=False):
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 break
             except BlockingIOError:
+                remaining = deadline - time.monotonic()
+                if remaining > 0:
+                    if not waiting:
+                        print(f'waiting for {purpose} lock', file=sys.stderr, flush=True)
+                        waiting = True
+                    time.sleep(min(0.05, remaining))
                 if time.monotonic() >= deadline:
-                    raise TimeoutError(f'{purpose} lock busy after {timeout}s; retry')
-                if not waiting:
-                    print(f'waiting for {purpose} lock', file=sys.stderr, flush=True)
-                    waiting = True
-                time.sleep(0.05)
+                    raise TimeoutError(f'{purpose} lock busy after {timeout}s; retry') from None
         yield
     finally:
         os.close(lock)

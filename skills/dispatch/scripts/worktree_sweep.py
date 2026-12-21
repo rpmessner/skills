@@ -11,6 +11,8 @@ import runpy
 import subprocess
 import sys
 
+import loop_record
+
 
 @dataclass(frozen=True)
 class Tree:
@@ -34,6 +36,7 @@ RULES = (
     ('live', 'keep', 'live Herdr terminal'),
     ('unknown terminals', 'keep', 'cannot verify Herdr terminals'),
     ('current', 'keep', 'current working directory'),
+    ('open record', 'keep', 'named by an open loop record'),
     ('detached', 'keep', 'detached HEAD'),
     ('protected', 'keep', 'base branch'),
     ('unpublished missing', 'keep', 'missing worktree with commits not on any remote branch'),
@@ -154,16 +157,32 @@ def on_remote(repo, tip):
 
 
 def recorded_paths(*repos):
-    paths = set()
+    """Index recorded paths; the value is true if any naming loop is still open."""
+    paths = {}
     for repo in set(repos):
-        builds = repo / 'builds'
-        if builds.exists():
-            for folder in builds.iterdir():
-                loop = folder / 'loop.md'
-                if loop.is_file():
-                    for line in loop.read_text().splitlines():
-                        if line.startswith('- Worktree: '):
-                            paths.add(Path(line.removeprefix('- Worktree: ').strip()).expanduser().resolve())
+        try:
+            folders = list((repo / 'builds').iterdir())
+        except FileNotFoundError:
+            continue
+        for folder in folders:
+            if not folder.is_dir():
+                continue
+            try:
+                text = (folder / 'loop.md').read_text()
+            except FileNotFoundError:
+                continue
+            raw = loop_record.fields(text).get('Worktree')
+            if not raw:
+                continue
+            path = Path(raw.strip()).expanduser()
+            if not path.is_absolute():
+                continue
+            path = path.resolve()
+            try:
+                ended = loop_record.current_stage(loop_record.parse_stage_log(text)) == 'end'
+            except (ValueError, AttributeError, KeyError, TypeError):
+                ended = False
+            paths[path] = paths.get(path, False) or not ended
     return paths
 
 
@@ -185,6 +204,8 @@ def inspect(repo, tree, terminals, branches, records, migrate):
         facts.add('current')
     if not path.is_dir() or path.resolve() != path or tree.prunable:
         facts.add('unsafe path')
+        if records.get(path):
+            facts.add('open record')
     if not tree.branch.startswith('refs/heads/'):
         facts.add('detached')
     protected, base = branches
@@ -213,6 +234,8 @@ def inspect(repo, tree, terminals, branches, records, migrate):
         return decide({'changes'})
     if git(path, 'ls-files', '-z', '--others', '--directory', '--no-empty-directory'):
         return decide({'untracked'})
+    if records.get(path):
+        return decide({'open record'})
     if base and ancestor(repo, tree.tip, base[1]):
         return decide({'merged'})
     if not on_remote(repo, tree.tip):
@@ -254,7 +277,7 @@ def sweep(repo, names, *, records_repo=None, apply=False, move=False):
     branches = refs(repo, names)
     migrating = not apply or move
     records_root = records_repo or repo
-    records = recorded_paths(repo, records_root) if migrating else set()
+    records = recorded_paths(repo, records_root)
     terminals = terminal_snapshot()
 
     def check(tree, snapshot, base_refs, paths):
@@ -275,6 +298,7 @@ def sweep(repo, names, *, records_repo=None, apply=False, move=False):
         elif apply:
             fresh = worktrees(repo)
             live = terminal_snapshot()
+            records = recorded_paths(repo, records_root)
             if (prunable == {tree for tree in fresh if tree.prunable}
                     and all(check(tree, live, branches, records).action == 'prune' for tree in prune_plan)):
                 git(repo, 'worktree', 'prune', '--expire=now')
@@ -289,7 +313,7 @@ def sweep(repo, names, *, records_repo=None, apply=False, move=False):
         if apply and action in ('remove', 'move'):
             branches = refs(repo, names)
             fresh = next((row for row in worktrees(repo) if row.path == tree.path), None)
-            records = recorded_paths(repo, records_root) if action == 'move' else records
+            records = recorded_paths(repo, records_root)
             if fresh != tree or check(tree, terminal_snapshot(), branches, records) != decision:
                 action, reason = 'keep', 'worktree safety checks changed during sweep'
             elif action == 'move':

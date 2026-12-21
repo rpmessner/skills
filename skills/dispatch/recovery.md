@@ -47,4 +47,4 @@ Run `python3 "$D/worktree_sweep.py" <main-checkout>` to preview cleanup and the 
 
 For a real run, wait for all coordinators to be idle, fetch the remote and review a fresh preview. `--apply` removes eligible worktrees; add `--move` to also migrate eligible siblings. `--move` alone does not change files. The sweep uses local remote-tracking refs: the docket work branch is the base when configured, otherwise `origin/HEAD` names the default. A branch is deleted only if its tip is on that base. The sweep prunes missing registrations only when Git can prune all of them safely; it leaves their branches alone.
 
-Migration keeps any worktree named in the checkout's build records, even if its commits are pushed. Moving it would break recovery at the recorded path. Once its branch is merged, the normal sweep can remove it.
+The sweep keeps worktrees named by a loop record until its stage log reaches `end`, even if the branch is already on the remote base. After `end`, a merged, clean, idle worktree is eligible for removal. Migration still leaves recorded paths alone: moving them would break recovery.

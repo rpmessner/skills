@@ -62,6 +62,32 @@ else:
         self.assertFalse(tree.exists())
         self.assertEqual(self.git('branch', '--list', 'merged'), '')
 
+    def test_keeps_prepared_worktree_until_its_loop_ends(self):
+        self.env['HOME'] = str(self.root)
+        for label in ('absolute', 'home-relative'):
+            with self.subTest(path=label):
+                tree = self.tree(label)
+                path = tree if label == 'absolute' else Path('~') / tree.relative_to(self.root)
+                loop = self.repo / 'builds' / label / 'loop.md'
+                loop.parent.mkdir(parents=True)
+                prepared = (f'# Loop: {label}\n- Worktree: {path}\n'
+                            '- Stage log: {"kind":"stage","from":"select","to":"prepare"}\n')
+                loop.write_text(prepared)
+                reason = f'kept {tree}: named by an open loop record'
+                self.assertIn(reason, self.sweep())
+                self.assertIn(reason, self.sweep('--apply'))
+                self.assertTrue(tree.is_dir())
+                self.assertEqual(self.git('rev-parse', 'HEAD', cwd=tree), self.git('rev-parse', 'HEAD'))
+
+                ended = prepared + '- Stage log: {"kind":"stage","from":"prepare","to":"end"}\n'
+                loop.write_text(ended + '- Stage log: {\n')
+                self.assertIn(reason, self.sweep())
+                loop.write_text(ended)
+                self.assertIn(f'would remove {tree}', self.sweep())
+                self.assertIn(f'removed {tree}', self.sweep('--apply'))
+                self.assertFalse(tree.exists())
+                self.assertEqual(self.git('branch', '--list', label), '')
+
     def test_keeps_unsafe_worktrees_and_their_branches(self):
         dirty = self.tree('dirty')
         (dirty / 'tracked').write_text('edited\n')
@@ -110,7 +136,7 @@ else:
         preview = self.sweep()
         target = self.container / legacy.name
         self.assertIn(f'would move {legacy} -> {target}', preview)
-        self.assertIn(f'kept {recorded}: worktree named by a loop record', preview)
+        self.assertIn(f'kept {recorded}: named by an open loop record', preview)
         self.assertIn('Summary: remove=0 move=1 keep=2', preview)
         for options in (('--move',), ('--apply',)):
             self.sweep(*options)
@@ -126,6 +152,12 @@ else:
         tree = self.tree('missing')
         # Simulate an already-missing directory rather than using Git to unregister it.
         tree.rename(self.root / 'old-backup')
+        loop = self.repo / 'builds/missing/loop.md'
+        loop.parent.mkdir(parents=True)
+        loop.write_text(f'- Worktree: {tree}\n- Stage log: {{"kind":"stage","to":"prepare"}}\n')
+        self.assertIn(f'kept {tree}: named by an open loop record', self.sweep('--apply'))
+        with loop.open('a') as record:
+            record.write('- Stage log: {"kind":"stage","to":"end"}\n')
         self.assertIn(f'would remove {tree}: missing worktree', self.sweep())
         self.assertIn(str(tree), self.git('worktree', 'list', '--porcelain'))
         self.assertIn(f'removed {tree}: missing worktree', self.sweep('--apply'))
@@ -154,7 +186,7 @@ else:
         self.repo = tickets
         result = self.sweep('--apply', '--move')
         self.assertIn(f'removed {tree}', result)
-        self.assertIn(f'kept {recorded}: worktree named by a loop record', result)
+        self.assertIn(f'kept {recorded}: named by an open loop record', result)
         self.assertFalse(tree.exists())
         self.assertTrue(recorded.exists())
 
