@@ -603,12 +603,18 @@ RUNNER_FIELDS = {
     'agent': {'worker': str, 'harness': str, 'model': str, 'terminal': str, 'round': int,
               'head': str, 'inputs': list},
     'result': {'worker': str, 'path': str, 'outcome': str},
+    'relay_attempt': {'relay_id': str, 'terminal': str},
+    'relay_delivered': {'relay_id': str, 'terminal': str},
 }
 
+RELAY_TRANSITIONS = {
+    ('unsent', 'relay_attempt'): 'ambiguous',
+    ('ambiguous', 'relay_delivered'): 'delivered',
+}
+RELAY_KINDS = frozenset(kind for _, kind in RELAY_TRANSITIONS)
 
-def record_runner(ticket, kind, details):
-    """Append one runner fact without reading or updating the docket stage."""
-    _ticket(ticket)
+
+def _check_runner_fields(kind, details):
     schema = RUNNER_FIELDS.get(kind)
     if schema is None:
         raise ValueError(f'unknown runner kind {kind!r}; expected one of {", ".join(RUNNER_FIELDS)}')
@@ -625,11 +631,47 @@ def record_runner(ticket, kind, details):
         if type(details[key]) not in types:
             raise ValueError(f'{kind} runner field {key} must be {" or ".join(t.__name__ for t in types)}')
 
+
+def _replay_relays(entries):
+    relays = {}
+    for entry in entries:
+        kind = entry['kind']
+        if kind not in RELAY_KINDS:
+            continue
+        _check_runner_fields(kind, {key: value for key, value in entry.items() if key not in ('at', 'kind')})
+        relay_id, terminal = entry['relay_id'], entry['terminal']
+        for key in ('relay_id', 'terminal'):
+            if _note(key, entry[key]) != entry[key]:
+                raise ValueError(f'{key} must not have surrounding whitespace')
+        state, target = relays.get(relay_id, ('unsent', None))
+        next_state = RELAY_TRANSITIONS.get((state, kind))
+        if next_state is None:
+            raise ValueError(f'{relay_id}: cannot record {kind} when relay is {state}')
+        if target is not None and terminal != target:
+            raise ValueError(f'{relay_id}: relay terminal does not match attempt')
+        relays[relay_id] = next_state, terminal
+    return relays
+
+
+def relay_status(text, relay_id):
+    """Replay receipts for a logical answer; invalid history raises rather than authorizing a send."""
+    return _replay_relays(parse_runner_log(text)).get(relay_id, ('unsent', None))[0]
+
+
+def record_runner(ticket, kind, details):
+    """Append one runner fact without reading or updating the docket stage."""
+    _ticket(ticket)
+    _check_runner_fields(kind, details)
+    relay = kind in RELAY_KINDS
     with _locked_loop(ticket) as (record, text):
         entry = {'at': utc_now(), 'kind': kind, **details}
+        if relay:
+            _replay_relays([*parse_runner_log(text), entry])
         line = RUNNER_LOG_PREFIX + json.dumps(entry, allow_nan=False) + '\n'
         record.write(('\n' if text and not text.endswith('\n') else '') + line)
         record.flush()
+        if relay:
+            os.fsync(record.fileno())
     return entry
 
 
@@ -901,7 +943,7 @@ def main():
     for keys in EVENT_DETAILS.values():
         for key in keys:
             evt.add_argument('--' + key.replace('_', '-'))
-    run = commands.add_parser('runner', help='append a watch, agent or result record')
+    run = commands.add_parser('runner', help='append a runner record: ' + ', '.join(RUNNER_FIELDS))
     run.add_argument('ticket')
     run.add_argument('kind')
     run.add_argument('fields', metavar='JSON', type=json.loads, help='JSON object of fields for this kind')
