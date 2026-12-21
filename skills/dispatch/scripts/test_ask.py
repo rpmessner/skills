@@ -214,7 +214,7 @@ import sys
 sys.path.insert(0, sys.argv[1])
 import ask
 try:
-    with ask.git_lock(0.02, report_holder=True):
+    with ask.git_lock(0.02):
         print('acquired')
 except TimeoutError as exc:
     sys.exit(str(exc))

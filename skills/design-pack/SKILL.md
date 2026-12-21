@@ -86,11 +86,14 @@ Spec: <spec path> · Drawn at: <repo> <short sha> · Legend: green = added, ambe
 3. Draw the flows. Every state event named in the spec appears in at least one flow; every new table
    is written or read in at least one flow. A gap here is usually a gap in the spec: fix the spec too.
 4. UI part: if the spec changes a page, build or link mockups (repo rules on mockups apply).
+   - For new pages, new navigation sections, or renamed areas, map the affected hierarchy and labels
+     yourself before drawing. Build a separate rough mockup for every structure or navigation option
+     the owner needs to choose between. Show the structural difference in each mockup.
    - List each changed screen's states and their copy, using the `ui-patterns` skill.
    - Run the `ux-critique` skill on the rendered mockups (all its visual lenses; `heuristic-evaluation`
      for a multi-step flow). Fix what the mockup can fix; list the rest in the pack.
-   - New pages, a new section of the navigation, or renamed areas: ask the user in chat to run
-     `/information-architecture`* (user-invoked; see the `flow` skill) before the mockups.
+   - When presenting the pack, put each option's mockup alongside its label in the owner's choice.
+     Ask for the pick only once every option is pictured.
 5. Save the file at the resolved pack path and give the user that path.
 6. Present it with the spec: one line per part on what changes, and any spec fix the pack forced.
 

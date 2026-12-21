@@ -36,12 +36,11 @@ def checkout_lock():
     return repo_lock('dispatch-ask.lock', 'owner ask', ask_lock_timeout())
 
 
-def git_lock(timeout=GIT_LOCK_TIMEOUT, *, report_holder=False, deadline=None):
+def git_lock(timeout=GIT_LOCK_TIMEOUT):
     # Git before registration/submission. Stop requests take only the ask lock.
     # A stable inode even for read-only records --list. Docket locks the
     # common directory itself, so never take that inode across its CLI.
-    return repo_lock('objects', 'main checkout', timeout, directory=True, report_holder=report_holder,
-                     deadline=deadline)
+    return repo_lock('objects', 'main checkout', timeout, directory=True)
 
 
 @contextmanager
@@ -92,15 +91,14 @@ def git_holder_suffix(path):
 
 
 @contextmanager
-def repo_lock(name, purpose, timeout, *, directory=False, report_holder=False, deadline=None):
+def repo_lock(name, purpose, timeout, *, directory=False):
     common = subprocess.check_output(['git', 'rev-parse', '--git-common-dir'], text=True).rstrip('\n')
     path = Path(common).absolute()/name
     holder = path.with_name('dispatch-git-holder')
     flags = os.O_RDONLY | os.O_DIRECTORY if directory else os.O_WRONLY | os.O_CREAT
     lock = os.open(path, flags | os.O_NOFOLLOW, 0o600)
     try:
-        if deadline is None:
-            deadline = time.monotonic() + timeout
+        deadline = time.monotonic() + timeout
         waiting = False
         while True:
             try:
@@ -108,14 +106,15 @@ def repo_lock(name, purpose, timeout, *, directory=False, report_holder=False, d
                 break
             except BlockingIOError:
                 remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    suffix = git_holder_suffix(holder) if report_holder else ''
-                    raise TimeoutError(f'{purpose} lock busy after {timeout}s{suffix}; retry')
-                if not waiting:
-                    suffix = git_holder_suffix(holder) if report_holder else ''
-                    print(f'waiting for {purpose} lock{suffix}', file=sys.stderr, flush=True)
-                    waiting = True
-                time.sleep(min(0.05, remaining))
+                if remaining > 0:
+                    if not waiting:
+                        suffix = git_holder_suffix(holder) if directory else ''
+                        print(f'waiting for {purpose} lock{suffix}', file=sys.stderr, flush=True)
+                        waiting = True
+                    time.sleep(min(0.05, remaining))
+                if time.monotonic() >= deadline:
+                    suffix = git_holder_suffix(holder) if directory else ''
+                    raise TimeoutError(f'{purpose} lock busy after {timeout}s{suffix}; retry') from None
         if directory:
             with record_git_holder(holder):
                 yield
