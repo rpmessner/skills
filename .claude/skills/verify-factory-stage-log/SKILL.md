@@ -103,11 +103,9 @@ About 2 seconds. It rewrites `V/FactoryTables.tla` from the code, runs TLC 1.7.4
   `mutants.py` (about 20 seconds) breaks the code in memory and requires `check` to catch each break. A `MISSED` line means the model did not catch that mutation: fix the model or the rule, or replace the mutant in `MUTANTS` if the row it removed no longer exists.
 - Move the sync commit above to the new commit only after you have read the diff of the covered files since the old one and confirmed each row of the table still describes the code.
 
-## Known findings at the sync commit
+## Known findings
 
-Finding D is open. Its lines are in `known-findings.txt`.
-
-- **D. Open.** A startup fallback after a design round logs nothing. `FACTORY_STEPS` has `('startup fallback', 'prepare')` and no row for `design`, and a build prepared after a design round is at `design` when it starts. Path: a design round is launched and retired, the real build is prepared, `launch.py start` cannot confirm startup, `launch.py fallback` continues the build. The log stays at `design` through publish, Approve, merge and retire, and `review-start` refuses the build. A `round` followed by a `restart` then logs `design → build` in the middle of a fix round. Replay: `prepare "launch design round" prepare "startup fallback" publish published approved merged retired` logs nothing after `prepare → design`. While D is open, any other break that leaves an after-pick build at `design` prints the same lines and reads as `KNOWN`.
+No open findings in `known-findings.txt`.
 
 Fixed:
 

@@ -4250,10 +4250,10 @@ else:
         self.assertEqual(self.events(), [('fallback', 'build')])
         self.assertEqual(self.docket_stage(), 'build')
 
-    def startup_limited_pi_build(self):
+    def startup_limited_pi_build(self, design=NONE):
         self.env['MODELS'] = GPT_LISTING
         self.prepare('--model', 'anthropic/claude-sonnet-5-5')
-        self.fill()
+        self.fill(design)
         self.env.update(
             GET=json.dumps(dict(state='live', status=dict(app='pi', state='error',
                                                           msg=f'{CREDIT_ERROR}\nSee billing for details.'), turn=1,
@@ -4262,19 +4262,30 @@ else:
             AFTER_MODEL='Current model: openai-codex/gpt-6.2-sol',
         )
         self.cli('start', 'demo-1', code=1)
-        self.assertEqual(self.stages()[-1][1], 'prepare')
         self.grants(('demo-1', 'resume', '2099-01-01T00:00:00Z'))
 
     def test_fallback_after_startup_failure_logs_build_once(self):
         self.startup_limited_pi_build()
+        self.assertEqual(self.stages()[-1][1], 'prepare')
         self.cli('fallback', 'demo-1')
         self.assertEqual(self.events(), [('fallback', 'prepare')])
         self.assertEqual(self.stages().count(('prepare', 'build', 'allowed')), 1)
         self.assertEqual(self.docket_stage(), 'build')
         self.assertEqual(sum(c[:2] == ['hc', 'run'] for c in self.calls), 1)
 
+    def test_fallback_after_a_design_round_logs_design_to_build(self):
+        self.retired_loop(('start', 'select'), ('select', 'prepare'), ('prepare', 'design'))
+        self.env.update(MARKED='demo-1', QUESTION=json.dumps(QUESTION))
+        self.startup_limited_pi_build(LINE)
+        self.assertEqual(self.stages()[-1], ('prepare', 'design', 'allowed'))
+        self.cli('fallback', 'demo-1')
+        self.assertEqual(self.stages()[-1], ('design', 'build', 'allowed'))
+        self.assertEqual(self.logged()[-1].get('gate'), 'design-question')
+        self.assertEqual(self.docket_stage(), 'build')
+
     def test_fallback_with_failed_pin_records_switch_without_leaving_prepare(self):
         self.startup_limited_pi_build()
+        self.assertEqual(self.stages()[-1][1], 'prepare')
         self.env['SCREEN'] += '\nBifrost · on'
         self.env['AFTER_MODEL'] = '───── /tmp ─\n─────\nCurrent model: openai-codex/gpt-6.2-sol\nBifrost · on'
         self.env['AFTER_PIN'] = 'Current model: openai-codex/gpt-6.2-sol\nBifrost · on'
