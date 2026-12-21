@@ -1216,8 +1216,6 @@ def prepared(ticket, event):
             terminal = fields.get('Terminal', '').split()
             if not terminal or not re.fullmatch(r't[0-9a-z]+', terminal[0]):
                 raise ValueError(f'no valid Terminal; inspect {loop}')
-            if event == 'round' and DESIGN_ROUND in fields['Design']:
-                raise ValueError(f'design round; inspect {loop}')
             _, live = available(fields['Build name'], tickets, Path(fields['Worktree']), previous=terminal[0])
             if live and event in ('restart', 'resume'):
                 raise ValueError(f'recorded terminal {live} is still live')
@@ -1745,7 +1743,8 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
                        '--dangerously-skip-permissions', '-i', prompt]
         else:
             run_cmd = ['pi', '--model', model_name, prompt]
-        approved = check_approval(design, tickets, launching=not resuming, records=False)
+        approved = check_approval(design, tickets, launching=not resuming or fields['Design'] == [DESIGN_ROUND],
+                                  records=False)
         live_model = None
         if effect == 'send' and moving:
             if recorded_harness != 'pi' or harness != 'pi':

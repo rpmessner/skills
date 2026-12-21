@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Break the code in memory and require a NEW finding for each mutant's rule
-and config. No file but the generated FactoryTables.tla is written, and it is
-restored. Exit 0 only when every break is caught."""
+"""Break the code or model and require a NEW finding for each mutant's rule
+and config. Only the generated FactoryTables.tla is written in the checkout,
+and it is restored. Exit 0 only when every break is caught."""
 import sys
 
 import check  # noqa: E402  (puts the dispatch scripts on sys.path)
@@ -98,6 +98,22 @@ FAULT_MUTANTS = (
 )
 
 
+def old_restart_guard():
+    model = (check.HERE / f'{check.SPEC}.tla').read_text(encoding='utf-8')
+    header = '\nRestart ==\n'
+    if model.count(header) != 1:
+        raise ValueError('expected exactly one Restart action')
+    return model.replace(header, header + '  /\\ ~commits\n', 1)
+
+
+def report_mutant(config, rule, what, new):
+    caught = sorted(line for line in new if line.startswith(f'{config} | {rule} |'))
+    print(f"{'caught' if caught else 'MISSED'}  {config} {rule}: {what}")
+    if caught:
+        print(f'        {caught[0]}')
+    return not caught
+
+
 def main():
     known = check.known_findings()
     missed = 0
@@ -110,11 +126,9 @@ def main():
                 seen = check.collect(show=lambda line: None)
             finally:
                 restore()
-            caught = [line for line in seen - known if line.startswith(f'{config} | {rule} |')]
-            missed += not caught
-            print(f"{'caught' if caught else 'MISSED'}  {config} {rule}: {what}")
-            if caught:
-                print(f'        {sorted(caught)[0]}')
+            missed += report_mutant(config, rule, what, seen - known)
+        seen = check.collect(show=lambda line: None, model=old_restart_guard())
+        missed += report_mutant('NoFaults', 'RestartAfterWork', 'Restart requires ~commits again', seen - known)
     finally:
         check.collect(show=lambda line: None)  # put FactoryTables.tla back in step with the code
     return 1 if missed else 0
