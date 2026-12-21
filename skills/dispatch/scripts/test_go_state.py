@@ -317,6 +317,47 @@ else: sys.exit(2)
         self.assertEqual(out['stale_holds'], [])
         self.assertEqual(out['unreported'], [])
 
+    def test_old_parked_repo_hold_does_not_go_stale(self):
+        project = '/projects/library'
+        wait = dict(waits_on=f'parked-repo:{project}', parked_repo=project)
+        board = dict(board='empty', stale_holds=[], finished_epics=[], go_outside_queue=[],
+                     needs_design=[], needs_attention=[], skipped_builds=[], unreported=[],
+                     parked_holds={'a-1': wait})
+        for reason in ('Wait for the library project', 'limit:openai-codex/gpt-6.3-astra'):
+            with self.subTest(reason=reason):
+                result, out = self.run_script(
+                    [], board=board, stalled=[dict(id='a-1', accounted=dict(kind='held', reason=reason))],
+                    holds={'a-1': dict(wait, at='2000-01-01T00:00:00Z', reason=reason)})
+                self.assertIn(result.returncode, (0, 4), result.stderr)
+                self.assertEqual(out['stale_holds'], [])
+                self.assertNotIn('ready_to_resume', out)
+                self.assertEqual(result.returncode, 4)
+
+    def test_returned_parked_repo_hold_is_ready_to_resume(self):
+        project = '/projects/library'
+        wait = dict(waits_on=f'parked-repo:{project}', parked_repo=project, ready_to_resume=True)
+        board = dict(board='work', stale_holds=[], finished_epics=[], go_outside_queue=[],
+                     needs_design=[], needs_attention=[], skipped_builds=[], unreported=[],
+                     parked_holds={'a-1': wait, 'a-2': dict(wait, ready_to_resume='true')})
+        result, out = self.run_script(
+            [], board=board, stalled=[dict(id='a-1', accounted=dict(kind='held', reason='Wait for library'))],
+            holds='fail')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(out.get('ready_to_resume'), [dict(id='a-1', parked_repo=project)])
+        self.assertEqual(out['stale_holds'], [])
+
+    def test_parked_repo_hold_preserves_duplicate_ask_diagnostic(self):
+        project = '/projects/library'
+        stale = dict(id='a-1', reason='limit:openai-codex/gpt-6.3-astra', age_minutes=90,
+                     other_open_ask='a-q-0123456789abcdef')
+        board = dict(board='empty', stale_holds=[stale], finished_epics=[], go_outside_queue=[],
+                     needs_design=[], needs_attention=[], skipped_builds=[], unreported=[],
+                     parked_holds={'a-1': dict(waits_on=f'parked-repo:{project}', parked_repo=project)})
+        result, out = self.run_script([], board=board, holds='fail')
+        self.assertEqual(result.returncode, 4, result.stderr)
+        self.assertEqual(out['stale_holds'], [stale])
+        self.assertNotIn('ready_to_resume', out)
+
     def test_old_holds_without_owner_or_unfinished_ticket_are_stale(self):
         now = datetime.now(timezone.utc)
         old = (now - timedelta(minutes=90, seconds=10)).isoformat().replace('+00:00', 'Z')
