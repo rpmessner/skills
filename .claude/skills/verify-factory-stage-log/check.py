@@ -73,16 +73,19 @@ def findings(out, graph):
     return found
 
 
-def collect(show=print):
-    """Check every config against the code as loaded in this process; return the finding lines."""
+def collect(show=print, *, model=None):
+    """Check every config and return its finding lines. Mutants can supply model text."""
+    if model is None:
+        model = (HERE / f'{SPEC}.tla').read_text(encoding='utf-8')
     (HERE / 'FactoryTables.tla').write_text(tables.render(), encoding='utf-8')
     graph = loop_record.stage_graph()
     jar, java = toolchain()
     seen = set()
     for config in CONFIGS:
         with tempfile.TemporaryDirectory() as folder:
-            for name in (f'{SPEC}.tla', 'FactoryTables.tla', f'{config}.cfg'):
+            for name in ('FactoryTables.tla', f'{config}.cfg'):
                 shutil.copy(HERE / name, folder)
+            (Path(folder) / f'{SPEC}.tla').write_text(model, encoding='utf-8')
             out = run_tlc(jar, java, config, folder)
         done = re.search(r'^(\d+) states generated, (\d+) distinct states found, 0 states left', out, re.M)
         if not done or re.search(r'^Error: (?!Invariant |The behavior up to this point)', out, re.M):
