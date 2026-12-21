@@ -310,7 +310,8 @@ What moves to the runner, from that evidence:
     | 10 | design_pick | revise (owner) | | designing | design round through `launch.py` |
     | 11 | rebriefing | brief_written (agent) | | relaunching | `launch.py prepare`, `fill`, `start` |
     | 12 | relaunching | started (runner) | | building | |
-    | 13 | building | reported (world: message and report file) | | reviewing | log review; start reviewer |
+    | 13 | building | reported (world: message and report file) | review required, routing unknown, or not explicitly non-visible | reviewing | log review; start reviewer |
+    | 13a | building | reported (world: message and report file) | routing explicitly waives review and build is non-visible | writing_pr | start writer; publish logs `build → publish` only after gates pass |
     | 14 | designing, building, correcting | question (world: build message) | | asked | start answerer; `return_to` = from |
     | 15 | asked | answered (agent, with a citation) | | return_to | relay the answer to the build using decision 23 |
     | 16 | asked | owner_answered (owner) | | return_to | relay the answer to the build using decision 23 |
@@ -322,6 +323,7 @@ What moves to the runner, from that evidence:
     | 22 | trying | presented (agent) | | writing_pr | log publish; start writer |
     | 23 | trying | try_failed (agent) | | building | `launch.py round` |
     | 24 | writing_pr | pr_written (agent) | | publishing | `closeout.py publish` with the brief's gates |
+    | 24a | writing_pr | routing_requires_review (runner) | clear | reviewing | log review; start reviewer |
     | 25 | publishing | published (runner: exit 0, PR at head) | | awaiting_approve | print the PR line |
     | 26 | publishing | gate_failed or conflict (runner) | | reviewing | log review; start reviewer with the log |
     | 27 | awaiting_approve | approved (owner: Approve on this head) | Approve names the current head | merging | `closeout.py approved`; run the printed merge through the guard (decision 31) |
@@ -338,6 +340,11 @@ What moves to the runner, from that evidence:
     | 38 | held | recovery owner (agent: validated result names the Docket question or step on this ticket in `waits_on`) | | held | wait on that ID |
     | 39 | held | owner released or answered (owner) | No active Docket hold remains. For an answer, the exact `waits_on` question is answered or step is done; use the recovery result's `waits_on`, or the hold's linked ask if there is no recovery owner result. | return_to | log recovery |
     | 40 | held | owner resume (owner: pending `resume` instruction) | `matching_owner_stop` | return_to | record resume with `instruct.py outcome` and verify the stop hold cleared; log recovery |
+
+    A writer started via row 13a returns via row 24a if the review waiver is no longer available,
+    including an unknown routing read. This also applies if `closeout.py publish` detects the change
+    after the runner's recheck and exits 1 at `gates` with `no review recorded for this head; run review before publishing`.
+    Treat that result as `routing_requires_review` while still in `writing_pr`, not as a failed gate in row 26.
 
     Row 36 starts no recovery agent. `instruct.py stop` owns the interrupt, instruction-linked
     Docket hold, and stop outcome. For row 40, `matching_owner_stop` requires a pending resume
@@ -363,7 +370,7 @@ What moves to the runner, from that evidence:
     1. No build leaves waiting without Go.
     2. Every step follows a blueprint edge; a hold or a question stays in its stage.
     3. Nothing merges unless the owner's Approve names the current head.
-    4. Nothing is published unless the reviewer passed the current head.
+    4. Nothing is published unless the reviewer passed the current head or routing explicitly waives review for a non-visible build.
     5. A visible change is picked in design before build.
     6. A visible change is tried at the current head before publish.
 
