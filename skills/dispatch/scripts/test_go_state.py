@@ -20,12 +20,18 @@ def ticket(ticket_id, status, go=None, kind='task', blocked_by=(), labels=()):
             'go': go, 'blocked_by': list(blocked_by), 'labels': list(labels)}
 
 
+def board_with_reports(root, keys, report_name='report-r2.md'):
+    return dict(board='empty', stale_holds=[], finished_epics=[], go_outside_queue=[],
+                needs_design=[], needs_attention=[], skipped_builds=[],
+                unreported=[dict(id=key, report=str(root/'builds'/key/report_name)) for key in keys])
+
+
 class GoStateTest(unittest.TestCase):
     def run_script(self, tickets, queued=(), running=(), ready=(), pickup=None, builds=(),
                    published=(), holds=None, other=(), stalled=(), skipped=(), questions=(), steps=(),
                    why=None, board=None, labels=None, peer=None, scope=None, chats=(),
                    reviewed=(), limits=None, preparations=(), capacity=None, read_grants=False,
-                   report_time=None):
+                   report_time=None, report_name='report-r2.md', review_files=()):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         subprocess.run(['git', 'init', '-q', temp.name], check=True)
@@ -53,8 +59,8 @@ class GoStateTest(unittest.TestCase):
             address = f't{len(terminals)}'
             terminals.append({'address': address, 'state': 'live', 'status': status})
             (folder / 'loop.md').write_text(
-                f'- Branch: fix/{key}\n- Terminal: {address}\n- Report: {folder}/report-r2.md\n')
-            report = folder / ('report-r2.md' if current else 'report.md')
+                f'- Branch: fix/{key}\n- Terminal: {address}\n- Report: {folder}/{report_name}\n')
+            report = folder / (report_name if current else 'report.md')
             report.touch()
             if report_time is not None:
                 os.utime(report, (report_time, report_time))
@@ -62,6 +68,10 @@ class GoStateTest(unittest.TestCase):
                 for ticket_id, name in reviewed:
                     if ticket_id == key:
                         loop.write(f'- Reviewed: {folder}/{name} at 2026-12-17T01:00:00Z\n')
+        for key, name, modified, text in review_files:
+            review = root / 'builds' / key / name
+            review.write_text(text)
+            os.utime(review, (modified, modified))
         if labels is not None:
             hc = root / 'hc'
             hc.write_text(f'''#!{sys.executable}
@@ -137,6 +147,7 @@ else: sys.exit(2)
             '    print(json.dumps([t for t in tickets if t["id"] in ready or\n'
             '                      (t["id"] in queued and pickup.get(t["id"]) != "needs_design")]))\n'
             'elif sys.argv[1:]==["capacity","--json"]:\n'
+            '    Path("capacity").touch(exist_ok=False)\n'
             f'    extra = {capacity!r}\n'
             '    if extra == "fail": sys.exit(2)\n'
             f'    print(json.dumps({{"ids": {running!r}, "running": {len(running) if running is not None else None},'
@@ -431,6 +442,48 @@ else: sys.exit(2)
         self.assertEqual([r['id'] for r in out['unreported']], ['a-1'])
         self.assertTrue(out['unreported'][0]['report'].endswith('/a-1/report-r2.md'))
 
+    def test_pending_fix_round_is_not_unreported(self):
+        keys = ('a-1', 'a-2', 'a-3')
+        waits = [dict(ticket='a-1', project='a', job='fix_round', place=1, ahead=[]),
+                 dict(ticket='a-2', project='a', job='resume', place=2, ahead=[])]
+        for board in (None, lambda root: board_with_reports(root, keys)):
+            with self.subTest(modern_board=board is not None):
+                result, out = self.run_script(
+                    [ticket(key, 'in_progress') for key in keys],
+                    builds=[(key, 'done', True) for key in keys], read_grants=True,
+                    board=board, capacity={'waiting': waits})
+                self.assertEqual(result.returncode, 4, result.stderr)
+                self.assertEqual([row['id'] for row in out['unreported']], ['a-2', 'a-3'])
+
+    def test_only_newer_same_round_review_files_cover_the_current_report(self):
+        keys = ('a-1', 'a-2', 'a-3', 'a-4', 'a-5')
+        findings = '## Findings\nSend a fix round.\n'
+        for report_name, review_name, other_review in (
+                ('report.md', 'review.md', 'review-r2.md'),
+                ('report-r2.md', 'review-r2.md', 'review.md')):
+            for board in (None, lambda root: board_with_reports(root, keys, report_name)):
+                with self.subTest(report=report_name, modern_board=board is not None):
+                    result, out = self.run_script(
+                        [ticket(key, 'in_progress') for key in keys],
+                        builds=[(key, 'done', True) for key in keys], board=board, capacity='fail',
+                        report_name=report_name, report_time=100,
+                        review_files=[('a-1', review_name, 101, findings), ('a-2', review_name, 99, findings),
+                                      ('a-3', other_review, 101, findings), ('a-4', review_name, 100, findings)],
+                        stalled=[dict(id='a-5', accounted=dict(kind='waiting_for_slot', why='in_line'))],
+                        queued=['a-5'], pickup={'a-5': 'waiting_for_slot'})
+                    self.assertEqual(result.returncode, 4, result.stderr)
+                    self.assertEqual([row['id'] for row in out['unreported']], ['a-2', 'a-3', 'a-4', 'a-5'])
+                    self.assertEqual(out['waiting_for_slot'], [dict(id='a-5', prepared=False)])
+
+    def test_passing_review_without_a_fix_round_is_not_unreported_while_publish_waits(self):
+        result, out = self.run_script(
+            [ticket(key, 'in_progress') for key in ('a-1', 'a-2')],
+            builds=[('a-1', 'done', True), ('a-2', 'done', True)],
+            published=['fix/a-2'], capacity='fail', report_time=100,
+            review_files=[('a-1', 'review-r2.md', 101, '## Verdict\nPASS\n')])
+        self.assertEqual(result.returncode, 4, result.stderr)
+        self.assertEqual(out['unreported'], [])
+
     def test_unreported_follows_resumed_terminal_not_previous(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -514,6 +567,16 @@ else: sys.exit(2)
         self.assertEqual(out['unreported'], [])
         self.assertEqual(out['send_back'], [dict(id='a-1', question=SEND_BACK['id'])])
         self.assertEqual(out['needs_attention'], [dict(id='a-1', **stop)])
+
+    def test_local_review_does_not_hide_an_owners_research_send_back(self):
+        research = ticket('a-1', 'in_progress', GO, labels=['wayfinder:research'])
+        result, out = self.run_script(
+            [research], board=lambda root: board_with_reports(root, ['a-1']),
+            builds=[('a-1', 'done', True)], questions=[SEND_BACK], report_time=100,
+            review_files=[('a-1', 'review-r2.md', 101, '## Verdict\nPASS\n')])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(out['unreported'], [])
+        self.assertEqual(out['send_back'], [dict(id='a-1', question=SEND_BACK['id'])])
 
     def test_revised_report_is_unreported_until_submitted_for_review(self):
         research = ticket('a-1', 'in_progress', GO, labels=['wayfinder:research'])
