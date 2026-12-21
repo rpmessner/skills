@@ -107,3 +107,62 @@ class ValidateResultTest(unittest.TestCase):
                           '"reason":"Resolved the hold","evidence":"See the hold record"}')
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('duplicate', result.stderr)
+
+    def test_accepts_each_answerer_outcome(self):
+        for data in [
+            {'outcome': 'answered', 'answer': 'Use the existing parser.',
+             'citation': 'docs/specs/parser.md#parser-selection'},
+            {'outcome': 'owner', 'question_id': 'sk-q-0123456789abcdef'},
+        ]:
+            with self.subTest(data=data):
+                result = self.cli('answerer', json.dumps(data))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(result.stdout), data)
+
+    def test_refuses_missing_or_mixed_answerer_outcomes(self):
+        for data, error in [
+            ({}, 'outcome must be answered or owner'),
+            ({'outcome': 'answered'}, 'answer must be a non-empty string'),
+            ({'outcome': 'answered', 'answer': 'Use the existing parser.'},
+             'citation must be a non-empty string'),
+            ({'outcome': 'unknown'}, 'outcome must be answered or owner'),
+            ({'outcome': 'answered', 'answer': ' \n', 'citation': 'sk-x'},
+             'answer must be a non-empty string'),
+            ({'outcome': 'answered', 'answer': 'Use the existing parser.', 'citation': 123},
+             'citation must be a non-empty string'),
+            ({'outcome': 'owner'}, 'question_id must be a non-empty string'),
+            ({'outcome': 'owner', 'question_id': 'sk-q-0123456789abcdef', 'answer': None},
+             "unexpected field(s) for owner: 'answer'"),
+            ({'outcome': 'owner', 'question_id': 'sk-q-0123456789abcdef', 'note': 'Filed'},
+             "unexpected field(s) for owner: 'note'"),
+            ({'outcome': 'answered', 'answer': 'Use the existing parser.', 'citation': 'sk-x',
+              'question_id': 'sk-q-0123456789abcdef'}, "unexpected field(s) for answered: 'question_id'"),
+        ]:
+            with self.subTest(data=data):
+                result = self.cli('answerer', json.dumps(data))
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertEqual(result.stdout, '')
+                self.assertIn(error, result.stderr)
+
+    def test_refuses_invalid_docket_question_ids(self):
+        for question_id in ['sk-xr6.45', 'sk-q-1234', 'sk-q-0123456789abcdeg',
+                            'sk-q-0123456789abcdef\n', '../sk-q-0123456789abcdef']:
+            with self.subTest(question_id=question_id):
+                result = self.cli('answerer', json.dumps({'outcome': 'owner', 'question_id': question_id}))
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertEqual(result.stdout, '')
+                self.assertIn('question_id must be a Docket question ID', result.stderr)
+
+    def test_refuses_invalid_answerer_json(self):
+        for text, error in [
+            ('[]', 'answerer result must be a JSON object'),
+            ('{"outcome":', 'Expecting value'),
+            ('{"outcome":"answered","outcome":"owner","question_id":"sk-q-0123456789abcdef"}',
+             "duplicate JSON key 'outcome'"),
+            ('{"outcome":"answered","answer":NaN,"citation":"sk-x"}', 'invalid JSON constant NaN'),
+        ]:
+            with self.subTest(text=text):
+                result = self.cli('answerer', text)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertEqual(result.stdout, '')
+                self.assertIn(error, result.stderr)
