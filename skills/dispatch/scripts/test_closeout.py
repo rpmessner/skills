@@ -2,6 +2,7 @@ from contextlib import contextmanager
 import json
 import os
 import re
+import shlex
 from pathlib import Path
 import shlex
 import signal
@@ -2224,10 +2225,11 @@ No'''
         self.git(clone, 'push', '-q', 'origin', f'HEAD:refs/side/{name}')
         return self.git(clone, 'rev-parse', 'HEAD')
 
-    def moving_gate(self, ref, *tips):
-        """A gate that records each run and moves origin's ref to the next tip on each of its first runs."""
+    def moving_gate(self, ref, *tips, record_head=False):
+        """Record each run and move origin's ref to the next tip on each of the first runs."""
         (self.root/'moves').write_text(''.join(f'{tip}\n' for tip in tips))
-        return ('echo ran >> "$HOME/runs"; tip=$(head -n1 "$HOME/moves"); sed -i 1d "$HOME/moves"; '
+        log = 'git rev-parse HEAD' if record_head else 'echo ran'
+        return (f'{log} >> "$HOME/runs"; tip=$(head -n1 "$HOME/moves"); sed -i 1d "$HOME/moves"; '
                 f'[ -z "$tip" ] || git -C "$HOME/origin.git" update-ref refs/heads/{ref} "$tip"')
 
     def test_publish_merges_a_base_moved_during_gates_and_reruns_them_once(self):
@@ -2296,6 +2298,8 @@ No'''
         self.assertIn('failed at merge_moved_base main: base moved; sync and recapture', out)
         self.assertEqual((self.root/'runs').read_text().splitlines(), ['ran'])
         self.assertIn('CONFLICT', out)
+        self.assertIn('could not merge the new base; base moves absorbed: 0', out)
+        self.assertIn('Rerun: ', out)
         self.assertEqual(self.git(self.remote, 'branch', '--list', 'feat/demo'), '')
         self.assertFalse((self.root/'body').exists())
         self.assertFalse(Path(self.git(self.tree, 'rev-parse', '--git-path', 'MERGE_HEAD')).exists())
@@ -2304,12 +2308,39 @@ No'''
         record = json.loads((self.docs/'gates.json').read_text())
         self.assertEqual(record['tip'], self.git(self.tree, 'rev-parse', 'HEAD'))
 
-    def test_publish_stops_when_the_base_moves_again_during_the_rerun(self):
+    def test_publish_opens_a_pull_after_two_base_moves(self):
         first = self.side_commit('first', 'one', '1')
-        second = self.side_commit('second', 'two', '2', parent='origin/main')
-        out = self.cli(*PUBLISH, '--gate', self.moving_gate('main', first, second), code=1)
-        self.assertIn('failed at push feat/demo: base moved; sync and recapture', out)
-        self.assertEqual((self.root/'runs').read_text().splitlines(), ['ran'] * 2)
+        second = self.side_commit('second', 'two', '2', parent=first)
+        command = self.moving_gate('main', first, second, record_head=True)
+        out = self.cli(*PUBLISH, '--gate', command, '--gate', 'true')
+        self.assertIn(URL, out)
+        self.assertEqual(self.calls.read_text().count('gh pr create'), 1)
+        pushed = self.git(self.remote, 'rev-parse', 'feat/demo')
+        self.assertEqual(self.git(self.remote, 'rev-parse', f'{pushed}^2'), second)
+        self.assertEqual(self.git(self.remote, 'rev-parse', f'{pushed}^1^2'), first)
+        self.assertEqual((self.root/'runs').read_text().splitlines(),
+                         [self.git(self.remote, 'rev-parse', f'{pushed}{suffix}') for suffix in ('^1^1', '^1', '')])
+        record = json.loads((self.docs/'gates.json').read_text())
+        self.assertEqual((record['tip'], record['base']), (pushed, second))
+        self.assertNotIn('tested', record)
+        self.assertEqual([(g['command'], g['exit']) for g in record['gates']], [(command, 0), ('true', 0)])
+
+    def test_publish_stops_at_the_configured_base_move_limit(self):
+        first = self.side_commit('first', 'one', '1')
+        second = self.side_commit('second', 'two', '2', parent=first)
+        command = self.moving_gate('main', first, second, record_head=True)
+        args = ('publish', 'x-1', '--title', "Demo's pull request", '--max-base-moves', '1',
+                '--gate', command, '--gate', 'true')
+        out = self.cli(*args, code=1)
+        self.assertIn('base-move limit reached (1); base moves absorbed: 1', out)
+        rerun, = [line.removeprefix('Rerun: ') for line in out.splitlines() if line.startswith('Rerun: ')]
+        self.assertEqual(shlex.split(rerun), [sys.executable, str(SCRIPT), *args])
+        head = self.git(self.tree, 'rev-parse', 'HEAD')
+        self.assertEqual(self.git(self.tree, 'rev-parse', 'HEAD^2'), first)
+        self.assertEqual((self.root/'runs').read_text().splitlines(),
+                         [self.git(self.tree, 'rev-parse', 'HEAD^1'), head])
+        record = json.loads((self.docs/'gates.json').read_text())
+        self.assertEqual((record['tip'], record['base']), (head, first))
         self.assertEqual(self.git(self.remote, 'branch', '--list', 'feat/demo'), '')
         self.assertNotIn('gh pr create', self.calls.read_text())
 
@@ -2321,6 +2352,8 @@ No'''
         moved = self.side_commit('moved', 'other', 'from main')
         out = self.cli(*PUBLISH, '--gate', self.moving_gate('main', moved), code=1)
         self.assertIn('failed at push feat/demo: base moved; sync and recapture', out)
+        self.assertIn('captured evidence needs the current base; base moves absorbed: 0', out)
+        self.assertIn('Rerun: ', out)
         self.assertEqual((self.root/'runs').read_text().splitlines(), ['ran'])
         self.assertEqual(self.git(self.remote, 'branch', '--list', 'feat/demo'), '')
 
@@ -3894,18 +3927,20 @@ class FactoryStageTest(CloseoutTest):
         self.assertEqual([(e['head'], e.get('tested')) for e in self.checks() if e['check'] == 'gate'],
                          [(start, None), (head, None)])
 
-    def test_moved_base_retry_logs_publish_once(self):
+    def test_moved_base_retries_log_publish_once(self):
         self.prepare('--self')
-        moved = self.side_commit('moved', 'other', 'from main')
-        self.cli(*PUBLISH, '--gate', self.moving_gate('main', moved))
+        first = self.side_commit('first', 'one', '1')
+        second = self.side_commit('second', 'two', '2', parent=first)
+        self.cli(*PUBLISH, '--gate', self.moving_gate('main', first, second))
         self.assertEqual([s[:2] for s in self.stages()[3:]],
                          [('build', 'review'), ('review', 'publish'), ('publish', 'merge-approval')])
         head = self.git(self.remote, 'rev-parse', 'feat/demo')
-        before_merge = self.git(self.tree, 'rev-parse', 'HEAD^1')
+        before_merge = self.git(self.tree, 'rev-parse', 'HEAD^1^1')
+        first_merge = self.git(self.tree, 'rev-parse', 'HEAD^1')
         checks = self.checks()
         self.assertEqual([(e['check'], e['head'], e['result'], e['stage']) for e in checks],
                          [('gate', before_merge, 'pass', 'build'), ('review', before_merge, 'pass', 'review'),
-                          ('gate', head, 'pass', 'publish')])
+                          ('gate', first_merge, 'pass', 'publish'), ('gate', head, 'pass', 'publish')])
         self.assertTrue(all('tested' not in e for e in checks))
 
     def test_regate_records_the_trial_merge_head_not_the_pr_head(self):
