@@ -380,4 +380,11 @@ AwaitingTracked == At("awaiting", {"merge-approval"})
 ApprovedTracked == At("approved", {"integrate"})
 MergedTracked   == At("merged", {"close-out"})
 EndTracked      == At("ended", {"end"})
+
+\* Prepare -> Launch -> Work reaches a committed build that still owes its
+\* report. Require Restart in that state under its terminal-gone and
+\* descendant-HEAD assumptions, even if the restart writes no stage.
+RestartAfterWork ==
+  (Idle /\ tree /\ kind = "build" /\ launched /\ commits /\ pr = "none"
+        /\ pos = "building" /\ stage = "build") => ENABLED Restart
 ====
