@@ -1391,14 +1391,25 @@ def typed_verdict_path(a):
 
 def approved(a):
     repo_only()
-    if a.pull is not None:
+    requested = a.pull
+    if requested is not None:
         checkout(a)
-        url = a.pull
+        repo, number = pull_target(requested)
+        view = json.loads(output('gh', 'pr', 'view', number, '--repo', repo, '--json', 'headRefName'))
+        a.ticket = build_ticket_for_branch(view['headRefName'], missing_ok=True)
+    if a.ticket is None:
+        url = requested
         command, _ = require_approval(a, url)
     else:
-        build(a)
+        if requested is None:
+            build(a)
+        else:
+            require(re.fullmatch(r'[a-zA-Z0-9][\w.-]*', a.ticket), 'invalid ticket in build path')
+            read_build(a)
+            a.pull = None  # Enforce the recorded build's branch and gate pin in require_approval.
         pr = build_pull(a)
         url = pr['url']
+        require(requested is None or requested == url, 'requested pull does not match the recorded build PR')
         if pr['state'] == 'MERGED':
             print(f'already merged {url}')
             return
@@ -2136,9 +2147,11 @@ def tip_merge_view(a):
     return view
 
 
-def build_ticket_for_branch(branch):
+def build_ticket_for_branch(branch, *, missing_ok=False):
     tickets = [path.parent.name for path in Path('builds').glob('*/loop.md')
                if loop_record.fields(safe_path(Path.cwd(), path).read_text()).get('Branch') == branch]
+    if missing_ok and not tickets:
+        return None
     require(len(tickets) == 1, f'need exactly one build loop for {branch}')
     return tickets[0]
 
