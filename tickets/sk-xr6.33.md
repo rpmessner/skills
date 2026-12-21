@@ -2,7 +2,7 @@
 id: sk-xr6.33
 title: "After a design pick, the build launches even if the design round wasn't retired"
 type: bug
-status: open
+status: closed
 priority: 1
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-20
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-20
+close_reason: "Merged in PR #285: retire --design-round accepts an answered design question and archives the prototype branch; go on an after_pick grant names the exact retire command, then launches from base."
+stage: "end"
 ---
 
 ## For you
