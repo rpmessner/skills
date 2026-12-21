@@ -59,6 +59,7 @@ StepRows ==
   (<<"publish visible", "try-it">> :> <<"publish">>) @@
   (<<"published", "publish">> :> <<"merge-approval">>) @@
   (<<"retired", "close-out">> :> <<"end">>) @@
+  (<<"retired design round", "prepare">> :> <<"end">>) @@
   (<<"review-start", "build">> :> <<"review">>) @@
   (<<"review-start", "correct">> :> <<"review">>) @@
   (<<"review-start", "integrate">> :> <<"review">>) @@
@@ -79,5 +80,6 @@ StepRows ==
   (<<"round sent back", "review">> :> <<"build">>) @@
   (<<"round sent back", "try-it">> :> <<"build">>) @@
   (<<"startup design fallback", "prepare">> :> <<"design">>) @@
+  (<<"startup fallback", "design">> :> <<"build">>) @@
   (<<"startup fallback", "prepare">> :> <<"build">>)
 ====

@@ -19,6 +19,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 
 # python -I (as the Stop hook runs these) leaves the script's folder off the import path.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -37,10 +38,11 @@ clean_runtime_dirs = LAUNCH['clean_runtime_dirs']
 FOOTER = '🤖 Generated with [Claude Code](https://claude.com/claude-code)'
 TRAILER = 'Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>'
 DEFAULT_GATE_TIMEOUT = 1800
+CLOSEOUT_GIT_LOCK_TIMEOUT = 180
 GATE_KILL_GRACE = 2
 
 
-def gate_timeout_seconds(value):
+def positive_seconds(value):
     try:
         seconds = float(value)
     except ValueError as exc:
@@ -54,26 +56,130 @@ def format_timeout(seconds):
     return f'{int(seconds)}s' if float(seconds).is_integer() else f'{seconds}s'
 
 
-def run_gate(command, cwd, timeout):
-    args = ('sh', '-ec', command)
-    with subprocess.Popen(args, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                          start_new_session=True) as proc:
+GATE_CANCEL_SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
+GATE_TRANSITIONS = {
+    ('running', 'cancel'): ('draining', 'forward'),
+    ('draining', 'grace expired'): ('killing', 'kill'),
+    ('running', 'exited'): ('done', None),
+    ('draining', 'exited'): ('done', None),
+    ('killing', 'exited'): ('done', None),
+}
+
+
+def gate_step(state, event):
+    return GATE_TRANSITIONS.get((state, event), (state, None))
+
+
+@contextmanager
+def gate_signals(handler):
+    with ExitStack() as restore:
+        for signum in GATE_CANCEL_SIGNALS:
+            restore.callback(signal.signal, signum, signal.signal(signum, handler))
+        yield
+
+
+def gate_group(pgid, signum):
+    try:
+        os.killpg(pgid, signum)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def gate_running(gate, *, reap):
+    if gate.poll() is None:
+        return True
+    if reap:
         try:
-            stdout, stderr = proc.communicate(timeout=timeout)
-        except subprocess.TimeoutExpired as exc:
-            try:
-                os.killpg(proc.pid, signal.SIGTERM)
-            except ProcessLookupError:
+            while os.waitpid(-gate.pid, os.WNOHANG)[0]:
                 pass
+        except ChildProcessError:
+            pass
+    return gate_group(gate.pid, 0)
+
+
+def supervise_gate(parent, command, locks):
+    # This process sits outside both the caller and gate groups so it can
+    # finish cancellation even when the caller's whole group is killed.
+    cancelled = None
+
+    def cancel(signum, _frame):
+        nonlocal cancelled
+        cancelled = cancelled or signum
+
+    linux = sys.platform == 'linux'
+    with gate_signals(cancel):
+        if linux:
+            import ctypes
+            prctl = ctypes.CDLL(None, use_errno=True).prctl
+            prctl.argtypes = (ctypes.c_int, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong)
+            # Adopt orphaned gate children for reaping, and ask Linux to notify
+            # us if the caller dies. Check for death before prctl armed it too.
+            pr_set_child_subreaper, pr_set_pdeathsig = 36, 1
+            for option, value in ((pr_set_child_subreaper, 1), (pr_set_pdeathsig, signal.SIGTERM)):
+                if prctl(option, value, 0, 0, 0) == -1:
+                    errno = ctypes.get_errno()
+                    raise OSError(errno, os.strerror(errno))
+        if cancelled or os.getppid() != parent:
+            return 128 + (cancelled or signal.SIGTERM)
+        # Only the caller clears this marker. An abruptly killed caller leaves
+        # evidence even if we finish cleaning up before the next invocation.
+        for fd in locks:
+            os.write(fd, f'{os.getpid()}\n'.encode('ascii'))
+        with subprocess.Popen(('sh', '-ec', command), start_new_session=True) as gate:
+            state, deadline = 'running', None
+            while state != 'done':
+                if not gate_running(gate, reap=linux):
+                    event = 'exited'
+                elif deadline is not None and time.monotonic() >= deadline:
+                    event = 'grace expired'
+                elif cancelled:
+                    event = 'cancel'
+                else:
+                    event = None
+                state, effect = gate_step(state, event)
+                if effect == 'forward':
+                    gate_group(gate.pid, cancelled)
+                    deadline = time.monotonic() + GATE_KILL_GRACE
+                elif effect == 'kill':
+                    gate_group(gate.pid, signal.SIGKILL)
+                if state != 'done':
+                    time.sleep(.025)
+        return gate.returncode if gate.returncode >= 0 else 128 - gate.returncode
+
+
+def run_gate(command, cwd, timeout, locks):
+    args = ('sh', '-ec', command)
+    supervisor = (sys.executable, '-I', '-S', str(SCRIPTS/'closeout.py'),
+                  '_supervise_gate', str(os.getpid()), command, *map(str, locks))
+    proc = cancelled = None
+
+    def cancel(signum, _frame):
+        nonlocal cancelled
+        if cancelled is None:
+            cancelled = signum
+            if proc is not None:
+                proc.send_signal(signum)
+
+    with gate_signals(cancel):
+        with subprocess.Popen(supervisor, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              start_new_session=True, pass_fds=locks) as proc:
+            if cancelled:
+                proc.send_signal(cancelled)
+            timed_out = None
             try:
-                stdout, stderr = proc.communicate(timeout=GATE_KILL_GRACE)
-            except subprocess.TimeoutExpired:
-                try:
-                    os.killpg(proc.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
+                stdout, stderr = proc.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired as exc:
+                timed_out = exc
+                proc.terminate()
                 stdout, stderr = proc.communicate()
-            raise subprocess.TimeoutExpired(args, timeout, output=stdout, stderr=stderr) from exc
+            if proc.returncode >= 0:
+                for fd in locks:
+                    os.ftruncate(fd, 0)
+            if timed_out and not cancelled:
+                raise subprocess.TimeoutExpired(args, timeout, output=stdout, stderr=stderr) from timed_out
+    if cancelled:
+        raise SystemExit(128 + cancelled)
     if proc.returncode:
         raise subprocess.CalledProcessError(proc.returncode, args, stdout, stderr)
 
@@ -115,7 +221,8 @@ def run(*args, cwd=None):
 def git_phase(a):
     global CODE
     records = a.command == 'records'
-    with SYNC['locked_project'](records=records, expected=getattr(a, 'project', None)) as project:
+    with SYNC['locked_project'](records=records, expected=getattr(a, 'project', None),
+                                git_lock_timeout=a.git_lock_timeout) as project:
         a.project = project
         CODE = None if records else project[0]
         yield
@@ -475,13 +582,24 @@ def lock_build(a):
 
 
 def lock_build_tickets(a):
+    a.gate_locks = []
     for ticket_id in sorted(set(a.tickets)):
         path = safe_path(Path.cwd(), Path('.git') / f'dispatch-publish-{ticket_id}.lock')
-        lock = a.locks.enter_context(path.open('a'))
+        lock = a.locks.enter_context(path.open('a+b'))
+        fd = lock.fileno()
+        require(os.fstat(fd).st_nlink == 1, f'unsafe path: {path}')
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as error:
-            raise ValueError(f'publish already running for {ticket_id}') from error
+            pid = os.pread(fd, 32, 0).strip()
+            detail = f' (gate supervisor PID {int(pid)})' if pid.isdigit() else ''
+            raise ValueError(f'publish already running for {ticket_id}{detail}') from error
+        pid = os.pread(fd, 32, 0).strip()
+        if pid.isdigit():
+            os.ftruncate(fd, 0)
+            raise ValueError(f'{ticket_id}: interrupted gate supervisor PID {int(pid)}; inspect before retrying')
+        require(not pid, f'{ticket_id}: invalid gate lock contents: {path}')
+        a.gate_locks.append(fd)
 
 
 def check_gate(a):
@@ -609,9 +727,10 @@ def check_copied_documents(a):
             continue
         message = '{file}: {reason}; {command}'.format(**error)
         path = Path(error['file'])
-        if (error['reason'] == 'not a document layout path'
-                and len(path.parts) == 3 and path.parts[0] == 'builds' and path.name == 'design-pack.md'):
-            message += f' (move it under {path.parent / "evidence"}/)'
+        if error['reason'] == 'not a document layout path' and len(path.parts) >= 3 and path.parts[0] == 'builds':
+            if len(path.parts) == 3 and path.name == 'design-pack.md':
+                message += f' (move it under {path.parent / "evidence"}/)'
+            message += ' (for abandoned attempts, see skills/dispatch/recovery.md → Abandoned attempt records)'
         failures.append(message)
     if failures:
         raise ValueError('\n'.join(failures))
@@ -661,7 +780,7 @@ def write_pending(pending, ids):
 
 
 def pending_tickets(a, phase):
-    phase.enter_context(ask.git_lock())
+    phase.enter_context(ask.git_lock(a.git_lock_timeout))
     with ExitStack() as reservation, ExitStack() as queue:
         try:
             # Only publishers compete for the reservation. Retire can append during gates.
@@ -910,7 +1029,7 @@ def run_gates(a, tree, branch, commit, *, commands=None):
     timeout = getattr(a, 'gate_timeout', DEFAULT_GATE_TIMEOUT)
     for command in (a.gate if commands is None else commands):
         try:
-            run_gate(command, tree, timeout)
+            run_gate(command, tree, timeout, getattr(a, 'gate_locks', ()))
             clean_tree(tree, branch)
             require(git(tree, 'rev-parse', 'HEAD') == commit, 'commit changed during gates')
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired, ValueError) as error:
@@ -1830,7 +1949,12 @@ def remove_tree(a):
 def remove_branch(a):
     release_self_slot(a)  # Before the branch goes: the loop record is still there.
     if a.mockups:
-        return archive_design_branch(a)
+        archive = archive_design_branch(a)
+        if a.discard_design_branch:
+            LAUNCH['factory_step'](a.ticket, 'retired design round',
+                                   reason='design round retired before entering design',
+                                   evidence='retire --design-round --discard-design-branch')
+        return archive
     delete_branch(a)
     if not a.abandon:
         LAUNCH['factory_step'](a.ticket, 'abandoned' if a.unchanged else 'retired',
@@ -2390,11 +2514,16 @@ def main():
     records.add_argument('--list', action='store_true', help='show paths and counts without publishing')
     records.add_argument('--folder', action='append', choices=FOLDERS, help='limit to this folder (repeatable)')
     a = parser.parse_args()
+    a.git_lock_timeout = ask.GIT_LOCK_TIMEOUT
     if a.command in ('gate', 'publish'):
         try:
-            a.gate_timeout = gate_timeout_seconds(a.gate_timeout)
+            a.gate_timeout = positive_seconds(a.gate_timeout)
         except ValueError as exc:
             parser.exit(2, f'refused: --gate-timeout {exc}\n')
+        try:
+            a.git_lock_timeout = positive_seconds(os.getenv('DISPATCH_GIT_LOCK_TIMEOUT', CLOSEOUT_GIT_LOCK_TIMEOUT))
+        except ValueError as exc:
+            parser.exit(2, f'refused: DISPATCH_GIT_LOCK_TIMEOUT {exc}\n')
     if a.command == 'records' and not a.list and not (a.ticket and a.title):
         records.error('--ticket and --title are required unless listing')
     if a.command == 'retire':
@@ -2484,4 +2613,6 @@ def execute(a):
 
 
 if __name__ == '__main__':
+    if len(sys.argv) >= 4 and sys.argv[1] == '_supervise_gate':
+        sys.exit(supervise_gate(int(sys.argv[2]), sys.argv[3], map(int, sys.argv[4:])))
     sys.exit(main())

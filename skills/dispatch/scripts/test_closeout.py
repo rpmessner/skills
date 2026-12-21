@@ -1,7 +1,10 @@
+from contextlib import contextmanager
 import json
 import os
 import re
 from pathlib import Path
+import shlex
+import signal
 import subprocess
 import sys
 import tempfile
@@ -160,7 +163,9 @@ elif tool == 'docket':
         os.environ['PATH'] = os.environ['DOCKET_PATH']
         os.execvp('docket', ['docket', *args])
     elif args == ['check', '--all', '--json']:
-        print(os.getenv('CHECK_ALL', '{"valid":true,"errors":[]}'))
+        report = json.loads(os.getenv('CHECK_ALL', '{"valid":true,"errors":[]}'))
+        print(json.dumps(report))
+        sys.exit(0 if report['valid'] else 2)
     elif args[:2] == ['doc', 'path']:
         docs = Path.cwd()/'builds'/args[3]
         suffix = '-r2' if '--next' in args and args[2] in ('brief','report') and (docs/'report.md').exists() else ''
@@ -313,6 +318,7 @@ class CloseoutTest(unittest.TestCase):
                         GIT_CONFIG_NOSYSTEM='1', PATH=f'{self.root}:/usr/bin:/bin',
                         URL=URL, ANSWERS=json.dumps([self.answer]))
         self.env.pop('HC_TERMINAL_ID', None)  # Never inherit the runner's real Herdr address.
+        self.env.pop('DISPATCH_GIT_LOCK_TIMEOUT', None)
         for name in ('docket', 'hc', 'devserve', 'gh', 'pi'):
             exe = self.root / name
             exe.write_text(f'#!{sys.executable}\n' + FAKE)
@@ -359,10 +365,10 @@ class CloseoutTest(unittest.TestCase):
     def git(self, cwd, *args):
         return subprocess.check_output(['git', *args], cwd=cwd, env=self.env, text=True).strip()
 
-    def cli(self, *args, code=0):
+    def cli(self, *args, code=0, timeout=None):
         # Dispatch must work on hosts with no third-party Python packages.
         p = subprocess.run([sys.executable, '-S', SCRIPT, *args], cwd=self.repo, env=self.env,
-                           text=True, capture_output=True)
+                           text=True, capture_output=True, timeout=timeout)
         output = p.stdout + p.stderr
         self.assertEqual(p.returncode, code, output)
         if code == 2:
@@ -1416,6 +1422,40 @@ No'''
         self.assertNotIn('NOTES.md', out)
         self.assertEqual(self.git(self.tree, 'status', '--short'), '')
 
+    def test_restart_with_archived_attempt_publishes_current_records(self):
+        brief = Path(self.prepare())
+        brief.write_text(NONVISUAL)
+        self.launch('start', 'x-1')
+        self.terms.write_text('[]')  # The first attempt stopped without a report.
+        loop = self.docs / 'loop.md'
+        snapshot = loop.read_text()
+        archive = self.root / '.local/state/dispatch/abandoned/demo/x-1/1'
+        archive.mkdir(parents=True)
+        (archive / 'brief.md').write_text(brief.read_text())
+        (archive / 'loop.md').write_text(snapshot)
+
+        self.launch('restart', 'x-1')
+        self.assertIn('previous terminal t1', loop.read_text())
+        self.report.write_text('verified after restart')
+        self.assertIn(URL, self.publish())
+
+        published = self.git(self.remote, 'ls-tree', '-r', '--name-only', 'feat/demo', 'builds/x-1')
+        self.assertEqual(published.splitlines(), ['builds/x-1/brief.md', 'builds/x-1/pr.md', 'builds/x-1/report.md'])
+        self.assertEqual(self.git(self.remote, 'show', 'feat/demo:builds/x-1/report.md'), 'verified after restart')
+        self.assertEqual((archive / 'brief.md').read_text(), NONVISUAL)
+        self.assertEqual((archive / 'loop.md').read_text(), snapshot)
+
+    def test_publish_refuses_abandoned_attempt_with_recovery_hint(self):
+        stray = 'builds/x-1/abandoned-2026-12-17/brief.md'
+        (self.repo / stray).parent.mkdir()
+        (self.repo / stray).write_text('abandoned brief')
+        self.env['CHECK_ALL'] = json.dumps(dict(valid=False, errors=[dict(
+            file=stray, reason='not a document layout path', command='docket doc path brief x-1')]))
+        out = self.publish(1)
+        self.assertIn(f'{stray}: not a document layout path', out)
+        self.assertIn('recovery.md → Abandoned attempt records', out)
+        self.assertEqual(self.git(self.tree, 'status', '--short'), '')
+
     def test_publish_accepts_design_pack_under_evidence(self):
         self.use_real_documents_with_stray_notes()
         evidence = self.docs / 'evidence'
@@ -2104,6 +2144,40 @@ No'''
         self.cli(*PUBLISH, '--gate', command, '--gate', 'true')
         self.assertEqual((self.root/'runs').read_text().splitlines(), ['ran'] * 4)
 
+    @contextmanager
+    def hold_main_checkout(self, seconds):
+        with subprocess.Popen([sys.executable, '-c',
+                               'import fcntl, os, sys, time; fd = os.open(".git/objects", os.O_RDONLY); '
+                               'fcntl.flock(fd, fcntl.LOCK_EX); print("locked", flush=True); '
+                               'time.sleep(float(sys.argv[1]))', str(seconds)],
+                              cwd=self.repo, stdout=subprocess.PIPE, text=True) as holder:
+            try:
+                self.assertEqual(holder.stdout.readline().strip(), 'locked')
+                yield
+            finally:
+                if holder.poll() is None:
+                    holder.terminate()
+
+    def test_gate_waits_past_five_seconds_for_the_main_checkout(self):
+        with self.hold_main_checkout(7):
+            output = self.cli('gate', 'x-1', '--gate', 'touch "$HOME/ran"', timeout=20)
+        self.assertEqual(output.count('waiting for main checkout lock'), 1)
+        self.assertTrue((self.root/'ran').is_file())
+
+    def test_publish_waits_past_five_seconds_for_the_main_checkout(self):
+        with self.hold_main_checkout(7):
+            output = self.cli(*PUBLISH, '--gate', 'true', timeout=20)
+        self.assertEqual(output.count('waiting for main checkout lock'), 1)
+        self.assertIn(URL, output)
+
+    def test_gate_refuses_when_its_main_checkout_wait_expires(self):
+        self.env['DISPATCH_GIT_LOCK_TIMEOUT'] = '0.2'
+        with self.hold_main_checkout(15):
+            output = self.cli('gate', 'x-1', '--gate', 'touch "$HOME/ran"', code=2, timeout=10)
+        self.assertEqual(output.count('waiting for main checkout lock'), 1)
+        self.assertIn('main checkout lock busy after 0.2s; retry', output)
+        self.assertFalse((self.root/'ran').exists())
+
     def test_gate_uses_local_tracking_ref_when_origin_is_unreachable(self):
         base = self.work_branch()
         tip = self.git(self.tree, 'rev-parse', 'HEAD')
@@ -2271,6 +2345,117 @@ No'''
         self.assertIn('0.5', log)
         self.assertIn('before', log)
         self.assertIn(command, log)
+
+    @staticmethod
+    def process_running(pid):
+        try:
+            state = Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[0]
+        except FileNotFoundError:
+            return False
+        return state != 'Z'
+
+    @contextmanager
+    def running_gate(self):
+        # The child ignores TERM and closes its output. Waiting only for the gate
+        # shell or its output pipes would miss it.
+        child_code = ('import os, signal, time; from pathlib import Path; '
+                      'signal.signal(signal.SIGTERM, signal.SIG_IGN); '
+                      '(Path.home()/"pids").write_text(f"{os.getppid()} {os.getpid()}"); time.sleep(60)')
+        command = (f'{shlex.quote(sys.executable)} -c {shlex.quote(child_code)} '
+                   '</dev/null >/dev/null 2>&1 & wait')
+        caller = subprocess.Popen([sys.executable, '-S', SCRIPT, 'gate', 'x-1', '--gate', command],
+                                  cwd=self.repo, env=self.env, start_new_session=True,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        pids = self.root/'pids'
+        try:
+            deadline = time.monotonic() + 10
+            while not (pids.exists() and pids.read_text().strip()):
+                self.assertIsNone(caller.poll(), 'caller exited before starting the gate')
+                self.assertLess(time.monotonic(), deadline, 'gate did not start')
+                time.sleep(.01)
+            gate, child = map(int, pids.read_text().split())
+            self.assertEqual(os.getpgid(child), gate)
+            yield caller, gate, child
+        finally:
+            if caller.poll() is None:
+                caller.kill()
+            caller.wait(timeout=10)
+            if pids.exists() and pids.read_text().strip():
+                gate, child = map(int, pids.read_text().split())
+                if self.process_running(gate) or self.process_running(child):
+                    try:
+                        os.killpg(gate, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                self.wait_for_gate_exit(gate, child)
+                pids.unlink()
+
+    def wait_for_gate_exit(self, gate, child):
+        deadline = time.monotonic() + 8
+        while self.process_running(gate) or self.process_running(child):
+            self.assertLess(time.monotonic(), deadline, f'cancelled gate survived (PIDs {gate}, {child})')
+            time.sleep(.02)
+
+    @unittest.skipUnless(sys.platform == 'linux', 'Linux process lifetime')
+    def test_gate_forwards_caller_sigterm_to_stubborn_child(self):
+        with self.running_gate() as (caller, gate, child):
+            caller.send_signal(signal.SIGTERM)
+            self.assertNotEqual(caller.wait(timeout=10), 0)
+            self.wait_for_gate_exit(gate, child)
+        self.assertFalse((self.docs/'gates.json').exists())
+        self.cli('gate', 'x-1', '--gate', 'true')
+
+    @unittest.skipUnless(sys.platform == 'linux', 'Linux parent-death signal')
+    def test_gate_reports_the_previous_supervisor_after_caller_sigkill(self):
+        with self.running_gate() as (caller, gate, child):
+            status = Path(f'/proc/{gate}/stat').read_text().rsplit(')', 1)[1].split()
+            supervisor = int(status[1])
+            caller.kill()
+            self.assertEqual(caller.wait(timeout=10), -signal.SIGKILL)
+            self.wait_for_gate_exit(gate, child)
+            deadline = time.monotonic() + 5
+            while self.process_running(supervisor):
+                self.assertLess(time.monotonic(), deadline, 'gate supervisor did not exit')
+                time.sleep(.02)
+        out = self.cli('gate', 'x-1', '--gate', 'true', code=2)
+        self.assertIn(f'interrupted gate supervisor PID {supervisor}', out)
+        self.assertFalse((self.docs/'gates.json').exists())
+        self.cli('gate', 'x-1', '--gate', 'true')
+
+    @unittest.skipUnless(sys.platform == 'linux', 'Linux process lifetime')
+    def test_caller_group_cancel_kills_gate(self):
+        for signum in (signal.SIGTERM, signal.SIGKILL):
+            with self.subTest(signal=signum), self.running_gate() as (caller, gate, child):
+                os.killpg(caller.pid, signum)
+                self.assertNotEqual(caller.wait(timeout=10), 0)
+                self.wait_for_gate_exit(gate, child)
+                self.assertFalse((self.docs/'gates.json').exists())
+
+    @unittest.skipUnless(sys.platform == 'linux', 'Linux process lifetime')
+    def test_gate_forwards_caller_sigint(self):
+        with self.running_gate() as (caller, gate, child):
+            caller.send_signal(signal.SIGINT)
+            self.assertEqual(caller.wait(timeout=10), 130)
+            self.wait_for_gate_exit(gate, child)
+        self.assertFalse((self.docs/'gates.json').exists())
+
+    @unittest.skipUnless(sys.platform == 'linux', 'Linux process lifetime')
+    def test_publish_refuses_while_gate_supervisor_holds_lock(self):
+        with self.running_gate() as (caller, gate, child):
+            status = Path(f'/proc/{gate}/stat').read_text().rsplit(')', 1)[1].split()
+            supervisor = int(status[1])
+            # Hold the supervisor in cleanup so this tests the inherited lock,
+            # rather than the retired caller's lock or the stale marker.
+            os.kill(supervisor, signal.SIGSTOP)
+            try:
+                caller.kill()
+                self.assertEqual(caller.wait(timeout=10), -signal.SIGKILL)
+                out = self.cli(*PUBLISH, '--gate', 'true', code=2)
+                self.assertIn(f'publish already running for x-1 (gate supervisor PID {supervisor})', out)
+            finally:
+                os.kill(supervisor, signal.SIGCONT)
+            self.wait_for_gate_exit(gate, child)
+        self.assertFalse((self.docs/'gates.json').exists())
 
     def test_publish_gate_timeout(self):
         out = self.cli(*PUBLISH, '--gate-timeout', '0.5', '--gate', 'sleep 60', code=1)
@@ -4132,6 +4317,24 @@ class FactoryStageTest(CloseoutTest):
                          [('hold', 'owner', 'build', 'x-1 waits on x-4: needs review'),
                           ('hold', 'owner', 'build', 'x-2 waits on x-4: needs review')])
         self.assertEqual(rows[-1]['to'], 'end')
+
+    def test_preparing_again_after_retiring_an_unconfirmed_design_round_stays_on_graph(self):
+        self.env.update(DESIGN='{}', NO_PR='yes')
+        brief = Path(self.prepare())
+        brief.write_text('## Design\nDesign round: mockups only\n')
+        ended = [dict(self.terminals[0], state='finished'), self.terminals[1]]
+        self.env['TERMS'] = json.dumps(ended)
+        self.assertIn('startup unconfirmed for t1', self.launch('start', 'x-1', code=1))
+        self.assertIn('- Terminal: t1', (self.docs/'loop.md').read_text().splitlines())
+        self.assertEqual(self.stages()[-1], ('select', 'prepare', 'allowed'))
+
+        self.cli('retire', 'x-1', '--design-round', '--discard-design-branch')
+        # File the old brief aside so the fake docket can reuse the brief path.
+        brief.rename(brief.with_name('brief-retired.md'))
+        self.launch('prepare', 'x-1', '--name', 'x-1-retry', '--worktree', self.tree, '--branch', 'feat/demo')
+
+        self.assertEqual(self.stages()[2:], [('prepare', 'end', 'allowed'), ('start', 'select', 'allowed'),
+                                            ('select', 'prepare', 'allowed')])
 
     def test_design_round_retire_leaves_the_stage_at_design(self):
         self.mockups()

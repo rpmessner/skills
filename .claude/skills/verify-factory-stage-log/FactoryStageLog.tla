@@ -320,15 +320,17 @@ RetireAbandon ==
   /\ NoLog
   /\ UNCHANGED <<kind, commits, visible, pr, approval, builds>>
 
-\* closeout.py retire --design-round: logs nothing. A launched round waits at
-\* design. A round whose startup was never confirmed has a Terminal, so it
-\* retires as well (with --discard-design-branch there are no images to prove);
-\* it stays where it was.
+\* closeout.py retire --design-round: rounds that reached design keep that
+\* stage. A round that failed startup at prepare can be discarded without
+\* proving images and ends the build instead.
 RetireDesign ==
   /\ Idle /\ tree /\ CanRetire /\ SeenAsRound
   /\ tree' = FALSE /\ launched' = FALSE
-  /\ NoLog
-  /\ UNCHANGED <<pos, kind, commits, visible, pr, approval, builds>>
+  /\ pos' = IF pos = "startup-failed" THEN "ended" ELSE pos
+  /\ \/ Log("retired design round")  \* --discard-design-branch
+     \/ /\ pos # "startup-failed"   \* retire with design proof
+        /\ NoLog
+  /\ UNCHANGED <<kind, commits, visible, pr, approval, builds>>
 
 \* The coordinator runs the printed loop_record.py stage command.
 RunPrintedCommand ==
@@ -378,4 +380,11 @@ AwaitingTracked == At("awaiting", {"merge-approval"})
 ApprovedTracked == At("approved", {"integrate"})
 MergedTracked   == At("merged", {"close-out"})
 EndTracked      == At("ended", {"end"})
+
+\* Prepare -> Launch -> Work reaches a committed build that still owes its
+\* report. Require Restart in that state under its terminal-gone and
+\* descendant-HEAD assumptions, even if the restart writes no stage.
+RestartAfterWork ==
+  (Idle /\ tree /\ kind = "build" /\ launched /\ commits /\ pr = "none"
+        /\ pos = "building" /\ stage = "build") => ENABLED Restart
 ====
