@@ -204,6 +204,21 @@ class CheckFactoryCliTest(unittest.TestCase):
         self.assertIn("blueprint edge 'build' -> 'end' has no runner row", result.stdout)
         self.assertEqual(self.runner_result(runner, VALID_FACTORY).returncode, 1)
 
+    def test_recovery_resume_requires_return_to(self):
+        resume = textwrap.indent(textwrap.dedent("""\
+            - from: held
+              event: recovery_resume
+              source: agent
+              guard: return_to_or_edge
+              to: target
+              effects: []
+        """), "    ")
+        for destination in ("target", "building", "held"):
+            with self.subTest(destination=destination):
+                result = self.runner_result(self.RUNNER + resume.replace("to: target", f"to: {destination}"))
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("(recovery_resume): destination must be 'return_to'", result.stdout)
+
     def test_runner_names_row_missing_clear_guard(self):
         result = self.runner_result(self.RUNNER.replace("\n      guard: clear", ""))
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)

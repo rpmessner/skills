@@ -197,7 +197,9 @@ elif tool == 'docket':
         if args[1] == 'x-3': status = 'closed'
         labels = ['design'] if os.getenv('DESIGN') else []
         specified = args[1] in os.getenv('SPECIFIED', '').split()
+        blockers = json.loads(os.getenv('BLOCKERS', '{}')).get(args[1], {'blocked_by': []})
         print(json.dumps(dict(id=args[1], labels=labels, status=status, parent=os.getenv('EPIC'),
+                              **blockers,
                               visual='specified' if specified else 'yes' if labels else 'no',
                               visual_quote='Align left.\\nKeep it blue.' if specified else None,
                               body=(root/'notes').read_text() if (root/'notes').exists() else '',
@@ -223,6 +225,7 @@ elif tool == 'docket':
             if args[0] == 'release':
                 del holds[args[1]]
             else:
+                if os.getenv('HOLD_ERROR'): sys.exit(os.environ['HOLD_ERROR'])
                 holds[args[1]] = dict(reason=args[3], waits_on=args[5])
             path.write_text(json.dumps(holds))
     elif args[0] == 'note' and os.getenv('SAVE_NOTES'):
@@ -3381,6 +3384,42 @@ fi
             self.assertIn(text, body)
         self.assertTrue(body.rstrip().endswith(FOOTER))
         self.assertEqual(self.git(self.repo, 'worktree', 'list').count('\n'), 1)
+
+    def test_publish_uses_the_pull_request_as_the_ask_for_a_blocked_ticket(self):
+        self.env['BLOCKERS'] = json.dumps({'x-1': {
+            'blocked_by': ['y-1'],
+            'foreign_blockers': {'y-1': {'id': 'y-1', 'status': 'open', 'error': None}},
+        }})
+        self.env['HOLD_ERROR'] = 'hold requires a ready approved ticket'
+        out = self.publish()
+        calls = self.calls.read_text()
+        self.assertIn('gh pr create', calls)
+        self.assertNotIn('docket hold x-1 ', calls)
+        self.assertEqual(out.splitlines().count('x-1: The pull request is the ask; the ticket waits on y-1.'), 1)
+
+    def test_publish_places_the_review_hold_when_all_blockers_are_closed(self):
+        self.env['BLOCKERS'] = json.dumps({'x-1': {
+            'blocked_by': ['x-3', 'y-3'],
+            'foreign_blockers': {'y-3': {'id': 'y-3', 'status': 'closed', 'error': None}},
+        }})
+        self.publish()
+        self.assertEqual(json.loads((self.root/'holds').read_text()), {
+            'x-1': {'reason': 'Review the pull request', 'waits_on': URL},
+        })
+
+    def test_publish_uses_the_pull_request_as_the_ask_for_a_local_blocker(self):
+        self.env['BLOCKERS'] = json.dumps({'x-1': {'blocked_by': ['x-2']}})
+        self.env['HOLD_ERROR'] = 'hold requires a ready approved ticket'
+        out = self.publish()
+        self.assertIn('x-1: The pull request is the ask; the ticket waits on x-2.', out)
+        self.assertNotIn('docket hold x-1 ', self.calls.read_text())
+
+    def test_publish_fails_when_an_unblocked_tickets_review_hold_is_refused(self):
+        self.env['HOLD_ERROR'] = 'expected an open ticket in a configured repo'
+        out = self.publish(code=1)
+        self.assertIn('gh pr create', self.calls.read_text())
+        self.assertIn('failed at pull_request', out)
+        self.assertIn(self.env['HOLD_ERROR'], out)
 
     def test_publish_waits_for_brief_ask_lock_at_pull_request(self):
         self.env['HOLD_ASK_LOCK'] = '3'

@@ -321,7 +321,7 @@ What moves to the runner, from that evidence:
     | 34 | any but waiting and the end states | abandoned (owner) | | abandoned | log end; `retire --keep` |
     | 35 | any but waiting and the end states | no row; timeout; result unknown; agent-failed; launch-failed; install-failed; usage limit | | held | log hold; `docket hold`; start recovery |
     | 36 | any but waiting and the end states | owner hold (owner) | | held | no recovery agent |
-    | 37 | held | recovery resume (agent) | target is `return_to`, or on an edge from its stage | target | `docket release`; log recovery |
+    | 37 | held | recovery resume (agent) | `resume_at` matches `return_to` | `return_to` | `docket release`; log recovery |
     | 38 | held | recovery owner (agent: filed a question or step) | | held | wait |
     | 39 | held | owner released or answered (owner) | | return_to | log recovery |
 
@@ -361,11 +361,13 @@ What moves to the runner, from that evidence:
 
     The runner also runs `docket hold <ticket> --reason "<cause>: <reason>"`, so the docket window shows
     it. The recovery agent writes a result with:
-    - `outcome`: `resume` (with `resume_at`, a runner state), `owner` (it filed a question or step on
-      the ticket), or `abandon` (only with the owner's answer);
+    - `outcome`: `resume` (with `resume_at` equal to `return_to`), `owner` (it filed a question or step
+      on the ticket), or `abandon` (only with the owner's answer);
     - `reason` and `evidence`.
 
-    The runner logs it as a `recovery` event with those fields and releases the docket hold on resume.
+    (owner, fm-q-b0f991ac71a0aa4f, replacing fm-q-cc56e9defa91ec90) Recovery resumes only at the
+    interrupted state (`return_to`). The normal rows move the build on from the records at the next
+    read. On resume, the runner logs a `recovery` event with those fields and releases the docket hold.
     A usage limit is a hold. The recovery agent may run `launch.py fallback`. Why: Q1 keeps fallback
     with an agent until it is logged, and phase 1 logged none.
 23. **(agent call) Runner lines.** Facts only the runner has go into the same `loop.md`, under the loop
@@ -548,6 +550,9 @@ General (before phase W):
 
 Phase W (watch skills):
 
+`loop_record.py tally` is the source for the measures in acceptance items 12–14. It reads the
+Runner and stage log lines in `loop.md` and reports the measures as text or with `--json`.
+
 11. Every coordinator stage change in a followed skills build has a `watch` line in its `loop.md`.
 12. `foreman tally` reports 10 followed skills builds from select to end, with every stage change in the
     last 5 agreed.
@@ -568,8 +573,8 @@ Phase S (drive skills):
 17. A build question that the brief settles gets an answer citing the brief. One it does not settle
     becomes a docket question, and the owner's answer reaches the build (`hc read` on the build).
 18. A fact with no row (for example a pull request closed without merge) holds the build with cause
-    `missing-rule`. Docket shows the hold, and a recovery agent starts with the build's record. A resume
-    continues on a blueprint edge.
+    `missing-rule`. Docket shows the hold, and a recovery agent starts with the build's record. Recovery
+    resumes at the interrupted state; the normal rows move the build on at the next read.
 19. `coordinator-start` in skills while the runner drives moves skills to watching within one poll
     interval, with no step taken twice.
 20. `foreman tally` reports 5 runner skills builds from select to end with no `missing-rule` hold.
