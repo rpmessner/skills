@@ -183,7 +183,7 @@ print('openai-codex gpt-6.2-sol 272K')
         fills = self.root / 'fills.md'
         fills.write_text(fills_text())
         res_launch = subprocess.run(
-            [sys.executable, str(LAUNCH), 'go', 'demo-2', '--name', 'ticket-b',
+            [sys.executable, str(LAUNCH), 'go', 'demo-2', '--name', 'demo-2-ticket-b',
              '--branch', 'fix/demo-2', '--from', str(fills)],
             cwd=self.repo, env=env, capture_output=True, text=True,
         )

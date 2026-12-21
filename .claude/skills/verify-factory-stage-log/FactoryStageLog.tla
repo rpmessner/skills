@@ -18,7 +18,7 @@ VARIABLES
   pos,       \* where the build really is, from what the procedures did
   kind,      \* "build" | "self" (--self) | "round" (design round) | "selfround"
   tree,      \* the worktree and branch exist (prepared, not retired)
-  launched,  \* a build terminal was started, or the --self coordinator began
+  launched,  \* a build launch was confirmed, or the --self coordinator began
   commits,   \* the branch has moved off Base SHA
   visible,   \* the brief carries approved design picks (closeout.py a.marked)
   pr,        \* "none" | "open" | "merged"
@@ -33,6 +33,9 @@ vars == <<stage, pos, kind, tree, launched, commits, visible, pr, approval,
 
 Self == {"self", "selfround"}
 Rounds == {"round", "selfround"}
+\* A start was attempted and its Terminal recorded, but startup was not confirmed:
+\* from a fresh prepare, or from design (the real build or next round after a design round).
+Failed == {"startup-failed", "startup-failed after design"}
 
 \* loop_record.record_stage: a stage after end starts the ticket's next build.
 From(s) == IF s \in {"none", "end"} THEN "start" ELSE s
@@ -40,11 +43,12 @@ From(s) == IF s \in {"none", "end"} THEN "start" ELSE s
 \* loop_record.classify
 Allowed(f, t) == <<f, t>> \in Edges \/ (f # "start" /\ t \in Wildcard)
 
-\* launch.py factory_step: FACTORY_STEPS.get((procedure, current),
-\* FACTORY_STEPS.get((procedure, '*'), ())); a build with an empty log is only
-\* ever extended by prepare.
-Steps(proc, s) ==
+\* launch.py _steps_after: the guarded row wins if review can be skipped.
+\* factory_step only extends a build with an empty log at prepare.
+Steps(proc, s, skipReview) ==
   IF s = "none" /\ proc # "prepare" THEN <<>>
+  ELSE IF skipReview /\ <<proc, s, "skip review">> \in DOMAIN StepRows THEN
+    StepRows[<<proc, s, "skip review">>]
   ELSE IF <<proc, s>> \in DOMAIN StepRows THEN StepRows[<<proc, s>>]
   ELSE IF <<proc, "*">> \in DOMAIN StepRows THEN StepRows[<<proc, "*">>]
   ELSE <<>>
@@ -58,8 +62,8 @@ Last(s, seq) == IF seq = <<>> THEN s ELSE seq[Len(seq)]
 
 \* factory_step logs the stages in order. A write that fails stops the procedure:
 \* the failed stage and every later stage wait in the process's unlogged list.
-Log(proc) ==
-  LET seq == Steps(proc, stage) IN
+LogWithRoute(proc, skipReview) ==
+  LET seq == Steps(proc, stage, skipReview) IN
   \/ /\ stage' = Last(stage, seq)
      /\ logged' = Entries(stage, seq)
      /\ UNCHANGED <<faults, repair, unlogged>>
@@ -72,12 +76,14 @@ Log(proc) ==
           /\ unlogged' = unlogged \o SubSeq(seq, i, Len(seq))
      /\ UNCHANGED repair
 
+Log(proc) == LogWithRoute(proc, FALSE)
+
 \* launch.py _retry_unlogged, then factory_step's own steps. Retries stop at the
 \* first failure; the own steps are then planned behind the pending stages
 \* (written by no one now) from the last pending stage. The seq below is the
 \* pending stages followed by those own steps, in order.
 RetryLog(proc) ==
-  LET own == Steps(proc, Last(stage, unlogged))
+  LET own == Steps(proc, Last(stage, unlogged), FALSE)
       seq == unlogged \o own IN
   \/ /\ stage' = Last(stage, seq)
      /\ logged' = Entries(stage, seq)
@@ -123,7 +129,7 @@ Prepare(k, v) ==
   /\ tree' = TRUE /\ launched' = FALSE /\ commits' = FALSE
   /\ pr' = "none" /\ approval' = FALSE
   /\ builds' = builds + 1
-  /\ pos' = IF pos = "design" THEN "design" ELSE "prepared"
+  /\ pos' = IF pos \in {"design", "startup-failed after design"} THEN "design" ELSE "prepared"
   /\ Log("prepare")
 
 \* launch.py main, --self: the second factory_step of the same run. It retries
@@ -138,19 +144,43 @@ SelfStart ==
         /\ Log(IF kind = "self" THEN "launch" ELSE "launch design round")
   /\ UNCHANGED <<kind, tree, commits, visible, pr, approval, builds>>
 
-\* launch.py start, first launch.
+\* launch.py start, first launch. prepared() refuses a second attempt.
 Launch ==
-  /\ Idle /\ tree /\ kind \notin Self /\ ~launched
+  /\ Idle /\ tree /\ kind \notin Self /\ ~launched /\ pos \notin Failed
   /\ launched' = TRUE
   /\ pos' = IF kind = "build" THEN "building" ELSE "design"
   /\ Log(IF kind = "build" THEN "launch" ELSE "launch design round")
   /\ UNCHANGED <<kind, tree, commits, visible, pr, approval, builds>>
 
-\* launch.py restart: only an untouched build (HEAD still Base SHA).
+\* launch.py start, a terminal was recorded but confirm() failed. start does not
+\* look at the logged stage, so this happens to a build prepared after a design
+\* round (logged stage design) as well as to a freshly prepared one.
+StartupFailed ==
+  /\ Idle /\ tree /\ kind \notin Self /\ ~launched /\ pos \in {"prepared", "design"}
+  /\ pos' = IF pos = "design" THEN "startup-failed after design" ELSE "startup-failed"
+  /\ NoLog
+  /\ UNCHANGED <<kind, tree, launched, commits, visible, pr, approval, builds>>
+
+\* launch.py fallback: the switch and continuation succeeded after a startup limit.
+StartupFallback ==
+  /\ Idle /\ tree /\ pos \in Failed
+  /\ launched' = TRUE
+  /\ pos' = IF kind = "build" THEN "building" ELSE "design"
+  /\ Log(IF kind = "build" THEN "startup fallback" ELSE "startup design fallback")
+  /\ UNCHANGED <<kind, tree, commits, visible, pr, approval, builds>>
+
+\* launch.py restart: the recorded terminal is gone and HEAD descends from Base
+\* SHA, so a build that has commits restarts too (prepared(), start's ancestry
+\* check). It refuses once the round's report exists, so it runs only while the
+\* builder still owes one. It calls factory_step with the launch procedure at
+\* whatever stage is logged.
 Restart ==
-  /\ Idle /\ tree /\ kind \notin Self /\ launched /\ ~commits
+  /\ Idle /\ tree /\ kind \notin Self
+  /\ pos \in Failed \/ (launched /\ pos \in {"building", "fixing", "design"})
+  /\ launched' = TRUE
+  /\ pos' = IF pos \notin Failed THEN pos ELSE IF kind = "build" THEN "building" ELSE "design"
   /\ Log(IF kind = "build" THEN "launch" ELSE "launch design round")
-  /\ UNCHANGED <<pos, kind, tree, launched, commits, visible, pr, approval, builds>>
+  /\ UNCHANGED <<kind, tree, commits, visible, pr, approval, builds>>
 
 \* The builder or the --self coordinator commits.
 Work ==
@@ -159,11 +189,13 @@ Work ==
   /\ NoLog
   /\ UNCHANGED <<pos, kind, tree, launched, visible, pr, approval, builds>>
 
-\* launch.py review-start: only moves from stages with an edge to review.
-\* At review already, a repeated call is a no-op (stuttering).
+\* launch.py review-start: refuses a logged stage that has no review-start row
+\* ("cannot start review from"), so it only moves from stages with an edge to
+\* review. At review already, a repeated call is a no-op (stuttering).
 ReviewStart ==
   /\ Idle /\ tree /\ launched /\ kind \notin Rounds /\ pr # "merged"
   /\ pos \in {"building", "fixing", "publishing", "awaiting", "approved"}
+  /\ Steps("review-start", stage, FALSE) # <<>>
   /\ pos' = "reviewing"
   /\ Log("review-start")
   /\ UNCHANGED <<kind, tree, launched, commits, visible, pr, approval, builds>>
@@ -189,11 +221,14 @@ EnterTryIt ==
   /\ UNCHANGED <<kind, tree, launched, commits, visible, pr, approval, builds, faults, unlogged, repair>>
 
 \* closeout.py publish through its gates step; read_build refuses design rounds.
-PublishGates ==
+\* Whether a known non-visible build gets a literal false from docket is external
+\* to this model. All other routes (including unknown) keep review.
+PublishGates(skipReview) ==
   /\ Idle /\ tree /\ launched /\ kind \notin Rounds /\ pr # "merged"
+  /\ skipReview => ~visible
   /\ commits' = TRUE
   /\ pos' = "publishing"
-  /\ Log(IF visible THEN "publish visible" ELSE "publish")
+  /\ LogWithRoute(IF visible THEN "publish visible" ELSE "publish", skipReview)
   /\ UNCHANGED <<kind, tree, launched, visible, pr, approval, builds>>
 
 \* closeout.py publish, push and pull_request. Not taking this step is a
@@ -214,15 +249,17 @@ OwnerApproves ==
   /\ NoLog
   /\ UNCHANGED <<pos, kind, tree, launched, commits, visible, pr, builds>>
 
-\* closeout.py approved <ticket>: require_approval passes.
+\* closeout.py approved <ticket>, or approved --pull URL when the pull's branch
+\* is a build's (build_ticket_for_branch): require_approval passes.
 Approved ==
   /\ Idle /\ tree /\ pr = "open" /\ approval /\ pos \in {"awaiting", "approved"}
   /\ pos' = "approved"
   /\ Log("approved")
   /\ UNCHANGED <<kind, tree, launched, commits, visible, pr, approval, builds>>
 
-\* gh pr merge --match-head-commit succeeds: after approved <ticket>, or from
-\* the queue, approved --pull or a hand-over, which log nothing. Not taking
+\* gh pr merge --match-head-commit succeeds: after approved (by ticket, or by
+\* --pull for a build's branch, which both log), or from the queue, a hand-over
+\* or approved --pull for a pull with no build, which log nothing. Not taking
 \* this step is a merge that fails.
 Merge ==
   /\ pr = "open" /\ approval /\ pos \in {"awaiting", "approved"}
@@ -245,22 +282,55 @@ RetireBranch ==
   /\ Log("retired")
   /\ UNCHANGED <<kind, commits, visible, pr, approval, builds>>
 
-\* closeout.py retire at Base SHA (a.unchanged): a started build or a prepared-only
-\* build (last stage prepare, no Terminal). --self prepares and starts in one run.
+\* closeout.py read_build: retire needs a Terminal (a start was attempted) unless
+\* the build is the coordinator's or prepared-only (no Terminal, last stage
+\* prepare). --self prepares and starts in one run.
+CanRetire == launched \/ pos \in Failed \/ (~SelfPending /\ stage = "prepare")
+
+\* launch.py start writes the brief's Design lines to the loop when it attempts
+\* the launch (prepare writes them for --self). Until then closeout.py does not
+\* see a design round (a.mockups) and retires it as a plain build.
+SeenAsRound == kind = "selfround" \/ (kind = "round" /\ (launched \/ pos \in Failed))
+
+\* closeout.py retire at Base SHA (a.unchanged).
 RetireUnchanged ==
-  /\ Idle /\ tree /\ kind \notin Rounds /\ ~commits
-  /\ (launched \/ (~SelfPending /\ stage = "prepare"))
+  /\ Idle /\ tree /\ ~SeenAsRound /\ ~commits
+  /\ CanRetire
   /\ tree' = FALSE /\ launched' = FALSE
   /\ pos' = "ended"
   /\ Log("abandoned")
   /\ UNCHANGED <<kind, commits, visible, pr, approval, builds>>
 
-\* closeout.py retire --design-round: logs nothing, the build waits at design.
-RetireDesign ==
-  /\ Idle /\ tree /\ launched /\ kind \in Rounds
+\* Runner row 34: only proceed to retirement after its stage command logs end.
+\* If that write fails, the runner stops without retiring any artifacts.
+LogAbandon ==
+  /\ Idle /\ tree /\ stage \notin {"none", "end"}
+  /\ pos' = "abandoning"
+  /\ stage' = "end"
+  /\ logged' = Entries(stage, <<"end">>)
+  /\ UNCHANGED <<kind, tree, launched, commits, visible, pr, approval, builds, faults, unlogged, repair>>
+
+\* closeout.py retire --keep --abandon: require the recorded end and the
+\* usual safe branch. Reuse end instead of logging merged or retired stages.
+RetireAbandon ==
+  /\ Idle /\ tree /\ pos = "abandoning" /\ stage = "end" /\ kind \notin Rounds
+  /\ ~commits \/ pr = "merged"
   /\ tree' = FALSE /\ launched' = FALSE
+  /\ pos' = "ended"
   /\ NoLog
-  /\ UNCHANGED <<pos, kind, commits, visible, pr, approval, builds>>
+  /\ UNCHANGED <<kind, commits, visible, pr, approval, builds>>
+
+\* closeout.py retire --design-round: rounds that reached design keep that
+\* stage. A round that failed startup at prepare can be discarded without
+\* proving images and ends the build instead.
+RetireDesign ==
+  /\ Idle /\ tree /\ CanRetire /\ SeenAsRound
+  /\ tree' = FALSE /\ launched' = FALSE
+  /\ pos' = IF pos = "startup-failed" THEN "ended" ELSE pos
+  /\ \/ Log("retired design round")  \* --discard-design-branch
+     \/ /\ pos # "startup-failed"   \* retire with design proof
+        /\ NoLog
+  /\ UNCHANGED <<kind, commits, visible, pr, approval, builds>>
 
 \* The coordinator runs the printed loop_record.py stage command.
 RunPrintedCommand ==
@@ -272,13 +342,18 @@ RunPrintedCommand ==
 
 Finished == ~tree /\ builds = MaxBuilds /\ Idle /\ UNCHANGED vars
 
-Next ==
+RegularNext ==
   \/ \E k \in {"build", "self", "round", "selfround"}, v \in BOOLEAN : Prepare(k, v)
-  \/ SelfStart \/ Launch \/ Restart \/ Work \/ ReviewStart \/ EnterTryIt
+  \/ SelfStart \/ Launch \/ StartupFailed \/ StartupFallback \/ Restart \/ Work \/ ReviewStart \/ EnterTryIt
   \/ \E sentBack \in BOOLEAN : Round(sentBack)
-  \/ PublishGates \/ PublishPost \/ OwnerApproves \/ Approved \/ Merge
+  \/ \E skipReview \in BOOLEAN : PublishGates(skipReview)
+  \/ PublishPost \/ OwnerApproves \/ Approved \/ Merge
   \/ RetireTicket \/ RetireBranch \/ RetireUnchanged \/ RetireDesign
   \/ Exit \/ RunPrintedCommand \/ Finished
+  \/ LogAbandon
+
+\* A refused retire leaves the artifacts intact. The abandoned runner does not resume work.
+Next == IF pos = "abandoning" THEN RetireAbandon \/ UNCHANGED vars ELSE RegularNext
 
 Spec == Init /\ [][Next]_vars
 
@@ -294,8 +369,9 @@ OnGraph == \A i \in 1..Len(logged) : Allowed(logged[i][1], logged[i][2])
 Settled == Idle /\ ~SelfPending
 At(p, stages) == (Settled /\ pos = p) => stage \in stages
 
-StartTracked    == /\ At("none", {"none"}) /\ At("prepared", {"prepare"})
-                   /\ At("design", {"design"}) /\ At("building", {"build"})
+StartTracked    == /\ At("none", {"none"}) /\ At("prepared", {"prepare"}) /\ At("startup-failed", {"prepare"})
+                   /\ At("design", {"design"}) /\ At("startup-failed after design", {"design"})
+                   /\ At("building", {"build"})
 ReviewTracked   == At("reviewing", {"review"})
 FixRoundTracked == At("fixing", {"correct"})
 TryItTracked    == At("try-it", {"try-it"})
@@ -304,4 +380,11 @@ AwaitingTracked == At("awaiting", {"merge-approval"})
 ApprovedTracked == At("approved", {"integrate"})
 MergedTracked   == At("merged", {"close-out"})
 EndTracked      == At("ended", {"end"})
+
+\* Prepare -> Launch -> Work reaches a committed build that still owes its
+\* report. Require Restart in that state under its terminal-gone and
+\* descendant-HEAD assumptions, even if the restart writes no stage.
+RestartAfterWork ==
+  (Idle /\ tree /\ kind = "build" /\ launched /\ commits /\ pr = "none"
+        /\ pos = "building" /\ stage = "build") => ENABLED Restart
 ====

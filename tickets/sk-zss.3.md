@@ -2,7 +2,7 @@
 id: sk-zss.3
 title: "Stage log records a head-bound check entry for every gate run and review verdict"
 type: task
-status: open
+status: closed
 priority: 1
 parent: sk-zss
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-19
+close_reason: "Merged in PR #268"
+stage: "end"
 ---
 
 ## For you

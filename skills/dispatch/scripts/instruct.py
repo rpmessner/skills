@@ -35,12 +35,14 @@ class Instruction:
 
     @property
     def kind(self):
-        return 'stop' if self.address else 'ordinary'
+        if self.address:
+            return 'stop'
+        return 'resume' if self.text == resume_text(self.ticket) else 'ordinary'
 
     def state(self):
         phase = {'recorded': 'Pending', 'seen': 'Pending', 'acting': 'Acting',
                  'paused': 'Paused', 'done': 'Done'}[self.status]
-        return State(self.kind, phase)
+        return State('stop' if self.address else 'ordinary', phase)
 
 
 def command(*args):
@@ -93,17 +95,21 @@ def show(ticket):
     return row
 
 
+def resume_text(ticket):
+    return f'resume {ticket}'
+
+
 def stop_reason(item):
     return (f"Stopped on the owner's instruction {item.id}; "
-            f'to continue, say "resume {item.ticket}" in chat')
+            f'to continue, say "{resume_text(item.ticket)}" in chat')
 
 
 def binding_stops(items):
     # Per dispatch, only an explicit resume may be completed after a stop.
     for index, item in enumerate(items):
-        if item.kind != 'stop':
+        if not item.address:
             continue
-        if item.status == 'done' and any(later.kind == 'ordinary' and later.status == 'done'
+        if item.status == 'done' and any(not later.address and later.status == 'done'
                                          and later.order > item.order for later in items[index+1:]):
             continue
         yield item
@@ -240,7 +246,7 @@ def outcome(args):
         if not valid:
             raise ValueError(f'illegal transition {item.status} -> {status}')
         saved = record(item, status, evidence)
-        if status == 'done' and item.kind == 'ordinary':
+        if status == 'done' and not item.address:
             release_resumed(instructions, saved)
         print(status, item.id)
 

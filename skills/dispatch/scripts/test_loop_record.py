@@ -1,3 +1,4 @@
+import errno
 import fcntl
 import json
 import os
@@ -167,7 +168,7 @@ class StageGraphTest(unittest.TestCase):
 
     def test_events_come_from_factory_file(self):
         self.assertEqual(loop_record.stage_graph().events,
-                         ('fallback', 'recovery', 'hold', 'needs-coordinator'))
+                         ('fallback', 'recovery', 'hold', 'needs-coordinator', 'hold-recovery'))
 
     def test_refuses_an_invalid_factory(self):
         temp = tempfile.TemporaryDirectory()
@@ -622,6 +623,7 @@ else:
         self.stage_cmd('prepare')
         self.assertTrue(all('head' not in e for e in self.logged()))
         self.assertEqual(loop_record.current_stage(self.logged()), 'prepare')
+        self.assertEqual(loop_record.parse_runner_log(self.loop.read_text()), [])
 
     def test_off_graph_change_is_still_recorded_with_reason(self):
         self.stage_cmd('select')
@@ -658,6 +660,63 @@ else:
                               fact='gate result from worker', recovery='t99'))
         self.assertEqual(self.docket_stage(), 'select')
 
+    def test_hold_recovery_links_an_address_without_rewriting_the_hold(self):
+        self.stage_cmd('select')
+        for fact in ('first fault', 'second fault'):
+            self.cli('event', 'demo-1', 'hold', '--cause', 'missing-rule', '--state', 'dispatch',
+                     '--fact', fact, '--foreman', 't88')
+        before = self.loop.read_bytes()
+
+        self.cli('event', 'demo-1', 'hold-recovery', '--hold-index', '2', '--recovery', 't99',
+                 '--foreman', 't88')
+
+        self.assertTrue(self.loop.read_bytes().startswith(before))
+        receipt = self.logged()[-1]
+        self.assertEqual((receipt['event'], receipt['hold_index'], receipt['recovery']),
+                         ('hold-recovery', 2, 't99'))
+        holds = loop_record.read_holds(self.loop.read_text())
+        self.assertEqual([(index, hold['fact'], hold.get('recovery')) for index, hold in holds.items()],
+                         [(2, 'first fault', 't99'), (3, 'second fault', None)])
+        self.assertEqual(self.docket_stage(), 'select')
+
+    @unittest.skipUnless(shutil.which('docket'), 'real docket binary required')
+    def test_docket_reads_the_hold_recovery_receipt(self):
+        (self.repo / 'docket.toml').write_text('prefix = "demo"\n')
+        (self.repo / 'tickets').mkdir()
+        self.stage_cmd('select')
+        self.event_cmd('hold')
+        self.cli('event', 'demo-1', 'hold-recovery', '--hold-index', '2', '--recovery', 't99',
+                 '--foreman', 't88')
+
+        result = subprocess.run([shutil.which('docket'), 'doc', 'show', 'loop', 'demo-1', '--json'],
+                                cwd=self.repo, capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        raw = json.loads(result.stdout)['stage_log'][-1]['raw']
+        self.assertEqual((json.loads(raw)['hold_index'], json.loads(raw)['recovery']), (2, 't99'))
+
+    def test_hold_recovery_retry_reuses_the_receipt_and_refuses_a_different_address(self):
+        self.stage_cmd('select')
+        self.event_cmd('hold')
+        args = ('event', 'demo-1', 'hold-recovery', '--foreman', 't88', '--hold-index', '2')
+        self.cli(*args, '--recovery', 't99')
+        before = self.loop.read_bytes()
+
+        self.cli(*args, '--recovery', 't99')
+        out = self.cli(*args, '--recovery', 't100', code=2)
+
+        self.assertIn('already names t99', out)
+        self.assertEqual(self.loop.read_bytes(), before)
+
+    def test_hold_recovery_refuses_an_index_that_does_not_name_a_hold(self):
+        self.stage_cmd('select')
+        before = self.loop.read_bytes()
+        for index in ('1', '2'):
+            with self.subTest(index=index):
+                out = self.cli('event', 'demo-1', 'hold-recovery', '--hold-index', index,
+                               '--recovery', 't99', '--foreman', 't88', code=2)
+                self.assertIn(f'no earlier hold at stage-log index {index}', out)
+                self.assertEqual(self.loop.read_bytes(), before)
+
     def test_hold_refuses_unknown_cause_without_appending(self):
         self.stage_cmd('select')
         before = self.loop.read_bytes()
@@ -687,6 +746,188 @@ else:
                                  '--evidence', 'e', '--foreman', 't88', code=2)
                 self.assertIn(message, error)
                 self.assertEqual(self.loop.read_text(), BASE_LOOP)
+
+    def runner_cmd(self, kind, details, code=0):
+        return self.cli('runner', 'demo-1', kind, json.dumps(details), code=code)
+
+    def assert_runner_append(self, kind, details):
+        before = self.loop.read_text()
+        self.runner_cmd(kind, details)
+        after = self.loop.read_text()
+        self.assertTrue(after.startswith(before))
+        added = after[len(before):].splitlines()
+        self.assertEqual(len(added), 1)
+        self.assertTrue(added[0].startswith('- Runner: '))
+        entry = loop_record.parse_runner_log(after)[-1]
+        self.assertRegex(entry['at'], r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$')
+        self.assertEqual(entry, {'at': entry['at'], 'kind': kind, **details})
+
+    def test_runner_watch_round_trips_without_moving_the_stage(self):
+        self.stage_cmd('select')
+        entries = self.logged()
+        self.log.write_text('')
+        self.assert_runner_append('watch', {
+            'entry_at': entries[-1]['at'], 'from': 'start', 'coordinator_to': 'select',
+            'runner_to': None, 'agree': False, 'facts': ['slot full'],
+            'runner_version': '0.1.0', 'factory_digest': 'digest',
+        })
+        self.assertEqual(self.logged(), entries)
+        self.assertEqual(loop_record.current_stage(self.logged()), 'select')
+        self.assertEqual(self.docket_stage(), 'select')
+        self.assertEqual([json.loads(line) for line in self.log.read_text().splitlines()],
+                         [['docket', 'doc', 'path', 'loop', 'demo-1']])
+
+    def test_runner_agent_round_trips(self):
+        self.assert_runner_append('agent', {
+            'worker': 'reviewer', 'harness': 'pi', 'model': 'openai-codex/gpt-6.2-sol',
+            'terminal': 't99', 'round': 2, 'head': 'a' * 40,
+            'inputs': ['~/dev/example/builds/demo-1/report.md', 'builds/demo-1/gates.json'],
+        })
+
+    def test_runner_shortens_home_paths_in_results_and_agent_inputs(self):
+        home = self.repo.parent
+        self.env['HOME'] = str(home)
+        self.runner_cmd('result', {
+            'worker': 'reviewer', 'path': f'{home}/reports/review.md', 'outcome': 'pass',
+        })
+        self.runner_cmd('agent', {
+            'worker': 'reviewer', 'harness': 'pi', 'model': 'openai-codex/gpt-6.2-sol',
+            'terminal': 't99', 'round': 2, 'head': 'a' * 40,
+            'inputs': [f'{home}/reports/report.md', f'{home}-elsewhere/packet.md', 'builds/demo-1/gates.json'],
+        })
+        result, agent = loop_record.parse_runner_log(self.loop.read_text())[-2:]
+        self.assertEqual(result['path'], '~/reports/review.md')
+        self.assertEqual(agent['inputs'], ['~/reports/report.md', f'{home}-elsewhere/packet.md',
+                                           'builds/demo-1/gates.json'])
+
+    def test_runner_result_round_trips(self):
+        self.assert_runner_append('result', {
+            'worker': 'reviewer', 'path': '~/dev/example/builds/demo-1/review.md', 'outcome': 'pass',
+        })
+
+    def test_runner_relay_receipts_accept_only_their_exact_fields(self):
+        details = {'relay_id': 'answerer-7', 'terminal': 't2'}
+        self.stage_cmd('select')
+        stage_log = self.logged()
+        self.log.write_text('')
+        for kind in ('relay_attempt', 'relay_delivered'):
+            with self.subTest(kind=kind):
+                before = self.loop.read_bytes()
+                error = self.runner_cmd(kind, dict(details, answer='not recorded'), code=2)
+                self.assertIn(f'unexpected fields for {kind}: answer', error)
+                self.assertEqual(self.loop.read_bytes(), before)
+                error = self.runner_cmd(kind, {'relay_id': 'answerer-7'}, code=2)
+                self.assertIn(f'{kind} runner record requires terminal', error)
+                error = self.runner_cmd(kind, dict(details, relay_id=7), code=2)
+                self.assertIn('relay_id must be str', error)
+                self.assertEqual(self.loop.read_bytes(), before)
+                self.assert_runner_append(kind, details)
+        self.assertEqual(self.logged(), stage_log)
+        self.assertEqual(self.docket_stage(), 'select')
+        self.assertEqual([json.loads(line) for line in self.log.read_text().splitlines()],
+                         [['docket', 'doc', 'path', 'loop', 'demo-1']] * 2)
+
+    def test_runner_replay_distinguishes_unsent_ambiguous_and_delivered(self):
+        answer = {'relay_id': 'answerer-7', 'terminal': 't2'}
+        other = {'relay_id': 'answerer-8', 'terminal': 't2'}
+
+        def replay(relay_id):
+            return loop_record.relay_status(self.loop.read_text(), relay_id)
+
+        self.assertEqual(replay('answerer-7'), 'unsent')
+        self.runner_cmd('relay_attempt', answer)
+        self.assertEqual(replay('answerer-7'), 'ambiguous')
+        self.runner_cmd('relay_attempt', other)
+        self.runner_cmd('relay_delivered', other)
+        self.assertEqual(replay('answerer-7'), 'ambiguous')
+        self.assertEqual(replay('answerer-8'), 'delivered')
+        self.runner_cmd('relay_delivered', answer)
+        self.assertEqual(replay('answerer-7'), 'delivered')
+
+    def test_runner_refuses_to_repeat_an_attempt_or_confirm_the_wrong_send(self):
+        answer = {'relay_id': 'answerer-7', 'terminal': 't2'}
+
+        def refused(kind, details, why):
+            before = self.loop.read_bytes()
+            self.assertIn(why, self.runner_cmd(kind, details, code=2))
+            self.assertEqual(self.loop.read_bytes(), before)
+
+        refused('relay_delivered', answer, 'relay is unsent')
+        self.runner_cmd('relay_attempt', answer)
+        replacement = dict(answer, terminal='t3')
+        refused('relay_attempt', replacement, 'relay is ambiguous')
+        refused('relay_delivered', replacement, 'does not match attempt')
+        self.runner_cmd('relay_delivered', answer)
+        refused('relay_attempt', answer, 'relay is delivered')
+        refused('relay_delivered', answer, 'relay is delivered')
+
+    def test_runner_replay_rejects_a_delivery_without_its_attempt(self):
+        self.loop.write_text(BASE_LOOP + '- Runner: ' + json.dumps({
+            'kind': 'relay_delivered', 'at': '2026-12-21T10:00:00Z',
+            'relay_id': 'answerer-7', 'terminal': 't2',
+        }) + '\n')
+        with self.assertRaisesRegex(ValueError, 'relay is unsent'):
+            loop_record.relay_status(self.loop.read_text(), 'answerer-7')
+
+    def test_runner_does_not_report_success_when_a_relay_receipt_cannot_sync(self):
+        answer = {'relay_id': 'answerer-7', 'terminal': 't2'}
+        for kind, status in [('relay_attempt', 'ambiguous'), ('relay_delivered', 'delivered')]:
+            with self.subTest(kind=kind):
+                def fail_sync(fd):
+                    self.assertEqual(os.fstat(fd).st_ino, self.loop.stat().st_ino)
+                    self.assertEqual(loop_record.relay_status(self.loop.read_text(), answer['relay_id']), status)
+                    raise OSError('sync failed')
+
+                cwd = Path.cwd()
+                os.chdir(self.repo)
+                try:
+                    with patch.dict(os.environ, self.env), patch.object(os, 'fsync', side_effect=fail_sync):
+                        with self.assertRaisesRegex(OSError, 'sync failed'):
+                            loop_record.record_runner('demo-1', kind, answer)
+                finally:
+                    os.chdir(cwd)
+
+    def test_runner_refuses_missing_fields_for_each_kind(self):
+        for kind, missing in [('watch', 'runner_to'), ('agent', 'inputs'), ('result', 'path')]:
+            with self.subTest(kind=kind):
+                self.assertIn(missing, self.runner_cmd(kind, {}, code=2))
+                self.assertEqual(self.loop.read_text(), BASE_LOOP)
+
+    def test_runner_refuses_unknown_kind(self):
+        self.assertIn('unknown runner kind', self.runner_cmd('coffee-break', {}, code=2))
+        self.assertEqual(self.loop.read_text(), BASE_LOOP)
+
+    def test_runner_refuses_string_agreement_instead_of_a_boolean(self):
+        error = self.runner_cmd('watch', {
+            'entry_at': '2026-12-19T10:00:00Z', 'from': 'start', 'coordinator_to': 'select',
+            'runner_to': None, 'agree': 'false', 'facts': [],
+            'runner_version': '0.1.0', 'factory_digest': 'digest',
+        }, code=2)
+        self.assertIn('agree must be bool', error)
+        self.assertEqual(self.loop.read_text(), BASE_LOOP)
+
+    def test_runner_refuses_fields_outside_its_schema(self):
+        records = {
+            'watch': {'entry_at': '2026-12-19T10:00:00Z', 'from': 'start', 'coordinator_to': 'select',
+                      'runner_to': None, 'agree': False, 'facts': [], 'runner_version': '0.1.0',
+                      'factory_digest': 'digest'},
+            'agent': {'worker': 'reviewer', 'harness': 'pi', 'model': 'openai-codex/gpt-6.2-sol',
+                      'terminal': 't99', 'round': 2, 'head': 'a' * 40, 'inputs': []},
+            'result': {'worker': 'reviewer', 'path': 'review.md', 'outcome': 'pass'},
+        }
+        for kind, details in records.items():
+            with self.subTest(kind=kind):
+                error = self.runner_cmd(kind, dict(details, at='not-the-write-time'), code=2)
+                self.assertIn(f'unexpected fields for {kind}: at', error)
+                self.assertEqual(self.loop.read_text(), BASE_LOOP)
+
+    def test_runner_cannot_append_while_the_loop_is_locked(self):
+        with self.loop.open('r+') as locked:
+            fcntl.flock(locked, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.assertIn(os.strerror(errno.EWOULDBLOCK), self.runner_cmd('result', {
+                'worker': 'reviewer', 'path': 'review.md', 'outcome': 'pass',
+            }, code=2))
+            self.assertEqual(self.loop.read_text(), BASE_LOOP)
 
     def test_unknown_event_is_refused_without_writing(self):
         err = self.event_cmd('coffee-break', code=2)
@@ -788,9 +1029,152 @@ else:
     def test_tally_command_reports_bar_progress(self):
         _write_build(self.repo, 'demo-2', 1, _steps(FULL_FLOW))
         out = self.cli('tally')
-        self.assertIn('whole flow (select through close-out): 1 of 10', out)
-        self.assertIn('off-graph steps: 0 in 0 builds', out)
-        self.assertIn('last 5 builds clean: no (1 of 5 available)', out)
+        self.assertEqual(out, 'builds with a stage log: 1\n'
+                         'whole flow (select through close-out): 1 of 10\n'
+                         'off-graph steps: 0 in 0 builds\n'
+                         'last 5 builds clean: no (1 of 5 available)')
+
+    def test_tally_json_preserves_legacy_fields_and_adds_phase_w_only_with_watches(self):
+        _write_build(self.repo, 'legacy', 1, _steps(FULL_FLOW))
+        self.assertEqual(json.loads(self.cli('tally', '--json')), {
+            'builds': 1, 'whole_flow': 1, 'off_graph_steps': 0, 'off_graph_builds': 0,
+            'last5': {'builds': 1, 'clean': False},
+        })
+        watched = self.write_watched_build('watched', 2, steps=[
+            (0, 'start', 'select'), (1, 'select', 'prepare'), (2, 'prepare', 'build'),
+            (3, 'build', 'review'), (3, 'review', 'end'),
+        ], events=('recovery', 'fallback', 'hold', 'hold'))
+        self.assertEqual(json.loads(self.cli('tally', '--json', str(watched))), {
+            'builds': 1, 'whole_flow': 0, 'off_graph_steps': 0, 'off_graph_builds': 0,
+            'last5': {'builds': 1, 'clean': False},
+            'watch': {'agree': 5, 'disagree': 0, 'no_row': []},
+            'phase_w': {
+                'followed_builds': 1, 'agreed_streak': 1, 'bar_met': False,
+                'last5': {
+                    'reviews': {'entries': 1, 'missing_or_repeated_entries': 0, 'same_second_exits': 1,
+                                'violations': 1},
+                    'events': {'recovery': 1, 'fallback': 1, 'hold': 2},
+                },
+            },
+        })
+
+    def write_watched_build(self, ticket, minute, *, skip=(), disagree=(), steps=None, events=()):
+        if steps is None:
+            steps = [(second, frm, to) for second, (frm, to) in
+                     enumerate(FULL_FLOW + [('close-out', 'end')])]
+        path = self.repo / 'builds' / ticket / 'loop.md'
+        path.parent.mkdir(parents=True, exist_ok=True)
+        rows = []
+        for index, (second, frm, to) in enumerate(steps):
+            at = f'2026-12-20T10:{minute:02d}:{second:02d}Z' if isinstance(second, int) else second
+            stage = dict(kind='stage', at=at, graph='allowed', to=to, **{'from': frm})
+            rows.append('- Stage log: ' + json.dumps(stage))
+            if index not in skip:
+                agree = index not in disagree
+                watch = dict(kind='watch', entry_at=at, coordinator_to=to, runner_to=to if agree else None,
+                             agree=agree, facts=[], runner_version='0.1.0', factory_digest='fixture',
+                             **{'from': frm})
+                rows.append('- Runner: ' + json.dumps(watch))
+        rows.extend('- Stage log: ' + json.dumps(dict(kind='event', event=event)) for event in events)
+        path.write_text('\n'.join(rows) + '\n', encoding='utf-8')
+        return path
+
+    def test_tally_phase_w_counts_followed_builds_and_resets_streak(self):
+        # Ten complete; one partway and one unwatched do not count or break the streak.
+        for minute in range(1, 11):
+            self.write_watched_build(f'watched-{minute}', minute)
+        self.write_watched_build('partway', 11, skip=(0, 1))
+        self.write_watched_build('unwatched', 12, skip=range(9))
+        out = self.cli('tally')
+        self.assertIn('followed from select to end: 10 of 10', out)
+        self.assertIn('last 5 agreed: yes (5 of 5 consecutive followed builds)', out)
+        self.assertIn('Phase W bar: met', out)
+
+        # A complete disagreement counts as followed, but one agreement after it leaves a streak of one.
+        self.write_watched_build('disagrees', 13, disagree=(4,))
+        self.write_watched_build('after', 14)
+        out = self.cli('tally')
+        self.assertIn('followed from select to end: 12 of 10', out)
+        self.assertIn('last 5 agreed: no (1 of 5 consecutive followed builds)', out)
+        self.assertIn('Phase W bar: not met', out)
+
+        self.write_watched_build('partway-disagrees', 15, skip=(0,), disagree=(4,))
+        out = self.cli('tally')
+        self.assertIn('followed from select to end: 12 of 10', out)
+        self.assertIn('last 5 agreed: no (0 of 5 consecutive followed builds)', out)
+
+    def test_tally_matches_same_second_moves_by_stage_index(self):
+        path = self.write_watched_build('reused', 1)
+        attempt = path.read_text(encoding='utf-8')
+        prefix = '- Runner: '
+        rows = attempt.splitlines()
+        new = []
+        for index, line in enumerate(rows[1::2], start=9):
+            watch = json.loads(line[len(prefix):])
+            watch['facts'] = [f'stage log index {index}']
+            new.append(watch)
+
+        def followed_with(watches):
+            path.write_text(attempt + '\n'.join(rows[::2]) + '\n' + ''.join(
+                prefix + json.dumps(watch) + '\n' for watch in watches), encoding='utf-8')
+            return json.loads(self.cli('tally', '--json'))['phase_w']
+
+        # The older attempt's unindexed watches are ambiguous, so only the indexed one counts.
+        self.assertEqual(followed_with(new)['followed_builds'], 1)
+        # A stale index cannot silently assign a watch to a different move.
+        stale = dict(new[1], facts=['stage log index 9'])
+        self.assertEqual(followed_with([stale, *new[1:]])['followed_builds'], 0)
+        # A later agreeable replay of the same move cannot erase a recorded disagreement.
+        disagree = dict(new[0], agree=False, runner_to=None)
+        replay = followed_with([disagree, *new])
+        self.assertEqual((replay['followed_builds'], replay['agreed_streak']), (1, 0))
+
+    def test_tally_audits_review_timing_in_last_five_watched_builds(self):
+        # Four clean reviews stay in the window; a still-running watched build adds three.
+        overdue = [(0, 'start', 'select'), (1, 'select', 'prepare'), (2, 'prepare', 'build'),
+                   (2, 'build', 'review'), (2, 'review', 'end')]
+        self.write_watched_build('old', 1, steps=overdue)
+        for minute in range(2, 6):
+            self.write_watched_build(f'clean-{minute}', minute)
+        self.write_watched_build('latest', 6, steps=[
+            (0, 'start', 'select'), (1, 'select', 'prepare'), (2, 'prepare', 'build'),
+            ('2026-12-20T10:06:03.1001Z', 'build', 'review'),
+            ('2026-12-20T11:06:03.9001+01:00', 'review', 'correct'),
+            ('2026-12-20T10:06:03.9999Z', 'correct', 'review'), (4, 'review', 'build'),
+            ('unknown', 'build', 'review'), (7, 'review', 'correct'),
+        ])
+        self.write_watched_build('unwatched', 7, steps=overdue, skip=range(5))
+        # One repeated entry second, one missing entry time and its unpaired exit,
+        # and one same-second exit. Old/unwatched same-second exits do not count.
+        self.assertIn('last 5 watched builds — reviews: 7 entries, 3 missing or repeated entry times, '
+                      '1 same-second exits (4 violations)', self.cli('tally'))
+
+    def test_tally_counts_events_across_last_five_watched_attempts(self):
+        # The same ticket was built twice. Its older attempt is outside the watch window.
+        reused = self.write_watched_build('reused', 1, events=('hold', 'hold', 'hold'))
+        older = reused.read_text(encoding='utf-8')
+        for minute in range(2, 6):
+            self.write_watched_build(f'clean-{minute}', minute)
+        self.write_watched_build('reused', 6, skip=(0,),
+                                 events=('recovery', 'fallback', 'hold', 'hold', 'needs-coordinator'))
+        reused.write_text(older + reused.read_text(encoding='utf-8'), encoding='utf-8')
+        self.write_watched_build('unwatched', 7, skip=range(9), events=('fallback',))
+        self.assertIn('last 5 watched builds — events: 1 recovery, 1 fallback, 2 hold', self.cli('tally'))
+
+    def test_tally_reports_watch_agreement_and_no_matching_rows(self):
+        self.stage_cmd('select')
+        watch = {'entry_at': self.logged()[-1]['at'], 'from': 'start', 'coordinator_to': 'select',
+                 'facts': [], 'runner_version': '0.1.0', 'factory_digest': 'digest'}
+        for runner_to, agree in [('select', True), ('prepare', False), (None, False)]:
+            self.runner_cmd('watch', dict(watch, runner_to=runner_to, agree=agree))
+        self.runner_cmd('result', {'worker': 'reviewer', 'path': 'review.md', 'outcome': 'pass'})
+        out = self.cli('tally')
+        self.assertIn('builds with a stage log: 1', out)
+        self.assertIn('runner watch: 1 agree, 2 disagree (1 with no matching row)', out)
+        summary = loop_record.tally([self.loop])['watch']
+        self.assertEqual(summary, {'agree': 1, 'disagree': 2, 'no_row': [
+            {'ticket': 'demo-1', **loop_record.parse_runner_log(self.loop.read_text())[2]},
+        ]})
 
     def test_terminal_update_rejects_wrong_label_cwd_or_state(self):
         terminals = {

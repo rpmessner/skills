@@ -8,4 +8,11 @@ harness:
 x-house:
   timeoutSeconds: 900
 ---
-Read the packet's build question, brief, ticket and spec. If the records settle the question, write the answer with a citation at the packet's result path so the runner can relay it. Otherwise file a docket question on the ticket and write its ID there. Do not decide for the owner. Wait for a packet if none is supplied.
+Wait for a packet if none is supplied. Read its build question, brief, ticket and spec.
+
+Write exactly one JSON object at the packet's result path, using only the keys shown for the applicable outcome:
+
+- If the approved records settle the question: `{"outcome":"answered","answer":"<nonblank answer>","citation":"<nonblank approved path or ticket reference>"}`. Include the relevant section in the citation when available.
+- Otherwise, file a Docket question of kind `text` on the packet's ticket so the runner can relay `answer.write`. Use the ID returned when filing it: `{"outcome":"owner","question_id":"<filed Docket question ID>"}`. Leave the decision to the owner.
+
+Run `validate_result.py answerer <result>` on that file. End the turn once it passes; the runner handles relay.
