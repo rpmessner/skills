@@ -317,7 +317,7 @@ What moves to the runner, from that evidence:
     | 19 | reviewing | verdict findings (agent) | | correcting | `launch.py round`; after 3 fix rounds, the `stuckReview` model |
     | 20 | reviewing | verdict sent back (agent) | | building | `launch.py round`, sent-back form (decision 7) |
     | 21 | correcting | reported (world) | | reviewing | log review; start reviewer |
-    | 22 | trying | presented (agent) | | writing_pr | log publish |
+    | 22 | trying | presented (agent) | | writing_pr | log publish; start writer |
     | 23 | trying | try_failed (agent) | | building | `launch.py round` |
     | 24 | writing_pr | pr_written (agent) | | publishing | `closeout.py publish` with the brief's gates |
     | 25 | publishing | published (runner: exit 0, PR at head) | | awaiting_approve | print the PR line |
@@ -326,7 +326,7 @@ What moves to the runner, from that evidence:
     | 28 | awaiting_approve | head_changed or sent_back (world) | | reviewing | log review; start reviewer |
     | 29 | merging | merge_failed (runner) | `closeout.py regate` result: pass | merging | `closeout.py approved` again |
     | 30 | merging | merge_failed (runner) | `closeout.py regate` result: fail | reviewing | log review; start reviewer |
-    | 31 | merging | merge_verified (runner) | | closing | `sync-main.py`; `closeout.py install` |
+    | 31 | merging | merge_verified (runner) | | closing | `sync-main.py`; `closeout.py install` (the runner starts the close-out evidence writer on success) |
     | 32 | closing | evidence_written (agent) | | closing | `closeout.py retire --close`; start follow-up; records PR (decision 24) |
     | 33 | closing | retired (runner) | | done | |
     | 34 | any but waiting and the end states | abandoned (owner) | | abandoned | log end; `retire --keep` |
