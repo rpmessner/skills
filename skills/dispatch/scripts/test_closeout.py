@@ -171,6 +171,23 @@ elif tool == 'docket':
         if os.getenv('SLOT') and (job == 'new' or (asked and '"granted"' in os.getenv('SLOT_REPLY', ''))):
             capacity['granted'] = [dict(ticket='x-1', job=job, expires='2099-01-01T00:00:00Z')]
         print(json.dumps(capacity))
+    elif args == ['message', 'ls', '--json']:
+        path = root/'messages'
+        print(path.read_text() if path.exists() else '[]')
+    elif args[:2] == ['message', 'new']:
+        path = root/'messages'
+        rows = json.loads(path.read_text()) if path.exists() else []
+        draft = dict(zip(args[2::2], args[3::2]))
+        if os.getenv('INTERRUPT_NOTICE') and not (root/'interrupted-notice').exists():
+            import signal
+            (root/'interrupted-notice').touch()
+            os.kill(os.getppid(), signal.SIGKILL)  # Simulate losing this test's retire process, not its writer.
+            with (root/'notice-go').open() as resume:
+                resume.read()
+        rows.append(dict(author=draft['--from'], ticket=draft['--ticket'], title=draft['--title'],
+                         body=draft['--body'], evidence=[draft['--evidence']]))
+        path.write_text(json.dumps(rows))
+        if os.getenv('FAIL_AFTER_MESSAGE'): sys.exit('message saved before the error')
     elif args[:2] == ['step', 'list']: print(os.getenv('STEPS', '[]'))
     elif args[:2] == ['step', 'create']: print('{"id":"x-s-123"}')
     elif args[:2] == ['question', 'new']:
@@ -199,7 +216,9 @@ elif tool == 'docket':
         if args[1] == 'x-3': status = 'closed'
         labels = ['design'] if os.getenv('DESIGN') else []
         specified = args[1] in os.getenv('SPECIFIED', '').split()
+        blockers = json.loads(os.getenv('BLOCKERS', '{}')).get(args[1], {'blocked_by': []})
         print(json.dumps(dict(id=args[1], labels=labels, status=status, parent=os.getenv('EPIC'),
+                              **blockers,
                               visual='specified' if specified else 'yes' if labels else 'no',
                               visual_quote='Align left.\\nKeep it blue.' if specified else None,
                               body=(root/'notes').read_text() if (root/'notes').exists() else '',
@@ -225,6 +244,7 @@ elif tool == 'docket':
             if args[0] == 'release':
                 del holds[args[1]]
             else:
+                if os.getenv('HOLD_ERROR'): sys.exit(os.environ['HOLD_ERROR'])
                 holds[args[1]] = dict(reason=args[3], waits_on=args[5])
             path.write_text(json.dumps(holds))
     elif args[0] == 'note' and os.getenv('SAVE_NOTES'):
@@ -2722,6 +2742,28 @@ fi
         self.env['VIEW'] = json.dumps(dict(self.view, headRefOid='b' * 40))
         self.assertNotIn('gh pr merge', self.cli('approved', '--pull', PULL, code=2))
 
+    def test_approved_accepts_only_a_valid_typed_verdict_at_the_pinned_head(self):
+        self.approval_build()
+        for reason in ('type_personal', 'type_prototyping'):
+            verdict = dict(json.loads(RECORD), reason=reason, approved_at=None)
+            for target in (('x-1',), ('--pull', PULL)):
+                with self.subTest(reason=reason, target=target):
+                    self.env['RECORD'] = json.dumps(verdict)
+                    self.assertEqual(self.cli('approved', *target),
+                                     f'approved {PULL}\ngh pr merge 7 --merge --repo demo/alpha --match-head-commit {HEAD}\n')
+            for change in (dict(head='b' * 40), dict(approved=False), dict(reason='type_unknown'),
+                           dict(approved_at='2026-12-19T10:00:00Z')):
+                with self.subTest(reason=reason, change=change):
+                    self.env['RECORD'] = json.dumps(dict(verdict, **change))
+                    self.assertNotIn('gh pr merge', self.cli('approved', 'x-1', code=2))
+
+    def test_approved_waits_when_docket_requires_owner_approval(self):
+        self.approval_build()
+        self.env['RECORD'] = json.dumps(dict(json.loads(RECORD), reason='missing', approved=False, approved_at=None))
+        error = self.cli('approved', 'x-1', code=2)
+        self.assertIn("press Approve on docket's Pull requests tab for the current head", error)
+        self.assertNotIn('gh pr merge', error)
+
     def test_approved_carried_pins_the_current_head(self):
         self.approval_build()
         self.env['RECORD'] = json.dumps(dict(json.loads(RECORD), reason='approval_carried', approved_head='b' * 40,
@@ -3311,6 +3353,42 @@ fi
         self.assertTrue(body.rstrip().endswith(FOOTER))
         self.assertEqual(self.git(self.repo, 'worktree', 'list').count('\n'), 1)
 
+    def test_publish_uses_the_pull_request_as_the_ask_for_a_blocked_ticket(self):
+        self.env['BLOCKERS'] = json.dumps({'x-1': {
+            'blocked_by': ['y-1'],
+            'foreign_blockers': {'y-1': {'id': 'y-1', 'status': 'open', 'error': None}},
+        }})
+        self.env['HOLD_ERROR'] = 'hold requires a ready approved ticket'
+        out = self.publish()
+        calls = self.calls.read_text()
+        self.assertIn('gh pr create', calls)
+        self.assertNotIn('docket hold x-1 ', calls)
+        self.assertEqual(out.splitlines().count('x-1: The pull request is the ask; the ticket waits on y-1.'), 1)
+
+    def test_publish_places_the_review_hold_when_all_blockers_are_closed(self):
+        self.env['BLOCKERS'] = json.dumps({'x-1': {
+            'blocked_by': ['x-3', 'y-3'],
+            'foreign_blockers': {'y-3': {'id': 'y-3', 'status': 'closed', 'error': None}},
+        }})
+        self.publish()
+        self.assertEqual(json.loads((self.root/'holds').read_text()), {
+            'x-1': {'reason': 'Review the pull request', 'waits_on': URL},
+        })
+
+    def test_publish_uses_the_pull_request_as_the_ask_for_a_local_blocker(self):
+        self.env['BLOCKERS'] = json.dumps({'x-1': {'blocked_by': ['x-2']}})
+        self.env['HOLD_ERROR'] = 'hold requires a ready approved ticket'
+        out = self.publish()
+        self.assertIn('x-1: The pull request is the ask; the ticket waits on x-2.', out)
+        self.assertNotIn('docket hold x-1 ', self.calls.read_text())
+
+    def test_publish_fails_when_an_unblocked_tickets_review_hold_is_refused(self):
+        self.env['HOLD_ERROR'] = 'expected an open ticket in a configured repo'
+        out = self.publish(code=1)
+        self.assertIn('gh pr create', self.calls.read_text())
+        self.assertIn('failed at pull_request', out)
+        self.assertIn(self.env['HOLD_ERROR'], out)
+
     def test_publish_waits_for_brief_ask_lock_at_pull_request(self):
         self.env['HOLD_ASK_LOCK'] = '3'
         out = self.publish()
@@ -3588,6 +3666,95 @@ class FactoryStageTest(CloseoutTest):
         self.git(self.remote, 'update-ref', 'refs/heads/main', 'feat/demo')
         self.git(self.tree, 'branch', '--unset-upstream')
         self.cli(*RETIRE)
+
+    def typed_retire_fixture(self, reason, *, merged=True):
+        self.prepare('--self')
+        self.cli(*PUBLISH, '--gate', 'true')
+        head = self.git(self.tree, 'rev-parse', 'HEAD')
+        pr = dict(url=PULL, state='OPEN', headRefOid=head, headRefName='feat/demo', baseRefName='main')
+        view = dict(pr, statusCheckRollup=[])
+        self.env.update(PRS=json.dumps([pr]), VIEW=json.dumps(view), PR_HEAD=head, URL=PULL,
+                        CHECKOUT=json.dumps(dict(reason='tracked', checkout=str(self.repo))),
+                        RECORD=json.dumps(dict(json.loads(RECORD), head=head, reason=reason, approved_at=None)))
+        self.cli('approved', 'x-1')
+        if merged:
+            self.git(self.remote, 'update-ref', 'refs/heads/main', 'feat/demo')
+        self.git(self.tree, 'branch', '--unset-upstream')
+        del self.env['VIEW']
+        return head, view
+
+    def test_retire_sends_one_personal_merge_notice_even_after_retry(self):
+        head, _ = self.typed_retire_fixture('type_personal')
+        self.env['FAIL_AFTER_MESSAGE'] = '1'
+        self.assertIn('typed_merge_notice', self.cli(*RETIRE, code=1))
+        messages = self.root/'messages'
+        saved = messages.read_text()
+        del self.env['FAIL_AFTER_MESSAGE']
+        self.cli(*RETIRE)
+        self.assertEqual(messages.read_text(), saved)
+        notice, = json.loads(saved)
+        self.assertEqual(notice['title'], 'Merged by the personal rule')
+        self.assertIn(PULL, notice['body'])
+        self.assertIn(head, notice['body'])
+        self.assertIn('Revert', notice['body'])
+
+    def test_retire_retry_waits_for_the_writer_if_retire_was_killed(self):
+        self.typed_retire_fixture('type_personal')
+        fifo = self.root/'notice-go'
+        os.mkfifo(fifo)
+        # Open both directions so sending the resume signal in finally never blocks.
+        fd = os.open(fifo, os.O_RDWR)
+        self.env['INTERRUPT_NOTICE'] = '1'
+        try:
+            child = subprocess.run([sys.executable, str(SCRIPT), *RETIRE], cwd=self.repo, env=self.env,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
+            self.assertEqual(child.returncode, -9)
+            self.assertIn('a merge notice is still being filed', self.cli(*RETIRE, code=1))
+        finally:
+            os.write(fd, b'go\n')
+            os.close(fd)
+            subprocess.run([sys.executable, '-c', 'import fcntl, sys; '
+                            'fcntl.flock(open(sys.argv[1]), fcntl.LOCK_EX)',
+                            str(self.repo/'.git/dispatch-merge-notice.lock')], check=True, timeout=10)
+        self.cli(*RETIRE)
+        notice, = json.loads((self.root/'messages').read_text())
+        self.assertEqual(notice['title'], 'Merged by the personal rule')
+
+    def test_retire_notifies_after_a_prototyping_merge(self):
+        head, _ = self.typed_retire_fixture('type_prototyping')
+        self.cli(*RETIRE)
+        notice, = json.loads((self.root/'messages').read_text())
+        self.assertEqual(notice['title'], 'Merged by the personal rule')
+        self.assertIn(head, notice['body'])
+
+    def test_retire_does_not_notify_for_a_later_owner_verdict(self):
+        head, view = self.typed_retire_fixture('type_prototyping')
+        self.env.update(VIEW=json.dumps(view), RECORD=json.dumps(dict(json.loads(RECORD), head=head)))
+        self.cli('approved', 'x-1')
+        del self.env['VIEW']
+        self.cli(*RETIRE)
+        self.assertFalse((self.root/'messages').exists())
+
+    def test_retire_does_not_notify_at_a_different_merge_head(self):
+        self.typed_retire_fixture('type_personal')
+        self.env['PR_HEAD'] = 'b' * 40
+        self.cli(*RETIRE)
+        self.assertFalse((self.root/'messages').exists())
+
+    def test_retire_preserves_the_notice_until_the_merge_is_verified(self):
+        self.typed_retire_fixture('type_personal', merged=False)
+        self.assertIn('tip not merged', self.cli(*RETIRE, code=1))
+        self.assertFalse((self.root/'messages').exists())
+        self.git(self.remote, 'update-ref', 'refs/heads/main', 'feat/demo')
+        self.cli(*RETIRE)
+        notice, = json.loads((self.root/'messages').read_text())
+        self.assertEqual(notice['title'], 'Merged by the personal rule')
+
+    def test_retire_does_not_notify_for_a_different_pull_request(self):
+        self.typed_retire_fixture('type_personal')
+        self.env['URL'] = 'https://github.com/demo/alpha/pull/8'
+        self.cli(*RETIRE)
+        self.assertFalse((self.root/'messages').exists())
 
     def test_retire_releases_self_slot(self):
         self.env.update(SLOT='1')

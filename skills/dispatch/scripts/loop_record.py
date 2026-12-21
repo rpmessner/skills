@@ -2,6 +2,7 @@
 """Read and append validated updates to a dispatch loop.md record: model and terminal
 changes, the append-only stage and runner logs, and tally."""
 import argparse
+from collections import defaultdict
 from contextlib import contextmanager
 from datetime import datetime, timezone
 import fcntl
@@ -264,6 +265,8 @@ RUNNER_LOG_PREFIX = '- Runner: '
 SCORES_PREFIX = '- Scores: '
 PHASE1_BUILDS = 10  # docs/specs/factory.md decision 6
 TALLY_WINDOW = 5    # the last builds that must have no off-graph step
+PHASE_W_BUILDS = 10  # docs/specs/factory-runner.md decision 29
+PHASE_W_WINDOW = 5
 
 
 class StageGraph(NamedTuple):
@@ -698,24 +701,148 @@ def record_check(ticket, check, *, head, result, evidence, foreman, tested=None)
     return _append_entry(ticket, make)
 
 
+def _watch_by_stage(stages, watches):
+    """Match the decision-23 watch fields to stage moves, not Runner append times."""
+    keys = [(stage.get('at'), stage.get('from'), stage.get('to')) for stage in stages]
+    indexes = defaultdict(list)
+    for index, key in enumerate(keys):
+        indexes[key].append(index)
+    observed = {}
+    for watch in watches:
+        key = (watch['entry_at'], watch['from'], watch['coordinator_to'])
+        fact = next((fact for fact in watch['facts']
+                     if isinstance(fact, str) and fact.startswith('stage log index ')), None)
+        if fact is None:
+            matches = indexes.get(key, ())
+            if len(matches) != 1:
+                continue
+            index, = matches
+        else:
+            match = re.fullmatch(r'stage log index ([0-9]+)', fact)
+            if not match:
+                continue
+            index = int(match[1])
+            if not (index < len(keys) and keys[index] == key):
+                continue
+        # A second watch of the same move cannot erase a recorded disagreement.
+        observed[index] = observed.get(index, True) and watch['agree'] is True
+    return observed
+
+
+def _attempt_logs(entries):
+    log = []
+    for entry in entries:
+        if log and entry.get('kind') == 'stage' and entry.get('from') == 'start':
+            yield log
+            log = []
+        log.append(entry)
+    if log:
+        yield log
+
+
+def _watched_builds(ticket, entries, stages, watches):
+    # Acceptance 11: "Every coordinator stage change in a followed skills build has a `watch` line".
+    observed = _watch_by_stage(stages, watches)
+    offset = 0
+    for attempt, log in enumerate(_attempt_logs(entries)):
+        moves = [entry for entry in log if entry.get('kind') == 'stage']
+        watched = [i for i in range(offset, offset + len(moves)) if i in observed]
+        offset += len(moves)
+        if not watched:
+            continue
+        followed = (moves[0]['from'] == 'start' and moves[0]['to'] == 'select'
+                    and moves[-1]['to'] == 'end' and len(watched) == len(moves)
+                    and all(left['to'] != 'end' and left['to'] == right['from']
+                            for left, right in zip(moves, moves[1:])))
+        yield {'order': (stages[watched[-1]]['at'], ticket, attempt), 'followed': followed,
+               'agree': all(observed[i] for i in watched), 'log': log}
+
+
+def _review_second(at):
+    if not isinstance(at, str):
+        return None
+    # Strip fractional seconds before parsing; Python 3.9 only accepts certain precisions.
+    match = re.fullmatch(r'(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:[.,]\d+)?(Z|[+-]\d\d:\d\d)', at)
+    if not match:
+        return None
+    clock, zone = match.groups()
+    try:
+        return datetime.fromisoformat(clock + ('+00:00' if zone == 'Z' else zone))
+    except ValueError:
+        return None
+
+
+def _audit_reviews(builds):
+    # Acceptance 14: "each review has its own entry time, and no review exit shares a second
+    # with review entry". Foreman counts exits without a timed entry in the missing total too.
+    entries = missing = same_second = 0
+    for build in builds:
+        seen = set()
+        entered = None
+        for row in build['log']:
+            if row.get('kind') != 'stage' or 'review' not in (row.get('from'), row.get('to')):
+                continue
+            at = _review_second(row.get('at'))
+            if row['from'] == 'review':
+                missing += entered is None
+                same_second += entered is not None and entered == at
+                entered = None
+            if row['to'] == 'review':
+                entries += 1
+                missing += at is None or at in seen
+                seen.add(at)
+                entered = at
+    return {'entries': entries, 'missing_or_repeated_entries': missing, 'same_second_exits': same_second,
+            'violations': missing + same_second}
+
+
+def _phase_w(watched):
+    # Decision 29: "followed 10 skills builds from select to end and agreed on every stage change
+    # in the last 5. A disagreement is filed as a ticket and resets the count of 5."
+    watched.sort(key=lambda build: build['order'])
+    followed = streak = 0
+    for build in watched:
+        followed += build['followed']
+        if not build['agree']:
+            streak = 0
+        elif build['followed']:
+            streak = min(streak + 1, PHASE_W_WINDOW)
+    # Acceptance 14: "In the last 5 watched builds ... Each recovery, fallback or hold that
+    # happens is logged." Include attempts watched only in part, but not unwatched attempts.
+    last = watched[-PHASE_W_WINDOW:]
+    events = dict.fromkeys(('recovery', 'fallback', 'hold'), 0)
+    for build in last:
+        for row in build['log']:
+            event = row.get('event')
+            if row.get('kind') == 'event' and event in events:
+                events[event] += 1
+    return {'followed_builds': followed, 'agreed_streak': streak,
+            'bar_met': followed >= PHASE_W_BUILDS and streak == PHASE_W_WINDOW,
+            'last5': {'reviews': _audit_reviews(last), 'events': events}}
+
+
 def tally(paths):
-    """Phase-1 progress over loop records, plus Phase W agreement when watch rows exist."""
+    """Phase-1 progress over loop records, plus Phase W measures when watch rows exist."""
     builds = []
     watch = {'agree': 0, 'disagree': 0, 'no_row': []}
+    watched = []
     for path in map(Path, paths):
         text = path.read_text(encoding='utf-8')
-        for entry in parse_runner_log(text):
-            if entry['kind'] != 'watch':
-                continue
+        ticket = path.parent.name
+        watches = [entry for entry in parse_runner_log(text) if entry['kind'] == 'watch']
+        for entry in watches:
             watch['agree' if entry['agree'] else 'disagree'] += 1
             if entry['runner_to'] is None:
-                watch['no_row'].append({'ticket': path.parent.name, **entry})
-        stages = [e for e in parse_stage_log(text) if e.get('kind') == 'stage']
+                watch['no_row'].append({'ticket': ticket, **entry})
+        entries = parse_stage_log(text)
+        stages = [e for e in entries if e.get('kind') == 'stage']
+        if watches:
+            watched.extend(_watched_builds(ticket, entries, stages, watches))
         if not stages:
             continue
         first = stages[0]
         builds.append({
-            'ticket': path.parent.name,
+            'ticket': ticket,
             'first_at': first['at'],
             'whole_flow': first['from'] == 'start' and first['to'] == 'select'
             and any(e['to'] == 'close-out' for e in stages),
@@ -733,6 +860,7 @@ def tally(paths):
     }
     if watch['agree'] or watch['disagree']:
         summary['watch'] = watch
+        summary['phase_w'] = _phase_w(watched)
     return summary
 
 
@@ -748,6 +876,21 @@ def tally_text(summary):
         watch = summary['watch']
         lines.append(f"runner watch: {watch['agree']} agree, {watch['disagree']} disagree "
                      f"({len(watch['no_row'])} with no matching row)")
+        phase = summary['phase_w']
+        streak = phase['agreed_streak']
+        reviews = phase['last5']['reviews']
+        events = phase['last5']['events']
+        lines.extend([
+            f"followed from select to end: {phase['followed_builds']} of {PHASE_W_BUILDS}",
+            f"last {PHASE_W_WINDOW} agreed: {'yes' if streak == PHASE_W_WINDOW else 'no'} "
+            f"({streak} of {PHASE_W_WINDOW} consecutive followed builds)",
+            f"Phase W bar: {'met' if phase['bar_met'] else 'not met'}",
+            f"last {PHASE_W_WINDOW} watched builds — reviews: {reviews['entries']} entries, "
+            f"{reviews['missing_or_repeated_entries']} missing or repeated entry times, "
+            f"{reviews['same_second_exits']} same-second exits ({reviews['violations']} violations)",
+            f"last {PHASE_W_WINDOW} watched builds — events: "
+            f"{events['recovery']} recovery, {events['fallback']} fallback, {events['hold']} hold",
+        ])
     return '\n'.join(lines)
 
 
@@ -785,7 +928,8 @@ def main():
     run.add_argument('ticket')
     run.add_argument('kind')
     run.add_argument('fields', metavar='JSON', type=json.loads, help='JSON object of fields for this kind')
-    tal = commands.add_parser('tally', help='stage progress and runner watch agreement over loop records')
+    tal = commands.add_parser('tally', help='stage progress and Phase W measures over loop records')
+    tal.add_argument('--json', action='store_true', help='emit the summary as JSON')
     tal.add_argument('paths', nargs='*', help='loop.md files; default builds/*/loop.md')
     args = parser.parse_args()
     if Path.cwd().resolve() != main_checkout(Path.cwd()):
@@ -816,7 +960,8 @@ def main():
         print(f"{args.ticket}: runner {entry['kind']}")
     elif args.command == 'tally':
         paths = [Path(p) for p in args.paths] or sorted(Path('builds').glob('*/loop.md'))
-        print(tally_text(tally(paths)))
+        summary = tally(paths)
+        print(json.dumps(summary) if args.json else tally_text(summary))
 
 
 if __name__ == '__main__':

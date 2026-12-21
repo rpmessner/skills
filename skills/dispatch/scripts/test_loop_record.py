@@ -875,10 +875,137 @@ else:
     def test_tally_command_reports_bar_progress(self):
         _write_build(self.repo, 'demo-2', 1, _steps(FULL_FLOW))
         out = self.cli('tally')
-        self.assertIn('whole flow (select through close-out): 1 of 10', out)
-        self.assertIn('off-graph steps: 0 in 0 builds', out)
-        self.assertIn('last 5 builds clean: no (1 of 5 available)', out)
-        self.assertNotIn('runner watch', out)
+        self.assertEqual(out, 'builds with a stage log: 1\n'
+                         'whole flow (select through close-out): 1 of 10\n'
+                         'off-graph steps: 0 in 0 builds\n'
+                         'last 5 builds clean: no (1 of 5 available)')
+
+    def test_tally_json_preserves_legacy_fields_and_adds_phase_w_only_with_watches(self):
+        _write_build(self.repo, 'legacy', 1, _steps(FULL_FLOW))
+        self.assertEqual(json.loads(self.cli('tally', '--json')), {
+            'builds': 1, 'whole_flow': 1, 'off_graph_steps': 0, 'off_graph_builds': 0,
+            'last5': {'builds': 1, 'clean': False},
+        })
+        watched = self.write_watched_build('watched', 2, steps=[
+            (0, 'start', 'select'), (1, 'select', 'prepare'), (2, 'prepare', 'build'),
+            (3, 'build', 'review'), (3, 'review', 'end'),
+        ], events=('recovery', 'fallback', 'hold', 'hold'))
+        self.assertEqual(json.loads(self.cli('tally', '--json', str(watched))), {
+            'builds': 1, 'whole_flow': 0, 'off_graph_steps': 0, 'off_graph_builds': 0,
+            'last5': {'builds': 1, 'clean': False},
+            'watch': {'agree': 5, 'disagree': 0, 'no_row': []},
+            'phase_w': {
+                'followed_builds': 1, 'agreed_streak': 1, 'bar_met': False,
+                'last5': {
+                    'reviews': {'entries': 1, 'missing_or_repeated_entries': 0, 'same_second_exits': 1,
+                                'violations': 1},
+                    'events': {'recovery': 1, 'fallback': 1, 'hold': 2},
+                },
+            },
+        })
+
+    def write_watched_build(self, ticket, minute, *, skip=(), disagree=(), steps=None, events=()):
+        if steps is None:
+            steps = [(second, frm, to) for second, (frm, to) in
+                     enumerate(FULL_FLOW + [('close-out', 'end')])]
+        path = self.repo / 'builds' / ticket / 'loop.md'
+        path.parent.mkdir(parents=True, exist_ok=True)
+        rows = []
+        for index, (second, frm, to) in enumerate(steps):
+            at = f'2026-12-20T10:{minute:02d}:{second:02d}Z' if isinstance(second, int) else second
+            stage = dict(kind='stage', at=at, graph='allowed', to=to, **{'from': frm})
+            rows.append('- Stage log: ' + json.dumps(stage))
+            if index not in skip:
+                agree = index not in disagree
+                watch = dict(kind='watch', entry_at=at, coordinator_to=to, runner_to=to if agree else None,
+                             agree=agree, facts=[], runner_version='0.1.0', factory_digest='fixture',
+                             **{'from': frm})
+                rows.append('- Runner: ' + json.dumps(watch))
+        rows.extend('- Stage log: ' + json.dumps(dict(kind='event', event=event)) for event in events)
+        path.write_text('\n'.join(rows) + '\n', encoding='utf-8')
+        return path
+
+    def test_tally_phase_w_counts_followed_builds_and_resets_streak(self):
+        # Ten complete; one partway and one unwatched do not count or break the streak.
+        for minute in range(1, 11):
+            self.write_watched_build(f'watched-{minute}', minute)
+        self.write_watched_build('partway', 11, skip=(0, 1))
+        self.write_watched_build('unwatched', 12, skip=range(9))
+        out = self.cli('tally')
+        self.assertIn('followed from select to end: 10 of 10', out)
+        self.assertIn('last 5 agreed: yes (5 of 5 consecutive followed builds)', out)
+        self.assertIn('Phase W bar: met', out)
+
+        # A complete disagreement counts as followed, but one agreement after it leaves a streak of one.
+        self.write_watched_build('disagrees', 13, disagree=(4,))
+        self.write_watched_build('after', 14)
+        out = self.cli('tally')
+        self.assertIn('followed from select to end: 12 of 10', out)
+        self.assertIn('last 5 agreed: no (1 of 5 consecutive followed builds)', out)
+        self.assertIn('Phase W bar: not met', out)
+
+        self.write_watched_build('partway-disagrees', 15, skip=(0,), disagree=(4,))
+        out = self.cli('tally')
+        self.assertIn('followed from select to end: 12 of 10', out)
+        self.assertIn('last 5 agreed: no (0 of 5 consecutive followed builds)', out)
+
+    def test_tally_matches_same_second_moves_by_stage_index(self):
+        path = self.write_watched_build('reused', 1)
+        attempt = path.read_text(encoding='utf-8')
+        prefix = '- Runner: '
+        rows = attempt.splitlines()
+        new = []
+        for index, line in enumerate(rows[1::2], start=9):
+            watch = json.loads(line[len(prefix):])
+            watch['facts'] = [f'stage log index {index}']
+            new.append(watch)
+
+        def followed_with(watches):
+            path.write_text(attempt + '\n'.join(rows[::2]) + '\n' + ''.join(
+                prefix + json.dumps(watch) + '\n' for watch in watches), encoding='utf-8')
+            return json.loads(self.cli('tally', '--json'))['phase_w']
+
+        # The older attempt's unindexed watches are ambiguous, so only the indexed one counts.
+        self.assertEqual(followed_with(new)['followed_builds'], 1)
+        # A stale index cannot silently assign a watch to a different move.
+        stale = dict(new[1], facts=['stage log index 9'])
+        self.assertEqual(followed_with([stale, *new[1:]])['followed_builds'], 0)
+        # A later agreeable replay of the same move cannot erase a recorded disagreement.
+        disagree = dict(new[0], agree=False, runner_to=None)
+        replay = followed_with([disagree, *new])
+        self.assertEqual((replay['followed_builds'], replay['agreed_streak']), (1, 0))
+
+    def test_tally_audits_review_timing_in_last_five_watched_builds(self):
+        # Four clean reviews stay in the window; a still-running watched build adds three.
+        overdue = [(0, 'start', 'select'), (1, 'select', 'prepare'), (2, 'prepare', 'build'),
+                   (2, 'build', 'review'), (2, 'review', 'end')]
+        self.write_watched_build('old', 1, steps=overdue)
+        for minute in range(2, 6):
+            self.write_watched_build(f'clean-{minute}', minute)
+        self.write_watched_build('latest', 6, steps=[
+            (0, 'start', 'select'), (1, 'select', 'prepare'), (2, 'prepare', 'build'),
+            ('2026-12-20T10:06:03.1001Z', 'build', 'review'),
+            ('2026-12-20T11:06:03.9001+01:00', 'review', 'correct'),
+            ('2026-12-20T10:06:03.9999Z', 'correct', 'review'), (4, 'review', 'build'),
+            ('unknown', 'build', 'review'), (7, 'review', 'correct'),
+        ])
+        self.write_watched_build('unwatched', 7, steps=overdue, skip=range(5))
+        # One repeated entry second, one missing entry time and its unpaired exit,
+        # and one same-second exit. Old/unwatched same-second exits do not count.
+        self.assertIn('last 5 watched builds — reviews: 7 entries, 3 missing or repeated entry times, '
+                      '1 same-second exits (4 violations)', self.cli('tally'))
+
+    def test_tally_counts_events_across_last_five_watched_attempts(self):
+        # The same ticket was built twice. Its older attempt is outside the watch window.
+        reused = self.write_watched_build('reused', 1, events=('hold', 'hold', 'hold'))
+        older = reused.read_text(encoding='utf-8')
+        for minute in range(2, 6):
+            self.write_watched_build(f'clean-{minute}', minute)
+        self.write_watched_build('reused', 6, skip=(0,),
+                                 events=('recovery', 'fallback', 'hold', 'hold', 'needs-coordinator'))
+        reused.write_text(older + reused.read_text(encoding='utf-8'), encoding='utf-8')
+        self.write_watched_build('unwatched', 7, skip=range(9), events=('fallback',))
+        self.assertIn('last 5 watched builds — events: 1 recovery, 1 fallback, 2 hold', self.cli('tally'))
 
     def test_tally_reports_watch_agreement_and_no_matching_rows(self):
         self.stage_cmd('select')

@@ -33,6 +33,7 @@ BLOCKERS = ['t-2', 'other-1.3']
 GREEN = [{'status': 'COMPLETED', 'conclusion': 'SUCCESS'}, {'state': 'SUCCESS'}]
 RED = [{'status': 'COMPLETED', 'conclusion': 'SUCCESS'}, {'status': 'IN_PROGRESS', 'conclusion': ''}]
 GATES_OK = [{'command': 'python3 scripts/check.py', 'exit': 0, 'time': '1s'}]
+TYPED_REASONS = ('type_personal', 'type_prototyping')
 
 
 class Unmodelled(Exception):
@@ -41,10 +42,11 @@ class Unmodelled(Exception):
 
 class Start(tuple):
     """Live head, state, base, receipts, green heads, gated tip, records-only heads, whether B
-    can carry A on BASE, the checkout policy and blocker state. Commit facts never change on push."""
+    can carry A on BASE, the checkout policy, blocker state, and typed permission for A (if any).
+    Commit facts never change on push."""
     __slots__ = ()
-    live, open, base, receipts, green, gates, records, clean_merge, policy, blockers = (
-        property(lambda s, i=i: s[i]) for i in range(10))
+    live, open, base, receipts, green, gates, records, clean_merge, policy, blockers, typed = (
+        property(lambda s, i=i: s[i]) for i in range(11))
 
     def words(self):
         def names(heads):
@@ -53,7 +55,7 @@ class Start(tuple):
                 f"owner approved: {names(self.receipts)}; checks pass on: {names(self.green)}; "
                 f"gates.json: {'passing at ' + NAME[self.gates] if self.gates else 'absent'}; "
                 f"records only: {names(self.records)}; B can carry A: {self.clean_merge}; "
-                f"{self.policy} checkout; blockers: {self.blockers}")
+                f"{self.policy} checkout; blockers: {self.blockers}; A's typed rule: {self.typed or 'none'}")
 
 
 def starts():
@@ -62,10 +64,13 @@ def starts():
     shapes = [(A, empty, False, 'open', 'none'), (A, subsets[1], False, 'recorded', 'open'),
               (A, subsets[2], False, 'unrecorded', 'none'), (B, empty, True, 'open', 'none'),
               (B, empty, True, 'recorded', 'unreadable')]
-    return [Start((head, is_open, base, receipts, green, gates, records, clean_merge, policy, blockers))
-            for is_open in (True, False) for base in (BASE, 'release')
-            for receipts in subsets for green in subsets for gates in (None, A, B)
-            for head, records, clean_merge, policy, blockers in shapes]
+    ordinary = [Start((head, is_open, base, receipts, green, gates, records, clean_merge, policy, blockers, None))
+                for is_open in (True, False) for base in (BASE, 'release')
+                for receipts in subsets for green in subsets for gates in (None, A, B)
+                for head, records, clean_merge, policy, blockers in shapes]
+    typed = [Start((head, True, BASE, empty, frozenset(HEADS), gate, empty, False, 'recorded', blockers, reason))
+             for reason in TYPED_REASONS for head in HEADS for gate in (A, B) for blockers in ('none', 'open')]
+    return ordinary + typed
 
 
 class World:
@@ -75,6 +80,7 @@ class World:
         self.live, self.open, self.base = start.live, start.open, start.base
         self.receipts, self.green, self.records = set(start.receipts), set(start.green), start.records
         self.clean_merge, self.policy, self.blockers = start.clean_merge, start.policy, start.blockers
+        self.typed = start.typed
         self.was_allowed = set()
         self.gates = None
         self.merged = None
@@ -193,17 +199,19 @@ class World:
             reason = 'approval_carried'
         else:
             reason = 'stale' if self.receipts else 'missing'
+        if reason in ('missing', 'stale') and base == BASE and head == A and self.typed:
+            reason = self.typed
         # `records` marks a nonempty file list wholly under tickets/ or builds/. A work-branch
         # project can allow it even for an unrecorded pull, but not off-target or before checks pass.
         if reason in ('missing', 'stale', 'unrecorded') and base == BASE and head in self.records:
             reason = 'records_only' if green else 'checks_pending'
         say(f'head {NAME[head]}, {reason} before blocker check')
-        if reason in ('owner_approved', 'approval_carried'):
+        if reason in ('owner_approved', 'approval_carried', *TYPED_REASONS):
             say = self.read('docket pull show (blockers)')
             reason = {'open': 'blocked', 'unreadable': 'unavailable'}.get(self.blockers, reason)
             say(reason)
         owner = reason in ('owner_approved', 'approval_carried')
-        record = dict(version=1, pull=URL, head=head, approved=owner or reason == 'records_only',
+        record = dict(version=1, pull=URL, head=head, approved=owner or reason in ('records_only', *TYPED_REASONS),
                       approved_at=AT if owner else None, reason=reason)
         if reason == 'approval_carried':
             record['approved_head'] = A
