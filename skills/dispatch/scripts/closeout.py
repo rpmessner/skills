@@ -848,6 +848,15 @@ def carry_pass(a, tip):
     save_record(record, dict(a.receipt, tested=tested, base=a.target, tip=tip))
 
 
+def review_not_required():
+    try:
+        routing = json.loads(subprocess.check_output(['docket', 'repo', 'review-routing', '--json'],
+                                                    stderr=subprocess.PIPE, timeout=10))
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return False
+    return isinstance(routing, dict) and routing.get('needs_review') is False
+
+
 def gates(a, *, record_path=None):
     if a.receipt:
         clean(a)
@@ -866,9 +875,12 @@ def gates(a, *, record_path=None):
     if a.command == 'publish' and not a.moved:
         # A failed gate leaves the build where review found it, so its fix round reads as findings.
         # A rerun after a moved base stays in publish, already logged.
+        skip_review = bool(a.design) and not a.marked and review_not_required()
         LAUNCH['factory_step'](a.ticket, 'publish visible' if a.marked else 'publish',
-                               reason='review passed and the gates pass; publishing', evidence=f'head {a.head}',
-                               head=a.head, review=('pass', a.pr))
+                               reason=('gates pass; publishing' if skip_review
+                                       else 'review passed and the gates pass; publishing'),
+                               evidence=f'head {a.head}', head=a.head, review=('pass', a.pr),
+                               skip_review=skip_review)
 
 
 class GateFailure(ValueError):
