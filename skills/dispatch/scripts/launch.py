@@ -718,6 +718,7 @@ FACTORY_STEPS = {
     ('merged', 'merge-approval'): ('integrate', 'close-out'),  # Merged through the queue or a hand-over.
     ('merged', 'integrate'): ('close-out',),
     ('retired', 'close-out'): ('end',),
+    ('retired design round', 'prepare'): ('end',),  # Discarded before entering design.
     ('abandoned', '*'): ('end',),
     ('abandoned', 'end'): (),
 }

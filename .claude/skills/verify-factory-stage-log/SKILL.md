@@ -83,7 +83,7 @@ About 2 seconds. It rewrites `V/FactoryTables.tla` from the code, runs TLC 1.7.4
    python3 .claude/skills/verify-factory-stage-log/replay.py prepare launch publish published approved publish published
    ```
 
-   Procedure names: `prepare`, `launch`, `launch design round`, `review-start`, `round`, `round sent back`, `publish`, `publish skip review`, `publish visible`, `published`, `approved`, `merged`, `retired`, `abandoned`, `startup fallback`, `startup design fallback` (quote the names with spaces). `FAIL` before a name makes that procedure's next log write fail; `hand:<stage>` runs the printed command. Steps that log nothing (a commit, Ryan's Approve, the merge) have no word.
+   Procedure names: `prepare`, `launch`, `launch design round`, `review-start`, `round`, `round sent back`, `publish`, `publish skip review`, `publish visible`, `published`, `approved`, `merged`, `retired`, `retired design round`, `abandoned`, `startup fallback`, `startup design fallback` (quote the names with spaces). `FAIL` before a name makes that procedure's next log write fail; `hand:<stage>` runs the printed command. Steps that log nothing (a commit, Ryan's Approve, the merge) have no word.
 3. Decide:
    - The replay shows the same log as the path, and each step can really be run in that order (check the guard in the code the table above names): **a bug in the code.** Report it with the path. Do not edit the model, the rules or `known-findings.txt` to make it pass.
    - A step cannot happen in the code (a guard refuses it), or the replay logs something else: **the model is wrong.** Fix the action's guard in `FactoryStageLog.tla` from the code and say what was wrong.
@@ -103,11 +103,9 @@ About 2 seconds. It rewrites `V/FactoryTables.tla` from the code, runs TLC 1.7.4
   `mutants.py` (about 20 seconds) breaks the code in memory and requires `check` to catch each break. A `MISSED` line means the model did not catch that mutation: fix the model or the rule, or replace the mutant in `MUTANTS` if the row it removed no longer exists.
 - Move the sync commit above to the new commit only after you have read the diff of the covered files since the old one and confirmed each row of the table still describes the code.
 
-## Known findings at the sync commit
+## Known findings
 
-The open finding's lines are in `known-findings.txt`.
-
-- **E. Open.** A design round whose startup was never confirmed is retired with no log entry (`closeout.py retire --design-round --discard-design-branch`), so the log stays at `prepare`. The ticket's next `launch.py prepare` then logs `prepare → select`, which is off-graph. Replay: `prepare prepare`.
+No open findings in `known-findings.txt`.
 
 Fixed:
 
