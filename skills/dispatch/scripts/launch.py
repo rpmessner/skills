@@ -1845,9 +1845,11 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
             claim_failed = False
             if not resuming:
                 # The new terminal changes pickup to building. Use the pre-launch snapshot.
-                unclaimed = {row['id'] for row in ready if row.get('pickup') == 'unclaimed'}
+                claimable = {row['id'] for row in ready
+                             if row.get('pickup') in ('unclaimed', 'granted', 'waiting_for_slot')
+                             and row.get('status') != 'in_progress'}
                 for target in tickets:
-                    if target not in unclaimed:
+                    if target not in claimable:
                         continue
                     try:
                         output('docket', 'update', target, '--status', 'in_progress')
@@ -2318,11 +2320,10 @@ def prepare_build(args, *, after_pick_granted=False):
         factory_step(args.ticket, 'launch design round' if round_ else 'launch',
                      reason='the coordinator builds its own change', evidence=f'--self worktree {args.name}')
     if args.command == 'go' and args.self:
-        # The coordinator is the writer; without a claim the ticket reads as unworked Go.
-        ready = json.loads(output('docket', 'ready', '--go', '--json'))
-        unclaimed = {row['id'] for row in ready if row.get('pickup') == 'unclaimed'}
+        # Pickup reflects slot state, and siblings may not be in ready --go at all.
         for target in [args.ticket, *args.also]:
-            if target in unclaimed:
+            shown = json.loads(output('docket', 'show', target, '--json'))
+            if shown['status'] != 'in_progress':
                 output('docket', 'update', target, '--status', 'in_progress')
     return checked_model
 
