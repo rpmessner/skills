@@ -92,6 +92,22 @@ class CheckFactoryCliTest(unittest.TestCase):
         self.assertIn("11 stages", result.stdout)
         self.assertIn("9 workers", result.stdout)
 
+    def test_design_review_files_an_open_question_before_retiring(self):
+        import runpy
+
+        parse = runpy.run_path(str(SCRIPT))["parse_yaml_mapping"]
+        rows = parse((ROOT / "factory" / "factory.yaml").read_text(encoding="utf-8"))["x-runner"]["rows"]
+        state = "design_review"
+        for event, effects in (
+            ("verdict_pass", ["start_design_question_writer"]),
+            ("design_question_written", ["file_design_question"]),
+            ("design_question_open", ["retire_design_round"]),
+        ):
+            row, = (r for r in rows if r["from"] == state and r["event"] == event)
+            self.assertEqual(row["effects"], effects, event)
+            state = row["to"]
+        self.assertEqual(state, "design_pick")
+
     def test_runner_worker_requires_explicit_launch_fields(self):
         manifest = VALID_FACTORY + self.MERGE_TYPES + '  runnerWorkers:\n    - reviewer\n'
         for field, lines in (
