@@ -331,12 +331,23 @@ What moves to the runner, from that evidence:
     | 31 | merging | merge_verified (runner) | | closing | `sync-main.py`; `closeout.py install` |
     | 32 | closing | evidence_written (agent) | | closing | `closeout.py retire --close`; start follow-up; records PR (decision 24) |
     | 33 | closing | retired (runner) | | done | |
-    | 34 | any but waiting and the end states | abandoned (owner) | | abandoned | log end; `retire --keep` |
+    | 34 | any but waiting and the end states | abandoned (owner) | | abandoned | log `end`; `closeout.py retire T --keep REASON --abandon` with the owner's abandonment reason. Create no ask or hold. |
     | 35 | any but waiting and the end states | no row; timeout; result unknown; agent-failed; launch-failed; install-failed; usage limit | | held | log hold; `docket hold`; start recovery |
-    | 36 | any but waiting and the end states | owner hold (owner) | | held | no recovery agent |
+    | 36 | any but waiting and the end states | owner hold (owner) | | held | log hold; for a stop instruction, `instruct.py stop` |
     | 37 | held | recovery resume (agent) | `resume_at` matches `return_to` | `return_to` | `docket release`; log recovery |
     | 38 | held | recovery owner (agent: filed a question or step) | | held | wait |
     | 39 | held | owner released or answered (owner) | | return_to | log recovery |
+    | 40 | held | owner resume (owner: pending `resume` instruction) | `matching_owner_stop` | return_to | record resume with `instruct.py outcome` and verify the stop hold cleared; log recovery |
+
+    Row 36 starts no recovery agent. `instruct.py stop` owns the interrupt, instruction-linked
+    Docket hold, and stop outcome. For row 40, `matching_owner_stop` requires a pending resume
+    recorded after this build's completed stop, with the ticket still held on `instruction:<stop-id>`
+    for that stop and no newer binding stop. Recheck before acting. Use `instruct.py outcome` for
+    acknowledgement, attempt, completion and reconciliation; it releases the matching hold on
+    completion. Confirm the hold cleared before logging recovery or advancing. Row 39 is for a
+    release or linked answer already observed, not a request to release. While held, leave other
+    pending instructions (including another stop) for the coordinator without emitting a hold or
+    missing-rule fact. This is the held-state exception to decision 25.
 
     **Row 7 continuation.** Supply the writer a JSON result path per design ticket and the reviewed mockup
     report. Once the current round's drafts are present, run from the main checkout, for each ticket:
