@@ -5,6 +5,8 @@ import tempfile
 import textwrap
 import unittest
 
+from check_factory import parse_yaml_mapping
+
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "check_factory.py"
 
@@ -91,6 +93,34 @@ class CheckFactoryCliTest(unittest.TestCase):
         self.assertIn("0 errors", result.stdout)
         self.assertIn("11 stages", result.stdout)
         self.assertIn("9 workers", result.stdout)
+
+    def test_design_review_files_an_open_question_before_retiring(self):
+        manifest = parse_yaml_mapping((ROOT / 'factory' / 'factory.yaml').read_text(encoding='utf-8'))
+        rows = manifest['x-runner']['rows']
+        state = "design_review"
+        for event, effects in (
+            ("verdict_pass", ["start_design_question_writer"]),
+            ("design_question_written", ["file_design_question"]),
+            ("design_question_open", ["retire_design_round"]),
+        ):
+            row, = (r for r in rows if r["from"] == state and r["event"] == event)
+            self.assertEqual(row["effects"], effects, event)
+            state = row["to"]
+        self.assertEqual(state, "design_pick")
+
+    def test_held_owner_stop_has_a_guarded_resume_row(self):
+        manifest = parse_yaml_mapping((ROOT / 'factory' / 'factory.yaml').read_text(encoding='utf-8'))
+        rows = manifest['x-runner']['rows']
+        self.assertEqual([row for row in rows if row['event'] == 'owner_resume'], [
+            {'from': 'held', 'event': 'owner_resume', 'source': 'owner', 'guard': 'matching_owner_stop',
+             'to': 'return_to', 'effects': ['instruct_resume', 'log_recovery']},
+        ])
+        self.assertEqual([row for row in rows if row['event'] == 'owner_hold'][0]['effects'],
+                         ['log_hold', 'instruct_stop'])
+        held_events = {event for row in rows
+                       if row['from'] in ('held', '*') or isinstance(row['from'], list) and 'held' in row['from']
+                       for event in (row['event'] if isinstance(row['event'], list) else [row['event']])}
+        self.assertTrue({'ordinary', 'stop'}.isdisjoint(held_events))
 
     def test_runner_worker_requires_explicit_launch_fields(self):
         manifest = VALID_FACTORY + self.MERGE_TYPES + '  runnerWorkers:\n    - reviewer\n'

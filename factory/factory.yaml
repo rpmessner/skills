@@ -166,6 +166,8 @@ x-runner:
     design:
       - designing
       - design_review
+      - writing_design_question
+      - filing_design_question
       - design_pick
       - rebriefing
       - relaunching
@@ -243,10 +245,22 @@ x-runner:
     - from: design_review
       event: verdict_pass
       source: agent
+      to: writing_design_question
+      effects:
+        - start_design_question_writer
+    - from: writing_design_question
+      event: design_question_written
+      source: agent
+      to: filing_design_question
+      effects:
+        - file_design_question
+    - from: filing_design_question
+      event: design_question_open
+      source: runner
+      guard: clear
       to: design_pick
       effects:
         - retire_design_round
-        - start_design_question_writer
     - from: design_review
       event: verdict_findings
       source: agent
@@ -455,7 +469,7 @@ x-runner:
       to: abandoned
       effects:
         - log_end
-        - retire_keep
+        - retire_keep # closeout.py retire T --keep REASON --abandon; REASON is the owner abandonment reason.
     - from: "*"
       # Fault observations can hold the build even when runner effects are not clear to run.
       event:
@@ -476,7 +490,9 @@ x-runner:
       event: owner_hold
       source: owner
       to: held
-      effects: []
+      effects:
+        - log_hold
+        - instruct_stop # Only for a stop instruction; it writes the instruction-linked Docket hold.
     - from: held
       event: recovery_resume
       source: agent
@@ -498,6 +514,14 @@ x-runner:
       source: owner
       to: return_to
       effects:
+        - log_recovery
+    - from: held
+      event: owner_resume # A pending instruction of kind resume, not an observed release.
+      source: owner
+      guard: matching_owner_stop # The current hold is linked to this build's completed stop; the resume follows it.
+      to: return_to
+      effects:
+        - instruct_resume # Record the outcome with instruct.py and verify the hold cleared before advancing.
         - log_recovery
 
 x-house:
@@ -569,6 +593,7 @@ x-house:
     - recovery
     - hold
     - needs-coordinator
+    - hold-recovery
   abandon:
     from: "*"
     to: end

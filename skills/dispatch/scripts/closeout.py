@@ -197,9 +197,17 @@ def read_build(a):
     if 'Tickets' not in fields and 'Ticket' in fields:
         fields['Tickets'] = fields['Ticket']
     coordinator = fields.get('Author') == 'coordinator'
-    prepared_only = (a.command == 'retire' and not coordinator and 'Terminal' not in fields
-                     and not re.search(r'^- Terminal:', loop, re.M)
-                     and loop_record.current_stage(loop_record.parse_stage_log(loop)) == 'prepare')
+    prepared_only = False
+    if a.command == 'retire':
+        stage = None
+        if a.abandon:
+            stages = loop_record.build_stages(loop)
+            require(stages and stages[-1]['to'] == 'end', '--abandon needs an already logged end')
+            stage = loop_record.current_stage(stages[:-1])
+        if not coordinator and 'Terminal' not in fields and not re.search(r'^- Terminal:', loop, re.M):
+            if not a.abandon:
+                stage = loop_record.current_stage(loop_record.parse_stage_log(loop))
+            prepared_only = stage == 'prepare'
     needs_terminal = not (coordinator or prepared_only)
     required = ('Tickets', 'Build name', 'Worktree', 'Branch')
     if coordinator:
@@ -601,9 +609,10 @@ def check_copied_documents(a):
             continue
         message = '{file}: {reason}; {command}'.format(**error)
         path = Path(error['file'])
-        if (error['reason'] == 'not a document layout path'
-                and len(path.parts) == 3 and path.parts[0] == 'builds' and path.name == 'design-pack.md'):
-            message += f' (move it under {path.parent / "evidence"}/)'
+        if error['reason'] == 'not a document layout path' and len(path.parts) >= 3 and path.parts[0] == 'builds':
+            if len(path.parts) == 3 and path.name == 'design-pack.md':
+                message += f' (move it under {path.parent / "evidence"}/)'
+            message += ' (for abandoned attempts, see skills/dispatch/recovery.md → Abandoned attempt records)'
         failures.append(message)
     if failures:
         raise ValueError('\n'.join(failures))
@@ -1424,6 +1433,9 @@ def check_retire(a):
     require(a.design_round == a.mockups and (not a.discard_design_branch or a.mockups),
             'use --design-round only and always for a design round')
     require(a.mockups or (a.close or a.keep or '').strip(), 'supply a reason')
+    if a.abandon:
+        require(json.loads(output('docket', 'show', a.ticket, '--json')).get('stage') == 'end',
+                '--abandon needs docket at end')
     if a.waits_on:
         require(a.waits_on not in ([a.ticket] if a.only_primary else a.tickets), 'cannot wait on itself')
         # Like docket hold, accept an open ticket of any configured repo.
@@ -1656,12 +1668,11 @@ def owner_ask(a, target, *, preflight=False):
 
 
 def ticket(a):
-    if not a.mockups and not a.unchanged:
-        LAUNCH['factory_step'](a.ticket, 'merged', reason='merge verified on the base branch',
-                               evidence=a.merged_url)
     parents = set()
     targets = [a.ticket] if a.only_primary else a.tickets
-    if not a.mockups and not a.unchanged:
+    if not (a.abandon or a.mockups or a.unchanged):
+        LAUNCH['factory_step'](a.ticket, 'merged', reason='merge verified on the base branch',
+                               evidence=a.merged_url)
         # Only after verify_merged, before an owner ask checks for competing pulls.
         with ask.checkout_lock():
             for target in targets:
@@ -1703,7 +1714,7 @@ def ticket(a):
                     LAUNCH['factory_event'](a.ticket, 'hold', cause='owner',
                                             fact=f'{target} waits on {a.waits_on}: {a.keep}',
                                             evidence='closeout.py retire --keep --waits-on')
-            else:
+            elif a.step or a.question:
                 _, ask_id = owner_ask(a, target)
                 a.ask_ids.append(ask_id)
                 print(f'{target}: {ask_id}', flush=True)
@@ -1830,9 +1841,10 @@ def remove_branch(a):
     if a.mockups:
         return archive_design_branch(a)
     delete_branch(a)
-    LAUNCH['factory_step'](a.ticket, 'abandoned' if a.unchanged else 'retired',
-                           reason='retired without a pull request' if a.unchanged else 'build retired',
-                           evidence=f"retire --close {a.close}" if a.close else f'retire --keep {a.keep}')
+    if not a.abandon:
+        LAUNCH['factory_step'](a.ticket, 'abandoned' if a.unchanged else 'retired',
+                               reason='retired without a pull request' if a.unchanged else 'build retired',
+                               evidence=f"retire --close {a.close}" if a.close else f'retire --keep {a.keep}')
     try:
         loop_record.append_scores(document(a.ticket, 'loop'), a.ticket, a.branch)
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
@@ -2365,7 +2377,7 @@ def main():
     reason.add_argument('--close')
     reason.add_argument('--design-round', action='store_true', help='keep tickets open after mockups')
     retire.add_argument('--discard-design-branch', action='store_true', help='archive mockups without question or image proof')
-    forms = '--keep requires exactly one of --step, --question or --waits-on'
+    forms = '--keep requires exactly one of --step, --question, --waits-on or --abandon'
     reason.add_argument('--keep', metavar='REASON', help=forms)
     retire.add_argument('--step', help='what the owner should try and see')
     retire.add_argument('--copy', help='command to copy for --step')
@@ -2379,6 +2391,7 @@ def main():
     retire.add_argument('--evidence', metavar='ITEM', action='append',
                         help='source for --question (repeatable; defaults to the primary ticket)')
     retire.add_argument('--waits-on', metavar='TICKET', help='wait for a non-closed ticket')
+    retire.add_argument('--abandon', action='store_true', help='retire after a logged end without filing an ask or hold')
     retire.add_argument('--only-primary', action='store_true')
     records = commands.add_parser('records')
     records.add_argument('--ticket')
@@ -2395,7 +2408,7 @@ def main():
         records.error('--ticket and --title are required unless listing')
     if a.command == 'retire':
         selected = [v for v in (a.step, a.question, a.waits_on) if v is not None]
-        if (len(selected) != int(a.keep is not None) or any(not v.strip() for v in selected)
+        if (len(selected) + int(a.abandon) != int(a.keep is not None) or any(not v.strip() for v in selected)
                 or a.waits_on == 'owner'
                 or ((a.option or a.recommend is not None or a.evidence) and not a.question)
                 or ((a.copy is not None or a.then is not None or a.sheet) and not a.step)):
@@ -2441,7 +2454,7 @@ def execute(a):
             result = 'ok'
             if effect in (remove_issue_chats, remove_terminals, remove_scratch) and detail:
                 result += ' removed ' + ' '.join(detail)
-            if effect is ticket and a.mockups:
+            if effect is ticket and (a.mockups or a.abandon):
                 result = 'kept open'
             elif effect is ticket:
                 result = 'closed' if a.close else 'open on hold' if a.waits_on else f"open, waiting on the owner ({', '.join(a.ask_ids)})"

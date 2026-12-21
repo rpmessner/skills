@@ -165,6 +165,16 @@ What moves to the runner, from that evidence:
     runner reads the file when Herdr reports the agent's turn ended. An agent that ends without a valid
     result file holds the build with cause `agent-failed`.
 
+    **Answerer result (rows 14–16):** The result file contains one JSON object with exactly the keys
+    for its outcome:
+    - `{"outcome":"answered","answer":"<answer>","citation":"<approved path or ticket reference>"}`
+      uses nonblank strings and cites the relevant section when available.
+    - `{"outcome":"owner","question_id":"<filed Docket question ID>"}` names the `text` question filed
+      on the build's ticket. The runner checks the question belongs to that ticket and relays
+      `answer.write` only when the question is answered.
+
+    `validate_result.py answerer <file>` checks the shape only and prints the validated object as JSON.
+
 ### Where it lives and how it is checked
 
 11. **(owner, sk-q-6ecfcbdaf8207800, superseding Q7 sk-q-1c2e20a9e9e018e6)** The runner lives in the
@@ -266,7 +276,7 @@ What moves to the runner, from that evidence:
     | --- | --- |
     | (before start) | `waiting` |
     | prepare | `briefing`, `launching` (`launch.py` logs select and prepare together) |
-    | design | `designing`, `design_review`, `design_pick`, `rebriefing`, `relaunching` |
+    | design | `designing`, `design_review`, `writing_design_question`, `filing_design_question`, `design_pick`, `rebriefing`, `relaunching` |
     | build | `building` |
     | review | `reviewing` |
     | correct | `correcting` |
@@ -292,7 +302,9 @@ What moves to the runner, from that evidence:
     | 4 | launching | started (runner) | visible and not yet picked | designing | |
     | 5 | designing | images (world: build message) | | designing | start presenter: copy reviewed PNGs to `pr-assets`, send the SHA to the build |
     | 6 | designing | reported (world) | | design_review | start reviewer on the mockups |
-    | 7 | design_review | verdict pass (agent) | | design_pick | `closeout.py retire --design-round`; start writer for the pictured design question |
+    | 7 | design_review | verdict pass (agent) | | writing_design_question | start writer for the pictured design question |
+    | 7a | writing_design_question | design_question_written (agent) | | filing_design_question | `file_design_question` |
+    | 7b | filing_design_question | design_question_open (runner) | clear | design_pick | `closeout.py retire --design-round` |
     | 8 | design_review | verdict findings (agent) | | designing | `launch.py round` |
     | 9 | design_pick | picked (owner) | | rebriefing | start briefer for the real build |
     | 10 | design_pick | revise (owner) | | designing | design round through `launch.py` |
@@ -300,8 +312,8 @@ What moves to the runner, from that evidence:
     | 12 | relaunching | started (runner) | | building | |
     | 13 | building | reported (world: message and report file) | | reviewing | log review; start reviewer |
     | 14 | designing, building, correcting | question (world: build message) | | asked | start answerer; `return_to` = from |
-    | 15 | asked | answered (agent, with a citation) | | return_to | relay the answer to the build |
-    | 16 | asked | owner_answered (owner) | | return_to | relay the answer to the build |
+    | 15 | asked | answered (agent, with a citation) | | return_to | relay the answer to the build using decision 23 |
+    | 16 | asked | owner_answered (owner) | | return_to | relay the answer to the build using decision 23 |
     | 17 | reviewing | verdict pass (agent) | visible | trying | log try-it; start presenter |
     | 18 | reviewing | verdict pass (agent) | not visible | writing_pr | log publish; start writer |
     | 19 | reviewing | verdict findings (agent) | | correcting | `launch.py round`; after 3 fix rounds, the `stuckReview` model |
@@ -319,12 +331,33 @@ What moves to the runner, from that evidence:
     | 31 | merging | merge_verified (runner) | | closing | `sync-main.py`; `closeout.py install` |
     | 32 | closing | evidence_written (agent) | | closing | `closeout.py retire --close`; start follow-up; records PR (decision 24) |
     | 33 | closing | retired (runner) | | done | |
-    | 34 | any but waiting and the end states | abandoned (owner) | | abandoned | log end; `retire --keep` |
+    | 34 | any but waiting and the end states | abandoned (owner) | | abandoned | log `end`; `closeout.py retire T --keep REASON --abandon` with the owner's abandonment reason. Create no ask or hold. |
     | 35 | any but waiting and the end states | no row; timeout; result unknown; agent-failed; launch-failed; install-failed; usage limit | | held | log hold; `docket hold`; start recovery |
-    | 36 | any but waiting and the end states | owner hold (owner) | | held | no recovery agent |
+    | 36 | any but waiting and the end states | owner hold (owner) | | held | log hold; for a stop instruction, `instruct.py stop` |
     | 37 | held | recovery resume (agent) | `resume_at` matches `return_to` | `return_to` | `docket release`; log recovery |
     | 38 | held | recovery owner (agent: filed a question or step) | | held | wait |
     | 39 | held | owner released or answered (owner) | | return_to | log recovery |
+    | 40 | held | owner resume (owner: pending `resume` instruction) | `matching_owner_stop` | return_to | record resume with `instruct.py outcome` and verify the stop hold cleared; log recovery |
+
+    Row 36 starts no recovery agent. `instruct.py stop` owns the interrupt, instruction-linked
+    Docket hold, and stop outcome. For row 40, `matching_owner_stop` requires a pending resume
+    recorded after this build's completed stop, with the ticket still held on `instruction:<stop-id>`
+    for that stop and no newer binding stop. Recheck before acting. Use `instruct.py outcome` for
+    acknowledgement, attempt, completion and reconciliation; it releases the matching hold on
+    completion. Confirm the hold cleared before logging recovery or advancing. Row 39 is for a
+    release or linked answer already observed, not a request to release. While held, leave other
+    pending instructions (including another stop) for the coordinator without emitting a hold or
+    missing-rule fact. This is the held-state exception to decision 25.
+
+    **Row 7 continuation.** Supply the writer a JSON result path per design ticket and the reviewed mockup
+    report. Once the current round's drafts are present, run from the main checkout, for each ticket:
+    `python3 "$D/file-design-question.py" TICKET --draft DRAFT.json --report REVIEWED-REPORT.md` (`D` is the
+    dispatch scripts directory). For a revision add `--supersedes QUESTION` for the replaced proposal, per
+    `to-tickets`. The script accepts only the ticket's reviewed `Image: URL` lines, in order. Exit 0
+    prints `{"ticket": "TICKET", "id": "QUESTION", "status": "open"}` after reading the matching open
+    question back from Docket. Emit `design_question_open` only after that confirmation for every
+    ticket in the round. On refusal, follow the runner's hold path; do not retire. `retire --design-round`
+    still checks the image proofs and accepts open or answered questions.
 
     For rows 27 and 29, `approved` on a recorded build writes `- Approval attempt: ` in
     `loop.md` before checking approval. The JSON names `pull`, `head` and `status` (`started`).
@@ -383,7 +416,30 @@ What moves to the runner, from that evidence:
     - `watch`: `entry_at`, `from`, `coordinator_to`, `runner_to` (null when no row matches), `agree`,
       `facts`, `runner_version`, `factory_digest`;
     - `agent`: `worker`, `harness`, `model`, `terminal`, `round`, `head`, `inputs`;
-    - `result`: `worker`, `path`, `outcome`.
+    - `result`: `worker`, `path`, `outcome`;
+    - `relay_attempt`: `relay_id`, `terminal`;
+    - `relay_delivered`: `relay_id`, `terminal`.
+
+    For rows 15 and 16, use one stable `relay_id` for the build's question, regardless of who
+    answers it. Recover the same ID from the question's durable handoff on restart. Do not change
+    it when the worker or the target build terminal changes. Use a different ID for a different
+    question. `terminal` is the exact `hc` address targeted by the send. Both fields are nonblank,
+    single-line strings without surrounding whitespace. The command adds `at` and `kind`.
+    Do not record the answer text.
+
+    Replay the active build's relay receipts in file order, keyed by `relay_id`:
+
+    | State | Next receipt | New state |
+    |---|---|---|
+    | `unsent` (no receipt) | `relay_attempt` | `ambiguous` |
+    | `ambiguous` | `relay_delivered` for the same terminal | `delivered` |
+
+    No other transition is valid. The command checks this under the loop lock and syncs each
+    receipt to disk before reporting success. Only a successful attempt append authorizes a new
+    `hc send`. Append delivery only after a positive send reply. On restart, `delivered` lets the
+    build return to `return_to` without another send. An unpaired attempt holds with `result-unknown`,
+    even if the runner might have stopped before the send. A lost reply, a failed receipt command,
+    or invalid history does not authorize another send.
 
     Why `loop.md`: it is already the one per-build record. It never rides the build's pull request, and
     it rides the records pull request (factory decision 3), so watch evidence is public and needs no

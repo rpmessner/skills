@@ -2,6 +2,8 @@
 const where: Record<string, string> = {
   none: "No build yet",
   prepared: "Worktree prepared",
+  "startup-failed": "Start attempted, startup not confirmed",
+  "startup-failed after design": "Start attempted after a design round, startup not confirmed",
   design: "Design round, or waiting for the design pick",
   building: "Builder building",
   reviewing: "Coordinator reviewing",
@@ -22,6 +24,8 @@ const steps: Record<string, string> = {
   Prepare: "launch.py prepare",
   SelfStart: "the --self coordinator starts",
   Launch: "launch.py start",
+  StartupFailed: "launch.py start cannot confirm startup",
+  StartupFallback: "launch.py fallback continues the build after a startup limit",
   Restart: "launch.py restart",
   ReviewStart: "launch.py review-start",
   Round: "launch.py round (with or without --sent-back)",
