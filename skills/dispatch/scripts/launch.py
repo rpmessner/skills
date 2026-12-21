@@ -1679,9 +1679,6 @@ class LaunchPermit:
             raise ValueError(f'{self.ticket}: worktree HEAD {head} differs from checked target tip {tip}; {remedy}')
         git(tree, 'rev-parse', '--verify', f'{tip}^{{commit}}')
 
-    def labels(self):
-        return ['--label', f'docket.launch={self.pin["id"]}'] if self.pin else []
-
     def submit(self, tree, name, *, address=None, baseline=None):
         if self.pin is None:
             return
@@ -1809,7 +1806,8 @@ def build_command(ticket, name, tree, own, run_cmd, permit):
     # Reset HTTPS helpers without losing the ordinary Git config needed for local commits.
     return ['hc', 'run', '--bg', '--outlive-parent', '--json', '--name', name,
             '--cwd', tree, '--label', f'ticket={ticket}', '--label', f'herdr.space={name}',
-            *(['--label', f'scope={own}'] if own else []), *permit.labels(),
+            *(['--label', f'scope={own}'] if own else []),
+            *(['--label', f'docket.launch={permit.pin["id"]}'] if permit.pin else []),
             '--', 'env', *(f'-u{key}' for key in unset), f'DEVSERVE_OWNER={name}',
             f'GH_CONFIG_DIR={gh_dir}', f'GIT_SSH_COMMAND={ssh}', 'GIT_TERMINAL_PROMPT=0',
             'GIT_ASKPASS=', 'GIT_CONFIG_COUNT=1', 'GIT_CONFIG_KEY_0=credential.helper',
