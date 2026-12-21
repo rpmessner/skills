@@ -310,8 +310,8 @@ What moves to the runner, from that evidence:
     | 12 | relaunching | started (runner) | | building | |
     | 13 | building | reported (world: message and report file) | | reviewing | log review; start reviewer |
     | 14 | designing, building, correcting | question (world: build message) | | asked | start answerer; `return_to` = from |
-    | 15 | asked | answered (agent, with a citation) | | return_to | relay the answer to the build |
-    | 16 | asked | owner_answered (owner) | | return_to | relay the answer to the build |
+    | 15 | asked | answered (agent, with a citation) | | return_to | relay the answer to the build using decision 23 |
+    | 16 | asked | owner_answered (owner) | | return_to | relay the answer to the build using decision 23 |
     | 17 | reviewing | verdict pass (agent) | visible | trying | log try-it; start presenter |
     | 18 | reviewing | verdict pass (agent) | not visible | writing_pr | log publish; start writer |
     | 19 | reviewing | verdict findings (agent) | | correcting | `launch.py round`; after 3 fix rounds, the `stuckReview` model |
@@ -397,7 +397,30 @@ What moves to the runner, from that evidence:
     - `watch`: `entry_at`, `from`, `coordinator_to`, `runner_to` (null when no row matches), `agree`,
       `facts`, `runner_version`, `factory_digest`;
     - `agent`: `worker`, `harness`, `model`, `terminal`, `round`, `head`, `inputs`;
-    - `result`: `worker`, `path`, `outcome`.
+    - `result`: `worker`, `path`, `outcome`;
+    - `relay_attempt`: `relay_id`, `terminal`;
+    - `relay_delivered`: `relay_id`, `terminal`.
+
+    For rows 15 and 16, use one stable `relay_id` for the build's question, regardless of who
+    answers it. Recover the same ID from the question's durable handoff on restart. Do not change
+    it when the worker or the target build terminal changes. Use a different ID for a different
+    question. `terminal` is the exact `hc` address targeted by the send. Both fields are nonblank,
+    single-line strings without surrounding whitespace. The command adds `at` and `kind`.
+    Do not record the answer text.
+
+    Replay the active build's relay receipts in file order, keyed by `relay_id`:
+
+    | State | Next receipt | New state |
+    |---|---|---|
+    | `unsent` (no receipt) | `relay_attempt` | `ambiguous` |
+    | `ambiguous` | `relay_delivered` for the same terminal | `delivered` |
+
+    No other transition is valid. The command checks this under the loop lock and syncs each
+    receipt to disk before reporting success. Only a successful attempt append authorizes a new
+    `hc send`. Append delivery only after a positive send reply. On restart, `delivered` lets the
+    build return to `return_to` without another send. An unpaired attempt holds with `result-unknown`,
+    even if the runner might have stopped before the send. A lost reply, a failed receipt command,
+    or invalid history does not authorize another send.
 
     Why `loop.md`: it is already the one per-build record. It never rides the build's pull request, and
     it rides the records pull request (factory decision 3), so watch evidence is public and needs no
