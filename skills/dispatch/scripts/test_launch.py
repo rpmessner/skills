@@ -494,7 +494,7 @@ else:
             with self.subTest(ticket=ticket):
                 branch = f'feat/{name}'
                 brief = Path(self.cli('prepare', ticket, '--name', name, '--branch', branch))
-                tree = self.root / name
+                tree = self.tree.parent / name
                 self.assertEqual(self.git('rev-parse', '--show-toplevel', cwd=tree), str(tree))
                 self.assertEqual(self.git('branch', '--show-current', cwd=tree), branch)
                 self.assertIn(f'- Build name: {name}\n', brief.with_name('loop.md').read_text())
@@ -1388,7 +1388,7 @@ else:
                         CAPACITY='{"running":0,"next":["docket-xg4.29"]}')
         self.assertEqual(self.cli('go', 'docket-xg4.29', '--name', name, '--branch', 'feat/footer',
                                   '--from', self.brief_source()).splitlines()[-1], 't9')
-        tree = self.root / name
+        tree = self.tree.parent / name
         self.assertEqual(self.git('rev-parse', '--show-toplevel', cwd=tree), str(tree))
         run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
         self.assertEqual(run[run.index('--cwd') + 1], str(tree))
@@ -1421,7 +1421,7 @@ else:
                                      *options, code=2)
                     self.assertIn('<ticket id>-<slug>', error)
                     self.assertIn('sk-xr6.32-build', error)
-                    self.assertFalse((self.root / name).exists())
+                    self.assertFalse((self.tree.parent / name).exists())
                     self.assertFalse((self.repo / 'builds').exists())
                     self.assertFalse(any(c[:2] in (['docket', 'slot'], ['hc', 'run']) for c in self.calls))
 
