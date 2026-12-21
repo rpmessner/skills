@@ -16,7 +16,7 @@ Rule 1 is the invariant `OnGraph`. Rule 2 is one invariant per place a build can
 
 | Invariant | The build is | The log must say |
 |---|---|---|
-| `StartTracked` | prepared / in or after a design round / building (including send-backs) | `prepare` / `design` / `build` |
+| `StartTracked` | prepared, or its start not confirmed / in or after a design round, or the next build's start not confirmed / building (including send-backs) | `prepare` / `design` / `build` |
 | `ReviewTracked` | in an explicitly started review | `review` |
 | `FixRoundTracked` | in a fix round on review findings | `correct` |
 | `TryItTracked` | in try-it before publish | `try-it` |
@@ -37,23 +37,25 @@ Yes if it changes any row here. The first two rows are generated from the code o
 | `Steps`, `Log`, `RetryLog`, `Exit` | `factory_step`, `_retry_unlogged`, `_warn_unlogged`, `report_unlogged` in `launch.py` (`RETRY_UNLOGGED` generated as `RetryUnlogged`) |
 | `From`, `Allowed` | `record_stage` (its `make`), `classify` in `skills/dispatch/scripts/loop_record.py` |
 | `Prepare`, `SelfStart` | `launch.py` `main` (`prepare`/`go` branch), `prepare`, `check_retired` |
-| `Launch`, `Restart` | `launch.py` `start` (its `factory_step` call), `LIFECYCLE` |
-| `ReviewStart` | `launch.py review-start` |
+| `Launch`, `Restart` | `launch.py` `start` (its `factory_step` call, the ancestry and report checks of a restart), `prepared`, `LIFECYCLE` |
+| `StartupFailed`, `StartupFallback` | `launch.py` `start` (`confirm` fails after the Terminal is recorded), `switch` (its `factory_step` call) |
+| `ReviewStart` | `launch.py` `review_start` (refuses a stage with no `review-start` row) |
 | `Round` | `launch.py` `main` (`round` branch, including `--sent-back`), `prepared`, `prepare_round`; `skills/dispatch/closeout.md` → Try it send-back |
 | `EnterTryIt` | `skills/dispatch/closeout.md` → Try it before publish; `skills/dispatch/SKILL.md` → Factory (`loop_record.py stage` for unscripted steps) |
 | `PublishGates` | `gates`, `read_build`, `review_not_required` in `skills/dispatch/scripts/closeout.py` |
 | `PublishPost` | `closeout.py` `push`, `post_pull_request` |
-| `Approved` | `closeout.py` `approved`, `require_approval` |
+| `Approved` | `closeout.py` `approved` (by ticket, or `--pull` resolved by `build_ticket_for_branch`), `require_approval` |
 | `RetireTicket` | `closeout.py` `check_retire`, `ticket` |
 | `RetireBranch`, `RetireUnchanged`, `RetireDesign` | `closeout.py` `remove_branch`, `check_retire` |
+| `CanRetire`, `SeenAsRound` | `closeout.py` `read_build` (`prepared_only`, `needs_terminal`, `a.mockups`); `launch.py` `start` (writes the Design lines) |
 | `RunPrintedCommand` | `report_unlogged`; `skills/dispatch/SKILL.md` → Factory ("run the commands it prints, in order") |
 
 A new `factory_step` call site, or a new condition on an existing one, is a change to the hand-written rows even when no table changed.
 
-**Sync commit:** `b583e3134e80bdfcbf82d5ea70629fb37c7e1bf1`. The model was last confirmed to describe the code at this commit. To see what moved since:
+**Sync commit:** `07ac1ce87acdef92ee3ef9590092029100a8d27b`. The model was last confirmed to describe the code at this commit. To see what moved since:
 
 ```sh
-git log --oneline b583e3134e80bdfcbf82d5ea70629fb37c7e1bf1..HEAD -- factory/factory.yaml skills/dispatch/scripts/launch.py skills/dispatch/scripts/loop_record.py skills/dispatch/scripts/closeout.py skills/dispatch/SKILL.md
+git log --oneline 07ac1ce87acdef92ee3ef9590092029100a8d27b..HEAD -- factory/factory.yaml skills/dispatch/scripts/launch.py skills/dispatch/scripts/loop_record.py skills/dispatch/scripts/closeout.py skills/dispatch/SKILL.md skills/dispatch/closeout.md
 ```
 
 If that lists commits you did not check with this skill, the pass below may describe old code: ask the user to run `/maintain-formal-verification-skill`.
@@ -81,7 +83,7 @@ About 2 seconds. It rewrites `V/FactoryTables.tla` from the code, runs TLC 1.7.4
    python3 .claude/skills/verify-factory-stage-log/replay.py prepare launch publish published approved publish published
    ```
 
-   Procedure names: `prepare`, `launch`, `launch design round`, `review-start`, `round`, `round sent back`, `publish`, `publish skip review`, `publish visible`, `published`, `approved`, `merged`, `retired`, `abandoned`. `FAIL` before a name makes that procedure's next log write fail; `hand:<stage>` runs the printed command. Steps that log nothing (a commit, Ryan's Approve, the merge) have no word.
+   Procedure names: `prepare`, `launch`, `launch design round`, `review-start`, `round`, `round sent back`, `publish`, `publish skip review`, `publish visible`, `published`, `approved`, `merged`, `retired`, `abandoned`, `startup fallback`, `startup design fallback` (quote the names with spaces). `FAIL` before a name makes that procedure's next log write fail; `hand:<stage>` runs the printed command. Steps that log nothing (a commit, Ryan's Approve, the merge) have no word.
 3. Decide:
    - The replay shows the same log as the path, and each step can really be run in that order (check the guard in the code the table above names): **a bug in the code.** Report it with the path. Do not edit the model, the rules or `known-findings.txt` to make it pass.
    - A step cannot happen in the code (a guard refuses it), or the replay logs something else: **the model is wrong.** Fix the action's guard in `FactoryStageLog.tla` from the code and say what was wrong.
@@ -103,7 +105,12 @@ About 2 seconds. It rewrites `V/FactoryTables.tla` from the code, runs TLC 1.7.4
 
 ## Known findings at the sync commit
 
-No finding is open at this sync commit. Each was replayed on the real code with `replay.py`; each is now fixed.
+Two findings are open. Both were replayed on the real code and reported on 2026-12-21; neither has a ticket yet. Their lines are in `known-findings.txt`.
+
+- **D. Open.** A startup fallback after a design round logs nothing. `FACTORY_STEPS` has `('startup fallback', 'prepare')` and no row for `design`, and a build prepared after a design round is at `design` when it starts. Path: a design round is launched and retired, the real build is prepared, `launch.py start` cannot confirm startup, `launch.py fallback` continues the build. The log stays at `design` through publish, Approve, merge and retire, and `review-start` refuses the build. A `round` followed by a `restart` then logs `design → build` in the middle of a fix round. Replay: `prepare "launch design round" prepare "startup fallback" publish published approved merged retired` logs nothing after `prepare → design`. While D is open, any other break that leaves an after-pick build at `design` prints the same lines and reads as `KNOWN`.
+- **E. Open.** A design round whose startup was never confirmed is retired with no log entry (`closeout.py retire --design-round --discard-design-branch`), so the log stays at `prepare`. The ticket's next `launch.py prepare` then logs `prepare → select`, which is off-graph. Replay: `prepare prepare`.
+
+Fixed:
 
 - **A. Fixed by sk-xr6.8.** A republish or a send-back round after `approved` was not logged. `factory.yaml` now has the edge `integrate → review` (a failed merge or a sent-back pull request needs review and a fresh Approve). `FACTORY_STEPS` logs `publish`, `publish visible` and `round` from `integrate` along that edge. Replay `prepare launch publish published approved publish published` now logs `integrate → review → publish → merge-approval`. Its lines were removed from `known-findings.txt`.
 - **B. Fixed by sk-xr6.9.** A fix round after publish's gates pass logs `publish → review → correct`.
@@ -117,13 +124,18 @@ Assumed, not checked:
 - The CLI interprets docket routing and the Design record correctly. `PublishGates` explores both skip and normal routing for a non-visible build; a visible build takes only the normal route. The publish CLI tests check the routing input and the gate evidence at the pushed head.
 - For an explicitly logged try-it before publish, `review-start` records review and the coordinator records `try-it` by hand. `EnterTryIt` models that manual write succeeding. Publish can still fill missing stages in lazily. Other manual writes only replay the commands from an exit report, in order before the next procedure.
 - A process that is killed never reaches its exit report. Its warning names the stage that failed; the coordinator checks that stage in the log before anything else. The model does not cover a kill, and the retry is per process: a later process does not retry what an earlier one left unlogged.
-- `approved <ticket>` runs only while the pull request waits for Approve or was already verified; no fix round or publish after the merge; a build is retired only after it launched.
+- `approved` runs only while the pull request waits for Approve or was already verified; no fix round, `review-start` or publish after the merge.
+- `round` and publish run only on a build whose startup was confirmed. `prepared()` also lets `round` through after an unconfirmed start, where it would log nothing.
+- `restart` runs only while the builder owes a report (building, in a fix round, in a design round) or after an unconfirmed start.
 - Each action's guard matches its procedure's real checks. These are hand-written from the code in the table.
 
 Not covered:
 - The docket stage against the log, and the half-written retry in `loop_record._append_entry`.
 - Two procedures at once on one ticket (`factory_step` reads the stage before it takes the loop lock).
 - Events (`fallback`, `recovery`, `hold`, `needs-coordinator`), `launch.py resume` and `brief`, the tally arithmetic.
+- A start whose `hc run` fails before a Terminal is recorded (`Launch: attempted`, no Terminal): neither `restart` nor `fallback` can pick it up.
+- Review verdicts and heads on the stage moves (`review=`, `head=`, `HEAD_MOVES`, `REVIEW_EXITS`, check entries), and `record_stage` refusing a second `end`.
+- `closeout.py` `tip-merge`, `regate`, `queue` and `hand-over`: they change the pull request head or merge it and log no stage.
 - The other state tables: `LIFECYCLE` and `STARTUP` in `launch.py`, `QUEUE` in `merge_queue.py`, `PLANS` in `closeout.py`.
 - Whether an approval is real: `require_approval` and the pinned merge command.
 - Builds prepared before the factory (no stage log), and the `--also` tickets of a build.
