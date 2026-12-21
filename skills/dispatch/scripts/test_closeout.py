@@ -102,7 +102,11 @@ elif tool == 'gh':
                 start_new_session=True, text=True)
             assert holder.stdout.readline().strip() == 'locked'
             holder.stdout.close()
-        print(os.getenv('PRS','[]'))
+        if '--head' in args and '--limit' in args and 'PRS' not in os.environ:
+            print(json.dumps([] if os.getenv('NO_PR') else [
+                dict(headRefName='feat/demo', state=os.getenv('STATE', 'MERGED'))]))
+        else:
+            print(os.getenv('PRS','[]'))
     elif args[:2] in (['pr','create'], ['pr','edit']):
         (root/'body').write_bytes(Path(args[args.index('--body-file')+1]).read_bytes())
         print(os.environ['URL'])
@@ -4263,6 +4267,92 @@ class FactoryStageTest(CloseoutTest):
         self.assert_retired_without_changes(out, build_name='x-1-build')
         self.assertNotIn('remove_terminals', out)
         self.assertEqual(self.stage_log(), before)
+
+    def abandoned_published_build(self):
+        self.prepare('--self')
+        self.git(self.tree, 'commit', '-qm', 'superseded', '--allow-empty')
+        tip = self.git(self.tree, 'rev-parse', 'HEAD')
+        self.git(self.tree, 'push', '-q', 'origin', 'feat/demo')
+        self.env.update(STATE='CLOSED', PR_HEAD=tip)
+        self.by_hand('end')
+        self.calls.write_text('')
+        return tip
+
+    def test_retire_keep_abandon_removes_a_published_branch_with_a_closed_pull(self):
+        tip = self.abandoned_published_build()
+
+        self.cli('retire', 'x-1', '--keep', 'owner abandoned', '--abandon')
+
+        self.assertFalse(self.tree.exists())
+        self.assertFalse(self.git(self.repo, 'branch', '--list', 'feat/demo'))
+        self.assertEqual(self.git(self.remote, 'rev-parse', 'refs/heads/feat/demo'), tip)
+
+    def test_retire_keep_abandon_removes_a_published_branch_without_a_pull(self):
+        tip = self.abandoned_published_build()
+        self.env['NO_PR'] = '1'
+
+        self.cli('retire', 'x-1', '--keep', 'owner abandoned', '--abandon')
+
+        self.assertFalse(self.tree.exists())
+        self.assertFalse(self.git(self.repo, 'branch', '--list', 'feat/demo'))
+        self.assertEqual(self.git(self.remote, 'rev-parse', 'refs/heads/feat/demo'), tip)
+
+    def test_retire_keep_abandon_refuses_an_unpublished_commit_with_a_closed_pull(self):
+        published = self.abandoned_published_build()
+        self.git(self.tree, 'commit', '-qm', 'local only', '--allow-empty')
+        tip = self.git(self.tree, 'rev-parse', 'HEAD')
+
+        out = self.cli('retire', 'x-1', '--keep', 'owner abandoned', '--abandon', code=2)
+
+        self.assertIn(f'commits not on origin: {tip}\n', out)
+        self.assertEqual(self.git(self.tree, 'rev-parse', 'HEAD'), tip)
+        self.assertEqual(self.git(self.repo, 'rev-parse', 'refs/heads/feat/demo'), tip)
+        self.assertEqual(self.git(self.remote, 'rev-parse', 'refs/heads/feat/demo'), published)
+        self.assertNotIn('hc kill ', self.calls.read_text())
+
+    def test_retire_keep_abandon_refuses_a_stale_remote_tracking_ref(self):
+        tip = self.abandoned_published_build()
+        self.git(self.remote, 'update-ref', '-d', 'refs/heads/feat/demo')
+        self.git(self.repo, 'config', 'remote.origin.fetch', '+refs/heads/main:refs/remotes/origin/main')
+
+        out = self.cli('retire', 'x-1', '--keep', 'owner abandoned', '--abandon', code=2)
+
+        self.assertIn(f'commits not on origin: {tip}\n', out)
+        self.assertEqual(self.git(self.tree, 'rev-parse', 'HEAD'), tip)
+        self.assertEqual(self.git(self.repo, 'rev-parse', 'refs/heads/feat/demo'), tip)
+        self.assertNotIn('hc kill ', self.calls.read_text())
+        self.assertEqual(self.git(self.repo, 'rev-parse', 'origin/feat/demo'), tip)
+
+    def test_retire_keep_abandon_checks_origin_in_the_linked_code_repo(self):
+        code, remote = self.root/'src', self.root/'src.git'
+        self.git(self.root, 'clone', '-q', '--bare', self.repo, remote)
+        self.git(self.root, 'clone', '-q', remote, code)
+        self.git(code, 'config', 'user.name', 'test')
+        self.git(code, 'config', 'user.email', 'test@example.org')
+        self.git(self.repo, 'worktree', 'remove', self.tree)
+        self.git(code, 'worktree', 'add', '-qb', 'feat/demo', self.tree)
+        self.env.update(CODE_CWD=str(code), BRANCHES=json.dumps(dict(
+            code_repo=str(code), work_branch='main', default_branch='main')))
+        tip = self.abandoned_published_build()
+
+        self.cli('retire', 'x-1', '--keep', 'owner abandoned', '--abandon')
+
+        self.assertFalse(self.tree.exists())
+        self.assertFalse(self.git(code, 'branch', '--list', 'feat/demo'))
+        self.assertTrue(self.git(self.repo, 'branch', '--list', 'feat/demo'))
+        self.assertEqual(self.git(remote, 'rev-parse', 'refs/heads/feat/demo'), tip)
+
+    def test_retire_keep_abandon_refuses_a_published_branch_with_an_open_pull(self):
+        tip = self.abandoned_published_build()
+        self.env['PRS'] = json.dumps([dict(headRefName='feat/demo', state=state) for state in ('CLOSED', 'OPEN')])
+
+        out = self.cli('retire', 'x-1', '--keep', 'owner abandoned', '--abandon', code=2)
+
+        self.assertIn('OPEN pull request for feat/demo', out)
+        self.assertEqual(self.git(self.tree, 'rev-parse', 'HEAD'), tip)
+        self.assertEqual(self.git(self.repo, 'rev-parse', 'refs/heads/feat/demo'), tip)
+        self.assertEqual(self.git(self.remote, 'rev-parse', 'refs/heads/feat/demo'), tip)
+        self.assertNotIn('hc kill ', self.calls.read_text())
 
     def test_retire_keep_abandon_keeps_existing_waits_after_merge(self):
         self.prepare('--self')
