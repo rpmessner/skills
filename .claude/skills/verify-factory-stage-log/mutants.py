@@ -16,6 +16,22 @@ def drop_row(key):
     return apply
 
 
+def set_row(key, stages):
+    """Add a row, or change the stages of one that exists."""
+    def apply():
+        missing = object()
+        saved = launch.FACTORY_STEPS.get(key, missing)
+        launch.FACTORY_STEPS[key] = stages
+
+        def restore():
+            if saved is missing:
+                del launch.FACTORY_STEPS[key]
+            else:
+                launch.FACTORY_STEPS[key] = saved
+        return restore
+    return apply
+
+
 def drop_edge(frm, to):
     def apply():
         real = loop_record.stage_graph
@@ -30,15 +46,32 @@ def drop_edge(frm, to):
     return apply
 
 
+def drop_abandon_wildcard():
+    real = loop_record.stage_graph
+
+    def broken(*args, **kwargs):
+        graph = real(*args, **kwargs)
+        return graph._replace(wildcard=graph.wildcard - {'end'})
+
+    loop_record.stage_graph = broken
+    return lambda: setattr(loop_record, 'stage_graph', real)
+
+
 MUTANTS = (
+    ('OnGraph', 'factory.yaml loses the wildcard to end used by runner abandon', drop_abandon_wildcard),
     ('OnGraph', 'factory.yaml loses the edge merge-approval -> review', drop_edge('merge-approval', 'review')),
     ('OnGraph', 'factory.yaml loses the edge build -> publish', drop_edge('build', 'publish')),
     ('StartTracked', "FACTORY_STEPS loses ('launch', 'prepare')", drop_row(('launch', 'prepare'))),
     ('StartTracked', "FACTORY_STEPS loses ('startup fallback', 'prepare')",
      drop_row(('startup fallback', 'prepare'))),
-    ('ReviewTracked', "FACTORY_STEPS loses ('review-start', 'build')", drop_row(('review-start', 'build'))),
+    ('OnGraph', "FACTORY_STEPS gains ('launch', 'correct'): a restart in a fix round logs correct -> build",
+     set_row(('launch', 'correct'), ('build',))),
+    # review-start refuses a stage that has no row, so a lost row is not a wrong log; a wrong row is.
+    ('ReviewTracked', "FACTORY_STEPS ('review-start', 'build') logs publish, not review",
+     set_row(('review-start', 'build'), ('publish',))),
     ('StartTracked', "FACTORY_STEPS loses ('round sent back', 'review')", drop_row(('round sent back', 'review'))),
-    ('FixRoundTracked', "FACTORY_STEPS loses ('round', 'build')", drop_row(('round', 'build'))),
+    # Not ('round', 'build'): its line, a fix round with the log at build, is open finding D in known-findings.txt.
+    ('FixRoundTracked', "FACTORY_STEPS loses ('round', 'review')", drop_row(('round', 'review'))),
     ('StartTracked', "FACTORY_STEPS loses ('round', 'try-it')", drop_row(('round', 'try-it'))),
     ('StartTracked', "FACTORY_STEPS loses ('round sent back', 'try-it')", drop_row(('round sent back', 'try-it'))),
     ('PublishTracked', "FACTORY_STEPS loses ('publish', 'build')", drop_row(('publish', 'build'))),
