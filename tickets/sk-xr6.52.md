@@ -2,7 +2,7 @@
 id: sk-xr6.52
 title: "Runner row 11 launches the real build in three steps and loses the design round's runner records"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-21
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-21
+close_reason: "Merged in PR 299 at 1bc34f3: launch.py prepare keeps Runner lines and prepare --from takes the after_pick slot before writing; seven gates passed at the published head."
+stage: "end"
 ---
 
 ## For you
