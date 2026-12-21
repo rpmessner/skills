@@ -598,7 +598,7 @@ def available_model(ticket, requested, *, prefer=None, harness=None, retry_build
     return fallback.choose(ticket, fallback.catalog(harnesses), marks, requested, harness=harness, prefer=prefer)
 
 
-def launch_worker(name, ticket, round_number, packet):
+def launch_worker(name, ticket, round_number, packet, *, scratch):
     if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9.-]*', ticket) or round_number < 1:
         raise ValueError('worker requires a valid ticket and positive round')
     parent = os.environ.get('HC_TERMINAL_ID')
@@ -659,7 +659,9 @@ def launch_worker(name, ticket, round_number, packet):
         run = ['pi', '--model', model, '--thinking', effort, '-e', str(guard), prompt]
     result = json.loads(output('hc', 'run', '--bg', '--json', '--parent', parent, '--cwd', tree,
                                '--label', f'ticket={ticket}', '--label', f'runner.worker={name}',
-                               '--label', f'runner.round={round_number}', '--', 'env', *run, timeout=60))
+                               '--label', f'runner.round={round_number}',
+                               *(['--label', 'scratch=1'] if scratch else []),
+                               '--', 'env', *run, timeout=60))
     address = result['address']
     if not isinstance(address, str) or not address.strip():
         raise ValueError('missing hc run address')
@@ -2329,6 +2331,7 @@ def main():
     worker.add_argument('ticket')
     worker.add_argument('--round', type=int, default=1)
     worker.add_argument('--packet', type=Path, help='file for the worker to read in its first turn')
+    worker.add_argument('--scratch', action='store_true', help='mark the worker terminal as scratch')
     model = commands.add_parser('model', help='manage the host default for new builds')
     actions = model.add_subparsers(dest='action')
     actions.add_parser('show', help='show default and live build launch models')
@@ -2375,7 +2378,7 @@ def main():
         command.add_argument('ticket')
     args = parser.parse_args()
     if args.command == 'worker':
-        return launch_worker(args.worker, args.ticket, args.round, args.packet)
+        return launch_worker(args.worker, args.ticket, args.round, args.packet, scratch=args.scratch)
     if args.command == 'model':
         if args.action == 'set':
             raise ValueError('model set is gone: change harness.model in factory/workers/builder/worker.md; '
