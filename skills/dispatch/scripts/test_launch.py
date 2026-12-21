@@ -905,6 +905,17 @@ else:
         self.assertEqual(self.loop.read_bytes(), before)
         self.assertFalse((self.docs / 'brief-r2.md').exists())
 
+    def test_real_build_refuses_a_round_brief_with_mockups_only(self):
+        self.env.update(MARKED='demo-1', QUESTION=json.dumps(QUESTION))
+        self.park(design=LINE)
+        self.brief = Path(self.cli('round', 'demo-1'))
+        self.fill('Design round: mockups only')
+        self.log.write_text('')
+
+        self.unchanged('start', 'Design: expected')
+        self.assertIn('- Design: ' + LINE + '\n', self.loop.read_text())
+        self.assertFalse(any(c[:2] in (['hc', 'run'], ['hc', 'send']) for c in self.calls))
+
     def test_round_rechecks_head(self):
         self.park()
         self.brief = Path(self.cli('round', 'demo-1'))
@@ -2096,7 +2107,32 @@ else:
         self.assertNotIn('Launch:', self.loop.read_text())
         self.assertEqual(self.cli('start', 'demo-1'), 't9')
         self.assertIn('- Design: Design round: mockups only', self.loop.read_text())
-        self.unchanged('round', 'design round')
+
+    def test_round_starts_after_a_finished_design_round(self):
+        self.env['MARKED'] = 'demo-1'
+        self.park(design='Design round: mockups only')
+        self.env['TERMINALS'] = '[{"address":"t9","name":"demo-1-build","state":"finished"}]'
+        source = self.root / 'findings.md'
+        source.write_text('## This round\nRevise the mockups.')
+
+        self.assertEqual(self.cli('round', 'demo-1', '--from', source).splitlines()[-1], 't10')
+        self.assertIn('## Design\nDesign round: mockups only\n', (self.docs / 'brief-r2.md').read_text())
+        self.assertIn('- Design: Design round: mockups only\n', self.loop.read_text())
+        self.assertEqual(self.docket_stage(), 'design')
+
+    def test_round_sends_findings_to_an_idle_design_round(self):
+        self.env['MARKED'] = 'demo-1'
+        self.live_build('idle', design='Design round: mockups only')
+        self.slots()
+        self.grants(('demo-1', 'fix_round', '2099-01-01T00:00:00Z'))
+        source = self.root / 'findings.md'
+        source.write_text('## This round\nRevise the mockups.')
+
+        self.assertEqual(self.cli('round', 'demo-1', '--from', source).splitlines()[-1], 't9')
+        brief = self.docs / 'brief-r2.md'
+        self.assertIn('## Design\nDesign round: mockups only\n', brief.read_text())
+        self.assertEqual([c for c in self.calls if c[:2] in (['hc', 'run'], ['hc', 'send'])],
+                         [['hc', 'send', 't9', self.prompt(brief)]])
 
     def test_design_round_brief_names_evidence_path(self):
         self.prepare()
