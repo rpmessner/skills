@@ -651,11 +651,7 @@ def _runner_row_edges(row, sources, target, owners, abandon, label, errors):
         errors.append(f"{label}: reenter requires a concrete stage self-edge")
         return set()
     if target in {"return_to", "target"}:
-        if (target == "return_to" and all(state in RUNNER_INTERRUPTS for state in sources)) or (
-            target == "target" and sources == ["held"] and row.get("guard") == "return_to_or_edge"
-        ):
-            # Recovery's named guard constrains its dynamic target to return_to or an
-            # existing edge. It cannot stand in for a concrete row that covers an edge.
+        if target == "return_to" and all(state in RUNNER_INTERRUPTS for state in sources):
             return set()
         errors.append(f"{label}: invalid dynamic target '{target}'")
         return set()
@@ -673,7 +669,7 @@ def _runner_row_edges(row, sources, target, owners, abandon, label, errors):
                 and source_stage not in {"start", "end"}):
             continue  # The house abandon route is not a blueprint edge and cannot cover one.
         if source_stage is None:
-            errors.append(f"{label}: interrupt '{state}' must leave via return_to or guarded recovery")
+            errors.append(f"{label}: interrupt '{state}' must leave via return_to")
         elif via is not None:
             moves.update(((source_stage, via), (via, target_stage)))
         elif source_stage != target_stage or reenter:
@@ -763,6 +759,8 @@ def _check_runner(manifest, blueprint, edges, errors):
         if not sources:
             errors.append(f"{label}: from must name at least one state")
         target = row.get("to")
+        if "recovery_resume" in events and target != "return_to":
+            errors.append(f"{label}: destination must be 'return_to'")
         for state in [*sources, target]:
             if not _nonempty(state):
                 errors.append(f"{label}: from and to must name states")
