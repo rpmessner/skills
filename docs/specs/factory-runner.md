@@ -276,7 +276,7 @@ What moves to the runner, from that evidence:
     | --- | --- |
     | (before start) | `waiting` |
     | prepare | `briefing`, `launching` (`launch.py` logs select and prepare together) |
-    | design | `designing`, `design_review`, `design_pick`, `rebriefing`, `relaunching` |
+    | design | `designing`, `design_review`, `writing_design_question`, `filing_design_question`, `design_pick`, `rebriefing`, `relaunching` |
     | build | `building` |
     | review | `reviewing` |
     | correct | `correcting` |
@@ -302,7 +302,9 @@ What moves to the runner, from that evidence:
     | 4 | launching | started (runner) | visible and not yet picked | designing | |
     | 5 | designing | images (world: build message) | | designing | start presenter: copy reviewed PNGs to `pr-assets`, send the SHA to the build |
     | 6 | designing | reported (world) | | design_review | start reviewer on the mockups |
-    | 7 | design_review | verdict pass (agent) | | design_pick | `closeout.py retire --design-round`; start writer for the pictured design question |
+    | 7 | design_review | verdict pass (agent) | | writing_design_question | start writer for the pictured design question |
+    | 7a | writing_design_question | design_question_written (agent) | | filing_design_question | `file_design_question` |
+    | 7b | filing_design_question | design_question_open (runner) | clear | design_pick | `closeout.py retire --design-round` |
     | 8 | design_review | verdict findings (agent) | | designing | `launch.py round` |
     | 9 | design_pick | picked (owner) | | rebriefing | start briefer for the real build |
     | 10 | design_pick | revise (owner) | | designing | design round through `launch.py` |
@@ -346,6 +348,16 @@ What moves to the runner, from that evidence:
     release or linked answer already observed, not a request to release. While held, leave other
     pending instructions (including another stop) for the coordinator without emitting a hold or
     missing-rule fact. This is the held-state exception to decision 25.
+
+    **Row 7 continuation.** Supply the writer a JSON result path per design ticket and the reviewed mockup
+    report. Once the current round's drafts are present, run from the main checkout, for each ticket:
+    `python3 "$D/file-design-question.py" TICKET --draft DRAFT.json --report REVIEWED-REPORT.md` (`D` is the
+    dispatch scripts directory). For a revision add `--supersedes QUESTION` for the replaced proposal, per
+    `to-tickets`. The script accepts only the ticket's reviewed `Image: URL` lines, in order. Exit 0
+    prints `{"ticket": "TICKET", "id": "QUESTION", "status": "open"}` after reading the matching open
+    question back from Docket. Emit `design_question_open` only after that confirmation for every
+    ticket in the round. On refusal, follow the runner's hold path; do not retire. `retire --design-round`
+    still checks the image proofs and accepts open or answered questions.
 
     Rules, in the owner's words, checked by TLC on the pack's model:
     1. No build leaves waiting without Go.
