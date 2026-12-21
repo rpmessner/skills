@@ -38,10 +38,11 @@ clean_runtime_dirs = LAUNCH['clean_runtime_dirs']
 FOOTER = '🤖 Generated with [Claude Code](https://claude.com/claude-code)'
 TRAILER = 'Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>'
 DEFAULT_GATE_TIMEOUT = 1800
+CLOSEOUT_GIT_LOCK_TIMEOUT = 180
 GATE_KILL_GRACE = 2
 
 
-def gate_timeout_seconds(value):
+def positive_seconds(value):
     try:
         seconds = float(value)
     except ValueError as exc:
@@ -220,7 +221,8 @@ def run(*args, cwd=None):
 def git_phase(a):
     global CODE
     records = a.command == 'records'
-    with SYNC['locked_project'](records=records, expected=getattr(a, 'project', None)) as project:
+    with SYNC['locked_project'](records=records, expected=getattr(a, 'project', None),
+                                git_lock_timeout=a.git_lock_timeout) as project:
         a.project = project
         CODE = None if records else project[0]
         yield
@@ -778,7 +780,7 @@ def write_pending(pending, ids):
 
 
 def pending_tickets(a, phase):
-    phase.enter_context(ask.git_lock())
+    phase.enter_context(ask.git_lock(a.git_lock_timeout))
     with ExitStack() as reservation, ExitStack() as queue:
         try:
             # Only publishers compete for the reservation. Retire can append during gates.
@@ -2512,11 +2514,16 @@ def main():
     records.add_argument('--list', action='store_true', help='show paths and counts without publishing')
     records.add_argument('--folder', action='append', choices=FOLDERS, help='limit to this folder (repeatable)')
     a = parser.parse_args()
+    a.git_lock_timeout = ask.GIT_LOCK_TIMEOUT
     if a.command in ('gate', 'publish'):
         try:
-            a.gate_timeout = gate_timeout_seconds(a.gate_timeout)
+            a.gate_timeout = positive_seconds(a.gate_timeout)
         except ValueError as exc:
             parser.exit(2, f'refused: --gate-timeout {exc}\n')
+        try:
+            a.git_lock_timeout = positive_seconds(os.getenv('DISPATCH_GIT_LOCK_TIMEOUT', CLOSEOUT_GIT_LOCK_TIMEOUT))
+        except ValueError as exc:
+            parser.exit(2, f'refused: DISPATCH_GIT_LOCK_TIMEOUT {exc}\n')
     if a.command == 'records' and not a.list and not (a.ticket and a.title):
         records.error('--ticket and --title are required unless listing')
     if a.command == 'retire':
