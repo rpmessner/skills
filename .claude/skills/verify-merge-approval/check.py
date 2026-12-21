@@ -5,7 +5,7 @@ a rule breaks. Exit 0: no rule breaks. Exit 1: a rule breaks. Exit 2: the check 
 could not run or checked nothing.
 
   VerifiedPin    `approved` prints a merge command only for a verified commit
-  ApprovedMerge  a merge the guard lets through lands only on an approved (direct or carried) or records-only commit
+  ApprovedMerge  a merge the guard lets through lands only on a commit docket allowed
   ExactRecord    both guards take only the exact approval record docket documents
   ExactGates     `approved <ticket>` takes only a passing gates.json for that commit
   ChecksPass     `approved` takes only a check list with no failed or unfinished check
@@ -128,7 +128,7 @@ class Checker:
             return
         pin = pin[1]
         if pin not in world.was_allowed:
-            yield 'pins a commit without direct approval, carried approval or records-only permission'
+            yield 'pins a commit without an allowing verdict from docket'
         if pin not in world.was_head:
             yield f'pins a commit that was never the head of the open pull request into {w.BASE}'
         if pin not in world.was_green:
@@ -156,8 +156,7 @@ class Checker:
                 world.merge(pin)
             self.count('ApprovedMerge  gh pr merge, any pin', world.merged)
             if world.merged and world.merged not in world.was_allowed:
-                self.report('ApprovedMerge', 'a merge lands without direct approval, carried approval '
-                            'or records-only permission', world)
+                self.report('ApprovedMerge', 'a merge lands without an allowing verdict from docket', world)
         for start, form, pin in itertools.product(w.starts(), forms, w.HEADS):
             for _ in schedules(lambda pick: run(start, form.format(pin), pin, pick)):
                 pass
@@ -165,7 +164,7 @@ class Checker:
     # Rules checked for every answer in a list, in a world where everything else is in order.
 
     def one(self, rule, label, exact, setup, *, ticket, guard=False, guard_may_refuse=False):
-        good = w.Start((A, True, w.BASE, frozenset({A}), frozenset({A}), A, frozenset(), False, 'open', 'none'))
+        good = w.Start((A, True, w.BASE, frozenset({A}), frozenset({A}), A, frozenset(), False, 'open', 'none', None))
         world = w.World(good, self.folder)
         setup(world)
         self.answer_result(rule, label, 'closeout.py approved', self.approved(world, ticket)[0], exact, world)
@@ -205,6 +204,16 @@ class Checker:
             text = json.dumps(record)
             self.one('ExactRecord', text, exact, lambda world: setattr(world, 'docket_answer', text.encode()),
                      ticket=False, guard=True)
+        for reason in w.TYPED_REASONS:
+            verdict = dict(ok, reason=reason)
+            for change, exact in (({}, True), (dict(approved_at=None), True), (dict(approved_at=w.AT), False),
+                                  (dict(head=B), False), (dict(pull=URL + '0'), False),
+                                  (dict(approved=False), False), (dict(reason='type_unknown'), False),
+                                  (dict(approved_head=B), False)):
+                text = json.dumps(dict(verdict, **change))
+                for ticket in (False, True):
+                    self.one('ExactRecord', text, exact, lambda world: setattr(world, 'docket_answer', text.encode()),
+                             ticket=ticket, guard=not ticket)
         carried = dict(ok, reason='approval_carried', approved_head=B, approved_at=w.AT)
         variants = [carried, dict(carried, approved_at=None), {k: v for k, v in carried.items() if k != 'approved_at'}]
         invalid = [dict(carried, approved_head=s) for s in (None, '', B[:39], B.upper(), 'g' * 40, True)]
@@ -310,6 +319,7 @@ def collect(closeout=None, hook=None, changes=2, rules=RULES):
     with tempfile.TemporaryDirectory() as folder:
         folder = Path(folder).resolve()
         (folder / 'builds' / w.TICKET).mkdir(parents=True)
+        (folder / '.git').mkdir()  # approved <ticket> stores its local typed observation here.
         os.chdir(folder)
         os.environ.clear()  # the guard copies the environment on every read; nothing here runs a program
         try:

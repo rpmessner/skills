@@ -3,9 +3,9 @@ id: sk-zss.2
 title: "Dispatch follows project type: prototyping skips review; notice after a typed merge"
 type: task
 status: open
-priority: 2
+priority: 1
 parent: sk-zss
-blocked_by: ["docket-bzn","dot-hfs","sk-zss.1"]
+blocked_by: ["docket-bzn","dot-hfs","sk-zss.1","sk-zss.3"]
 related: []
 supersedes: []
 discovered_from: null
@@ -13,6 +13,7 @@ labels: []
 created: 2026-12-19
 closed: null
 close_reason: null
+stage: "correct"
 ---
 
 ## For you
@@ -35,3 +36,7 @@ Medium.
 
 ## Visual change
 No
+
+## Notes
+- 2026-12-19 user: From sk-zss.1's build: only build→review and review→publish record head. A fix round's correct→review move doesn't. review→publish still records the final head; if the verdict needs the gate at head after a fix round, add correct→review to HEAD_MOVES here.
+- 2026-12-20 user: 2026-12-20 coordinator: in scope here, from dotfiles' dot-hfs build. closeout.py keeps its own verdict allowlist (owner_approved, records_only, near lines 1109 and 1154) and refuses type_personal and type_prototyping. Let approved and require_approval accept docket's typed reasons. Extend .claude/skills/verify-merge-approval (world.py, check.py, mutants.py) so its model covers both typed reasons: merge only at the head docket allowed, and only when docket says that typed reason. Pi and agy delegate to the dotfiles hook, so they need nothing.

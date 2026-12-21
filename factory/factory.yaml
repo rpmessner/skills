@@ -466,8 +466,8 @@ x-runner:
     - from: held
       event: recovery_resume
       source: agent
-      guard: return_to_or_edge # target is return_to or on an edge from its stage.
-      to: target
+      guard: return_to_only # resume_at must match the interrupted state; normal rows use the records at the next read.
+      to: return_to
       effects:
         - docket_release
         - log_recovery
