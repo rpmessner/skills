@@ -40,11 +40,12 @@ From(s) == IF s \in {"none", "end"} THEN "start" ELSE s
 \* loop_record.classify
 Allowed(f, t) == <<f, t>> \in Edges \/ (f # "start" /\ t \in Wildcard)
 
-\* launch.py factory_step: FACTORY_STEPS.get((procedure, current),
-\* FACTORY_STEPS.get((procedure, '*'), ())); a build with an empty log is only
-\* ever extended by prepare.
-Steps(proc, s) ==
+\* launch.py _steps_after: the guarded row wins if review can be skipped.
+\* factory_step only extends a build with an empty log at prepare.
+Steps(proc, s, skipReview) ==
   IF s = "none" /\ proc # "prepare" THEN <<>>
+  ELSE IF skipReview /\ <<proc, s, "skip review">> \in DOMAIN StepRows THEN
+    StepRows[<<proc, s, "skip review">>]
   ELSE IF <<proc, s>> \in DOMAIN StepRows THEN StepRows[<<proc, s>>]
   ELSE IF <<proc, "*">> \in DOMAIN StepRows THEN StepRows[<<proc, "*">>]
   ELSE <<>>
@@ -58,8 +59,8 @@ Last(s, seq) == IF seq = <<>> THEN s ELSE seq[Len(seq)]
 
 \* factory_step logs the stages in order. A write that fails stops the procedure:
 \* the failed stage and every later stage wait in the process's unlogged list.
-Log(proc) ==
-  LET seq == Steps(proc, stage) IN
+LogWithRoute(proc, skipReview) ==
+  LET seq == Steps(proc, stage, skipReview) IN
   \/ /\ stage' = Last(stage, seq)
      /\ logged' = Entries(stage, seq)
      /\ UNCHANGED <<faults, repair, unlogged>>
@@ -72,12 +73,14 @@ Log(proc) ==
           /\ unlogged' = unlogged \o SubSeq(seq, i, Len(seq))
      /\ UNCHANGED repair
 
+Log(proc) == LogWithRoute(proc, FALSE)
+
 \* launch.py _retry_unlogged, then factory_step's own steps. Retries stop at the
 \* first failure; the own steps are then planned behind the pending stages
 \* (written by no one now) from the last pending stage. The seq below is the
 \* pending stages followed by those own steps, in order.
 RetryLog(proc) ==
-  LET own == Steps(proc, Last(stage, unlogged))
+  LET own == Steps(proc, Last(stage, unlogged), FALSE)
       seq == unlogged \o own IN
   \/ /\ stage' = Last(stage, seq)
      /\ logged' = Entries(stage, seq)
@@ -207,11 +210,14 @@ EnterTryIt ==
   /\ UNCHANGED <<kind, tree, launched, commits, visible, pr, approval, builds, faults, unlogged, repair>>
 
 \* closeout.py publish through its gates step; read_build refuses design rounds.
-PublishGates ==
+\* Whether a known non-visible build gets a literal false from docket is external
+\* to this model. All other routes (including unknown) keep review.
+PublishGates(skipReview) ==
   /\ Idle /\ tree /\ launched /\ kind \notin Rounds /\ pr # "merged"
+  /\ skipReview => ~visible
   /\ commits' = TRUE
   /\ pos' = "publishing"
-  /\ Log(IF visible THEN "publish visible" ELSE "publish")
+  /\ LogWithRoute(IF visible THEN "publish visible" ELSE "publish", skipReview)
   /\ UNCHANGED <<kind, tree, launched, visible, pr, approval, builds>>
 
 \* closeout.py publish, push and pull_request. Not taking this step is a
@@ -294,7 +300,8 @@ Next ==
   \/ \E k \in {"build", "self", "round", "selfround"}, v \in BOOLEAN : Prepare(k, v)
   \/ SelfStart \/ Launch \/ StartupFailed \/ StartupFallback \/ Restart \/ Work \/ ReviewStart \/ EnterTryIt
   \/ \E sentBack \in BOOLEAN : Round(sentBack)
-  \/ PublishGates \/ PublishPost \/ OwnerApproves \/ Approved \/ Merge
+  \/ \E skipReview \in BOOLEAN : PublishGates(skipReview)
+  \/ PublishPost \/ OwnerApproves \/ Approved \/ Merge
   \/ RetireTicket \/ RetireBranch \/ RetireUnchanged \/ RetireDesign
   \/ Exit \/ RunPrintedCommand \/ Finished
 
