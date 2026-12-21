@@ -62,8 +62,10 @@ def main(steps):
             before = len(entries())
             if step.startswith('hand:'):
                 loop_record.record_stage(TICKET, step[5:], reason='replay', evidence='replay', foreman='t1')
-            elif any(step == procedure for procedure, _ in launch.FACTORY_STEPS):
-                launch.factory_step(TICKET, step, reason='replay', evidence='replay')
+            elif step == 'publish skip review' or any(step == key[0] for key in launch.FACTORY_STEPS):
+                skip_review = step == 'publish skip review'
+                launch.factory_step(TICKET, 'publish' if skip_review else step,
+                                    reason='replay', evidence='replay', skip_review=skip_review)
                 launch.report_unlogged()  # each procedure is its own process: its recovery prints now
             else:
                 sys.exit(f'replay: {step!r} is not a procedure in FACTORY_STEPS')

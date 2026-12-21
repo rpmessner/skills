@@ -116,6 +116,10 @@ elif tool == 'gh':
                               isCrossRepository=bool(os.getenv('FORK')),baseRefName=os.getenv('PR_BASE','main'))))
     else: sys.exit(95)
 elif tool == 'docket':
+    if args == ['repo', 'review-routing', '--json']:
+        assert Path.cwd() == root/'demo'
+        print(os.getenv('REVIEW_ROUTING', '{"project_type":null,"needs_review":null}'))
+        sys.exit(int(os.getenv('REVIEW_ROUTING_EXIT', '0')))
     if args == ['guard','paths','--json'] or args == ['pull','checkout',os.environ['URL'],'--json']:
         key = 'GUARD' if args[0] == 'guard' else 'CHECKOUT'
         if key not in os.environ:
@@ -2533,7 +2537,11 @@ fi
             dict(command='true', exit=0, time='2026-12-15T12:00:00+00:00')])))
         self.assertIn('publish again', self.cli('approved', 'x-1', code=2))
         self.receipt.unlink()
-        self.assertIn('closeout.py regate x-1 --gate', self.cli('approved', 'x-1', code=2))
+        for target in (('x-1',), ('--pull', PULL)):
+            with self.subTest(target=target):
+                error = self.cli('approved', *target, code=2)
+                self.assertIn('closeout.py regate x-1 --gate', error)
+                self.assertNotIn('gh pr merge', error)
 
     def test_approved_accepts_only_the_recorded_document_paths(self):
         self.advance_base()
@@ -2960,8 +2968,12 @@ fi
         self.approval_build()
         (self.docs/'loop.md').unlink()
         self.receipt.unlink()
-        self.assertEqual(self.cli('approved', '--pull', PULL),
-                         f'approved {PULL}\ngh pr merge 7 --merge --repo demo/alpha --match-head-commit {HEAD}\n')
+        for reason in ('owner_approved', 'records_only'):
+            with self.subTest(reason=reason):
+                self.env['RECORD'] = json.dumps(dict(json.loads(RECORD), reason=reason, approved_at=None))
+                self.assertEqual(self.cli('approved', '--pull', PULL),
+                                 f'approved {PULL}\ngh pr merge 7 --merge --repo demo/alpha --match-head-commit {HEAD}\n')
+        self.assertFalse((self.docs/'loop.md').exists())
         self.env['RECORD'] = RECORD + ' garbage'
         self.assertIn('press Approve', self.cli('approved', '--pull', PULL, code=2))
         for url in (PULL+'/', PULL+'?x', PULL[:-1]+'07', PULL.replace('https:', 'http:')):
@@ -3549,7 +3561,7 @@ class FactoryStageTest(CloseoutTest):
         self.assertFalse((self.root/'runs').exists())
         self.assertEqual(self.checks(), [])
 
-    def test_publish_logs_review_publish_and_merge_approval(self):
+    def test_publish_logs_review_publish_and_merge_approval_for_unknown_routing(self):
         self.prepare('--self')
         self.assertEqual([s[:2] for s in self.stages()], [('start', 'select'), ('select', 'prepare'),
                                                           ('prepare', 'build')])
@@ -3558,6 +3570,73 @@ class FactoryStageTest(CloseoutTest):
                          [('build', 'review'), ('review', 'publish'), ('publish', 'merge-approval')])
         self.assertTrue(all(s[2] == 'allowed' for s in self.stages()))
         self.assertEqual(json.loads((self.root/'stages').read_text())['x-1'], 'merge-approval')
+
+    def test_prototyping_publish_skips_review_with_gate_evidence_at_pushed_head(self):
+        self.prepare('--self')
+        self.env['REVIEW_ROUTING'] = '{"project_type":"prototyping","needs_review":false}'
+        self.cli(*PUBLISH, '--gate', 'true')
+        self.assertEqual(self.stages()[3:], [('build', 'publish', 'allowed'),
+                                             ('publish', 'merge-approval', 'allowed')])
+        head = self.git(self.remote, 'rev-parse', 'feat/demo')
+        self.assertEqual([(e['check'], e['head'], e['result'], e['stage'], e['evidence'])
+                          for e in self.checks()], [('gate', head, 'pass', 'build', 'builds/x-1/gates.json')])
+
+    def test_publish_keeps_review_when_docket_requires_it(self):
+        self.prepare('--self')
+        self.env['REVIEW_ROUTING'] = '{"project_type":"production","needs_review":true}'
+        self.cli(*PUBLISH, '--gate', 'true')
+        self.assertEqual(self.stages()[3:], [('build', 'review', 'allowed'), ('review', 'publish', 'allowed'),
+                                             ('publish', 'merge-approval', 'allowed')])
+
+    def test_publish_keeps_review_when_routing_errors_even_with_false_output(self):
+        self.prepare('--self')
+        self.env.update(REVIEW_ROUTING='{"project_type":"prototyping","needs_review":false}',
+                        REVIEW_ROUTING_EXIT='2')
+        self.cli(*PUBLISH, '--gate', 'true')
+        self.assertEqual(self.stages()[3], ('build', 'review', 'allowed'))
+
+    def test_publish_keeps_review_when_needs_review_is_zero(self):
+        self.prepare('--self')
+        self.env['REVIEW_ROUTING'] = '{"project_type":"prototyping","needs_review":0}'
+        self.cli(*PUBLISH, '--gate', 'true')
+        self.assertEqual(self.stages()[3], ('build', 'review', 'allowed'))
+
+    def test_prototyping_visible_publish_keeps_review_and_try_it(self):
+        self.prepare('--self')
+        loop = self.docs/'loop.md'
+        loop.write_text(loop.read_text().replace('- Design: None: nothing a user sees changes.\n', ''))
+        self.report.write_text('Visible build report')
+        self.env['REVIEW_ROUTING'] = '{"project_type":"prototyping","needs_review":false}'
+        _, _, body, _, _ = self.design_body(self.git(self.repo, 'rev-parse', 'HEAD'))
+        self.body.write_text(body)
+        self.cli(*PUBLISH, '--gate', 'true')
+        self.assertEqual(self.stages()[3:], [('build', 'review', 'allowed'), ('review', 'try-it', 'allowed'),
+                                             ('try-it', 'publish', 'allowed'),
+                                             ('publish', 'merge-approval', 'allowed')])
+
+    def test_prototyping_fix_round_keeps_review_from_correct(self):
+        self.use_real_documents()
+        brief = Path(self.prepare())
+        brief.write_text(re.sub(r'<<FILL: (.*?)>>', 'Verified fixture.', brief.read_text())
+                         .replace('## Design\nVerified fixture.', NONVISUAL.rstrip()))
+        self.launch('start', 'x-1')
+        self.report.write_text('First report')
+        self.env['REVIEW_ROUTING'] = '{"project_type":"prototyping","needs_review":false}'
+        self.cli(*PUBLISH, '--gate', 'false', code=1)
+        self.assertEqual(self.stages()[-1], ('prepare', 'build', 'allowed'))
+        self.terms.write_text('[]')
+        self.env.update(SLOT='1', SLOT_JOB='fix_round', SLOT_REPLY='{"state":"granted"}')
+        findings = self.root/'findings.md'
+        findings.write_text('## This round\nFix the failed gate.')
+        self.launch('round', 'x-1', '--from', findings)
+        (self.docs/'report-r2.md').write_text('Corrected report')
+        self.cli(*PUBLISH, '--gate', 'true')
+        self.assertEqual(self.stages()[3:], [('build', 'review', 'allowed'), ('review', 'correct', 'allowed'),
+                                             ('correct', 'review', 'allowed'), ('review', 'publish', 'allowed'),
+                                             ('publish', 'merge-approval', 'allowed')])
+        head = self.git(self.remote, 'rev-parse', 'feat/demo')
+        self.assertEqual([(e['check'], e['head'], e['result'], e['stage']) for e in self.checks()[-2:]],
+                         [('gate', head, 'pass', 'correct'), ('review', head, 'pass', 'review')])
 
     def test_review_start_records_entry_before_publish_without_duplicating_it(self):
         self.prepare('--self')
@@ -3593,8 +3672,9 @@ class FactoryStageTest(CloseoutTest):
                          [('gate', head, 'pass', 'build'), ('review', head, 'pass', 'review')])
         self.assertTrue(all('tested' not in e for e in checks))
 
-    def test_publish_carries_a_gate_pass_across_a_tree_unchanged_merge_and_documents(self):
+    def test_prototyping_publish_carries_gate_pass_across_a_tree_unchanged_merge_and_documents(self):
         self.prepare('--self')
+        self.env['REVIEW_ROUTING'] = '{"project_type":"prototyping","needs_review":false}'
         self.git(self.repo, 'commit', '-qm', 'new base', '--allow-empty')
         self.git(self.repo, 'push', '-q', 'origin', 'main')
         start = self.git(self.tree, 'rev-parse', 'HEAD')
@@ -3604,8 +3684,9 @@ class FactoryStageTest(CloseoutTest):
         head = self.git(self.remote, 'rev-parse', 'feat/demo')
         self.assertNotEqual(head, start)
         self.assertEqual((self.root/'runs').read_text().splitlines(), [start])
-        self.assertEqual([(e['head'], e.get('tested')) for e in self.checks() if e['check'] == 'gate'],
-                         [(start, None), (head, start)])
+        self.assertEqual([(e['check'], e['head'], e.get('tested'), e['result']) for e in self.checks()],
+                         [('gate', start, None, 'pass'), ('gate', head, start, 'pass')])
+        self.assertEqual(self.stages()[3], ('build', 'publish', 'allowed'))
 
     def test_publish_reruns_instead_of_carrying_when_the_initial_merge_changes_the_tree(self):
         self.prepare('--self')
@@ -3673,6 +3754,35 @@ class FactoryStageTest(CloseoutTest):
         self.assertEqual(self.stages()[-1], ('merge-approval', 'integrate', 'allowed'))
         self.cli('approved', 'x-1')
         self.assertEqual(self.stages()[-1][:2], ('merge-approval', 'integrate'))  # A rerun logs nothing new.
+
+    def test_approved_pull_logs_the_pinned_integrate_row(self):
+        self.approval_build()
+        self.by_hand('review', 'publish', 'merge-approval')
+        self.assertIn(f'gh pr merge 7 --merge --repo demo/alpha --match-head-commit {HEAD}',
+                      self.cli('approved', '--pull', PULL).splitlines())
+        entry = self.stage_log()[-1]
+        self.assertEqual((entry['from'], entry['to'], entry['graph']), ('merge-approval', 'integrate', 'allowed'))
+        self.assertEqual(entry['evidence'], f'{PULL} at {HEAD}')
+        self.cli('approved', 'x-1')
+        self.assertEqual(self.stage_log()[-1], entry)
+        self.assertEqual(self.stages().count(('merge-approval', 'integrate', 'allowed')), 1)
+
+    def test_approved_pull_saves_typed_verdict_for_retire(self):
+        self.approval_build()
+        self.by_hand('review', 'publish', 'merge-approval')
+        self.env['RECORD'] = json.dumps(dict(json.loads(RECORD), reason='type_personal', approved_at=None))
+        self.cli('approved', '--pull', PULL)
+        receipt = self.repo/'.git/dispatch-typed-verdict-x-1.json'
+        self.assertEqual(json.loads(receipt.read_text()), dict(pull=PULL, head=HEAD, reason='type_personal'))
+
+    def test_approved_pull_does_not_substitute_a_different_pr_for_the_branch(self):
+        self.approval_build()
+        self.by_hand('review', 'publish', 'merge-approval')
+        self.env['PRS'] = json.dumps([dict(self.pr, url=PULL+'0')])
+        out = self.cli('approved', '--pull', PULL, code=2)
+        self.assertIn('requested pull does not match the recorded build PR', out)
+        self.assertNotIn('gh pr merge', out)
+        self.assertEqual(self.stages()[-1][:2], ('publish', 'merge-approval'))
 
     def test_records_only_merge_logs_integrate(self):
         self.approval_build()

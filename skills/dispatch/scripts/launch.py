@@ -668,8 +668,8 @@ def launch_worker(name, ticket, round_number, packet):
 
 
 # Where each dispatch procedure moves a build in the factory (factory/factory.yaml):
-# (procedure, last logged stage) -> stages to log in order; '*' is any other stage.
-# Whether a step is allowed comes from the factory graph through loop_record, never from here.
+# (procedure, last logged stage[, guard]) -> stages to log in order; '*' is any other stage.
+# A matching guarded row wins over the unguarded row. The graph comes from loop_record.
 FACTORY_STEPS = {
     ('prepare', '*'): ('select', 'prepare'),
     ('prepare', 'design'): (),  # The real build or next mockup round after a design round.
@@ -699,6 +699,7 @@ FACTORY_STEPS = {
     ('round sent back', 'merge-approval'): ('review', 'build'),
     ('round sent back', 'publish'): ('review', 'build'),
     ('round sent back', 'integrate'): ('review', 'build'),
+    ('publish', 'build', 'skip review'): ('publish',),
     ('publish', 'build'): ('review', 'publish'),
     ('publish', 'correct'): ('review', 'publish'),
     ('publish', 'review'): ('publish',),
@@ -821,7 +822,7 @@ def _retry_unlogged(ticket, pending):
     return remaining
 
 
-def factory_step(ticket, procedure, *, reason, evidence, head=None, review=None):
+def factory_step(ticket, procedure, *, reason, evidence, head=None, review=None, skip_review=False):
     """Log the stage changes a procedure made. Phase 1 refuses nothing: a failure only warns.
     A stage this process could not log is retried by the next factory_step in the same process; what is
     still unlogged when the process exits is printed as recovery commands.
@@ -841,14 +842,14 @@ def factory_step(ticket, procedure, *, reason, evidence, head=None, review=None)
         _keep_unlogged(ticket, pending)
         if pending:
             # The log cannot take this procedure's steps yet: plan them behind the pending stages.
-            stages = _steps_after(procedure, pending[-1]['to'])
+            stages = _steps_after(procedure, pending[-1]['to'], skip_review=skip_review)
             entries = _entries(stages, reason, evidence, foreman, pending[-1]['to'], head, review)
             _keep_unlogged(ticket, pending + [dict(e, error='an earlier stage is still unlogged') for e in entries])
             return
         current, recorded = logged_stage(ticket)
     if current is None and procedure != 'prepare':
         return  # A build with an empty log is only ever extended by prepare.
-    stages = _steps_after(procedure, current)
+    stages = _steps_after(procedure, current, skip_review=skip_review)
     entries = _entries(stages, reason, evidence, foreman, current, head, review)
     prev = current
     for index, planned in enumerate(entries):
@@ -868,7 +869,9 @@ def factory_step(ticket, procedure, *, reason, evidence, head=None, review=None)
         prev = to
 
 
-def _steps_after(procedure, current):
+def _steps_after(procedure, current, *, skip_review=False):
+    if skip_review and (procedure, current, 'skip review') in FACTORY_STEPS:
+        return FACTORY_STEPS[procedure, current, 'skip review']
     return FACTORY_STEPS.get((procedure, current), FACTORY_STEPS.get((procedure, '*'), ()))
 
 
@@ -1839,9 +1842,11 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
             claim_failed = False
             if not resuming:
                 # The new terminal changes pickup to building. Use the pre-launch snapshot.
-                unclaimed = {row['id'] for row in ready if row.get('pickup') == 'unclaimed'}
+                claimable = {row['id'] for row in ready
+                             if row.get('pickup') in ('unclaimed', 'granted', 'waiting_for_slot')
+                             and row.get('status') != 'in_progress'}
                 for target in tickets:
-                    if target not in unclaimed:
+                    if target not in claimable:
                         continue
                     try:
                         output('docket', 'update', target, '--status', 'in_progress')
@@ -2312,11 +2317,10 @@ def prepare_build(args, *, after_pick_granted=False):
         factory_step(args.ticket, 'launch design round' if round_ else 'launch',
                      reason='the coordinator builds its own change', evidence=f'--self worktree {args.name}')
     if args.command == 'go' and args.self:
-        # The coordinator is the writer; without a claim the ticket reads as unworked Go.
-        ready = json.loads(output('docket', 'ready', '--go', '--json'))
-        unclaimed = {row['id'] for row in ready if row.get('pickup') == 'unclaimed'}
+        # Pickup reflects slot state, and siblings may not be in ready --go at all.
         for target in [args.ticket, *args.also]:
-            if target in unclaimed:
+            shown = json.loads(output('docket', 'show', target, '--json'))
+            if shown['status'] != 'in_progress':
                 output('docket', 'update', target, '--status', 'in_progress')
     return checked_model
 
