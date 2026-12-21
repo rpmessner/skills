@@ -1,7 +1,11 @@
+from contextlib import contextmanager
 import json
 import os
 import re
+import shlex
 from pathlib import Path
+import shlex
+import signal
 import subprocess
 import sys
 import tempfile
@@ -116,6 +120,10 @@ elif tool == 'gh':
                               isCrossRepository=bool(os.getenv('FORK')),baseRefName=os.getenv('PR_BASE','main'))))
     else: sys.exit(95)
 elif tool == 'docket':
+    if args == ['repo', 'review-routing', '--json']:
+        assert Path.cwd() == root/'demo'
+        print(os.getenv('REVIEW_ROUTING', '{"project_type":null,"needs_review":null}'))
+        sys.exit(int(os.getenv('REVIEW_ROUTING_EXIT', '0')))
     if args == ['guard','paths','--json'] or args == ['pull','checkout',os.environ['URL'],'--json']:
         key = 'GUARD' if args[0] == 'guard' else 'CHECKOUT'
         if key not in os.environ:
@@ -156,7 +164,9 @@ elif tool == 'docket':
         os.environ['PATH'] = os.environ['DOCKET_PATH']
         os.execvp('docket', ['docket', *args])
     elif args == ['check', '--all', '--json']:
-        print(os.getenv('CHECK_ALL', '{"valid":true,"errors":[]}'))
+        report = json.loads(os.getenv('CHECK_ALL', '{"valid":true,"errors":[]}'))
+        print(json.dumps(report))
+        sys.exit(0 if report['valid'] else 2)
     elif args[:2] == ['doc', 'path']:
         docs = Path.cwd()/'builds'/args[3]
         suffix = '-r2' if '--next' in args and args[2] in ('brief','report') and (docs/'report.md').exists() else ''
@@ -309,6 +319,7 @@ class CloseoutTest(unittest.TestCase):
                         GIT_CONFIG_NOSYSTEM='1', PATH=f'{self.root}:/usr/bin:/bin',
                         URL=URL, ANSWERS=json.dumps([self.answer]))
         self.env.pop('HC_TERMINAL_ID', None)  # Never inherit the runner's real Herdr address.
+        self.env.pop('DISPATCH_GIT_LOCK_TIMEOUT', None)
         for name in ('docket', 'hc', 'devserve', 'gh', 'pi'):
             exe = self.root / name
             exe.write_text(f'#!{sys.executable}\n' + FAKE)
@@ -355,10 +366,10 @@ class CloseoutTest(unittest.TestCase):
     def git(self, cwd, *args):
         return subprocess.check_output(['git', *args], cwd=cwd, env=self.env, text=True).strip()
 
-    def cli(self, *args, code=0):
+    def cli(self, *args, code=0, timeout=None):
         # Dispatch must work on hosts with no third-party Python packages.
         p = subprocess.run([sys.executable, '-S', SCRIPT, *args], cwd=self.repo, env=self.env,
-                           text=True, capture_output=True)
+                           text=True, capture_output=True, timeout=timeout)
         output = p.stdout + p.stderr
         self.assertEqual(p.returncode, code, output)
         if code == 2:
@@ -1232,7 +1243,7 @@ class CloseoutTest(unittest.TestCase):
         template = (SCRIPT.parents[1]/'brief-template.md').read_text()
         fills.write_text(''.join(f'## {heading}\n{pick if heading == "Design" else heading}\n'
                                  for heading in re.findall(r'<<FILL: (.*?)>>', template)))
-        go = ('go', 'x-1', '--name', 'build', '--branch', 'feat/demo', '--from', str(fills))
+        go = ('go', 'x-1', '--name', 'x-1-build', '--branch', 'feat/demo', '--from', str(fills))
         loop = self.docs/'loop.md'
         previous = loop.read_text()
         self.assertIn('closeout.py retire x-1 --design-round', self.launch(*go, code=2))
@@ -1242,7 +1253,8 @@ class CloseoutTest(unittest.TestCase):
         self.assertIn('archived as archive/feat/demo', self.cli('retire', 'x-1', '--design-round'))
         self.assertEqual(self.git(self.repo, 'rev-parse', 'refs/heads/archive/feat/demo'), tip)
         self.assertEqual(self.launch(*go).splitlines()[-1], 't1')
-        self.assertEqual((self.tree/'code').read_text(), 'old')
+        # The after-pick build gets the default sibling folder named for it.
+        self.assertEqual((self.root/'x-1-build'/'code').read_text(), 'old')
         self.assertEqual(self.stage_log()[-1]['to'], 'build')
         self.assertEqual(json.loads(self.terms.read_text())[0]['state'], 'live')
 
@@ -1257,7 +1269,9 @@ class CloseoutTest(unittest.TestCase):
 
     def test_retire_keeps_a_live_answered_design_round(self):
         self.answered_round()
-        self.terms.write_text(json.dumps(self.terminals))
+        launched = json.loads(self.terms.read_text())
+        launched[0]['state'] = 'live'
+        self.terms.write_text(json.dumps(launched))
         terms = self.terms.read_text()
         refusal = self.cli('retire', 'x-1', '--design-round', code=2)
         self.assertIn('live terminal t1', refusal)
@@ -1409,6 +1423,40 @@ No'''
         self.assertNotIn('NOTES.md', out)
         self.assertEqual(self.git(self.tree, 'status', '--short'), '')
 
+    def test_restart_with_archived_attempt_publishes_current_records(self):
+        brief = Path(self.prepare())
+        brief.write_text(NONVISUAL)
+        self.launch('start', 'x-1')
+        self.terms.write_text('[]')  # The first attempt stopped without a report.
+        loop = self.docs / 'loop.md'
+        snapshot = loop.read_text()
+        archive = self.root / '.local/state/dispatch/abandoned/demo/x-1/1'
+        archive.mkdir(parents=True)
+        (archive / 'brief.md').write_text(brief.read_text())
+        (archive / 'loop.md').write_text(snapshot)
+
+        self.launch('restart', 'x-1')
+        self.assertIn('previous terminal t1', loop.read_text())
+        self.report.write_text('verified after restart')
+        self.assertIn(URL, self.publish())
+
+        published = self.git(self.remote, 'ls-tree', '-r', '--name-only', 'feat/demo', 'builds/x-1')
+        self.assertEqual(published.splitlines(), ['builds/x-1/brief.md', 'builds/x-1/pr.md', 'builds/x-1/report.md'])
+        self.assertEqual(self.git(self.remote, 'show', 'feat/demo:builds/x-1/report.md'), 'verified after restart')
+        self.assertEqual((archive / 'brief.md').read_text(), NONVISUAL)
+        self.assertEqual((archive / 'loop.md').read_text(), snapshot)
+
+    def test_publish_refuses_abandoned_attempt_with_recovery_hint(self):
+        stray = 'builds/x-1/abandoned-2026-12-17/brief.md'
+        (self.repo / stray).parent.mkdir()
+        (self.repo / stray).write_text('abandoned brief')
+        self.env['CHECK_ALL'] = json.dumps(dict(valid=False, errors=[dict(
+            file=stray, reason='not a document layout path', command='docket doc path brief x-1')]))
+        out = self.publish(1)
+        self.assertIn(f'{stray}: not a document layout path', out)
+        self.assertIn('recovery.md → Abandoned attempt records', out)
+        self.assertEqual(self.git(self.tree, 'status', '--short'), '')
+
     def test_publish_accepts_design_pack_under_evidence(self):
         self.use_real_documents_with_stray_notes()
         evidence = self.docs / 'evidence'
@@ -1528,7 +1576,9 @@ No'''
 
     def test_keep_requires_one_form_before_any_calls(self):
         for args in [(), ('--step', 'Try', '--question', 'OK?'), ('--step', ' '),
-                     ('--waits-on', 'owner'), ('--question', 'OK?', '--copy', 'run')]:
+                     ('--waits-on', 'owner'), ('--question', 'OK?', '--copy', 'run'),
+                     ('--abandon', '--step', 'Try'), ('--abandon', '--question', 'OK?'),
+                     ('--abandon', '--waits-on', 'x-4')]:
             with self.subTest(args=args):
                 out = self.cli(*KEEP, *args, code=2)
                 self.assertEqual(len(out.splitlines()), 1)
@@ -2095,6 +2145,40 @@ No'''
         self.cli(*PUBLISH, '--gate', command, '--gate', 'true')
         self.assertEqual((self.root/'runs').read_text().splitlines(), ['ran'] * 4)
 
+    @contextmanager
+    def hold_main_checkout(self, seconds):
+        with subprocess.Popen([sys.executable, '-c',
+                               'import fcntl, os, sys, time; fd = os.open(".git/objects", os.O_RDONLY); '
+                               'fcntl.flock(fd, fcntl.LOCK_EX); print("locked", flush=True); '
+                               'time.sleep(float(sys.argv[1]))', str(seconds)],
+                              cwd=self.repo, stdout=subprocess.PIPE, text=True) as holder:
+            try:
+                self.assertEqual(holder.stdout.readline().strip(), 'locked')
+                yield
+            finally:
+                if holder.poll() is None:
+                    holder.terminate()
+
+    def test_gate_waits_past_five_seconds_for_the_main_checkout(self):
+        with self.hold_main_checkout(7):
+            output = self.cli('gate', 'x-1', '--gate', 'touch "$HOME/ran"', timeout=20)
+        self.assertEqual(output.count('waiting for main checkout lock'), 1)
+        self.assertTrue((self.root/'ran').is_file())
+
+    def test_publish_waits_past_five_seconds_for_the_main_checkout(self):
+        with self.hold_main_checkout(7):
+            output = self.cli(*PUBLISH, '--gate', 'true', timeout=20)
+        self.assertEqual(output.count('waiting for main checkout lock'), 1)
+        self.assertIn(URL, output)
+
+    def test_gate_refuses_when_its_main_checkout_wait_expires(self):
+        self.env['DISPATCH_GIT_LOCK_TIMEOUT'] = '0.2'
+        with self.hold_main_checkout(15):
+            output = self.cli('gate', 'x-1', '--gate', 'touch "$HOME/ran"', code=2, timeout=10)
+        self.assertEqual(output.count('waiting for main checkout lock'), 1)
+        self.assertIn('main checkout lock busy after 0.2s; retry', output)
+        self.assertFalse((self.root/'ran').exists())
+
     def test_gate_uses_local_tracking_ref_when_origin_is_unreachable(self):
         base = self.work_branch()
         tip = self.git(self.tree, 'rev-parse', 'HEAD')
@@ -2137,10 +2221,11 @@ No'''
         self.git(clone, 'push', '-q', 'origin', f'HEAD:refs/side/{name}')
         return self.git(clone, 'rev-parse', 'HEAD')
 
-    def moving_gate(self, ref, *tips):
-        """A gate that records each run and moves origin's ref to the next tip on each of its first runs."""
+    def moving_gate(self, ref, *tips, record_head=False):
+        """Record each run and move origin's ref to the next tip on each of the first runs."""
         (self.root/'moves').write_text(''.join(f'{tip}\n' for tip in tips))
-        return ('echo ran >> "$HOME/runs"; tip=$(head -n1 "$HOME/moves"); sed -i 1d "$HOME/moves"; '
+        log = 'git rev-parse HEAD' if record_head else 'echo ran'
+        return (f'{log} >> "$HOME/runs"; tip=$(head -n1 "$HOME/moves"); sed -i 1d "$HOME/moves"; '
                 f'[ -z "$tip" ] || git -C "$HOME/origin.git" update-ref refs/heads/{ref} "$tip"')
 
     def test_publish_merges_a_base_moved_during_gates_and_reruns_them_once(self):
@@ -2209,6 +2294,8 @@ No'''
         self.assertIn('failed at merge_moved_base main: base moved; sync and recapture', out)
         self.assertEqual((self.root/'runs').read_text().splitlines(), ['ran'])
         self.assertIn('CONFLICT', out)
+        self.assertIn('could not merge the new base; base moves absorbed: 0', out)
+        self.assertIn('Rerun: ', out)
         self.assertEqual(self.git(self.remote, 'branch', '--list', 'feat/demo'), '')
         self.assertFalse((self.root/'body').exists())
         self.assertFalse(Path(self.git(self.tree, 'rev-parse', '--git-path', 'MERGE_HEAD')).exists())
@@ -2217,12 +2304,39 @@ No'''
         record = json.loads((self.docs/'gates.json').read_text())
         self.assertEqual(record['tip'], self.git(self.tree, 'rev-parse', 'HEAD'))
 
-    def test_publish_stops_when_the_base_moves_again_during_the_rerun(self):
+    def test_publish_opens_a_pull_after_two_base_moves(self):
         first = self.side_commit('first', 'one', '1')
-        second = self.side_commit('second', 'two', '2', parent='origin/main')
-        out = self.cli(*PUBLISH, '--gate', self.moving_gate('main', first, second), code=1)
-        self.assertIn('failed at push feat/demo: base moved; sync and recapture', out)
-        self.assertEqual((self.root/'runs').read_text().splitlines(), ['ran'] * 2)
+        second = self.side_commit('second', 'two', '2', parent=first)
+        command = self.moving_gate('main', first, second, record_head=True)
+        out = self.cli(*PUBLISH, '--gate', command, '--gate', 'true')
+        self.assertIn(URL, out)
+        self.assertEqual(self.calls.read_text().count('gh pr create'), 1)
+        pushed = self.git(self.remote, 'rev-parse', 'feat/demo')
+        self.assertEqual(self.git(self.remote, 'rev-parse', f'{pushed}^2'), second)
+        self.assertEqual(self.git(self.remote, 'rev-parse', f'{pushed}^1^2'), first)
+        self.assertEqual((self.root/'runs').read_text().splitlines(),
+                         [self.git(self.remote, 'rev-parse', f'{pushed}{suffix}') for suffix in ('^1^1', '^1', '')])
+        record = json.loads((self.docs/'gates.json').read_text())
+        self.assertEqual((record['tip'], record['base']), (pushed, second))
+        self.assertNotIn('tested', record)
+        self.assertEqual([(g['command'], g['exit']) for g in record['gates']], [(command, 0), ('true', 0)])
+
+    def test_publish_stops_at_the_configured_base_move_limit(self):
+        first = self.side_commit('first', 'one', '1')
+        second = self.side_commit('second', 'two', '2', parent=first)
+        command = self.moving_gate('main', first, second, record_head=True)
+        args = ('publish', 'x-1', '--title', "Demo's pull request", '--max-base-moves', '1',
+                '--gate', command, '--gate', 'true')
+        out = self.cli(*args, code=1)
+        self.assertIn('base-move limit reached (1); base moves absorbed: 1', out)
+        rerun, = [line.removeprefix('Rerun: ') for line in out.splitlines() if line.startswith('Rerun: ')]
+        self.assertEqual(shlex.split(rerun), [sys.executable, str(SCRIPT), *args])
+        head = self.git(self.tree, 'rev-parse', 'HEAD')
+        self.assertEqual(self.git(self.tree, 'rev-parse', 'HEAD^2'), first)
+        self.assertEqual((self.root/'runs').read_text().splitlines(),
+                         [self.git(self.tree, 'rev-parse', 'HEAD^1'), head])
+        record = json.loads((self.docs/'gates.json').read_text())
+        self.assertEqual((record['tip'], record['base']), (head, first))
         self.assertEqual(self.git(self.remote, 'branch', '--list', 'feat/demo'), '')
         self.assertNotIn('gh pr create', self.calls.read_text())
 
@@ -2234,6 +2348,8 @@ No'''
         moved = self.side_commit('moved', 'other', 'from main')
         out = self.cli(*PUBLISH, '--gate', self.moving_gate('main', moved), code=1)
         self.assertIn('failed at push feat/demo: base moved; sync and recapture', out)
+        self.assertIn('captured evidence needs the current base; base moves absorbed: 0', out)
+        self.assertIn('Rerun: ', out)
         self.assertEqual((self.root/'runs').read_text().splitlines(), ['ran'])
         self.assertEqual(self.git(self.remote, 'branch', '--list', 'feat/demo'), '')
 
@@ -2262,6 +2378,117 @@ No'''
         self.assertIn('0.5', log)
         self.assertIn('before', log)
         self.assertIn(command, log)
+
+    @staticmethod
+    def process_running(pid):
+        try:
+            state = Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[0]
+        except FileNotFoundError:
+            return False
+        return state != 'Z'
+
+    @contextmanager
+    def running_gate(self):
+        # The child ignores TERM and closes its output. Waiting only for the gate
+        # shell or its output pipes would miss it.
+        child_code = ('import os, signal, time; from pathlib import Path; '
+                      'signal.signal(signal.SIGTERM, signal.SIG_IGN); '
+                      '(Path.home()/"pids").write_text(f"{os.getppid()} {os.getpid()}"); time.sleep(60)')
+        command = (f'{shlex.quote(sys.executable)} -c {shlex.quote(child_code)} '
+                   '</dev/null >/dev/null 2>&1 & wait')
+        caller = subprocess.Popen([sys.executable, '-S', SCRIPT, 'gate', 'x-1', '--gate', command],
+                                  cwd=self.repo, env=self.env, start_new_session=True,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        pids = self.root/'pids'
+        try:
+            deadline = time.monotonic() + 10
+            while not (pids.exists() and pids.read_text().strip()):
+                self.assertIsNone(caller.poll(), 'caller exited before starting the gate')
+                self.assertLess(time.monotonic(), deadline, 'gate did not start')
+                time.sleep(.01)
+            gate, child = map(int, pids.read_text().split())
+            self.assertEqual(os.getpgid(child), gate)
+            yield caller, gate, child
+        finally:
+            if caller.poll() is None:
+                caller.kill()
+            caller.wait(timeout=10)
+            if pids.exists() and pids.read_text().strip():
+                gate, child = map(int, pids.read_text().split())
+                if self.process_running(gate) or self.process_running(child):
+                    try:
+                        os.killpg(gate, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                self.wait_for_gate_exit(gate, child)
+                pids.unlink()
+
+    def wait_for_gate_exit(self, gate, child):
+        deadline = time.monotonic() + 8
+        while self.process_running(gate) or self.process_running(child):
+            self.assertLess(time.monotonic(), deadline, f'cancelled gate survived (PIDs {gate}, {child})')
+            time.sleep(.02)
+
+    @unittest.skipUnless(sys.platform == 'linux', 'Linux process lifetime')
+    def test_gate_forwards_caller_sigterm_to_stubborn_child(self):
+        with self.running_gate() as (caller, gate, child):
+            caller.send_signal(signal.SIGTERM)
+            self.assertNotEqual(caller.wait(timeout=10), 0)
+            self.wait_for_gate_exit(gate, child)
+        self.assertFalse((self.docs/'gates.json').exists())
+        self.cli('gate', 'x-1', '--gate', 'true')
+
+    @unittest.skipUnless(sys.platform == 'linux', 'Linux parent-death signal')
+    def test_gate_reports_the_previous_supervisor_after_caller_sigkill(self):
+        with self.running_gate() as (caller, gate, child):
+            status = Path(f'/proc/{gate}/stat').read_text().rsplit(')', 1)[1].split()
+            supervisor = int(status[1])
+            caller.kill()
+            self.assertEqual(caller.wait(timeout=10), -signal.SIGKILL)
+            self.wait_for_gate_exit(gate, child)
+            deadline = time.monotonic() + 5
+            while self.process_running(supervisor):
+                self.assertLess(time.monotonic(), deadline, 'gate supervisor did not exit')
+                time.sleep(.02)
+        out = self.cli('gate', 'x-1', '--gate', 'true', code=2)
+        self.assertIn(f'interrupted gate supervisor PID {supervisor}', out)
+        self.assertFalse((self.docs/'gates.json').exists())
+        self.cli('gate', 'x-1', '--gate', 'true')
+
+    @unittest.skipUnless(sys.platform == 'linux', 'Linux process lifetime')
+    def test_caller_group_cancel_kills_gate(self):
+        for signum in (signal.SIGTERM, signal.SIGKILL):
+            with self.subTest(signal=signum), self.running_gate() as (caller, gate, child):
+                os.killpg(caller.pid, signum)
+                self.assertNotEqual(caller.wait(timeout=10), 0)
+                self.wait_for_gate_exit(gate, child)
+                self.assertFalse((self.docs/'gates.json').exists())
+
+    @unittest.skipUnless(sys.platform == 'linux', 'Linux process lifetime')
+    def test_gate_forwards_caller_sigint(self):
+        with self.running_gate() as (caller, gate, child):
+            caller.send_signal(signal.SIGINT)
+            self.assertEqual(caller.wait(timeout=10), 130)
+            self.wait_for_gate_exit(gate, child)
+        self.assertFalse((self.docs/'gates.json').exists())
+
+    @unittest.skipUnless(sys.platform == 'linux', 'Linux process lifetime')
+    def test_publish_refuses_while_gate_supervisor_holds_lock(self):
+        with self.running_gate() as (caller, gate, child):
+            status = Path(f'/proc/{gate}/stat').read_text().rsplit(')', 1)[1].split()
+            supervisor = int(status[1])
+            # Hold the supervisor in cleanup so this tests the inherited lock,
+            # rather than the retired caller's lock or the stale marker.
+            os.kill(supervisor, signal.SIGSTOP)
+            try:
+                caller.kill()
+                self.assertEqual(caller.wait(timeout=10), -signal.SIGKILL)
+                out = self.cli(*PUBLISH, '--gate', 'true', code=2)
+                self.assertIn(f'publish already running for x-1 (gate supervisor PID {supervisor})', out)
+            finally:
+                os.kill(supervisor, signal.SIGCONT)
+            self.wait_for_gate_exit(gate, child)
+        self.assertFalse((self.docs/'gates.json').exists())
 
     def test_publish_gate_timeout(self):
         out = self.cli(*PUBLISH, '--gate-timeout', '0.5', '--gate', 'sleep 60', code=1)
@@ -2530,7 +2757,11 @@ fi
             dict(command='true', exit=0, time='2026-12-15T12:00:00+00:00')])))
         self.assertIn('publish again', self.cli('approved', 'x-1', code=2))
         self.receipt.unlink()
-        self.assertIn('closeout.py regate x-1 --gate', self.cli('approved', 'x-1', code=2))
+        for target in (('x-1',), ('--pull', PULL)):
+            with self.subTest(target=target):
+                error = self.cli('approved', *target, code=2)
+                self.assertIn('closeout.py regate x-1 --gate', error)
+                self.assertNotIn('gh pr merge', error)
 
     def test_approved_accepts_only_the_recorded_document_paths(self):
         self.advance_base()
@@ -2957,8 +3188,12 @@ fi
         self.approval_build()
         (self.docs/'loop.md').unlink()
         self.receipt.unlink()
-        self.assertEqual(self.cli('approved', '--pull', PULL),
-                         f'approved {PULL}\ngh pr merge 7 --merge --repo demo/alpha --match-head-commit {HEAD}\n')
+        for reason in ('owner_approved', 'records_only'):
+            with self.subTest(reason=reason):
+                self.env['RECORD'] = json.dumps(dict(json.loads(RECORD), reason=reason, approved_at=None))
+                self.assertEqual(self.cli('approved', '--pull', PULL),
+                                 f'approved {PULL}\ngh pr merge 7 --merge --repo demo/alpha --match-head-commit {HEAD}\n')
+        self.assertFalse((self.docs/'loop.md').exists())
         self.env['RECORD'] = RECORD + ' garbage'
         self.assertIn('press Approve', self.cli('approved', '--pull', PULL, code=2))
         for url in (PULL+'/', PULL+'?x', PULL[:-1]+'07', PULL.replace('https:', 'http:')):
@@ -3546,7 +3781,7 @@ class FactoryStageTest(CloseoutTest):
         self.assertFalse((self.root/'runs').exists())
         self.assertEqual(self.checks(), [])
 
-    def test_publish_logs_review_publish_and_merge_approval(self):
+    def test_publish_logs_review_publish_and_merge_approval_for_unknown_routing(self):
         self.prepare('--self')
         self.assertEqual([s[:2] for s in self.stages()], [('start', 'select'), ('select', 'prepare'),
                                                           ('prepare', 'build')])
@@ -3555,6 +3790,73 @@ class FactoryStageTest(CloseoutTest):
                          [('build', 'review'), ('review', 'publish'), ('publish', 'merge-approval')])
         self.assertTrue(all(s[2] == 'allowed' for s in self.stages()))
         self.assertEqual(json.loads((self.root/'stages').read_text())['x-1'], 'merge-approval')
+
+    def test_prototyping_publish_skips_review_with_gate_evidence_at_pushed_head(self):
+        self.prepare('--self')
+        self.env['REVIEW_ROUTING'] = '{"project_type":"prototyping","needs_review":false}'
+        self.cli(*PUBLISH, '--gate', 'true')
+        self.assertEqual(self.stages()[3:], [('build', 'publish', 'allowed'),
+                                             ('publish', 'merge-approval', 'allowed')])
+        head = self.git(self.remote, 'rev-parse', 'feat/demo')
+        self.assertEqual([(e['check'], e['head'], e['result'], e['stage'], e['evidence'])
+                          for e in self.checks()], [('gate', head, 'pass', 'build', 'builds/x-1/gates.json')])
+
+    def test_publish_keeps_review_when_docket_requires_it(self):
+        self.prepare('--self')
+        self.env['REVIEW_ROUTING'] = '{"project_type":"production","needs_review":true}'
+        self.cli(*PUBLISH, '--gate', 'true')
+        self.assertEqual(self.stages()[3:], [('build', 'review', 'allowed'), ('review', 'publish', 'allowed'),
+                                             ('publish', 'merge-approval', 'allowed')])
+
+    def test_publish_keeps_review_when_routing_errors_even_with_false_output(self):
+        self.prepare('--self')
+        self.env.update(REVIEW_ROUTING='{"project_type":"prototyping","needs_review":false}',
+                        REVIEW_ROUTING_EXIT='2')
+        self.cli(*PUBLISH, '--gate', 'true')
+        self.assertEqual(self.stages()[3], ('build', 'review', 'allowed'))
+
+    def test_publish_keeps_review_when_needs_review_is_zero(self):
+        self.prepare('--self')
+        self.env['REVIEW_ROUTING'] = '{"project_type":"prototyping","needs_review":0}'
+        self.cli(*PUBLISH, '--gate', 'true')
+        self.assertEqual(self.stages()[3], ('build', 'review', 'allowed'))
+
+    def test_prototyping_visible_publish_keeps_review_and_try_it(self):
+        self.prepare('--self')
+        loop = self.docs/'loop.md'
+        loop.write_text(loop.read_text().replace('- Design: None: nothing a user sees changes.\n', ''))
+        self.report.write_text('Visible build report')
+        self.env['REVIEW_ROUTING'] = '{"project_type":"prototyping","needs_review":false}'
+        _, _, body, _, _ = self.design_body(self.git(self.repo, 'rev-parse', 'HEAD'))
+        self.body.write_text(body)
+        self.cli(*PUBLISH, '--gate', 'true')
+        self.assertEqual(self.stages()[3:], [('build', 'review', 'allowed'), ('review', 'try-it', 'allowed'),
+                                             ('try-it', 'publish', 'allowed'),
+                                             ('publish', 'merge-approval', 'allowed')])
+
+    def test_prototyping_fix_round_keeps_review_from_correct(self):
+        self.use_real_documents()
+        brief = Path(self.prepare())
+        brief.write_text(re.sub(r'<<FILL: (.*?)>>', 'Verified fixture.', brief.read_text())
+                         .replace('## Design\nVerified fixture.', NONVISUAL.rstrip()))
+        self.launch('start', 'x-1')
+        self.report.write_text('First report')
+        self.env['REVIEW_ROUTING'] = '{"project_type":"prototyping","needs_review":false}'
+        self.cli(*PUBLISH, '--gate', 'false', code=1)
+        self.assertEqual(self.stages()[-1], ('prepare', 'build', 'allowed'))
+        self.terms.write_text('[]')
+        self.env.update(SLOT='1', SLOT_JOB='fix_round', SLOT_REPLY='{"state":"granted"}')
+        findings = self.root/'findings.md'
+        findings.write_text('## This round\nFix the failed gate.')
+        self.launch('round', 'x-1', '--from', findings)
+        (self.docs/'report-r2.md').write_text('Corrected report')
+        self.cli(*PUBLISH, '--gate', 'true')
+        self.assertEqual(self.stages()[3:], [('build', 'review', 'allowed'), ('review', 'correct', 'allowed'),
+                                             ('correct', 'review', 'allowed'), ('review', 'publish', 'allowed'),
+                                             ('publish', 'merge-approval', 'allowed')])
+        head = self.git(self.remote, 'rev-parse', 'feat/demo')
+        self.assertEqual([(e['check'], e['head'], e['result'], e['stage']) for e in self.checks()[-2:]],
+                         [('gate', head, 'pass', 'correct'), ('review', head, 'pass', 'review')])
 
     def test_review_start_records_entry_before_publish_without_duplicating_it(self):
         self.prepare('--self')
@@ -3590,8 +3892,9 @@ class FactoryStageTest(CloseoutTest):
                          [('gate', head, 'pass', 'build'), ('review', head, 'pass', 'review')])
         self.assertTrue(all('tested' not in e for e in checks))
 
-    def test_publish_carries_a_gate_pass_across_a_tree_unchanged_merge_and_documents(self):
+    def test_prototyping_publish_carries_gate_pass_across_a_tree_unchanged_merge_and_documents(self):
         self.prepare('--self')
+        self.env['REVIEW_ROUTING'] = '{"project_type":"prototyping","needs_review":false}'
         self.git(self.repo, 'commit', '-qm', 'new base', '--allow-empty')
         self.git(self.repo, 'push', '-q', 'origin', 'main')
         start = self.git(self.tree, 'rev-parse', 'HEAD')
@@ -3601,8 +3904,9 @@ class FactoryStageTest(CloseoutTest):
         head = self.git(self.remote, 'rev-parse', 'feat/demo')
         self.assertNotEqual(head, start)
         self.assertEqual((self.root/'runs').read_text().splitlines(), [start])
-        self.assertEqual([(e['head'], e.get('tested')) for e in self.checks() if e['check'] == 'gate'],
-                         [(start, None), (head, start)])
+        self.assertEqual([(e['check'], e['head'], e.get('tested'), e['result']) for e in self.checks()],
+                         [('gate', start, None, 'pass'), ('gate', head, start, 'pass')])
+        self.assertEqual(self.stages()[3], ('build', 'publish', 'allowed'))
 
     def test_publish_reruns_instead_of_carrying_when_the_initial_merge_changes_the_tree(self):
         self.prepare('--self')
@@ -3619,18 +3923,20 @@ class FactoryStageTest(CloseoutTest):
         self.assertEqual([(e['head'], e.get('tested')) for e in self.checks() if e['check'] == 'gate'],
                          [(start, None), (head, None)])
 
-    def test_moved_base_retry_logs_publish_once(self):
+    def test_moved_base_retries_log_publish_once(self):
         self.prepare('--self')
-        moved = self.side_commit('moved', 'other', 'from main')
-        self.cli(*PUBLISH, '--gate', self.moving_gate('main', moved))
+        first = self.side_commit('first', 'one', '1')
+        second = self.side_commit('second', 'two', '2', parent=first)
+        self.cli(*PUBLISH, '--gate', self.moving_gate('main', first, second))
         self.assertEqual([s[:2] for s in self.stages()[3:]],
                          [('build', 'review'), ('review', 'publish'), ('publish', 'merge-approval')])
         head = self.git(self.remote, 'rev-parse', 'feat/demo')
-        before_merge = self.git(self.tree, 'rev-parse', 'HEAD^1')
+        before_merge = self.git(self.tree, 'rev-parse', 'HEAD^1^1')
+        first_merge = self.git(self.tree, 'rev-parse', 'HEAD^1')
         checks = self.checks()
         self.assertEqual([(e['check'], e['head'], e['result'], e['stage']) for e in checks],
                          [('gate', before_merge, 'pass', 'build'), ('review', before_merge, 'pass', 'review'),
-                          ('gate', head, 'pass', 'publish')])
+                          ('gate', first_merge, 'pass', 'publish'), ('gate', head, 'pass', 'publish')])
         self.assertTrue(all('tested' not in e for e in checks))
 
     def test_regate_records_the_trial_merge_head_not_the_pr_head(self):
@@ -3670,6 +3976,35 @@ class FactoryStageTest(CloseoutTest):
         self.assertEqual(self.stages()[-1], ('merge-approval', 'integrate', 'allowed'))
         self.cli('approved', 'x-1')
         self.assertEqual(self.stages()[-1][:2], ('merge-approval', 'integrate'))  # A rerun logs nothing new.
+
+    def test_approved_pull_logs_the_pinned_integrate_row(self):
+        self.approval_build()
+        self.by_hand('review', 'publish', 'merge-approval')
+        self.assertIn(f'gh pr merge 7 --merge --repo demo/alpha --match-head-commit {HEAD}',
+                      self.cli('approved', '--pull', PULL).splitlines())
+        entry = self.stage_log()[-1]
+        self.assertEqual((entry['from'], entry['to'], entry['graph']), ('merge-approval', 'integrate', 'allowed'))
+        self.assertEqual(entry['evidence'], f'{PULL} at {HEAD}')
+        self.cli('approved', 'x-1')
+        self.assertEqual(self.stage_log()[-1], entry)
+        self.assertEqual(self.stages().count(('merge-approval', 'integrate', 'allowed')), 1)
+
+    def test_approved_pull_saves_typed_verdict_for_retire(self):
+        self.approval_build()
+        self.by_hand('review', 'publish', 'merge-approval')
+        self.env['RECORD'] = json.dumps(dict(json.loads(RECORD), reason='type_personal', approved_at=None))
+        self.cli('approved', '--pull', PULL)
+        receipt = self.repo/'.git/dispatch-typed-verdict-x-1.json'
+        self.assertEqual(json.loads(receipt.read_text()), dict(pull=PULL, head=HEAD, reason='type_personal'))
+
+    def test_approved_pull_does_not_substitute_a_different_pr_for_the_branch(self):
+        self.approval_build()
+        self.by_hand('review', 'publish', 'merge-approval')
+        self.env['PRS'] = json.dumps([dict(self.pr, url=PULL+'0')])
+        out = self.cli('approved', '--pull', PULL, code=2)
+        self.assertIn('requested pull does not match the recorded build PR', out)
+        self.assertNotIn('gh pr merge', out)
+        self.assertEqual(self.stages()[-1][:2], ('publish', 'merge-approval'))
 
     def test_records_only_merge_logs_integrate(self):
         self.approval_build()
@@ -3932,6 +4267,80 @@ class FactoryStageTest(CloseoutTest):
         self.cli(*RETIRE)
         self.assertEqual(self.stages()[-1], ('build', 'end', 'allowed'))
 
+    def test_retire_keep_abandon_reuses_runner_end_without_an_ask(self):
+        self.prepare('--self')
+        self.by_hand('end')
+        before = self.stage_log()
+        self.calls.write_text('')
+
+        self.cli('retire', 'x-1', '--keep', 'owner abandoned', '--abandon')
+
+        self.assertFalse(self.tree.exists())
+        self.assertFalse(self.git(self.repo, 'branch', '--list', 'feat/demo'))
+        self.assertEqual(self.status.read_text(), 'open')
+        self.assertEqual(self.stage_log(), before)
+        calls = self.calls.read_text()
+        for call in ('docket question ', 'docket step ', 'docket hold x-1 ', 'docket stage '):
+            self.assertNotIn(call, calls)
+
+    def test_retire_keep_abandon_refuses_without_a_logged_end(self):
+        self.prepare('--self')
+        out = self.cli('retire', 'x-1', '--keep', 'owner abandoned', '--abandon', code=2)
+        self.assertIn('--abandon needs an already logged end', out)
+        self.assertTrue(self.tree.exists())
+        self.assertEqual(self.stages()[-1][1], 'build')
+
+    def test_retire_keep_abandon_accepts_end_from_prepare_without_a_terminal(self):
+        self.prepare_without_start()
+        self.by_hand('end')
+        before = self.stage_log()
+        out = self.cli('retire', 'x-1', '--keep', 'owner abandoned', '--abandon')
+        self.assert_retired_without_changes(out, build_name='x-1-build')
+        self.assertNotIn('remove_terminals', out)
+        self.assertEqual(self.stage_log(), before)
+
+    def test_retire_keep_abandon_keeps_existing_waits_after_merge(self):
+        self.prepare('--self')
+        self.cli(*PUBLISH, '--gate', 'true')
+        self.git(self.remote, 'update-ref', 'refs/heads/main', 'feat/demo')
+        self.git(self.tree, 'branch', '--unset-upstream')
+        self.by_hand('end')
+        before = self.stage_log()
+        holds = self.root/'holds'
+        waits = {'x-1': {'reason': 'wait for pull', 'waits_on': URL}}
+        holds.write_text(json.dumps(waits))
+
+        self.cli('retire', 'x-1', '--keep', 'owner abandoned', '--abandon')
+
+        self.assertEqual(json.loads(holds.read_text()), waits)
+        self.assertEqual(self.stage_log(), before)
+        self.assertFalse(self.tree.exists())
+
+    def test_retire_keep_abandon_refuses_a_live_child_after_end(self):
+        self.prepare_without_start()
+        self.launch('start', 'x-1')
+        self.by_hand('end')
+        terminals = json.loads(self.terms.read_text())
+        terminals.append(dict(address='tchild', parent=terminals[0]['address'], state='live'))
+        self.terms.write_text(json.dumps(terminals))
+        self.calls.write_text('')
+
+        out = self.cli('retire', 'x-1', '--keep', 'owner abandoned', '--abandon', code=2)
+
+        self.assertIn('live child tchild', out)
+        self.assertTrue(self.tree.exists())
+        self.assertNotIn('hc kill', self.calls.read_text())
+
+    def test_retire_keep_abandon_refuses_unpublished_commits_after_end(self):
+        self.prepare_without_start()
+        self.git(self.tree, 'commit', '-qm', 'unpublished', '--allow-empty')
+        self.by_hand('end')
+        head = self.git(self.tree, 'rev-parse', 'HEAD')
+        out = self.cli('retire', 'x-1', '--keep', 'owner abandoned', '--abandon', code=2)
+        self.assertIn('no pull requests found', out)
+        self.assertEqual(self.git(self.repo, 'rev-parse', 'refs/heads/feat/demo'), head)
+        self.assertEqual(self.git(self.tree, 'rev-parse', 'HEAD'), head)
+
     def test_retire_keep_logs_new_dependency_hold_before_abandoning(self):
         self.prepare('--self', '--also', 'x-2')
         self.cli(*KEEP, '--waits-on', 'x-4')
@@ -3943,6 +4352,24 @@ class FactoryStageTest(CloseoutTest):
                          [('hold', 'owner', 'build', 'x-1 waits on x-4: needs review'),
                           ('hold', 'owner', 'build', 'x-2 waits on x-4: needs review')])
         self.assertEqual(rows[-1]['to'], 'end')
+
+    def test_preparing_again_after_retiring_an_unconfirmed_design_round_stays_on_graph(self):
+        self.env.update(DESIGN='{}', NO_PR='yes')
+        brief = Path(self.prepare())
+        brief.write_text('## Design\nDesign round: mockups only\n')
+        ended = [dict(self.terminals[0], state='finished'), self.terminals[1]]
+        self.env['TERMS'] = json.dumps(ended)
+        self.assertIn('startup unconfirmed for t1', self.launch('start', 'x-1', code=1))
+        self.assertIn('- Terminal: t1', (self.docs/'loop.md').read_text().splitlines())
+        self.assertEqual(self.stages()[-1], ('select', 'prepare', 'allowed'))
+
+        self.cli('retire', 'x-1', '--design-round', '--discard-design-branch')
+        # File the old brief aside so the fake docket can reuse the brief path.
+        brief.rename(brief.with_name('brief-retired.md'))
+        self.launch('prepare', 'x-1', '--name', 'x-1-retry', '--worktree', self.tree, '--branch', 'feat/demo')
+
+        self.assertEqual(self.stages()[2:], [('prepare', 'end', 'allowed'), ('start', 'select', 'allowed'),
+                                            ('select', 'prepare', 'allowed')])
 
     def test_design_round_retire_leaves_the_stage_at_design(self):
         self.mockups()

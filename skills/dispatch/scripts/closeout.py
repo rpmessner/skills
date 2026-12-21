@@ -14,11 +14,13 @@ import os
 from pathlib import Path
 import re
 import runpy
+import shlex
 import shutil
 import signal
 import subprocess
 import sys
 import tempfile
+import time
 
 # python -I (as the Stop hook runs these) leaves the script's folder off the import path.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -37,10 +39,12 @@ clean_runtime_dirs = LAUNCH['clean_runtime_dirs']
 FOOTER = '🤖 Generated with [Claude Code](https://claude.com/claude-code)'
 TRAILER = 'Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>'
 DEFAULT_GATE_TIMEOUT = 1800
+CLOSEOUT_GIT_LOCK_TIMEOUT = 180
 GATE_KILL_GRACE = 2
+DEFAULT_MAX_BASE_MOVES = 3
 
 
-def gate_timeout_seconds(value):
+def positive_seconds(value):
     try:
         seconds = float(value)
     except ValueError as exc:
@@ -54,26 +58,130 @@ def format_timeout(seconds):
     return f'{int(seconds)}s' if float(seconds).is_integer() else f'{seconds}s'
 
 
-def run_gate(command, cwd, timeout):
-    args = ('sh', '-ec', command)
-    with subprocess.Popen(args, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                          start_new_session=True) as proc:
+GATE_CANCEL_SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
+GATE_TRANSITIONS = {
+    ('running', 'cancel'): ('draining', 'forward'),
+    ('draining', 'grace expired'): ('killing', 'kill'),
+    ('running', 'exited'): ('done', None),
+    ('draining', 'exited'): ('done', None),
+    ('killing', 'exited'): ('done', None),
+}
+
+
+def gate_step(state, event):
+    return GATE_TRANSITIONS.get((state, event), (state, None))
+
+
+@contextmanager
+def gate_signals(handler):
+    with ExitStack() as restore:
+        for signum in GATE_CANCEL_SIGNALS:
+            restore.callback(signal.signal, signum, signal.signal(signum, handler))
+        yield
+
+
+def gate_group(pgid, signum):
+    try:
+        os.killpg(pgid, signum)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def gate_running(gate, *, reap):
+    if gate.poll() is None:
+        return True
+    if reap:
         try:
-            stdout, stderr = proc.communicate(timeout=timeout)
-        except subprocess.TimeoutExpired as exc:
-            try:
-                os.killpg(proc.pid, signal.SIGTERM)
-            except ProcessLookupError:
+            while os.waitpid(-gate.pid, os.WNOHANG)[0]:
                 pass
+        except ChildProcessError:
+            pass
+    return gate_group(gate.pid, 0)
+
+
+def supervise_gate(parent, command, locks):
+    # This process sits outside both the caller and gate groups so it can
+    # finish cancellation even when the caller's whole group is killed.
+    cancelled = None
+
+    def cancel(signum, _frame):
+        nonlocal cancelled
+        cancelled = cancelled or signum
+
+    linux = sys.platform == 'linux'
+    with gate_signals(cancel):
+        if linux:
+            import ctypes
+            prctl = ctypes.CDLL(None, use_errno=True).prctl
+            prctl.argtypes = (ctypes.c_int, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong)
+            # Adopt orphaned gate children for reaping, and ask Linux to notify
+            # us if the caller dies. Check for death before prctl armed it too.
+            pr_set_child_subreaper, pr_set_pdeathsig = 36, 1
+            for option, value in ((pr_set_child_subreaper, 1), (pr_set_pdeathsig, signal.SIGTERM)):
+                if prctl(option, value, 0, 0, 0) == -1:
+                    errno = ctypes.get_errno()
+                    raise OSError(errno, os.strerror(errno))
+        if cancelled or os.getppid() != parent:
+            return 128 + (cancelled or signal.SIGTERM)
+        # Only the caller clears this marker. An abruptly killed caller leaves
+        # evidence even if we finish cleaning up before the next invocation.
+        for fd in locks:
+            os.write(fd, f'{os.getpid()}\n'.encode('ascii'))
+        with subprocess.Popen(('sh', '-ec', command), start_new_session=True) as gate:
+            state, deadline = 'running', None
+            while state != 'done':
+                if not gate_running(gate, reap=linux):
+                    event = 'exited'
+                elif deadline is not None and time.monotonic() >= deadline:
+                    event = 'grace expired'
+                elif cancelled:
+                    event = 'cancel'
+                else:
+                    event = None
+                state, effect = gate_step(state, event)
+                if effect == 'forward':
+                    gate_group(gate.pid, cancelled)
+                    deadline = time.monotonic() + GATE_KILL_GRACE
+                elif effect == 'kill':
+                    gate_group(gate.pid, signal.SIGKILL)
+                if state != 'done':
+                    time.sleep(.025)
+        return gate.returncode if gate.returncode >= 0 else 128 - gate.returncode
+
+
+def run_gate(command, cwd, timeout, locks):
+    args = ('sh', '-ec', command)
+    supervisor = (sys.executable, '-I', '-S', str(SCRIPTS/'closeout.py'),
+                  '_supervise_gate', str(os.getpid()), command, *map(str, locks))
+    proc = cancelled = None
+
+    def cancel(signum, _frame):
+        nonlocal cancelled
+        if cancelled is None:
+            cancelled = signum
+            if proc is not None:
+                proc.send_signal(signum)
+
+    with gate_signals(cancel):
+        with subprocess.Popen(supervisor, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              start_new_session=True, pass_fds=locks) as proc:
+            if cancelled:
+                proc.send_signal(cancelled)
+            timed_out = None
             try:
-                stdout, stderr = proc.communicate(timeout=GATE_KILL_GRACE)
-            except subprocess.TimeoutExpired:
-                try:
-                    os.killpg(proc.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
+                stdout, stderr = proc.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired as exc:
+                timed_out = exc
+                proc.terminate()
                 stdout, stderr = proc.communicate()
-            raise subprocess.TimeoutExpired(args, timeout, output=stdout, stderr=stderr) from exc
+            if proc.returncode >= 0:
+                for fd in locks:
+                    os.ftruncate(fd, 0)
+            if timed_out and not cancelled:
+                raise subprocess.TimeoutExpired(args, timeout, output=stdout, stderr=stderr) from timed_out
+    if cancelled:
+        raise SystemExit(128 + cancelled)
     if proc.returncode:
         raise subprocess.CalledProcessError(proc.returncode, args, stdout, stderr)
 
@@ -115,7 +223,8 @@ def run(*args, cwd=None):
 def git_phase(a):
     global CODE
     records = a.command == 'records'
-    with SYNC['locked_project'](records=records, expected=getattr(a, 'project', None)) as project:
+    with SYNC['locked_project'](records=records, expected=getattr(a, 'project', None),
+                                git_lock_timeout=a.git_lock_timeout) as project:
         a.project = project
         CODE = None if records else project[0]
         yield
@@ -197,9 +306,17 @@ def read_build(a):
     if 'Tickets' not in fields and 'Ticket' in fields:
         fields['Tickets'] = fields['Ticket']
     coordinator = fields.get('Author') == 'coordinator'
-    prepared_only = (a.command == 'retire' and not coordinator and 'Terminal' not in fields
-                     and not re.search(r'^- Terminal:', loop, re.M)
-                     and loop_record.current_stage(loop_record.parse_stage_log(loop)) == 'prepare')
+    prepared_only = False
+    if a.command == 'retire':
+        stage = None
+        if a.abandon:
+            stages = loop_record.build_stages(loop)
+            require(stages and stages[-1]['to'] == 'end', '--abandon needs an already logged end')
+            stage = loop_record.current_stage(stages[:-1])
+        if not coordinator and 'Terminal' not in fields and not re.search(r'^- Terminal:', loop, re.M):
+            if not a.abandon:
+                stage = loop_record.current_stage(loop_record.parse_stage_log(loop))
+            prepared_only = stage == 'prepare'
     needs_terminal = not (coordinator or prepared_only)
     required = ('Tickets', 'Build name', 'Worktree', 'Branch')
     if coordinator:
@@ -467,18 +584,28 @@ def lock_build(a):
 
 
 def lock_build_tickets(a):
+    a.gate_locks = []
     for ticket_id in sorted(set(a.tickets)):
         path = safe_path(Path.cwd(), Path('.git') / f'dispatch-publish-{ticket_id}.lock')
-        lock = a.locks.enter_context(path.open('a'))
+        lock = a.locks.enter_context(path.open('a+b'))
+        fd = lock.fileno()
+        require(os.fstat(fd).st_nlink == 1, f'unsafe path: {path}')
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as error:
-            raise ValueError(f'publish already running for {ticket_id}') from error
+            pid = os.pread(fd, 32, 0).strip()
+            detail = f' (gate supervisor PID {int(pid)})' if pid.isdigit() else ''
+            raise ValueError(f'publish already running for {ticket_id}{detail}') from error
+        pid = os.pread(fd, 32, 0).strip()
+        if pid.isdigit():
+            os.ftruncate(fd, 0)
+            raise ValueError(f'{ticket_id}: interrupted gate supervisor PID {int(pid)}; inspect before retrying')
+        require(not pid, f'{ticket_id}: invalid gate lock contents: {path}')
+        a.gate_locks.append(fd)
 
 
 def check_gate(a):
     lock_build(a)
-    a.moved = None
     instruct.check_stops(a.tickets)
     require(a.gate and all(g.strip() for g in a.gate), 'provide at least one --gate')
     clean(a)
@@ -493,6 +620,7 @@ def check_gate(a):
 
 def check_publish(a):
     check_gate(a)
+    a.base_moves = 0
     a.deletions = set()
     a.files = [a.report] if a.terminal else []
     a.files.append(a.pr)
@@ -556,27 +684,34 @@ def merge(a):
 
 
 class BaseMoved(ValueError):
-    """The base moved after publish's gates; execute merges it and reruns the gates once."""
+    """The base moved after publish's gates; execute retries merge, gates and push."""
 
 
 BASE_MOVED = 'base moved; sync and recapture'
 
 
+def publish_base_refusal(a, reason, *, detail=''):
+    rerun = shlex.join([sys.executable, str(Path(__file__).resolve()), *sys.argv[1:]])
+    message = f'{BASE_MOVED} ({reason}; base moves absorbed: {a.base_moves})\nRerun: {rerun}'
+    return ValueError(f'{message}\n{detail}' if detail else message)
+
+
 def merge_moved_base(a):
     # A fresh gate run is required at the merged head; a reused or carried pass covered the old base.
     a.receipt = None
-    a.target = a.moved
     subject = f'chore({a.ticket}): merge {a.base} into {a.branch}'
-    merging = subprocess.run(['git', 'merge', '--no-ff', '-m', subject, a.target], cwd=a.tree, capture_output=True)
+    merging = subprocess.run(['git', 'merge', '--no-ff', '-m', subject, a.next_base], cwd=a.tree, capture_output=True)
     if merging.returncode:
         # Leave the tree, and its gate pass, where the gates left them: the coordinator syncs and reruns.
         if Path(git(a.tree, 'rev-parse', '--path-format=absolute', '--git-path', 'MERGE_HEAD')).exists():
             run('git', 'merge', '--abort', cwd=a.tree)
         require(git(a.tree, 'rev-parse', 'HEAD') == a.head, 'commit changed during merge')
         detail = os.fsdecode(merging.stdout + merging.stderr).strip()
-        raise ValueError(f'{BASE_MOVED}\n{detail}' if detail else BASE_MOVED)
+        raise publish_base_refusal(a, 'could not merge the new base', detail=detail)
     clean(a)
     a.head = git(a.tree, 'rev-parse', 'HEAD')
+    a.target = a.next_base
+    a.base_moves += 1
 
 
 def check_copied_documents(a):
@@ -601,9 +736,10 @@ def check_copied_documents(a):
             continue
         message = '{file}: {reason}; {command}'.format(**error)
         path = Path(error['file'])
-        if (error['reason'] == 'not a document layout path'
-                and len(path.parts) == 3 and path.parts[0] == 'builds' and path.name == 'design-pack.md'):
-            message += f' (move it under {path.parent / "evidence"}/)'
+        if error['reason'] == 'not a document layout path' and len(path.parts) >= 3 and path.parts[0] == 'builds':
+            if len(path.parts) == 3 and path.name == 'design-pack.md':
+                message += f' (move it under {path.parent / "evidence"}/)'
+            message += ' (for abandoned attempts, see skills/dispatch/recovery.md → Abandoned attempt records)'
         failures.append(message)
     if failures:
         raise ValueError('\n'.join(failures))
@@ -653,7 +789,7 @@ def write_pending(pending, ids):
 
 
 def pending_tickets(a, phase):
-    phase.enter_context(ask.git_lock())
+    phase.enter_context(ask.git_lock(a.git_lock_timeout))
     with ExitStack() as reservation, ExitStack() as queue:
         try:
             # Only publishers compete for the reservation. Retire can append during gates.
@@ -848,6 +984,15 @@ def carry_pass(a, tip):
     save_record(record, dict(a.receipt, tested=tested, base=a.target, tip=tip))
 
 
+def review_not_required():
+    try:
+        routing = json.loads(subprocess.check_output(['docket', 'repo', 'review-routing', '--json'],
+                                                    stderr=subprocess.PIPE, timeout=10))
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return False
+    return isinstance(routing, dict) and routing.get('needs_review') is False
+
+
 def gates(a, *, record_path=None):
     if a.receipt:
         clean(a)
@@ -863,12 +1008,15 @@ def gates(a, *, record_path=None):
         results = run_gates(a, a.tree, a.branch, a.head)
         base_source = 'local_tracking_ref' if a.command == 'gate' else 'origin'
         save_record(record, dict(base=a.target, base_source=base_source, tip=a.head, gates=results))
-    if a.command == 'publish' and not a.moved:
+    if a.command == 'publish' and not a.base_moves:
         # A failed gate leaves the build where review found it, so its fix round reads as findings.
         # A rerun after a moved base stays in publish, already logged.
+        skip_review = bool(a.design) and not a.marked and review_not_required()
         LAUNCH['factory_step'](a.ticket, 'publish visible' if a.marked else 'publish',
-                               reason='review passed and the gates pass; publishing', evidence=f'head {a.head}',
-                               head=a.head, review=('pass', a.pr))
+                               reason=('gates pass; publishing' if skip_review
+                                       else 'review passed and the gates pass; publishing'),
+                               evidence=f'head {a.head}', head=a.head, review=('pass', a.pr),
+                               skip_review=skip_review)
 
 
 class GateFailure(ValueError):
@@ -890,7 +1038,7 @@ def run_gates(a, tree, branch, commit, *, commands=None):
     timeout = getattr(a, 'gate_timeout', DEFAULT_GATE_TIMEOUT)
     for command in (a.gate if commands is None else commands):
         try:
-            run_gate(command, tree, timeout)
+            run_gate(command, tree, timeout, getattr(a, 'gate_locks', ()))
             clean_tree(tree, branch)
             require(git(tree, 'rev-parse', 'HEAD') == commit, 'commit changed during gates')
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired, ValueError) as error:
@@ -965,12 +1113,16 @@ def push(a):
     require(git(a.tree, 'rev-parse', 'HEAD') == a.head, 'commit changed before push')
     default, base, target = checkout_base(a, refresh=True)
     if (default, base, target) != (a.default, a.base, a.target):
-        # One retry, only when the branch alone moved and the body names no base (Captured).
-        if (a.command == 'publish' and not a.moved and (default, base) == (a.default, a.base)
-                and not a.marked and not a.pictures):
-            a.moved = target
-            raise BaseMoved(f'base moved to {target}; merging it and rerunning the gates')
-        raise ValueError(BASE_MOVED)
+        if a.command != 'publish':
+            raise ValueError(BASE_MOVED)
+        if (default, base) != (a.default, a.base):
+            raise publish_base_refusal(a, 'base branch changed')
+        if a.marked or a.pictures:
+            raise publish_base_refusal(a, 'captured evidence needs the current base')
+        if a.base_moves >= a.max_base_moves:
+            raise publish_base_refusal(a, f'base-move limit reached ({a.max_base_moves})')
+        a.next_base = target
+        raise BaseMoved(f'base moved to {target}; merging it and rerunning the gates')
     if a.command == 'publish' and a.design:
         approvals = LAUNCH['check_approval'](a.design, a.tickets)
         if approvals:
@@ -1275,14 +1427,25 @@ def typed_verdict_path(a):
 
 def approved(a):
     repo_only()
-    if a.pull is not None:
+    requested = a.pull
+    if requested is not None:
         checkout(a)
-        url = a.pull
+        repo, number = pull_target(requested)
+        view = json.loads(output('gh', 'pr', 'view', number, '--repo', repo, '--json', 'headRefName'))
+        a.ticket = build_ticket_for_branch(view['headRefName'], missing_ok=True)
+    if a.ticket is None:
+        url = requested
         command, _ = require_approval(a, url)
     else:
-        build(a)
+        if requested is None:
+            build(a)
+        else:
+            require(re.fullmatch(r'[a-zA-Z0-9][\w.-]*', a.ticket), 'invalid ticket in build path')
+            read_build(a)
+            a.pull = None  # Enforce the recorded build's branch and gate pin in require_approval.
         pr = build_pull(a)
         url = pr['url']
+        require(requested is None or requested == url, 'requested pull does not match the recorded build PR')
         if pr['state'] == 'MERGED':
             print(f'already merged {url}')
             return
@@ -1393,6 +1556,9 @@ def check_retire(a):
     require(a.design_round == a.mockups and (not a.discard_design_branch or a.mockups),
             'use --design-round only and always for a design round')
     require(a.mockups or (a.close or a.keep or '').strip(), 'supply a reason')
+    if a.abandon:
+        require(json.loads(output('docket', 'show', a.ticket, '--json')).get('stage') == 'end',
+                '--abandon needs docket at end')
     if a.waits_on:
         require(a.waits_on not in ([a.ticket] if a.only_primary else a.tickets), 'cannot wait on itself')
         # Like docket hold, accept an open ticket of any configured repo.
@@ -1625,12 +1791,11 @@ def owner_ask(a, target, *, preflight=False):
 
 
 def ticket(a):
-    if not a.mockups and not a.unchanged:
-        LAUNCH['factory_step'](a.ticket, 'merged', reason='merge verified on the base branch',
-                               evidence=a.merged_url)
     parents = set()
     targets = [a.ticket] if a.only_primary else a.tickets
-    if not a.mockups and not a.unchanged:
+    if not (a.abandon or a.mockups or a.unchanged):
+        LAUNCH['factory_step'](a.ticket, 'merged', reason='merge verified on the base branch',
+                               evidence=a.merged_url)
         # Only after verify_merged, before an owner ask checks for competing pulls.
         with ask.checkout_lock():
             for target in targets:
@@ -1672,7 +1837,7 @@ def ticket(a):
                     LAUNCH['factory_event'](a.ticket, 'hold', cause='owner',
                                             fact=f'{target} waits on {a.waits_on}: {a.keep}',
                                             evidence='closeout.py retire --keep --waits-on')
-            else:
+            elif a.step or a.question:
                 _, ask_id = owner_ask(a, target)
                 a.ask_ids.append(ask_id)
                 print(f'{target}: {ask_id}', flush=True)
@@ -1797,11 +1962,17 @@ def remove_tree(a):
 def remove_branch(a):
     release_self_slot(a)  # Before the branch goes: the loop record is still there.
     if a.mockups:
-        return archive_design_branch(a)
+        archive = archive_design_branch(a)
+        if a.discard_design_branch:
+            LAUNCH['factory_step'](a.ticket, 'retired design round',
+                                   reason='design round retired before entering design',
+                                   evidence='retire --design-round --discard-design-branch')
+        return archive
     delete_branch(a)
-    LAUNCH['factory_step'](a.ticket, 'abandoned' if a.unchanged else 'retired',
-                           reason='retired without a pull request' if a.unchanged else 'build retired',
-                           evidence=f"retire --close {a.close}" if a.close else f'retire --keep {a.keep}')
+    if not a.abandon:
+        LAUNCH['factory_step'](a.ticket, 'abandoned' if a.unchanged else 'retired',
+                               reason='retired without a pull request' if a.unchanged else 'build retired',
+                               evidence=f"retire --close {a.close}" if a.close else f'retire --keep {a.keep}')
     try:
         loop_record.append_scores(document(a.ticket, 'loop'), a.ticket, a.branch)
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
@@ -2020,9 +2191,11 @@ def tip_merge_view(a):
     return view
 
 
-def build_ticket_for_branch(branch):
+def build_ticket_for_branch(branch, *, missing_ok=False):
     tickets = [path.parent.name for path in Path('builds').glob('*/loop.md')
                if loop_record.fields(safe_path(Path.cwd(), path).read_text()).get('Branch') == branch]
+    if missing_ok and not tickets:
+        return None
     require(len(tickets) == 1, f'need exactly one build loop for {branch}')
     return tickets[0]
 
@@ -2305,6 +2478,8 @@ def main():
     publish.add_argument('--title', required=True)
     publish.add_argument('--gate', action='append')
     publish.add_argument('--gate-timeout', default=str(DEFAULT_GATE_TIMEOUT), metavar='SECONDS')
+    publish.add_argument('--max-base-moves', type=int, default=DEFAULT_MAX_BASE_MOVES, metavar='N',
+                         help='maximum base moves to merge and retest before stopping (default: %(default)s)')
     gate = commands.add_parser('gate')
     gate.add_argument('ticket')
     gate.add_argument('--gate', action='append', required=True)
@@ -2332,7 +2507,7 @@ def main():
     reason.add_argument('--close')
     reason.add_argument('--design-round', action='store_true', help='keep tickets open after mockups')
     retire.add_argument('--discard-design-branch', action='store_true', help='archive mockups without question or image proof')
-    forms = '--keep requires exactly one of --step, --question or --waits-on'
+    forms = '--keep requires exactly one of --step, --question, --waits-on or --abandon'
     reason.add_argument('--keep', metavar='REASON', help=forms)
     retire.add_argument('--step', help='what the owner should try and see')
     retire.add_argument('--copy', help='command to copy for --step')
@@ -2346,6 +2521,7 @@ def main():
     retire.add_argument('--evidence', metavar='ITEM', action='append',
                         help='source for --question (repeatable; defaults to the primary ticket)')
     retire.add_argument('--waits-on', metavar='TICKET', help='wait for a non-closed ticket')
+    retire.add_argument('--abandon', action='store_true', help='retire after a logged end without filing an ask or hold')
     retire.add_argument('--only-primary', action='store_true')
     records = commands.add_parser('records')
     records.add_argument('--ticket')
@@ -2353,16 +2529,23 @@ def main():
     records.add_argument('--list', action='store_true', help='show paths and counts without publishing')
     records.add_argument('--folder', action='append', choices=FOLDERS, help='limit to this folder (repeatable)')
     a = parser.parse_args()
+    a.git_lock_timeout = ask.GIT_LOCK_TIMEOUT
     if a.command in ('gate', 'publish'):
         try:
-            a.gate_timeout = gate_timeout_seconds(a.gate_timeout)
+            a.gate_timeout = positive_seconds(a.gate_timeout)
         except ValueError as exc:
             parser.exit(2, f'refused: --gate-timeout {exc}\n')
+        try:
+            a.git_lock_timeout = positive_seconds(os.getenv('DISPATCH_GIT_LOCK_TIMEOUT', CLOSEOUT_GIT_LOCK_TIMEOUT))
+        except ValueError as exc:
+            parser.exit(2, f'refused: DISPATCH_GIT_LOCK_TIMEOUT {exc}\n')
+    if a.command == 'publish' and a.max_base_moves < 0:
+        publish.error('--max-base-moves must be nonnegative')
     if a.command == 'records' and not a.list and not (a.ticket and a.title):
         records.error('--ticket and --title are required unless listing')
     if a.command == 'retire':
         selected = [v for v in (a.step, a.question, a.waits_on) if v is not None]
-        if (len(selected) != int(a.keep is not None) or any(not v.strip() for v in selected)
+        if (len(selected) + int(a.abandon) != int(a.keep is not None) or any(not v.strip() for v in selected)
                 or a.waits_on == 'owner'
                 or ((a.option or a.recommend is not None or a.evidence) and not a.question)
                 or ((a.copy is not None or a.then is not None or a.sheet) and not a.step)):
@@ -2408,7 +2591,7 @@ def execute(a):
             result = 'ok'
             if effect in (remove_issue_chats, remove_terminals, remove_scratch) and detail:
                 result += ' removed ' + ' '.join(detail)
-            if effect is ticket and a.mockups:
+            if effect is ticket and (a.mockups or a.abandon):
                 result = 'kept open'
             elif effect is ticket:
                 result = 'closed' if a.close else 'open on hold' if a.waits_on else f"open, waiting on the owner ({', '.join(a.ask_ids)})"
@@ -2424,7 +2607,6 @@ def execute(a):
                 owner_line(a)
         except BaseMoved as moved:
             print(f'{effect.__name__} {target(a, effect)}: {moved}', flush=True)
-            # Merge, rerun the gates, then push again (push refuses a second move).
             plan = plan[:index] + (merge_moved_base, gates) + plan[index:]
             index -= 1
         except (ValueError, KeyError, TypeError, IndexError, OSError, subprocess.SubprocessError,
@@ -2447,4 +2629,6 @@ def execute(a):
 
 
 if __name__ == '__main__':
+    if len(sys.argv) >= 4 and sys.argv[1] == '_supervise_gate':
+        sys.exit(supervise_gate(int(sys.argv[2]), sys.argv[3], map(int, sys.argv[4:])))
     sys.exit(main())
