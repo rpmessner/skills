@@ -1142,6 +1142,8 @@ def passing(check):
 
 RECORDS_ONLY = 'records_only'
 APPROVAL_CARRIED = 'approval_carried'
+TYPED_REASONS = ('type_personal', 'type_prototyping')
+WITHOUT_APPROVE = (RECORDS_ONLY, *TYPED_REASONS)
 
 
 def pull_target(url):
@@ -1210,11 +1212,10 @@ def require_approval(a, url, *, listed_head=None):
             and record.get('reason') in ('missing', 'stale') and record.get('pull') == url):
         return None, None
     required = {'version', 'pull', 'head', 'approved', 'reason'}
-    # docket-0my: records_only allows a pull changing only records into the work branch of a
-    # project with records_merge on, once its required checks pass. No owner time applies.
-    allowed = ('owner_approved', RECORDS_ONLY)
-    if a.command == 'approved':
-        allowed += (APPROVAL_CARRIED,)
+    # Docket, not dispatch, decides when records-only and typed verdicts apply.
+    # Only `approved` prints a merge for them or for a carried approval. hand-over and queue
+    # skip a records-only pull (docket-0my) and otherwise need the owner's Approve.
+    allowed = ('owner_approved', APPROVAL_CARRIED, *WITHOUT_APPROVE) if a.command == 'approved' else ('owner_approved', RECORDS_ONLY)
     carried = isinstance(record, dict) and record.get('reason') == APPROVAL_CARRIED
     optional = {'approved_at', 'approved_head'} if carried else {'approved_at'}
     require(isinstance(record, dict) and record.keys() - optional == required
@@ -1223,11 +1224,11 @@ def require_approval(a, url, *, listed_head=None):
             and record['head'] == view['headRefOid']
             and record['approved'] is True and record['reason'] in allowed, need)
     at = record.get('approved_at')
-    if record['reason'] == RECORDS_ONLY:
+    if record['reason'] in WITHOUT_APPROVE:
         require(at is None, need)
         if a.command != 'approved':
             return None, RECORDS_ONLY
-        at = RECORDS_ONLY
+        at = record['reason']
     elif a.command == 'queue' or at is not None:
         at = merge_queue.parse_approved_at(url, at)
     if carried:
@@ -1267,6 +1268,11 @@ def repo_only():
     require(not session_scope(), 'initiative coordinators must run closeout.py hand-over <ticket>')
 
 
+def typed_verdict_path(a):
+    # Local attribution for retire, not approval evidence and never a published build document.
+    return safe_path(Path.cwd(), Path('.git') / f'dispatch-typed-verdict-{a.ticket}.json')
+
+
 def approved(a):
     repo_only()
     if a.pull is not None:
@@ -1281,8 +1287,15 @@ def approved(a):
             print(f'already merged {url}')
             return
         command, at = require_approval(a, url, listed_head=pr['headRefOid'])
+        receipt = typed_verdict_path(a)
+        if at in TYPED_REASONS:
+            save_record(receipt, dict(pull=url, head=pr['headRefOid'], reason=at))
+        else:
+            receipt.unlink(missing_ok=True)
         reason = {RECORDS_ONLY: 'docket allowed this head as records only',
-                  APPROVAL_CARRIED: 'docket carried owner approval to this head'}.get(at, 'owner approved this head')
+                  APPROVAL_CARRIED: 'docket carried owner approval to this head',
+                  'type_personal': 'docket allowed this head by the personal rule',
+                  'type_prototyping': 'docket allowed this head by the prototyping rule'}.get(at, 'owner approved this head')
         LAUNCH['factory_step'](a.ticket, 'approved', reason=reason,
                                evidence=f"{url} at {pr['headRefOid']}")
     print(f'approved {url}')
@@ -1467,6 +1480,46 @@ def verify_merged(a):
             for commit in merges:
                 print(f'accepted local merge {commit}')
         return tip
+
+
+def typed_merge_notice(a):
+    receipt = typed_verdict_path(a)
+    try:
+        verdict = json.loads(receipt.read_text(), object_pairs_hook=unique_keys)
+    except FileNotFoundError:
+        return False
+    head = a.merged_pr.get('headRefOid')
+    require(isinstance(verdict, dict) and verdict.keys() == {'pull', 'head', 'reason'}
+            and verdict['reason'] in TYPED_REASONS, 'invalid typed verdict receipt')
+    if verdict['pull'] != a.merged_url or verdict['head'] != head:
+        receipt.unlink()
+        return False
+    loop_record.check_head(head)
+    run('git', 'merge-base', '--is-ancestor', head, a.protected)
+    lock_path = safe_path(Path.cwd(), Path('.git/dispatch-merge-notice.lock'))
+    with lock_path.open('a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise ValueError('a merge notice is still being filed; retry retire') from exc
+        file_merge_notice(a.ticket, a.merged_url, head, lock.fileno())
+        receipt.unlink()
+    return True
+
+
+def file_merge_notice(ticket_id, url, head, lock_fd):
+    title = 'Merged by the personal rule'
+    author = 'dispatch'
+    messages = ask.rows(ask.docket('message', 'ls'))
+    if any(row.get('author') == author and row.get('title') == title
+           and row.get('evidence') == [url] for row in messages):
+        return
+    body = (f'{url}\n\nHead: `{head}`\n\n'
+            'To undo the merge, use **Revert** on the GitHub pull request to open a revert pull request.')
+    # Keep the lock in the writer so a retry cannot race it if retire is killed.
+    subprocess.run(['docket', 'message', 'new', '--from', author, '--ticket', ticket_id,
+                    '--title', title, '--body', body, '--evidence', url],
+                   check=True, capture_output=True, pass_fds=(lock_fd,))
 
 
 def report_finished_epics(parents, scope):
@@ -2223,7 +2276,8 @@ PLANS = {
     'tip-merge': (check_tip_merge, gate_tip_merge, push_tip_merge),
     'publish': (check_publish, merge, documents, gates, push, pull_request),
     'records': (check_records, records_tree, records_commit, push, pull_request, remove_tree),
-    'retire': (check_retire, sync_main, verify_merged, ticket, remove_issue_chats, build_previews, try_it_previews,
+    'retire': (check_retire, sync_main, verify_merged, typed_merge_notice, ticket, remove_issue_chats,
+               build_previews, try_it_previews,
                remove_terminals, remove_scratch, remove_tree, remove_branch),
 }
 
@@ -2346,7 +2400,7 @@ def execute(a):
                 return 0
             if effect is check_retire:
                 if a.unchanged or a.mockups:
-                    plan = tuple(f for f in plan if f is not verify_merged)
+                    plan = tuple(f for f in plan if f not in (verify_merged, typed_merge_notice))
                 if not a.close:
                     plan = tuple(f for f in plan if f is not remove_issue_chats)
                 if not a.terminal:
@@ -2362,7 +2416,7 @@ def execute(a):
                 result = f'archived as {detail}'
             elif effect is remove_branch and a.unchanged:
                 result = 'retired a build with no changes'
-            if effect not in (approved, queue) and (effect is not remove_issue_chats or detail):
+            if effect not in (approved, queue) and (effect not in (remove_issue_chats, typed_merge_notice) or detail):
                 print(f'{effect.__name__} {target(a, effect)}: {result}', flush=True)
             if effect is push and a.command == 'publish':
                 print(f'Commits made in {a.tree} after this point are not in the pull request.', flush=True)

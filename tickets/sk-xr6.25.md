@@ -2,7 +2,7 @@
 id: sk-xr6.25
 title: "Builder rules: builds can't fetch, so don't ask whether the base moved"
 type: task
-status: open
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-20
+close_reason: "Merged in PR #278: builds no longer ask whether the base moved; publish merges the base itself."
+stage: "end"
 ---
 
 ## For you

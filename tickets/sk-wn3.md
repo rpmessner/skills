@@ -2,7 +2,7 @@
 id: sk-wn3
 title: "design-pack step 4: every structure or navigation option comes with a rough mockup"
 type: bug
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-20
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-20
+close_reason: "Merged in PR #282: design-pack step 4 pictures every structure or navigation option before asking; drill 0/5 to 5/5."
+stage: "end"
 ---
 
 ## For you
