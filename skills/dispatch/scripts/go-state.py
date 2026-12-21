@@ -263,8 +263,11 @@ def reviewed(ticket):
 
 
 def has_newer_review_file(row):
+    report_path = row.get('report')
+    if not isinstance(report_path, str) or not report_path:
+        return False
     folder = Path.cwd() / 'builds' / row['id']
-    report = Path(row['report'])
+    report = Path(report_path)
     round_name = REPORT_NAME.fullmatch(report.name)
     if report.parent != folder or not round_name or folder.resolve() != folder:
         return False
