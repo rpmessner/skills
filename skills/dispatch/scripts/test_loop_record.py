@@ -168,7 +168,7 @@ class StageGraphTest(unittest.TestCase):
 
     def test_events_come_from_factory_file(self):
         self.assertEqual(loop_record.stage_graph().events,
-                         ('fallback', 'recovery', 'hold', 'needs-coordinator'))
+                         ('fallback', 'recovery', 'hold', 'needs-coordinator', 'hold-recovery'))
 
     def test_refuses_an_invalid_factory(self):
         temp = tempfile.TemporaryDirectory()
@@ -669,6 +669,63 @@ else:
                          dict(event='hold', stage='select', cause='missing-rule', state='dispatch',
                               fact='gate result from worker', recovery='t99'))
         self.assertEqual(self.docket_stage(), 'select')
+
+    def test_hold_recovery_links_an_address_without_rewriting_the_hold(self):
+        self.stage_cmd('select')
+        for fact in ('first fault', 'second fault'):
+            self.cli('event', 'demo-1', 'hold', '--cause', 'missing-rule', '--state', 'dispatch',
+                     '--fact', fact, '--foreman', 't88')
+        before = self.loop.read_bytes()
+
+        self.cli('event', 'demo-1', 'hold-recovery', '--hold-index', '2', '--recovery', 't99',
+                 '--foreman', 't88')
+
+        self.assertTrue(self.loop.read_bytes().startswith(before))
+        receipt = self.logged()[-1]
+        self.assertEqual((receipt['event'], receipt['hold_index'], receipt['recovery']),
+                         ('hold-recovery', 2, 't99'))
+        holds = loop_record.read_holds(self.loop.read_text())
+        self.assertEqual([(index, hold['fact'], hold.get('recovery')) for index, hold in holds.items()],
+                         [(2, 'first fault', 't99'), (3, 'second fault', None)])
+        self.assertEqual(self.docket_stage(), 'select')
+
+    @unittest.skipUnless(shutil.which('docket'), 'real docket binary required')
+    def test_docket_reads_the_hold_recovery_receipt(self):
+        (self.repo / 'docket.toml').write_text('prefix = "demo"\n')
+        (self.repo / 'tickets').mkdir()
+        self.stage_cmd('select')
+        self.event_cmd('hold')
+        self.cli('event', 'demo-1', 'hold-recovery', '--hold-index', '2', '--recovery', 't99',
+                 '--foreman', 't88')
+
+        result = subprocess.run([shutil.which('docket'), 'doc', 'show', 'loop', 'demo-1', '--json'],
+                                cwd=self.repo, capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        raw = json.loads(result.stdout)['stage_log'][-1]['raw']
+        self.assertEqual((json.loads(raw)['hold_index'], json.loads(raw)['recovery']), (2, 't99'))
+
+    def test_hold_recovery_retry_reuses_the_receipt_and_refuses_a_different_address(self):
+        self.stage_cmd('select')
+        self.event_cmd('hold')
+        args = ('event', 'demo-1', 'hold-recovery', '--foreman', 't88', '--hold-index', '2')
+        self.cli(*args, '--recovery', 't99')
+        before = self.loop.read_bytes()
+
+        self.cli(*args, '--recovery', 't99')
+        out = self.cli(*args, '--recovery', 't100', code=2)
+
+        self.assertIn('already names t99', out)
+        self.assertEqual(self.loop.read_bytes(), before)
+
+    def test_hold_recovery_refuses_an_index_that_does_not_name_a_hold(self):
+        self.stage_cmd('select')
+        before = self.loop.read_bytes()
+        for index in ('1', '2'):
+            with self.subTest(index=index):
+                out = self.cli('event', 'demo-1', 'hold-recovery', '--hold-index', index,
+                               '--recovery', 't99', '--foreman', 't88', code=2)
+                self.assertIn(f'no earlier hold at stage-log index {index}', out)
+                self.assertEqual(self.loop.read_bytes(), before)
 
     def test_hold_refuses_unknown_cause_without_appending(self):
         self.stage_cmd('select')
