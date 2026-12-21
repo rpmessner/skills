@@ -2,7 +2,7 @@
 id: sk-xr6.45
 title: "Answerer worker has no result contract the runner can read"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-21
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-21
+close_reason: "Merged in PR 292 at c07d3df: answerer result format in the worker file and runner spec, and validate_result.py answerer; five gates passed at the published head. Foreman takes it at a pin bump for rows 15-16."
+stage: "end"
 ---
 
 ## For you
