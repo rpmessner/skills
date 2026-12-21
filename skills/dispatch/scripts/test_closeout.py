@@ -83,6 +83,11 @@ if 'QUEUE' in os.environ:
 if tool == 'pi' and args[0] == '--list-models':
     print(args[1], 'example')
 elif tool == 'gh':
+    if 'GH_ERROR' in os.environ and ' '.join(args[:2]) == os.getenv('GH_FAIL_COMMAND', 'pr list'):
+        if 'GH_ERROR_STDOUT' in os.environ:
+            print(os.environ['GH_ERROR_STDOUT'])
+        print(os.environ['GH_ERROR'], file=sys.stderr)
+        sys.exit(1)
     if args == ['repo','view','--json','nameWithOwner','--jq','.nameWithOwner']:
         print('test/demo')
     elif args == ['repo','view','--json','url','--jq','.url']:
@@ -991,6 +996,54 @@ class CloseoutTest(unittest.TestCase):
         self.assertIn('~/build', current.read_text())
         self.assertEqual(self.git(self.repo, 'diff', '--name-only'), '')
         self.cli(*RETIRE)
+
+    def test_publish_reports_graphql_rate_limit_without_retrying(self):
+        self.env['GH_ERROR'] = 'GraphQL: API rate limit already exceeded for user ID 1.'
+        command = shlex.join([sys.executable, str(SCRIPT), *PUBLISH,
+                              '--gate', 'test -f builds/x-1/report.md'])
+        output = self.publish(code=1)
+        self.assertEqual([line for line in output.splitlines() if 'rate limit' in line], [
+            'failed at pull_request feat/demo: GitHub GraphQL API rate limit exceeded; '
+            f'wait a few minutes; GitHub did not say when. Then rerun: {command}',
+        ])
+        self.assertEqual([line for line in self.calls.read_text().splitlines() if line.startswith('gh ')], [
+            'gh pr list --head feat/demo --state open --json url,baseRefName',
+        ])
+
+    def test_publish_reports_secondary_limit_delay_from_pr_creation(self):
+        self.env.update(GH_FAIL_COMMAND='pr create', GH_ERROR='HTTP 403: You have exceeded a secondary rate limit.',
+                        GH_ERROR_STDOUT='HTTP/2.0 403 Forbidden\nRetry-After: 90')
+        output = self.publish(code=1)
+        self.assertIn('GitHub secondary rate limit exceeded; wait at least 90 seconds. Then rerun:', output)
+        self.assertEqual(sum(line.startswith('gh pr create ') for line in self.calls.read_text().splitlines()), 1)
+
+    def test_approved_reports_primary_limit_reset_from_refusal(self):
+        self.approval_build()
+        self.env.update(GH_FAIL_COMMAND='pr view', GH_ERROR='GraphQL: API rate limit exceeded.',
+                        GH_ERROR_STDOUT='X-RateLimit-Remaining: 0\nX-RateLimit-Reset: 1797889560')
+        output = self.cli('approved', '--pull', PULL, code=2)
+        command = shlex.join([sys.executable, str(SCRIPT), 'approved', '--pull', PULL])
+        self.assertIn('GitHub GraphQL primary rate limit exceeded; wait until 2026-12-21 21:46:00 UTC. '
+                      f'Then rerun: {command}', output)
+        self.assertNotIn('gh pr merge', output)
+
+    def test_approved_uses_reset_in_refusal_text(self):
+        self.approval_build()
+        self.env.update(GH_FAIL_COMMAND='pr view', GH_ERROR='GraphQL: API rate limit already exceeded. '
+                        'The rate limit resets at 2026-12-21T22:30:00Z.')
+        output = self.cli('approved', '--pull', PULL, code=2)
+        self.assertIn('wait until 2026-12-21 22:30:00 UTC. Then rerun:', output)
+
+    def test_publish_preserves_other_github_errors(self):
+        self.env['GH_ERROR'] = 'HTTP 403: Resource not accessible by integration'
+        output = self.publish(code=1)
+        self.assertEqual(output.splitlines()[-4:], [
+            "failed at pull_request feat/demo: Command '('gh', 'pr', 'list', '--head', 'feat/demo', "
+            "'--state', 'open', '--json', 'url,baseRefName')' returned non-zero exit status 1.",
+            self.env['GH_ERROR'],
+            'completed: check_publish, merge, documents, gates, push',
+            'remaining: pull_request',
+        ])
 
     def test_publish(self):
         (self.tree/'.pi').mkdir()

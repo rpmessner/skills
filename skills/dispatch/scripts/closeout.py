@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import re
 import runpy
+import shlex
 import shutil
 import signal
 import subprocess
@@ -205,8 +206,56 @@ def command_dir(args, cwd):
     return CODE if cwd in (None, '.') and args[0] in ('git', 'gh') else cwd
 
 
+def rate_limit_wait(stderr, headers, exhausted):
+    retry = headers.get('retry-after')
+    if retry is not None:
+        return f'wait at least {retry} seconds'
+    reset = headers.get('x-ratelimit-reset') if exhausted else None
+    stated = re.search(r'\brate limit resets? at (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)\b', stderr, re.I)
+    try:
+        if stated:
+            when = datetime.strptime(stated[1].upper(), '%Y-%m-%dT%H:%M:%SZ')
+        elif reset is not None:
+            when = datetime.fromtimestamp(reset, timezone.utc)
+        else:
+            when = None
+        if when is not None:
+            return f'wait until {when:%Y-%m-%d %H:%M:%S} UTC'
+    except (ValueError, OverflowError, OSError):
+        pass
+    return 'wait a few minutes; GitHub did not say when'
+
+
+def check_gh_rate_limit(error):
+    if error.cmd[0] != 'gh':
+        return
+    stderr = os.fsdecode(error.stderr or b'')
+    if not re.search(r'\brate limit(?: already)? exceeded\b|\bexceeded (?:the |a |your )?'
+                     r'(?:(?:primary|secondary|API) )?rate limit\b', stderr, re.I):
+        return
+    response = os.fsdecode(error.stdout or b'') + '\n' + stderr
+    headers = {name.lower(): int(value) for name, value in re.findall(
+        r'^(retry-after|x-ratelimit-(?:reset|remaining)):[ \t]*([0-9]{1,12})[ \t\r]*$', response, re.I | re.M)}
+    exhausted = headers.get('x-ratelimit-remaining') == 0
+    if re.search(r'\bsecondary rate limit\b', stderr, re.I):
+        limit = 'secondary rate limit'
+    elif exhausted or re.search(r'\bprimary rate limit\b', stderr, re.I):
+        limit = 'primary rate limit'
+    else:
+        limit = 'API rate limit'
+    api = ' GraphQL' if re.search(r'\bGraphQL:', stderr, re.I) else ''
+    wait = rate_limit_wait(stderr, headers, exhausted or limit == 'primary rate limit')
+    command = shlex.join([sys.executable, *sys.argv])
+    raise ValueError(f'GitHub{api} {limit} exceeded; {wait}. Then rerun: {command}') from error
+
+
 def output(*args, cwd=None):
-    return os.fsdecode(subprocess.check_output(args, cwd=command_dir(args, cwd), stderr=subprocess.PIPE)).removesuffix('\n')
+    try:
+        data = subprocess.check_output(args, cwd=command_dir(args, cwd), stderr=subprocess.PIPE)
+    except subprocess.CalledProcessError as error:
+        check_gh_rate_limit(error)
+        raise
+    return os.fsdecode(data).removesuffix('\n')
 
 
 def git(cwd, *args):
@@ -1095,7 +1144,9 @@ def submit(a, *args, cwd=None):
     with child:
         stdout, stderr = child.communicate()
         if child.returncode:
-            raise subprocess.CalledProcessError(child.returncode, args, stdout, stderr)
+            error = subprocess.CalledProcessError(child.returncode, args, stdout, stderr)
+            check_gh_rate_limit(error)
+            raise error
         return os.fsdecode(stdout).removesuffix('\n')
 
 
