@@ -2,7 +2,7 @@
 id: sk-xr6.39
 title: "Runner rows 29-30 name regate as the gathered fact, not row 29's effect"
 type: task
-status: open
+status: closed
 priority: 3
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-20
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-21
+close_reason: "Merged in PR 288 at b71c79d: runner rows 29-30 read the regate result as a gathered fact; check_factory, the stage-log check and mutants and the dispatch suite passed at the published head."
+stage: "end"
 ---
 
 ## For you

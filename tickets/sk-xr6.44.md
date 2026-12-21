@@ -2,7 +2,7 @@
 id: sk-xr6.44
 title: "go --self leaves a granted ticket unclaimed, so it reads as stalled"
 type: bug
-status: open
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-21
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-21
+close_reason: "Merged in PR 289 at 3571139: go --self and delegated start claim a ticket started on a slot grant; all five gates passed at the published head."
+stage: "end"
 ---
 
 ## For you
@@ -36,3 +36,6 @@ Small.
 
 ## Visual change
 No
+
+## Notes
+- 2026-12-21 user: 2026-12-21 coordinator t5c8: claimed by hand; launch.py start skipped the claim because the pickup read 'granted' (the gap sk-xr6.44 fixes).

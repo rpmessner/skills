@@ -2569,7 +2569,11 @@ fi
             dict(command='true', exit=0, time='2026-12-15T12:00:00+00:00')])))
         self.assertIn('publish again', self.cli('approved', 'x-1', code=2))
         self.receipt.unlink()
-        self.assertIn('closeout.py regate x-1 --gate', self.cli('approved', 'x-1', code=2))
+        for target in (('x-1',), ('--pull', PULL)):
+            with self.subTest(target=target):
+                error = self.cli('approved', *target, code=2)
+                self.assertIn('closeout.py regate x-1 --gate', error)
+                self.assertNotIn('gh pr merge', error)
 
     def test_approved_accepts_only_the_recorded_document_paths(self):
         self.advance_base()
@@ -2996,8 +3000,12 @@ fi
         self.approval_build()
         (self.docs/'loop.md').unlink()
         self.receipt.unlink()
-        self.assertEqual(self.cli('approved', '--pull', PULL),
-                         f'approved {PULL}\ngh pr merge 7 --merge --repo demo/alpha --match-head-commit {HEAD}\n')
+        for reason in ('owner_approved', 'records_only'):
+            with self.subTest(reason=reason):
+                self.env['RECORD'] = json.dumps(dict(json.loads(RECORD), reason=reason, approved_at=None))
+                self.assertEqual(self.cli('approved', '--pull', PULL),
+                                 f'approved {PULL}\ngh pr merge 7 --merge --repo demo/alpha --match-head-commit {HEAD}\n')
+        self.assertFalse((self.docs/'loop.md').exists())
         self.env['RECORD'] = RECORD + ' garbage'
         self.assertIn('press Approve', self.cli('approved', '--pull', PULL, code=2))
         for url in (PULL+'/', PULL+'?x', PULL[:-1]+'07', PULL.replace('https:', 'http:')):
@@ -3709,6 +3717,35 @@ class FactoryStageTest(CloseoutTest):
         self.assertEqual(self.stages()[-1], ('merge-approval', 'integrate', 'allowed'))
         self.cli('approved', 'x-1')
         self.assertEqual(self.stages()[-1][:2], ('merge-approval', 'integrate'))  # A rerun logs nothing new.
+
+    def test_approved_pull_logs_the_pinned_integrate_row(self):
+        self.approval_build()
+        self.by_hand('review', 'publish', 'merge-approval')
+        self.assertIn(f'gh pr merge 7 --merge --repo demo/alpha --match-head-commit {HEAD}',
+                      self.cli('approved', '--pull', PULL).splitlines())
+        entry = self.stage_log()[-1]
+        self.assertEqual((entry['from'], entry['to'], entry['graph']), ('merge-approval', 'integrate', 'allowed'))
+        self.assertEqual(entry['evidence'], f'{PULL} at {HEAD}')
+        self.cli('approved', 'x-1')
+        self.assertEqual(self.stage_log()[-1], entry)
+        self.assertEqual(self.stages().count(('merge-approval', 'integrate', 'allowed')), 1)
+
+    def test_approved_pull_saves_typed_verdict_for_retire(self):
+        self.approval_build()
+        self.by_hand('review', 'publish', 'merge-approval')
+        self.env['RECORD'] = json.dumps(dict(json.loads(RECORD), reason='type_personal', approved_at=None))
+        self.cli('approved', '--pull', PULL)
+        receipt = self.repo/'.git/dispatch-typed-verdict-x-1.json'
+        self.assertEqual(json.loads(receipt.read_text()), dict(pull=PULL, head=HEAD, reason='type_personal'))
+
+    def test_approved_pull_does_not_substitute_a_different_pr_for_the_branch(self):
+        self.approval_build()
+        self.by_hand('review', 'publish', 'merge-approval')
+        self.env['PRS'] = json.dumps([dict(self.pr, url=PULL+'0')])
+        out = self.cli('approved', '--pull', PULL, code=2)
+        self.assertIn('requested pull does not match the recorded build PR', out)
+        self.assertNotIn('gh pr merge', out)
+        self.assertEqual(self.stages()[-1][:2], ('publish', 'merge-approval'))
 
     def test_records_only_merge_logs_integrate(self):
         self.approval_build()
