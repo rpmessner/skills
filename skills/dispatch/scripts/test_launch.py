@@ -1972,10 +1972,10 @@ else:
                     status=self.git('status', '--porcelain', cwd=self.tree),
                     diff=self.git('diff', cwd=self.tree))
 
-    def brief_source(self):
+    def brief_source(self, design=NONE):
         template = (SCRIPT.parents[1] / 'brief-template.md').read_text()
         source = self.root / 'fills.md'
-        source.write_text('\n'.join(f'## {name}\n{NONE if name == "Design" else name + " filled"}'
+        source.write_text('\n'.join(f'## {name}\n{design if name == "Design" else name + " filled"}'
                                    for name in re.findall(r'<<FILL: (.*?)>>', template)))
         return source
 
@@ -4281,6 +4281,61 @@ else:
         self.assertIn('- Build name: demo-1-build\n', text)
         self.assertNotIn('old-build', text.replace(old, ''))
         self.assertEqual(self.stages()[-2:], [('start', 'select', 'allowed'), ('select', 'prepare', 'allowed')])
+
+    def test_prepare_real_build_preserves_design_runner_receipts_in_order(self):
+        self.retired_loop(('start', 'select'), ('select', 'prepare'), ('prepare', 'design'))
+        receipts = [
+            '- Runner: {"kind":"agent", "worker":"reviewer", "terminal":"t8", "round":1}',
+            '- Runner: {"kind":"result", "worker":"reviewer", "outcome":"pass"}',
+            '- Runner: {"kind":"future_receipt", "round":1}',
+        ]
+        with self.loop.open('a') as record:
+            record.write('\n'.join(receipts) + '\n')
+
+        self.prepare()
+
+        self.assertEqual([line for line in self.loop.read_text().splitlines() if line.startswith('- Runner: ')],
+                         receipts)
+
+    def test_split_real_build_after_pick_takes_ranked_slot_before_prepare(self):
+        self.retired_loop(('start', 'select'), ('select', 'prepare'), ('prepare', 'design'))
+        before = self.loop.read_bytes()
+        self.env.update(MARKED='demo-1', QUESTION=json.dumps(QUESTION),
+                        READY='[{"id":"demo-1","pickup":"waiting_for_slot"}]')
+        self.slots('{"state":"waiting"}')
+        source = self.brief_source(LINE)
+
+        self.assertIn('waiting for a slot', self.prepare('--from', source, code=2))
+        ask = ['ask', 'demo-1', 'after_pick', '--json']
+        self.assertEqual(self.slot_calls(), [ask])
+        self.assertEqual(self.loop.read_bytes(), before)
+        self.assertFalse(self.tree.exists())
+        self.assertFalse(self.brief.exists())
+
+        self.log.write_text('')
+        self.slots()
+        self.env['GRANT_AFTER_ASK'] = json.dumps(dict(running=0, next=[], granted=[
+            dict(ticket='demo-1', job='after_pick', expires='2099-01-01T00:00:00Z')]))
+        self.prepare('--from', source)
+        self.assertEqual(self.slot_calls(), [ask])
+        self.assertIn('<<FILL: Design>>', self.brief.read_text())
+        self.assertFalse(any(call[:2] == ['hc', 'run'] for call in self.calls))
+        self.cli('fill', 'demo-1', '--from', source)
+        self.assertEqual(self.cli('start', 'demo-1'), 't9')
+        self.assertEqual(self.slot_calls(), [ask])
+        self.assertEqual(self.stages()[-1], ('design', 'build', 'allowed'))
+
+    def test_split_mockup_revision_does_not_ask_for_after_pick(self):
+        self.retired_loop(('start', 'select'), ('select', 'prepare'), ('prepare', 'design'))
+        self.env.update(MARKED='demo-1', READY='[{"id":"demo-1","pickup":"granted"}]')
+        self.slots()
+        self.grants(('demo-1', 'design_round', '2099-01-01T00:00:00Z'))
+        source = self.brief_source('Design round: mockups only')
+
+        self.prepare('--from', source)
+        self.cli('fill', 'demo-1', '--from', source)
+        self.assertEqual(self.cli('start', 'demo-1'), 't9')
+        self.assertEqual(self.slot_calls(), [])
 
     def test_real_build_after_a_design_round_logs_design_to_build(self):
         self.retired_loop(('start', 'select'), ('select', 'prepare'), ('prepare', 'design'))

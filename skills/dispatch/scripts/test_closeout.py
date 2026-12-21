@@ -160,7 +160,9 @@ elif tool == 'docket':
         os.environ['PATH'] = os.environ['DOCKET_PATH']
         os.execvp('docket', ['docket', *args])
     elif args == ['check', '--all', '--json']:
-        print(os.getenv('CHECK_ALL', '{"valid":true,"errors":[]}'))
+        report = json.loads(os.getenv('CHECK_ALL', '{"valid":true,"errors":[]}'))
+        print(json.dumps(report))
+        sys.exit(0 if report['valid'] else 2)
     elif args[:2] == ['doc', 'path']:
         docs = Path.cwd()/'builds'/args[3]
         suffix = '-r2' if '--next' in args and args[2] in ('brief','report') and (docs/'report.md').exists() else ''
@@ -1416,6 +1418,40 @@ No'''
         self.assertNotIn('NOTES.md', out)
         self.assertEqual(self.git(self.tree, 'status', '--short'), '')
 
+    def test_restart_with_archived_attempt_publishes_current_records(self):
+        brief = Path(self.prepare())
+        brief.write_text(NONVISUAL)
+        self.launch('start', 'x-1')
+        self.terms.write_text('[]')  # The first attempt stopped without a report.
+        loop = self.docs / 'loop.md'
+        snapshot = loop.read_text()
+        archive = self.root / '.local/state/dispatch/abandoned/demo/x-1/1'
+        archive.mkdir(parents=True)
+        (archive / 'brief.md').write_text(brief.read_text())
+        (archive / 'loop.md').write_text(snapshot)
+
+        self.launch('restart', 'x-1')
+        self.assertIn('previous terminal t1', loop.read_text())
+        self.report.write_text('verified after restart')
+        self.assertIn(URL, self.publish())
+
+        published = self.git(self.remote, 'ls-tree', '-r', '--name-only', 'feat/demo', 'builds/x-1')
+        self.assertEqual(published.splitlines(), ['builds/x-1/brief.md', 'builds/x-1/pr.md', 'builds/x-1/report.md'])
+        self.assertEqual(self.git(self.remote, 'show', 'feat/demo:builds/x-1/report.md'), 'verified after restart')
+        self.assertEqual((archive / 'brief.md').read_text(), NONVISUAL)
+        self.assertEqual((archive / 'loop.md').read_text(), snapshot)
+
+    def test_publish_refuses_abandoned_attempt_with_recovery_hint(self):
+        stray = 'builds/x-1/abandoned-2026-12-17/brief.md'
+        (self.repo / stray).parent.mkdir()
+        (self.repo / stray).write_text('abandoned brief')
+        self.env['CHECK_ALL'] = json.dumps(dict(valid=False, errors=[dict(
+            file=stray, reason='not a document layout path', command='docket doc path brief x-1')]))
+        out = self.publish(1)
+        self.assertIn(f'{stray}: not a document layout path', out)
+        self.assertIn('recovery.md → Abandoned attempt records', out)
+        self.assertEqual(self.git(self.tree, 'status', '--short'), '')
+
     def test_publish_accepts_design_pack_under_evidence(self):
         self.use_real_documents_with_stray_notes()
         evidence = self.docs / 'evidence'
@@ -1535,7 +1571,9 @@ No'''
 
     def test_keep_requires_one_form_before_any_calls(self):
         for args in [(), ('--step', 'Try', '--question', 'OK?'), ('--step', ' '),
-                     ('--waits-on', 'owner'), ('--question', 'OK?', '--copy', 'run')]:
+                     ('--waits-on', 'owner'), ('--question', 'OK?', '--copy', 'run'),
+                     ('--abandon', '--step', 'Try'), ('--abandon', '--question', 'OK?'),
+                     ('--abandon', '--waits-on', 'x-4')]:
             with self.subTest(args=args):
                 out = self.cli(*KEEP, *args, code=2)
                 self.assertEqual(len(out.splitlines()), 1)
@@ -4044,6 +4082,80 @@ class FactoryStageTest(CloseoutTest):
         self.prepare('--self')
         self.cli(*RETIRE)
         self.assertEqual(self.stages()[-1], ('build', 'end', 'allowed'))
+
+    def test_retire_keep_abandon_reuses_runner_end_without_an_ask(self):
+        self.prepare('--self')
+        self.by_hand('end')
+        before = self.stage_log()
+        self.calls.write_text('')
+
+        self.cli('retire', 'x-1', '--keep', 'owner abandoned', '--abandon')
+
+        self.assertFalse(self.tree.exists())
+        self.assertFalse(self.git(self.repo, 'branch', '--list', 'feat/demo'))
+        self.assertEqual(self.status.read_text(), 'open')
+        self.assertEqual(self.stage_log(), before)
+        calls = self.calls.read_text()
+        for call in ('docket question ', 'docket step ', 'docket hold x-1 ', 'docket stage '):
+            self.assertNotIn(call, calls)
+
+    def test_retire_keep_abandon_refuses_without_a_logged_end(self):
+        self.prepare('--self')
+        out = self.cli('retire', 'x-1', '--keep', 'owner abandoned', '--abandon', code=2)
+        self.assertIn('--abandon needs an already logged end', out)
+        self.assertTrue(self.tree.exists())
+        self.assertEqual(self.stages()[-1][1], 'build')
+
+    def test_retire_keep_abandon_accepts_end_from_prepare_without_a_terminal(self):
+        self.prepare_without_start()
+        self.by_hand('end')
+        before = self.stage_log()
+        out = self.cli('retire', 'x-1', '--keep', 'owner abandoned', '--abandon')
+        self.assert_retired_without_changes(out, build_name='x-1-build')
+        self.assertNotIn('remove_terminals', out)
+        self.assertEqual(self.stage_log(), before)
+
+    def test_retire_keep_abandon_keeps_existing_waits_after_merge(self):
+        self.prepare('--self')
+        self.cli(*PUBLISH, '--gate', 'true')
+        self.git(self.remote, 'update-ref', 'refs/heads/main', 'feat/demo')
+        self.git(self.tree, 'branch', '--unset-upstream')
+        self.by_hand('end')
+        before = self.stage_log()
+        holds = self.root/'holds'
+        waits = {'x-1': {'reason': 'wait for pull', 'waits_on': URL}}
+        holds.write_text(json.dumps(waits))
+
+        self.cli('retire', 'x-1', '--keep', 'owner abandoned', '--abandon')
+
+        self.assertEqual(json.loads(holds.read_text()), waits)
+        self.assertEqual(self.stage_log(), before)
+        self.assertFalse(self.tree.exists())
+
+    def test_retire_keep_abandon_refuses_a_live_child_after_end(self):
+        self.prepare_without_start()
+        self.launch('start', 'x-1')
+        self.by_hand('end')
+        terminals = json.loads(self.terms.read_text())
+        terminals.append(dict(address='tchild', parent=terminals[0]['address'], state='live'))
+        self.terms.write_text(json.dumps(terminals))
+        self.calls.write_text('')
+
+        out = self.cli('retire', 'x-1', '--keep', 'owner abandoned', '--abandon', code=2)
+
+        self.assertIn('live child tchild', out)
+        self.assertTrue(self.tree.exists())
+        self.assertNotIn('hc kill', self.calls.read_text())
+
+    def test_retire_keep_abandon_refuses_unpublished_commits_after_end(self):
+        self.prepare_without_start()
+        self.git(self.tree, 'commit', '-qm', 'unpublished', '--allow-empty')
+        self.by_hand('end')
+        head = self.git(self.tree, 'rev-parse', 'HEAD')
+        out = self.cli('retire', 'x-1', '--keep', 'owner abandoned', '--abandon', code=2)
+        self.assertIn('no pull requests found', out)
+        self.assertEqual(self.git(self.repo, 'rev-parse', 'refs/heads/feat/demo'), head)
+        self.assertEqual(self.git(self.tree, 'rev-parse', 'HEAD'), head)
 
     def test_retire_keep_logs_new_dependency_hold_before_abandoning(self):
         self.prepare('--self', '--also', 'x-2')

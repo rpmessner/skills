@@ -168,7 +168,7 @@ class StageGraphTest(unittest.TestCase):
 
     def test_events_come_from_factory_file(self):
         self.assertEqual(loop_record.stage_graph().events,
-                         ('fallback', 'recovery', 'hold', 'needs-coordinator'))
+                         ('fallback', 'recovery', 'hold', 'needs-coordinator', 'hold-recovery'))
 
     def test_refuses_an_invalid_factory(self):
         temp = tempfile.TemporaryDirectory()
@@ -646,6 +646,63 @@ else:
                               fact='gate result from worker', recovery='t99'))
         self.assertEqual(self.docket_stage(), 'select')
 
+    def test_hold_recovery_links_an_address_without_rewriting_the_hold(self):
+        self.stage_cmd('select')
+        for fact in ('first fault', 'second fault'):
+            self.cli('event', 'demo-1', 'hold', '--cause', 'missing-rule', '--state', 'dispatch',
+                     '--fact', fact, '--foreman', 't88')
+        before = self.loop.read_bytes()
+
+        self.cli('event', 'demo-1', 'hold-recovery', '--hold-index', '2', '--recovery', 't99',
+                 '--foreman', 't88')
+
+        self.assertTrue(self.loop.read_bytes().startswith(before))
+        receipt = self.logged()[-1]
+        self.assertEqual((receipt['event'], receipt['hold_index'], receipt['recovery']),
+                         ('hold-recovery', 2, 't99'))
+        holds = loop_record.read_holds(self.loop.read_text())
+        self.assertEqual([(index, hold['fact'], hold.get('recovery')) for index, hold in holds.items()],
+                         [(2, 'first fault', 't99'), (3, 'second fault', None)])
+        self.assertEqual(self.docket_stage(), 'select')
+
+    @unittest.skipUnless(shutil.which('docket'), 'real docket binary required')
+    def test_docket_reads_the_hold_recovery_receipt(self):
+        (self.repo / 'docket.toml').write_text('prefix = "demo"\n')
+        (self.repo / 'tickets').mkdir()
+        self.stage_cmd('select')
+        self.event_cmd('hold')
+        self.cli('event', 'demo-1', 'hold-recovery', '--hold-index', '2', '--recovery', 't99',
+                 '--foreman', 't88')
+
+        result = subprocess.run([shutil.which('docket'), 'doc', 'show', 'loop', 'demo-1', '--json'],
+                                cwd=self.repo, capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        raw = json.loads(result.stdout)['stage_log'][-1]['raw']
+        self.assertEqual((json.loads(raw)['hold_index'], json.loads(raw)['recovery']), (2, 't99'))
+
+    def test_hold_recovery_retry_reuses_the_receipt_and_refuses_a_different_address(self):
+        self.stage_cmd('select')
+        self.event_cmd('hold')
+        args = ('event', 'demo-1', 'hold-recovery', '--foreman', 't88', '--hold-index', '2')
+        self.cli(*args, '--recovery', 't99')
+        before = self.loop.read_bytes()
+
+        self.cli(*args, '--recovery', 't99')
+        out = self.cli(*args, '--recovery', 't100', code=2)
+
+        self.assertIn('already names t99', out)
+        self.assertEqual(self.loop.read_bytes(), before)
+
+    def test_hold_recovery_refuses_an_index_that_does_not_name_a_hold(self):
+        self.stage_cmd('select')
+        before = self.loop.read_bytes()
+        for index in ('1', '2'):
+            with self.subTest(index=index):
+                out = self.cli('event', 'demo-1', 'hold-recovery', '--hold-index', index,
+                               '--recovery', 't99', '--foreman', 't88', code=2)
+                self.assertIn(f'no earlier hold at stage-log index {index}', out)
+                self.assertEqual(self.loop.read_bytes(), before)
+
     def test_hold_refuses_unknown_cause_without_appending(self):
         self.stage_cmd('select')
         before = self.loop.read_bytes()
@@ -718,6 +775,88 @@ else:
             'worker': 'reviewer', 'path': '~/dev/example/builds/demo-1/review.md', 'outcome': 'pass',
         })
 
+    def test_runner_relay_receipts_accept_only_their_exact_fields(self):
+        details = {'relay_id': 'answerer-7', 'terminal': 't2'}
+        self.stage_cmd('select')
+        stage_log = self.logged()
+        self.log.write_text('')
+        for kind in ('relay_attempt', 'relay_delivered'):
+            with self.subTest(kind=kind):
+                before = self.loop.read_bytes()
+                error = self.runner_cmd(kind, dict(details, answer='not recorded'), code=2)
+                self.assertIn(f'unexpected fields for {kind}: answer', error)
+                self.assertEqual(self.loop.read_bytes(), before)
+                error = self.runner_cmd(kind, {'relay_id': 'answerer-7'}, code=2)
+                self.assertIn(f'{kind} runner record requires terminal', error)
+                error = self.runner_cmd(kind, dict(details, relay_id=7), code=2)
+                self.assertIn('relay_id must be str', error)
+                self.assertEqual(self.loop.read_bytes(), before)
+                self.assert_runner_append(kind, details)
+        self.assertEqual(self.logged(), stage_log)
+        self.assertEqual(self.docket_stage(), 'select')
+        self.assertEqual([json.loads(line) for line in self.log.read_text().splitlines()],
+                         [['docket', 'doc', 'path', 'loop', 'demo-1']] * 2)
+
+    def test_runner_replay_distinguishes_unsent_ambiguous_and_delivered(self):
+        answer = {'relay_id': 'answerer-7', 'terminal': 't2'}
+        other = {'relay_id': 'answerer-8', 'terminal': 't2'}
+
+        def replay(relay_id):
+            return loop_record.relay_status(self.loop.read_text(), relay_id)
+
+        self.assertEqual(replay('answerer-7'), 'unsent')
+        self.runner_cmd('relay_attempt', answer)
+        self.assertEqual(replay('answerer-7'), 'ambiguous')
+        self.runner_cmd('relay_attempt', other)
+        self.runner_cmd('relay_delivered', other)
+        self.assertEqual(replay('answerer-7'), 'ambiguous')
+        self.assertEqual(replay('answerer-8'), 'delivered')
+        self.runner_cmd('relay_delivered', answer)
+        self.assertEqual(replay('answerer-7'), 'delivered')
+
+    def test_runner_refuses_to_repeat_an_attempt_or_confirm_the_wrong_send(self):
+        answer = {'relay_id': 'answerer-7', 'terminal': 't2'}
+
+        def refused(kind, details, why):
+            before = self.loop.read_bytes()
+            self.assertIn(why, self.runner_cmd(kind, details, code=2))
+            self.assertEqual(self.loop.read_bytes(), before)
+
+        refused('relay_delivered', answer, 'relay is unsent')
+        self.runner_cmd('relay_attempt', answer)
+        replacement = dict(answer, terminal='t3')
+        refused('relay_attempt', replacement, 'relay is ambiguous')
+        refused('relay_delivered', replacement, 'does not match attempt')
+        self.runner_cmd('relay_delivered', answer)
+        refused('relay_attempt', answer, 'relay is delivered')
+        refused('relay_delivered', answer, 'relay is delivered')
+
+    def test_runner_replay_rejects_a_delivery_without_its_attempt(self):
+        self.loop.write_text(BASE_LOOP + '- Runner: ' + json.dumps({
+            'kind': 'relay_delivered', 'at': '2026-12-21T10:00:00Z',
+            'relay_id': 'answerer-7', 'terminal': 't2',
+        }) + '\n')
+        with self.assertRaisesRegex(ValueError, 'relay is unsent'):
+            loop_record.relay_status(self.loop.read_text(), 'answerer-7')
+
+    def test_runner_does_not_report_success_when_a_relay_receipt_cannot_sync(self):
+        answer = {'relay_id': 'answerer-7', 'terminal': 't2'}
+        for kind, status in [('relay_attempt', 'ambiguous'), ('relay_delivered', 'delivered')]:
+            with self.subTest(kind=kind):
+                def fail_sync(fd):
+                    self.assertEqual(os.fstat(fd).st_ino, self.loop.stat().st_ino)
+                    self.assertEqual(loop_record.relay_status(self.loop.read_text(), answer['relay_id']), status)
+                    raise OSError('sync failed')
+
+                cwd = Path.cwd()
+                os.chdir(self.repo)
+                try:
+                    with patch.dict(os.environ, self.env), patch.object(os, 'fsync', side_effect=fail_sync):
+                        with self.assertRaisesRegex(OSError, 'sync failed'):
+                            loop_record.record_runner('demo-1', kind, answer)
+                finally:
+                    os.chdir(cwd)
+
     def test_runner_refuses_missing_fields_for_each_kind(self):
         for kind, missing in [('watch', 'runner_to'), ('agent', 'inputs'), ('result', 'path')]:
             with self.subTest(kind=kind):
@@ -738,10 +877,19 @@ else:
         self.assertEqual(self.loop.read_text(), BASE_LOOP)
 
     def test_runner_refuses_fields_outside_its_schema(self):
-        error = self.runner_cmd('result', {'worker': 'reviewer', 'path': 'review.md', 'outcome': 'pass',
-                                           'at': 'not-the-write-time'}, code=2)
-        self.assertIn('unexpected fields for result: at', error)
-        self.assertEqual(self.loop.read_text(), BASE_LOOP)
+        records = {
+            'watch': {'entry_at': '2026-12-19T10:00:00Z', 'from': 'start', 'coordinator_to': 'select',
+                      'runner_to': None, 'agree': False, 'facts': [], 'runner_version': '0.1.0',
+                      'factory_digest': 'digest'},
+            'agent': {'worker': 'reviewer', 'harness': 'pi', 'model': 'openai-codex/gpt-6.2-sol',
+                      'terminal': 't99', 'round': 2, 'head': 'a' * 40, 'inputs': []},
+            'result': {'worker': 'reviewer', 'path': 'review.md', 'outcome': 'pass'},
+        }
+        for kind, details in records.items():
+            with self.subTest(kind=kind):
+                error = self.runner_cmd(kind, dict(details, at='not-the-write-time'), code=2)
+                self.assertIn(f'unexpected fields for {kind}: at', error)
+                self.assertEqual(self.loop.read_text(), BASE_LOOP)
 
     def test_runner_cannot_append_while_the_loop_is_locked(self):
         with self.loop.open('r+') as locked:

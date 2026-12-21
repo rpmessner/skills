@@ -2,7 +2,7 @@
 id: sk-zss.4
 title: "Prototyping builds skip review, using docket's routing"
 type: task
-status: in_progress
+status: closed
 priority: 1
 parent: sk-zss
 blocked_by: ["docket-p9m.21","sk-zss.2"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-20
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-21
+close_reason: "Merged in PR 291 at fb0abb2: non-visible builds in a prototyping project go build -> publish on the factory graph with head-bound gate evidence; seven gates passed at the published head. The live form-engine prototyping merge is the owner check after form-engine returns."
+stage: "end"
 ---
 
 ## For you
