@@ -748,7 +748,7 @@ def _check_runner(manifest, blueprint, edges, errors):
         guards = _runner_names([guard] if isinstance(guard, str) else guard, f"{label}.guard", errors)
         if source == "runner" and "clear" not in guards:
             errors.append(f"{label}: runner events require the 'clear' guard")
-        _runner_names(row.get("effects"), f"{label}.effects", errors)
+        effects = _runner_names(row.get("effects"), f"{label}.effects", errors)
         if not isinstance(row.get("reenter", False), bool):
             errors.append(f"{label}: reenter must be true or false")
         sources = row.get("from")
@@ -770,6 +770,8 @@ def _check_runner(manifest, blueprint, edges, errors):
             errors.append(f"{label}: from cannot use a dynamic target name")
         if len(errors) != start_errors:
             continue
+        if target == "writing_pr" and "start_pr_writer" not in effects:
+            errors.append(f"{label}: entering 'writing_pr' requires 'start_pr_writer'")
         moves = _runner_row_edges(row, sources, target, owners, abandon, label, errors)
         for source_stage, target_stage in sorted(moves - edges):
             errors.append(f"{label}: no blueprint edge '{source_stage}' -> '{target_stage}'")
