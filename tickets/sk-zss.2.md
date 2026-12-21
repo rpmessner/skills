@@ -2,7 +2,7 @@
 id: sk-zss.2
 title: "Dispatch follows project type: prototyping skips review; notice after a typed merge"
 type: task
-status: open
+status: closed
 priority: 1
 parent: sk-zss
 blocked_by: ["docket-bzn","dot-hfs","sk-zss.1","sk-zss.3"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "correct"
+closed: 2026-12-20
+close_reason: "Merged in PR #284: approved merges docket's type_personal and type_prototyping verdicts only at the affirmed head; retire posts one Inbox notice after a typed merge; production still needs Approve. Prototyping routing continues in sk-zss.4."
+stage: "end"
 ---
 
 ## For you
