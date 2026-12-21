@@ -190,6 +190,38 @@ else: sys.exit(2)
         self.assertEqual(out['go_outside_queue'], [])
         self.assertTrue((self.root/'ready').exists())
 
+    def test_pending_instruction_kinds_on_empty_board(self):
+        row = dict(ticket('a-1', 'in_progress'), body=(
+            '- 2026-01-01 user: [instruction stop stop round 2 terminal t2] resume a-1\n'
+            '- 2026-01-01 user: [instruction resume] resume a-1\n'
+            '- 2026-01-01 user: [instruction change] change the export\n'
+            '- 2026-01-01 user: [instruction wrong-ticket] resume a-2\n'
+            '- 2026-01-01 user: [instruction extra-text] resume a-1 after lunch\n'
+            '- 2026-01-01 user: [instruction wrong-case] Resume a-1\n'
+            '- 2026-01-01 user: [instruction extra-space] resume  a-1'))
+        result, out = self.run_script([row], board=dict(board='empty'), read_grants=True)
+        self.assertEqual(result.returncode, 4, result.stderr)
+        self.assertEqual(out['pending_instructions'], [
+            dict(id='stop', ticket='a-1', kind='stop'),
+            dict(id='resume', ticket='a-1', kind='resume'),
+            dict(id='change', ticket='a-1', kind='ordinary'),
+            dict(id='wrong-ticket', ticket='a-1', kind='ordinary'),
+            dict(id='extra-text', ticket='a-1', kind='ordinary'),
+            dict(id='wrong-case', ticket='a-1', kind='ordinary'),
+            dict(id='extra-space', ticket='a-1', kind='ordinary'),
+        ])
+
+    def test_abandon_text_is_an_ordinary_instruction(self):
+        row = dict(ticket('a-1', 'in_progress'), body=(
+            '- 2026-01-01 user: [instruction terse] abandon a-1\n'
+            '- 2026-01-01 user: [instruction prose] Do not abandon this build'))
+        result, out = self.run_script([row], board=dict(board='empty'), read_grants=True)
+        self.assertEqual(result.returncode, 4, result.stderr)
+        self.assertEqual(out['pending_instructions'], [
+            dict(id='terse', ticket='a-1', kind='ordinary'),
+            dict(id='prose', ticket='a-1', kind='ordinary'),
+        ])
+
     def test_docket_board_replaces_local_rules(self):
         board = dict(board='work', stale_holds=[dict(id='a-1', reason='duplicate', age_minutes=1)],
                      finished_epics=[], go_outside_queue=[], needs_design=[], needs_attention=[],

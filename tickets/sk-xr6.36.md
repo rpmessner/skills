@@ -2,7 +2,7 @@
 id: sk-xr6.36
 title: "Runner row 37: recovery resumes only at the interrupted state"
 type: task
-status: open
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-20
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-20
+close_reason: "Merged in PR #281: x-runner row 37 resumes only at return_to (owner rule fm-q-b0f991ac71a0aa4f); check_factory refuses any other destination."
+stage: "end"
 ---
 
 ## For you
