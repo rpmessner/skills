@@ -333,8 +333,8 @@ What moves to the runner, from that evidence:
     | 35 | any but waiting and the end states | no row; timeout; result unknown; agent-failed; launch-failed; install-failed; usage limit | | held | log hold; `docket hold`; start recovery |
     | 36 | any but waiting and the end states | owner hold (owner) | | held | log hold; for a stop instruction, `instruct.py stop` |
     | 37 | held | recovery resume (agent) | `resume_at` matches `return_to` | `return_to` | `docket release`; log recovery |
-    | 38 | held | recovery owner (agent: filed a question or step) | | held | wait |
-    | 39 | held | owner released or answered (owner) | | return_to | log recovery |
+    | 38 | held | recovery owner (agent: validated result names the Docket question or step on this ticket in `waits_on`) | | held | wait on that ID |
+    | 39 | held | owner released or answered (owner) | No active Docket hold remains. For an answer, the exact `waits_on` question is answered or step is done; use the recovery result's `waits_on`, or the hold's linked ask if there is no recovery owner result. | return_to | log recovery |
     | 40 | held | owner resume (owner: pending `resume` instruction) | `matching_owner_stop` | return_to | record resume with `instruct.py outcome` and verify the stop hold cleared; log recovery |
 
     Row 36 starts no recovery agent. `instruct.py stop` owns the interrupt, instruction-linked
