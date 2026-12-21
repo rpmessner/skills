@@ -2,7 +2,7 @@
 id: sk-xr6.47
 title: "Runner has no durable record that a relayed answer was sent or delivered"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-21
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-21
+close_reason: "Merged in PR 296 at 12cfb58: runner records relay_attempt and relay_delivered with fsync and replay rules; decision 23 in the runner spec; seven gates passed at the published head."
+stage: "end"
 ---
 
 ## For you

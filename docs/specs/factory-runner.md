@@ -319,7 +319,7 @@ What moves to the runner, from that evidence:
     | 19 | reviewing | verdict findings (agent) | | correcting | `launch.py round`; after 3 fix rounds, the `stuckReview` model |
     | 20 | reviewing | verdict sent back (agent) | | building | `launch.py round`, sent-back form (decision 7) |
     | 21 | correcting | reported (world) | | reviewing | log review; start reviewer |
-    | 22 | trying | presented (agent) | | writing_pr | log publish |
+    | 22 | trying | presented (agent) | | writing_pr | log publish; start writer |
     | 23 | trying | try_failed (agent) | | building | `launch.py round` |
     | 24 | writing_pr | pr_written (agent) | | publishing | `closeout.py publish` with the brief's gates |
     | 25 | publishing | published (runner: exit 0, PR at head) | | awaiting_approve | print the PR line |
@@ -328,15 +328,15 @@ What moves to the runner, from that evidence:
     | 28 | awaiting_approve | head_changed or sent_back (world) | | reviewing | log review; start reviewer |
     | 29 | merging | merge_failed (runner) | `closeout.py regate` result: pass | merging | `closeout.py approved` again |
     | 30 | merging | merge_failed (runner) | `closeout.py regate` result: fail | reviewing | log review; start reviewer |
-    | 31 | merging | merge_verified (runner) | | closing | `sync-main.py`; `closeout.py install` |
+    | 31 | merging | merge_verified (runner) | | closing | `sync-main.py`; `closeout.py install` (the runner starts the close-out evidence writer on success) |
     | 32 | closing | evidence_written (agent) | | closing | `closeout.py retire --close`; start follow-up; records PR (decision 24) |
     | 33 | closing | retired (runner) | | done | |
     | 34 | any but waiting and the end states | abandoned (owner) | | abandoned | log `end`; `closeout.py retire T --keep REASON --abandon` with the owner's abandonment reason. Create no ask or hold. |
     | 35 | any but waiting and the end states | no row; timeout; result unknown; agent-failed; launch-failed; install-failed; usage limit | | held | log hold; `docket hold`; start recovery |
     | 36 | any but waiting and the end states | owner hold (owner) | | held | log hold; for a stop instruction, `instruct.py stop` |
     | 37 | held | recovery resume (agent) | `resume_at` matches `return_to` | `return_to` | `docket release`; log recovery |
-    | 38 | held | recovery owner (agent: filed a question or step) | | held | wait |
-    | 39 | held | owner released or answered (owner) | | return_to | log recovery |
+    | 38 | held | recovery owner (agent: validated result names the Docket question or step on this ticket in `waits_on`) | | held | wait on that ID |
+    | 39 | held | owner released or answered (owner) | No active Docket hold remains. For an answer, the exact `waits_on` question is answered or step is done; use the recovery result's `waits_on`, or the hold's linked ask if there is no recovery owner result. | return_to | log recovery |
     | 40 | held | owner resume (owner: pending `resume` instruction) | `matching_owner_stop` | return_to | record resume with `instruct.py outcome` and verify the stop hold cleared; log recovery |
 
     Row 36 starts no recovery agent. `instruct.py stop` owns the interrupt, instruction-linked

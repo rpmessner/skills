@@ -222,6 +222,17 @@ else: sys.exit(2)
             dict(id='extra-space', ticket='a-1', kind='ordinary'),
         ])
 
+    def test_abandon_text_is_an_ordinary_instruction(self):
+        row = dict(ticket('a-1', 'in_progress'), body=(
+            '- 2026-01-01 user: [instruction terse] abandon a-1\n'
+            '- 2026-01-01 user: [instruction prose] Do not abandon this build'))
+        result, out = self.run_script([row], board=dict(board='empty'), read_grants=True)
+        self.assertEqual(result.returncode, 4, result.stderr)
+        self.assertEqual(out['pending_instructions'], [
+            dict(id='terse', ticket='a-1', kind='ordinary'),
+            dict(id='prose', ticket='a-1', kind='ordinary'),
+        ])
+
     def test_docket_board_replaces_local_rules(self):
         board = dict(board='work', stale_holds=[dict(id='a-1', reason='duplicate', age_minutes=1)],
                      finished_epics=[], go_outside_queue=[], needs_design=[], needs_attention=[],
