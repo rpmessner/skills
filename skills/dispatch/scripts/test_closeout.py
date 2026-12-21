@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 import json
 import os
 import re
@@ -313,6 +314,7 @@ class CloseoutTest(unittest.TestCase):
                         GIT_CONFIG_NOSYSTEM='1', PATH=f'{self.root}:/usr/bin:/bin',
                         URL=URL, ANSWERS=json.dumps([self.answer]))
         self.env.pop('HC_TERMINAL_ID', None)  # Never inherit the runner's real Herdr address.
+        self.env.pop('DISPATCH_GIT_LOCK_TIMEOUT', None)
         for name in ('docket', 'hc', 'devserve', 'gh', 'pi'):
             exe = self.root / name
             exe.write_text(f'#!{sys.executable}\n' + FAKE)
@@ -359,10 +361,10 @@ class CloseoutTest(unittest.TestCase):
     def git(self, cwd, *args):
         return subprocess.check_output(['git', *args], cwd=cwd, env=self.env, text=True).strip()
 
-    def cli(self, *args, code=0):
+    def cli(self, *args, code=0, timeout=None):
         # Dispatch must work on hosts with no third-party Python packages.
         p = subprocess.run([sys.executable, '-S', SCRIPT, *args], cwd=self.repo, env=self.env,
-                           text=True, capture_output=True)
+                           text=True, capture_output=True, timeout=timeout)
         output = p.stdout + p.stderr
         self.assertEqual(p.returncode, code, output)
         if code == 2:
@@ -2103,6 +2105,40 @@ No'''
         self.cli(*PUBLISH, '--gate', 'true', '--gate', command)
         self.cli(*PUBLISH, '--gate', command, '--gate', 'true')
         self.assertEqual((self.root/'runs').read_text().splitlines(), ['ran'] * 4)
+
+    @contextmanager
+    def hold_main_checkout(self, seconds):
+        with subprocess.Popen([sys.executable, '-c',
+                               'import fcntl, os, sys, time; fd = os.open(".git/objects", os.O_RDONLY); '
+                               'fcntl.flock(fd, fcntl.LOCK_EX); print("locked", flush=True); '
+                               'time.sleep(float(sys.argv[1]))', str(seconds)],
+                              cwd=self.repo, stdout=subprocess.PIPE, text=True) as holder:
+            try:
+                self.assertEqual(holder.stdout.readline().strip(), 'locked')
+                yield
+            finally:
+                if holder.poll() is None:
+                    holder.terminate()
+
+    def test_gate_waits_past_five_seconds_for_the_main_checkout(self):
+        with self.hold_main_checkout(7):
+            output = self.cli('gate', 'x-1', '--gate', 'touch "$HOME/ran"', timeout=20)
+        self.assertEqual(output.count('waiting for main checkout lock'), 1)
+        self.assertTrue((self.root/'ran').is_file())
+
+    def test_publish_waits_past_five_seconds_for_the_main_checkout(self):
+        with self.hold_main_checkout(7):
+            output = self.cli(*PUBLISH, '--gate', 'true', timeout=20)
+        self.assertEqual(output.count('waiting for main checkout lock'), 1)
+        self.assertIn(URL, output)
+
+    def test_gate_refuses_when_its_main_checkout_wait_expires(self):
+        self.env['DISPATCH_GIT_LOCK_TIMEOUT'] = '0.2'
+        with self.hold_main_checkout(15):
+            output = self.cli('gate', 'x-1', '--gate', 'touch "$HOME/ran"', code=2, timeout=10)
+        self.assertEqual(output.count('waiting for main checkout lock'), 1)
+        self.assertIn('main checkout lock busy after 0.2s; retry', output)
+        self.assertFalse((self.root/'ran').exists())
 
     def test_gate_uses_local_tracking_ref_when_origin_is_unreachable(self):
         base = self.work_branch()
