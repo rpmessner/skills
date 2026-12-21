@@ -6,19 +6,14 @@ from pathlib import Path
 import re
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'scripts'))
-from check_factory import parse_frontmatter
+REPO = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(REPO / 'scripts'))
+from check_factory import parse_frontmatter, parse_yaml_mapping
 
 FULL_SHA = re.compile(r'[0-9a-fA-F]{40}')
 DOCKET_QUESTION_ID = re.compile(r'[a-z][a-z0-9_]*-q-[0-9a-fA-F]{16}')
 SEVERITIES = ('critical', 'important', 'minor')
 AXES = ('standards', 'spec', 'risk', 'ux')
-# Decision 20's per-build states; the runner separately owns recovery transition guards.
-RUNNER_STATES = frozenset('''
-    waiting briefing launching designing design_review design_pick rebriefing relaunching
-    building reviewing correcting trying writing_pr publishing awaiting_approve merging closing
-    done abandoned asked held
-'''.split())
 
 
 def require(condition, message):
@@ -87,6 +82,24 @@ def reject_constant(value):
     raise ValueError(f'invalid JSON constant {value}')
 
 
+def runner_states():
+    """Read declared states; the runner separately owns recovery transition guards."""
+    path = REPO / 'factory' / 'factory.yaml'
+    runner = parse_yaml_mapping(path.read_text(encoding='utf-8')).get('x-runner')
+    label = f'{path}: x-runner'
+    require(isinstance(runner, dict), f'{label} must be a mapping')
+    initial = text_field(runner, 'initial', label + '.')
+    stages, interrupts = runner.get('stages'), runner.get('interrupts')
+    require(isinstance(stages, dict) and isinstance(interrupts, dict),
+            f'{label} stages and interrupts must be mappings')
+    states = {initial, *interrupts}
+    for group in [runner.get('end_states'), *stages.values()]:
+        require(isinstance(group, list) and all(isinstance(state, str) for state in group),
+                f'{label} stage and end states must be lists of names')
+        states.update(group)
+    return states
+
+
 def read_recovery(text):
     data = json.loads(text, object_pairs_hook=unique_object, parse_constant=reject_constant)
     require(isinstance(data, dict), 'recovery result must be a JSON object')
@@ -95,7 +108,7 @@ def read_recovery(text):
     text_field(data, 'reason')
     text_field(data, 'evidence')
     if outcome == 'resume':
-        require(text_field(data, 'resume_at') in RUNNER_STATES, 'resume_at must name a runner state')
+        require(text_field(data, 'resume_at') in runner_states(), 'resume_at must name a runner state')
     else:
         require('resume_at' not in data, 'resume_at is allowed for resume only')
     return data

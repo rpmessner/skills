@@ -1,12 +1,14 @@
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
 import textwrap
 import unittest
 
-SCRIPT = Path(__file__).with_name('validate_result.py')
+SCRIPT = Path(__file__).resolve().with_name('validate_result.py')
+REPO = SCRIPT.parents[3]
 HEAD = 'a' * 40
 BASE = 'b' * 40
 VERDICT = textwrap.dedent(f'''\
@@ -42,9 +44,9 @@ class ValidateResultTest(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.path = Path(temp.name) / 'result'
 
-    def cli(self, kind, text, *args):
+    def cli(self, kind, text, *args, script=SCRIPT):
         self.path.write_text(text, encoding='utf-8')
-        return subprocess.run([sys.executable, '-I', SCRIPT, kind, self.path, *args],
+        return subprocess.run([sys.executable, '-I', script, kind, self.path, *args],
                               capture_output=True, text=True, timeout=10)
 
     def verdict(self, kind='pass', extra=''):
@@ -85,6 +87,38 @@ class ValidateResultTest(unittest.TestCase):
                 result = self.cli('recovery', json.dumps(data))
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(json.loads(result.stdout), data)
+
+    def test_resumes_at_design_question_states(self):
+        for state in ('writing_design_question', 'filing_design_question'):
+            with self.subTest(state=state):
+                data = dict(outcome='resume', reason='Resolved the hold', evidence='See the hold record',
+                            resume_at=state)
+                result = self.cli('recovery', json.dumps(data))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(result.stdout), data)
+
+    def test_resume_states_follow_the_factory_manifest(self):
+        checkout = self.path.parent / 'checkout'
+        for relative in (SCRIPT.relative_to(REPO), Path('scripts/check_factory.py')):
+            destination = checkout / relative
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(REPO / relative, destination)
+        manifest = Path('factory/factory.yaml')
+        (checkout / manifest).parent.mkdir()
+        before, after = 'writing_design_question', 'drafting_design_question'
+        yaml = (REPO / manifest).read_text(encoding='utf-8')
+        (checkout / manifest).write_text(yaml.replace(before, after), encoding='utf-8')
+        script = checkout / SCRIPT.relative_to(REPO)
+
+        data = dict(outcome='resume', reason='Resolved the hold', evidence='See the hold record', resume_at=after)
+        result = self.cli('recovery', json.dumps(data), script=script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), data)
+
+        data['resume_at'] = before
+        result = self.cli('recovery', json.dumps(data), script=script)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn('resume_at must name a runner state', result.stderr)
 
     def test_refuses_malformed_recovery(self):
         for overrides, error in [
