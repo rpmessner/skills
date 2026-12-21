@@ -2,7 +2,7 @@
 id: sk-xr6.48
 title: "Runner table has no row for an owner instruction that arrives while a build is held by an owner stop"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-21
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-21
+close_reason: "Merged in PR 294 at 558c812: instruction kind resume in go-state.py output, runner row 40 (owner_resume) and row 36 effects; owner chose the behaviour in sk-q-26411cb89cf005d9; seven gates passed at the published head."
+stage: "end"
 ---
 
 ## For you
