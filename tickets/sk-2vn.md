@@ -2,7 +2,7 @@
 id: sk-2vn
 title: "closeout queue: one records_only PR aborts the whole merge queue"
 type: bug
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: sk-98x
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-20
+close_reason: "Merged in PR #276: queue and hand-over skip a records-only PR with its approved --pull path instead of aborting the queue."
+stage: "end"
 ---
 
 ## For you

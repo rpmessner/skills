@@ -24,6 +24,7 @@ For a new delegated build or mockup round waiting for a slot, use the same `go` 
 Run `python3 "$D/ready-repos.py"` to list main-checkout frontiers. Report incomplete scans and failed reads; do not treat them as empty frontiers or substitute another tracker. Propose ticket, repo, build name and why each can run now. Omit epics, decision-blocked tickets and work needing Ryan live (logins, in-game probes) from proposals, not from the Go queue. Launch only approved work.
 
 New builds start from the repo’s base (`docket branch`: the work branch, else the default branch). For a separate work branch, fetch origin before preparing. Neither branch can be a build branch.
+If the base changes after launch, send the build “tip moved” or a merge round; the build cannot fetch to check.
 
 Name a new build `<ticket id>-<slug>`, for example `docket-xg4.29-footer` or `sk-xr6.22-reuse-receipt`. Use the primary ticket ID exactly, including any dot. Add a short lowercase kebab-case slug; a bare ticket ID is not enough.
 
