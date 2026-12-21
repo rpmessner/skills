@@ -312,9 +312,9 @@ What moves to the runner, from that evidence:
     | 24 | writing_pr | pr_written (agent) | | publishing | `closeout.py publish` with the brief's gates |
     | 25 | publishing | published (runner: exit 0, PR at head) | | awaiting_approve | print the PR line |
     | 26 | publishing | gate_failed or conflict (runner) | | reviewing | log review; start reviewer with the log |
-    | 27 | awaiting_approve | approved (owner: Approve on this head) | Approve names the current head | merging | `closeout.py approved`; run the printed merge through the guard (decision 31) |
+    | 27 | awaiting_approve | approved (owner: Approve on this head) | Approve names the current head | merging | `closeout.py approved`; hold on an interrupted attempt, otherwise run the printed merge through the guard (decision 31) |
     | 28 | awaiting_approve | head_changed or sent_back (world) | | reviewing | log review; start reviewer |
-    | 29 | merging | merge_failed (runner) | `closeout.py regate` result: pass | merging | `closeout.py approved` again |
+    | 29 | merging | merge_failed (runner) | `closeout.py regate` result: pass | merging | `closeout.py approved` again; hold on an interrupted attempt |
     | 30 | merging | merge_failed (runner) | `closeout.py regate` result: fail | reviewing | log review; start reviewer |
     | 31 | merging | merge_verified (runner) | | closing | `sync-main.py`; `closeout.py install` |
     | 32 | closing | evidence_written (agent) | | closing | `closeout.py retire --close`; start follow-up; records PR (decision 24) |
@@ -325,6 +325,13 @@ What moves to the runner, from that evidence:
     | 37 | held | recovery resume (agent) | `resume_at` matches `return_to` | `return_to` | `docket release`; log recovery |
     | 38 | held | recovery owner (agent: filed a question or step) | | held | wait |
     | 39 | held | owner released or answered (owner) | | return_to | log recovery |
+
+    For rows 27 and 29, `approved` on a recorded build writes `- Approval attempt: ` in
+    `loop.md` before checking approval. The JSON names `pull`, `head` and `status` (`started`).
+    On restart, a later `cleared` line for that pin or a later allowed `merge-approval → integrate`
+    row with evidence `<pull> at <head>` resolves it. An older integrate row, even at the same
+    head, is not a receipt for a retry. An unresolved attempt goes to row 35 (`result unknown`):
+    report its pull and head and do not run the approval or merge again until inspected.
 
     Rules, in the owner's words, checked by TLC on the pack's model:
     1. No build leaves waiting without Go.
