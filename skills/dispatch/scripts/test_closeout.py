@@ -1,7 +1,10 @@
+from contextlib import contextmanager
 import json
 import os
 import re
 from pathlib import Path
+import shlex
+import signal
 import subprocess
 import sys
 import tempfile
@@ -33,6 +36,9 @@ if tool == 'docket' and args[:1] == ['slot']:
         print(' '.join(args), file=calls)
     if args == ['slot', '--help']:
         sys.exit(0 if os.getenv('SLOT') else 2)
+    if args[:3] == ['slot', 'ask', 'x-1'] and args[3:] in (['fix_round', '--json'], ['after_pick', '--json']):
+        print(os.environ['SLOT_REPLY'])
+        sys.exit(0)
     if args[1] == 'release':
         sys.exit(int(os.getenv('SLOT_RELEASE_EXIT', '0')))
     sys.exit(0 if os.getenv('SLOT') and args == ['slot', 'self', 'x-1', '--json'] else 2)
@@ -113,6 +119,10 @@ elif tool == 'gh':
                               isCrossRepository=bool(os.getenv('FORK')),baseRefName=os.getenv('PR_BASE','main'))))
     else: sys.exit(95)
 elif tool == 'docket':
+    if args == ['repo', 'review-routing', '--json']:
+        assert Path.cwd() == root/'demo'
+        print(os.getenv('REVIEW_ROUTING', '{"project_type":null,"needs_review":null}'))
+        sys.exit(int(os.getenv('REVIEW_ROUTING_EXIT', '0')))
     if args == ['guard','paths','--json'] or args == ['pull','checkout',os.environ['URL'],'--json']:
         key = 'GUARD' if args[0] == 'guard' else 'CHECKOUT'
         if key not in os.environ:
@@ -153,16 +163,39 @@ elif tool == 'docket':
         os.environ['PATH'] = os.environ['DOCKET_PATH']
         os.execvp('docket', ['docket', *args])
     elif args == ['check', '--all', '--json']:
-        print(os.getenv('CHECK_ALL', '{"valid":true,"errors":[]}'))
+        report = json.loads(os.getenv('CHECK_ALL', '{"valid":true,"errors":[]}'))
+        print(json.dumps(report))
+        sys.exit(0 if report['valid'] else 2)
     elif args[:2] == ['doc', 'path']:
         docs = Path.cwd()/'builds'/args[3]
         suffix = '-r2' if '--next' in args and args[2] in ('brief','report') and (docs/'report.md').exists() else ''
         print(docs/(args[2]+suffix+'.md'))
     elif args[0] == 'capacity':
-        capacity = dict(running=0, next=['x-1'])
-        if os.getenv('SLOT'):
-            capacity['granted'] = [dict(ticket='x-1', job='new', expires='2099-01-01T00:00:00Z')]
+        capacity = dict(running=0, next=['x-1'], granted=[])
+        job = os.getenv('SLOT_JOB', 'new')
+        calls = root/'slot-calls'
+        asked = calls.exists() and f'slot ask x-1 {job} --json' in calls.read_text().splitlines()
+        # A finishing job is granted only after its ask, and only when docket answered granted.
+        if os.getenv('SLOT') and (job == 'new' or (asked and '"granted"' in os.getenv('SLOT_REPLY', ''))):
+            capacity['granted'] = [dict(ticket='x-1', job=job, expires='2099-01-01T00:00:00Z')]
         print(json.dumps(capacity))
+    elif args == ['message', 'ls', '--json']:
+        path = root/'messages'
+        print(path.read_text() if path.exists() else '[]')
+    elif args[:2] == ['message', 'new']:
+        path = root/'messages'
+        rows = json.loads(path.read_text()) if path.exists() else []
+        draft = dict(zip(args[2::2], args[3::2]))
+        if os.getenv('INTERRUPT_NOTICE') and not (root/'interrupted-notice').exists():
+            import signal
+            (root/'interrupted-notice').touch()
+            os.kill(os.getppid(), signal.SIGKILL)  # Simulate losing this test's retire process, not its writer.
+            with (root/'notice-go').open() as resume:
+                resume.read()
+        rows.append(dict(author=draft['--from'], ticket=draft['--ticket'], title=draft['--title'],
+                         body=draft['--body'], evidence=[draft['--evidence']]))
+        path.write_text(json.dumps(rows))
+        if os.getenv('FAIL_AFTER_MESSAGE'): sys.exit('message saved before the error')
     elif args[:2] == ['step', 'list']: print(os.getenv('STEPS', '[]'))
     elif args[:2] == ['step', 'create']: print('{"id":"x-s-123"}')
     elif args[:2] == ['question', 'new']:
@@ -190,7 +223,9 @@ elif tool == 'docket':
         if args[1] == 'x-3': status = 'closed'
         labels = ['design'] if os.getenv('DESIGN') else []
         specified = args[1] in os.getenv('SPECIFIED', '').split()
+        blockers = json.loads(os.getenv('BLOCKERS', '{}')).get(args[1], {'blocked_by': []})
         print(json.dumps(dict(id=args[1], labels=labels, status=status, parent=os.getenv('EPIC'),
+                              **blockers,
                               visual='specified' if specified else 'yes' if labels else 'no',
                               visual_quote='Align left.\\nKeep it blue.' if specified else None,
                               body=(root/'notes').read_text() if (root/'notes').exists() else '',
@@ -216,6 +251,7 @@ elif tool == 'docket':
             if args[0] == 'release':
                 del holds[args[1]]
             else:
+                if os.getenv('HOLD_ERROR'): sys.exit(os.environ['HOLD_ERROR'])
                 holds[args[1]] = dict(reason=args[3], waits_on=args[5])
             path.write_text(json.dumps(holds))
     elif args[0] == 'note' and os.getenv('SAVE_NOTES'):
@@ -240,7 +276,9 @@ elif tool == 'hc':
         for t in terms: t.pop('labels', None)
         print(json.dumps(dict(terminals=terms)))
     elif args[0] == 'run':
-        path.write_text(os.environ['TERMS'])
+        launched = json.loads(os.environ['TERMS'])
+        launched[0]['name'] = args[args.index('--name') + 1]
+        path.write_text(json.dumps(launched))
         print('{"address":"t1"}')
     elif args == ['get', 't9', '--json']:
         print('{"labels":{"role":"coordinator"},"address":"t9","state":"live"}')
@@ -1019,11 +1057,11 @@ class CloseoutTest(unittest.TestCase):
         self.assertIn(URL, self.publish())
         self.assertNotIn('create', self.calls.read_text())
 
-    def launch(self, *args):
+    def launch(self, *args, code=0):
         p = subprocess.run([sys.executable, SCRIPT.with_name('launch.py'), *args], cwd=self.repo,
                            env=self.env, capture_output=True, text=True, timeout=10)
-        self.assertEqual(p.returncode, 0, p.stderr)
-        return p.stdout.strip()
+        self.assertEqual(p.returncode, code, p.stdout + p.stderr)
+        return (p.stderr if code else p.stdout).strip()
 
     def prepare(self, *args):
         if '--self' in args and '--design' not in args:
@@ -1035,15 +1073,10 @@ class CloseoutTest(unittest.TestCase):
         self.env.update(HC_TERMINAL_ID='t9', TERMS=json.dumps(self.terminals))
         body = self.body.read_bytes()
         self.body.unlink()
-        result = self.launch('prepare', 'x-1', '--name', 'build', '--worktree', self.tree,
+        result = self.launch('prepare', 'x-1', '--name', 'x-1-build', '--worktree', self.tree,
                              '--branch', 'feat/demo', *args)
         self.body.write_bytes(body)
         return result
-
-    def default_worktree(self):
-        self.tree = self.repo.with_name(self.repo.name + '-worktrees') / 'build'
-        self.terminals[0]['cwd'] = str(self.tree)
-        self.env['TERMS'] = json.dumps(self.terminals)
 
     def mockups(self):
         self.env.update(DESIGN='{}', NO_PR='yes')
@@ -1052,6 +1085,12 @@ class CloseoutTest(unittest.TestCase):
         self.launch('start', 'x-1')
         (self.tree/'code').write_text('prototype')
         self.git(self.tree, 'commit', '-qam', 'throwaway')
+        self.finish_mockup_terminal()
+
+    def finish_mockup_terminal(self):
+        terms = json.loads(self.terms.read_text())
+        terms[0]['state'] = 'finished'
+        self.terms.write_text(json.dumps(terms))
 
     def test_round_from_unmerged_origin_with_origin_merge(self):
         self.git(self.repo, 'worktree', 'remove', self.tree)
@@ -1067,6 +1106,7 @@ class CloseoutTest(unittest.TestCase):
         self.launch('start', 'x-1')
         self.git(self.tree, 'merge', '-q', '--no-edit', 'origin/viewer')
         self.git(self.tree, 'commit', '-qm', 'prototype', '--allow-empty')
+        self.finish_mockup_terminal()
 
         assets = self.root/'assets'
         self.git(self.repo, 'worktree', 'add', '--quiet', '--detach', assets)
@@ -1150,6 +1190,41 @@ class CloseoutTest(unittest.TestCase):
         self.assertFalse(self.tree.exists())
         self.assertEqual(self.status.read_text(), 'open')
 
+    def test_round_retire_cannot_delete_reused_branch(self):
+        self.mockups()
+        retire = ('retire', 'x-1', '--design-round', '--discard-design-branch')
+        self.cli(*retire)
+        self.git(self.repo, 'branch', 'feat/demo', 'HEAD')
+        self.calls.write_text('')
+        self.status.write_text('in_progress')
+        self.cli(*retire, code=2)
+        self.assertTrue(self.git(self.repo, 'branch', '--list', 'feat/demo'))
+
+    def round_image(self):
+        asset = self.root/'assets'
+        self.git(self.repo, 'worktree', 'add', '--quiet', '--detach', asset)
+        self.git(asset, 'switch', '-q', '--orphan', 'pr-assets')
+        folder = asset/'x-1/badge'
+        folder.mkdir(parents=True)
+        (folder/'plan.png').write_bytes(b'\x89PNG\r\n\x1a\nplan')
+        self.git(asset, 'add', '.')
+        self.git(asset, 'commit', '-qm', 'mockups')
+        pin = self.git(asset, 'rev-parse', 'HEAD')
+        return asset, f'https://github.com/test/demo/blob/{pin}/x-1/badge/plan.png?raw=true'
+
+    def answered_round(self):
+        self.mockups()
+        asset, url = self.round_image()
+        self.git(asset, 'push', '-q', 'origin', 'pr-assets')
+        self.report.write_text(f'Image: {url}\n')
+        proposal = 'e' * 64
+        question = dict(id='x-q-1', ticket='x-1', kind='design', status='answered',
+                        answer={'pick': ['Keep colour']}, evidence=[url],
+                        design_options={'Keep colour': {'badge': {'after': url}}})
+        self.env.update(ANSWERS=json.dumps([question]), DESIGN=json.dumps(dict(
+            question, proposal=proposal, design_approved=True, approved_option='Keep colour')))
+        return f'x-1 x-q-1 {proposal} Keep colour'
+
     def test_design_discard_refuses_unrelated_live_terminal_in_worktree(self):
         self.mockups()
         rows = json.loads(self.terms.read_text())
@@ -1162,29 +1237,63 @@ class CloseoutTest(unittest.TestCase):
         self.assertIn('feat/demo', self.git(self.repo, 'branch'))
         self.assertNotIn('hc kill t8', self.calls.read_text())
 
-    def test_round_retire_cannot_delete_reused_branch(self):
-        self.mockups()
-        retire = ('retire', 'x-1', '--design-round', '--discard-design-branch')
-        self.cli(*retire)
-        self.git(self.repo, 'branch', 'feat/demo', 'HEAD')
-        self.calls.write_text('')
-        self.status.write_text('in_progress')
-        self.cli(*retire, code=2)
-        self.assertTrue(self.git(self.repo, 'branch', '--list', 'feat/demo'))
+    def test_design_retire_does_not_overwrite_an_earlier_archive(self):
+        self.answered_round()
+        earlier = self.git(self.repo, 'rev-parse', 'HEAD')
+        self.git(self.repo, 'branch', 'archive/feat/demo', earlier)
+        tip = self.git(self.tree, 'rev-parse', 'HEAD')
+        self.cli('retire', 'x-1', '--design-round')
+        self.assertEqual(self.git(self.repo, 'rev-parse', 'refs/heads/archive/feat/demo'), earlier)
+        self.assertEqual(self.git(self.repo, 'rev-parse', 'refs/heads/archive/feat/demo-2'), tip)
+
+    def test_go_after_pick_names_the_retire_command_then_launches(self):
+        pick = self.answered_round()
+        self.env.update(SLOT='1', SLOT_JOB='after_pick', SLOT_REPLY='{"state":"granted"}')
+        fills = self.root/'fills.md'
+        template = (SCRIPT.parents[1]/'brief-template.md').read_text()
+        fills.write_text(''.join(f'## {heading}\n{pick if heading == "Design" else heading}\n'
+                                 for heading in re.findall(r'<<FILL: (.*?)>>', template)))
+        go = ('go', 'x-1', '--name', 'x-1-build', '--branch', 'feat/demo', '--from', str(fills))
+        loop = self.docs/'loop.md'
+        previous = loop.read_text()
+        self.assertIn('closeout.py retire x-1 --design-round', self.launch(*go, code=2))
+        self.assertEqual(loop.read_text(), previous)
+        self.assertEqual((self.tree/'code').read_text(), 'prototype')
+        tip = self.git(self.tree, 'rev-parse', 'HEAD')
+        self.assertIn('archived as archive/feat/demo', self.cli('retire', 'x-1', '--design-round'))
+        self.assertEqual(self.git(self.repo, 'rev-parse', 'refs/heads/archive/feat/demo'), tip)
+        self.assertEqual(self.launch(*go).splitlines()[-1], 't1')
+        # The after-pick build gets the default sibling folder named for it.
+        self.assertEqual((self.root/'demo-worktrees'/'x-1-build'/'code').read_text(), 'old')
+        self.assertEqual(self.stage_log()[-1]['to'], 'build')
+        self.assertEqual(json.loads(self.terms.read_text())[0]['state'], 'live')
+
+    def test_retire_keeps_a_dirty_answered_design_round(self):
+        self.answered_round()
+        self.terms.write_text('[]')
+        (self.tree/'code').write_text('unsaved prototype edits')
+        refusal = self.cli('retire', 'x-1', '--design-round', code=2)
+        self.assertIn('dirty worktree', refusal)
+        self.assertEqual((self.tree/'code').read_text(), 'unsaved prototype edits')
+        self.assertFalse(self.git(self.repo, 'branch', '--list', 'archive/feat/demo'))
+
+    def test_retire_keeps_a_live_answered_design_round(self):
+        self.answered_round()
+        launched = json.loads(self.terms.read_text())
+        launched[0]['state'] = 'live'
+        self.terms.write_text(json.dumps(launched))
+        terms = self.terms.read_text()
+        refusal = self.cli('retire', 'x-1', '--design-round', code=2)
+        self.assertIn('live terminal t1', refusal)
+        self.assertEqual(self.terms.read_text(), terms)
+        self.assertTrue(self.tree.is_dir())
+        self.assertFalse(self.git(self.repo, 'branch', '--list', 'archive/feat/demo'))
 
     def test_round_to_publish(self):
         self.mockups()
         retire = ('retire', 'x-1', '--design-round')
-        asset = self.root/'assets'
-        self.git(self.repo, 'worktree', 'add', '--quiet', '--detach', asset)
-        self.git(asset, 'switch', '-q', '--orphan', 'pr-assets')
-        folder = asset/'x-1/badge'
-        folder.mkdir(parents=True)
-        (folder/'plan.png').write_bytes(b'\x89PNG\r\n\x1a\nplan')
-        self.git(asset, 'add', '.')
-        self.git(asset, 'commit', '-qm', 'mockups')
+        asset, url = self.round_image()
         pin = self.git(asset, 'rev-parse', 'HEAD')
-        url = f'https://github.com/test/demo/blob/{pin}/x-1/badge/plan.png?raw=true'
         self.report.write_text(f'Image: {url}\n')
         self.cli(*retire, code=2)  # local only
         self.git(asset, 'push', '-q', 'origin', 'pr-assets')
@@ -1199,7 +1308,7 @@ class CloseoutTest(unittest.TestCase):
         loop = self.docs/'loop.md'
         before_retire = loop.read_text()
         question = dict(id='x-q-1', ticket='x-1', kind='design', status='open')
-        for questions in ([], [dict(question, status='answered')], [dict(question, kind='confirm')]):
+        for questions in ([], [dict(question, status='withdrawn')], [dict(question, kind='confirm')]):
             with self.subTest(questions=questions):
                 self.env['ANSWERS'] = json.dumps(questions)
                 refusal = self.cli(*retire, code=2)
@@ -1222,8 +1331,8 @@ class CloseoutTest(unittest.TestCase):
         self.env['DESIGN'] = json.dumps(dict(id='x-q-1', ticket='x-1', kind='design', status='answered',
             proposal=proposal, design_approved=True, approved_option='Keep colour', answer={'pick': ['Keep colour']},
             design_options={'Keep colour': {'badge': [url]}}))
-        brief = Path(self.launch('prepare', 'x-1', '--name', 'build', '--branch', 'feat/demo'))
-        self.default_worktree()
+        brief = Path(self.launch('prepare', 'x-1', '--name', 'x-1-build', '--branch', 'feat/demo',
+                                 '--worktree', self.tree))
         brief.write_text(f'## Design\n{line}\n')
         self.launch('start', 'x-1')
         self.assertEqual((self.tree/'code').read_text(), 'old')
@@ -1325,6 +1434,40 @@ No'''
         self.assertNotIn('NOTES.md', out)
         self.assertEqual(self.git(self.tree, 'status', '--short'), '')
 
+    def test_restart_with_archived_attempt_publishes_current_records(self):
+        brief = Path(self.prepare())
+        brief.write_text(NONVISUAL)
+        self.launch('start', 'x-1')
+        self.terms.write_text('[]')  # The first attempt stopped without a report.
+        loop = self.docs / 'loop.md'
+        snapshot = loop.read_text()
+        archive = self.root / '.local/state/dispatch/abandoned/demo/x-1/1'
+        archive.mkdir(parents=True)
+        (archive / 'brief.md').write_text(brief.read_text())
+        (archive / 'loop.md').write_text(snapshot)
+
+        self.launch('restart', 'x-1')
+        self.assertIn('previous terminal t1', loop.read_text())
+        self.report.write_text('verified after restart')
+        self.assertIn(URL, self.publish())
+
+        published = self.git(self.remote, 'ls-tree', '-r', '--name-only', 'feat/demo', 'builds/x-1')
+        self.assertEqual(published.splitlines(), ['builds/x-1/brief.md', 'builds/x-1/pr.md', 'builds/x-1/report.md'])
+        self.assertEqual(self.git(self.remote, 'show', 'feat/demo:builds/x-1/report.md'), 'verified after restart')
+        self.assertEqual((archive / 'brief.md').read_text(), NONVISUAL)
+        self.assertEqual((archive / 'loop.md').read_text(), snapshot)
+
+    def test_publish_refuses_abandoned_attempt_with_recovery_hint(self):
+        stray = 'builds/x-1/abandoned-2026-12-17/brief.md'
+        (self.repo / stray).parent.mkdir()
+        (self.repo / stray).write_text('abandoned brief')
+        self.env['CHECK_ALL'] = json.dumps(dict(valid=False, errors=[dict(
+            file=stray, reason='not a document layout path', command='docket doc path brief x-1')]))
+        out = self.publish(1)
+        self.assertIn(f'{stray}: not a document layout path', out)
+        self.assertIn('recovery.md → Abandoned attempt records', out)
+        self.assertEqual(self.git(self.tree, 'status', '--short'), '')
+
     def test_publish_accepts_design_pack_under_evidence(self):
         self.use_real_documents_with_stray_notes()
         evidence = self.docs / 'evidence'
@@ -1388,7 +1531,7 @@ No'''
         self.git(self.tree, 'push', '-q', 'origin', 'HEAD:main')
         self.cli(*RETIRE)
         self.assertFalse(self.tree.exists())
-        next_brief = self.launch('prepare', 'x-1', '--name', 'another', '--branch', 'feat/another')
+        next_brief = self.launch('prepare', 'x-1', '--name', 'x-1-another', '--branch', 'feat/another')
         self.assertEqual(Path(next_brief), self.docs/'brief-r2.md')
         source = self.root/'sections.md'
         names = re.findall('<<FILL: (.*?)>>', Path(next_brief).read_text())
@@ -1414,8 +1557,8 @@ No'''
         self.publish()
         self.git(self.tree, 'push', '-q', 'origin', 'HEAD:main')
         self.cli(*RETIRE)
-        second = Path(self.launch('prepare', 'x-1', '--name', 'build', '--branch', 'feat/demo'))
-        self.default_worktree()
+        second = Path(self.launch('prepare', 'x-1', '--name', 'x-1-build', '--branch', 'feat/demo',
+                                  '--worktree', self.tree))
         second.write_text(NONVISUAL)
         self.launch('start', 'x-1')
         corrected = self.docs/'report-r2.md'
@@ -1433,7 +1576,7 @@ No'''
         self.assertEqual((self.root/'body').read_bytes(), self.body.read_bytes())
         self.git(self.tree, 'push', '-q', 'origin', 'HEAD:main')
         self.cli(*RETIRE)
-        self.launch('prepare', 'x-1', '--self', '--design', 'none', '--name', 'third', '--branch', 'docs/third')
+        self.launch('prepare', 'x-1', '--self', '--design', 'none', '--name', 'x-1-third', '--branch', 'docs/third')
         self.assertIn('Author: coordinator', (self.docs/'loop.md').read_text())
         self.assertEqual(self.report.read_text(), 'first')
         self.assertEqual(sorted(p.name for p in self.docs.iterdir()),
@@ -1444,7 +1587,9 @@ No'''
 
     def test_keep_requires_one_form_before_any_calls(self):
         for args in [(), ('--step', 'Try', '--question', 'OK?'), ('--step', ' '),
-                     ('--waits-on', 'owner'), ('--question', 'OK?', '--copy', 'run')]:
+                     ('--waits-on', 'owner'), ('--question', 'OK?', '--copy', 'run'),
+                     ('--abandon', '--step', 'Try'), ('--abandon', '--question', 'OK?'),
+                     ('--abandon', '--waits-on', 'x-4')]:
             with self.subTest(args=args):
                 out = self.cli(*KEEP, *args, code=2)
                 self.assertEqual(len(out.splitlines()), 1)
@@ -1721,8 +1866,7 @@ No'''
         self.git(self.tree, 'push', '-q', 'origin', 'HEAD:main')
         self.assertEqual(self.cli(*RETIRE).splitlines(), [
             'check_retire x-1: ok', 'sync_main main: ok', 'verify_merged feat/demo: ok',
-            'ticket x-1: closed', 'build_previews build: ok', 'try_it_previews try-it-x-1: ok',
-            f'removed {self.tree}: merged into the remote base',
+            'ticket x-1: closed', 'build_previews x-1-build: ok', 'try_it_previews try-it-x-1: ok',
             f'remove_tree {self.tree}: ok', 'remove_branch feat/demo: ok',
             'stage x-1: merge-approval -> integrate', 'stage x-1: integrate -> close-out',
             'stage x-1: close-out -> end'])
@@ -1955,6 +2099,29 @@ No'''
         self.cli(*PUBLISH, '--gate', command)
         self.assertEqual((self.root/'runs').read_text().splitlines(), [start])
 
+    def test_publish_reuses_builder_pass_after_no_op_base_merge(self):
+        command = 'git rev-parse HEAD >> "$HOME/runs"'
+        (self.tree/'code').write_text('feature')
+        self.git(self.tree, 'commit', '-qam', 'feature')
+        tested = self.git(self.tree, 'rev-parse', 'HEAD')
+        self.cli('gate', 'x-1', '--gate', command)
+        self.cli(*PUBLISH, '--gate', command)
+        tip = self.git(self.tree, 'rev-parse', 'HEAD')
+        self.assertEqual(self.git(self.tree, 'show', '-s', '--format=%P', tip), tested)
+        self.assertEqual((self.root/'runs').read_text().splitlines(), [tested])
+        pr = dict(url=PULL, state='OPEN', headRefOid=tip, headRefName='feat/demo', baseRefName='main',
+                  isCrossRepository=False, statusCheckRollup=[])
+        self.env.update(PRS=json.dumps([pr]), VIEW=json.dumps(pr), URL=PULL, RECORD=RECORD.replace(HEAD, tip),
+                        CHECKOUT=json.dumps(dict(checkout=str(self.repo), reason='tracked')))
+        merge = f'gh pr merge 7 --merge --repo demo/alpha --match-head-commit {tip}'
+        self.assertIn(merge, self.cli('approved', 'x-1'))
+        self.assertIn(merge, self.cli('approved', '--pull', PULL))
+        record = json.loads((self.docs/'gates.json').read_text())
+        self.assertEqual((record['tested'], record['tip']), (tested, tip))
+        self.assertEqual(record['documents'], ['builds/x-1/pr.md', 'builds/x-1/report.md'])
+        self.cli('regate', 'x-1')
+        self.assertEqual((self.root/'runs').read_text().splitlines(), [tested, tip])
+
     def test_document_retry_keeps_pass_after_clean_merge(self):
         command = 'echo ran >> "$HOME/runs"'
         self.cli('gate', 'x-1', '--gate', command)
@@ -2157,6 +2324,117 @@ No'''
         self.assertIn('before', log)
         self.assertIn(command, log)
 
+    @staticmethod
+    def process_running(pid):
+        try:
+            state = Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[0]
+        except FileNotFoundError:
+            return False
+        return state != 'Z'
+
+    @contextmanager
+    def running_gate(self):
+        # The child ignores TERM and closes its output. Waiting only for the gate
+        # shell or its output pipes would miss it.
+        child_code = ('import os, signal, time; from pathlib import Path; '
+                      'signal.signal(signal.SIGTERM, signal.SIG_IGN); '
+                      '(Path.home()/"pids").write_text(f"{os.getppid()} {os.getpid()}"); time.sleep(60)')
+        command = (f'{shlex.quote(sys.executable)} -c {shlex.quote(child_code)} '
+                   '</dev/null >/dev/null 2>&1 & wait')
+        caller = subprocess.Popen([sys.executable, '-S', SCRIPT, 'gate', 'x-1', '--gate', command],
+                                  cwd=self.repo, env=self.env, start_new_session=True,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        pids = self.root/'pids'
+        try:
+            deadline = time.monotonic() + 10
+            while not (pids.exists() and pids.read_text().strip()):
+                self.assertIsNone(caller.poll(), 'caller exited before starting the gate')
+                self.assertLess(time.monotonic(), deadline, 'gate did not start')
+                time.sleep(.01)
+            gate, child = map(int, pids.read_text().split())
+            self.assertEqual(os.getpgid(child), gate)
+            yield caller, gate, child
+        finally:
+            if caller.poll() is None:
+                caller.kill()
+            caller.wait(timeout=10)
+            if pids.exists() and pids.read_text().strip():
+                gate, child = map(int, pids.read_text().split())
+                if self.process_running(gate) or self.process_running(child):
+                    try:
+                        os.killpg(gate, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                self.wait_for_gate_exit(gate, child)
+                pids.unlink()
+
+    def wait_for_gate_exit(self, gate, child):
+        deadline = time.monotonic() + 8
+        while self.process_running(gate) or self.process_running(child):
+            self.assertLess(time.monotonic(), deadline, f'cancelled gate survived (PIDs {gate}, {child})')
+            time.sleep(.02)
+
+    @unittest.skipUnless(sys.platform == 'linux', 'Linux process lifetime')
+    def test_gate_forwards_caller_sigterm_to_stubborn_child(self):
+        with self.running_gate() as (caller, gate, child):
+            caller.send_signal(signal.SIGTERM)
+            self.assertNotEqual(caller.wait(timeout=10), 0)
+            self.wait_for_gate_exit(gate, child)
+        self.assertFalse((self.docs/'gates.json').exists())
+        self.cli('gate', 'x-1', '--gate', 'true')
+
+    @unittest.skipUnless(sys.platform == 'linux', 'Linux parent-death signal')
+    def test_gate_reports_the_previous_supervisor_after_caller_sigkill(self):
+        with self.running_gate() as (caller, gate, child):
+            status = Path(f'/proc/{gate}/stat').read_text().rsplit(')', 1)[1].split()
+            supervisor = int(status[1])
+            caller.kill()
+            self.assertEqual(caller.wait(timeout=10), -signal.SIGKILL)
+            self.wait_for_gate_exit(gate, child)
+            deadline = time.monotonic() + 5
+            while self.process_running(supervisor):
+                self.assertLess(time.monotonic(), deadline, 'gate supervisor did not exit')
+                time.sleep(.02)
+        out = self.cli('gate', 'x-1', '--gate', 'true', code=2)
+        self.assertIn(f'interrupted gate supervisor PID {supervisor}', out)
+        self.assertFalse((self.docs/'gates.json').exists())
+        self.cli('gate', 'x-1', '--gate', 'true')
+
+    @unittest.skipUnless(sys.platform == 'linux', 'Linux process lifetime')
+    def test_caller_group_cancel_kills_gate(self):
+        for signum in (signal.SIGTERM, signal.SIGKILL):
+            with self.subTest(signal=signum), self.running_gate() as (caller, gate, child):
+                os.killpg(caller.pid, signum)
+                self.assertNotEqual(caller.wait(timeout=10), 0)
+                self.wait_for_gate_exit(gate, child)
+                self.assertFalse((self.docs/'gates.json').exists())
+
+    @unittest.skipUnless(sys.platform == 'linux', 'Linux process lifetime')
+    def test_gate_forwards_caller_sigint(self):
+        with self.running_gate() as (caller, gate, child):
+            caller.send_signal(signal.SIGINT)
+            self.assertEqual(caller.wait(timeout=10), 130)
+            self.wait_for_gate_exit(gate, child)
+        self.assertFalse((self.docs/'gates.json').exists())
+
+    @unittest.skipUnless(sys.platform == 'linux', 'Linux process lifetime')
+    def test_publish_refuses_while_gate_supervisor_holds_lock(self):
+        with self.running_gate() as (caller, gate, child):
+            status = Path(f'/proc/{gate}/stat').read_text().rsplit(')', 1)[1].split()
+            supervisor = int(status[1])
+            # Hold the supervisor in cleanup so this tests the inherited lock,
+            # rather than the retired caller's lock or the stale marker.
+            os.kill(supervisor, signal.SIGSTOP)
+            try:
+                caller.kill()
+                self.assertEqual(caller.wait(timeout=10), -signal.SIGKILL)
+                out = self.cli(*PUBLISH, '--gate', 'true', code=2)
+                self.assertIn(f'publish already running for x-1 (gate supervisor PID {supervisor})', out)
+            finally:
+                os.kill(supervisor, signal.SIGCONT)
+            self.wait_for_gate_exit(gate, child)
+        self.assertFalse((self.docs/'gates.json').exists())
+
     def test_publish_gate_timeout(self):
         out = self.cli(*PUBLISH, '--gate-timeout', '0.5', '--gate', 'sleep 60', code=1)
         self.assertIn('timed out', out.lower())
@@ -2224,6 +2502,114 @@ fi
         self.env.update(PRS=json.dumps([pr]), VIEW=json.dumps(pr), URL=PULL, RECORD=RECORD.replace(HEAD, self.tip),
                         CHECKOUT=json.dumps(dict(checkout=str(self.repo), reason='tracked')))
 
+    def tip_merge_view(self, state, checks=()):
+        self.env['VIEW'] = json.dumps(dict(json.loads(self.env['VIEW']), mergeStateStatus=state,
+                                           statusCheckRollup=list(checks)))
+
+    def test_tip_merge_pushes_one_merge_after_gating_its_head(self):
+        self.advance_base()
+        self.tip_merge_view('DIRTY')  # GitHub's conflict snapshot can lag the fetched base.
+        receipt = json.loads(self.receipt.read_text())
+        receipt['gates'].append(dict(command='test -f other && git rev-parse HEAD > "$HOME/tested-tip"',
+                                     exit=0, time='2026-12-17T10:00:00Z'))
+        self.receipt.write_text(json.dumps(receipt))
+        self.cli('tip-merge', '--pull', PULL)
+        head = self.git(self.remote, 'rev-parse', 'feat/demo')
+        self.assertEqual(head, self.git(self.tree, 'rev-parse', 'HEAD'))
+        self.assertEqual(f'{self.tip} {self.base}', self.git(self.repo, 'show', '-s', '--format=%P', head))
+        self.assertEqual('other', self.git(self.repo, 'diff', '--name-only', self.tip, head))
+        self.assertEqual(head, (self.root/'tested-tip').read_text().strip())
+        self.assertEqual(head, json.loads(self.receipt.read_text())['tip'])
+        self.assertEqual(self.worktrees, self.git(self.repo, 'worktree', 'list', '--porcelain')
+                         .replace(f'HEAD {head}', f'HEAD {self.tip}'))
+
+    def test_tip_merge_refuses_only_behind(self):
+        self.advance_base()
+        self.tip_merge_view('BEHIND')
+        receipt = self.receipt.read_bytes()
+        self.assertIn('only behind; nothing to do', self.cli('tip-merge', 'x-1', code=2))
+        self.assertEqual(receipt, self.receipt.read_bytes())
+        self.assertEqual(self.tip, self.git(self.remote, 'rev-parse', 'feat/demo'))
+        self.assertEqual(self.tip, self.git(self.tree, 'rev-parse', 'HEAD'))
+
+    def test_tip_merge_refuses_an_unknown_merge_state(self):
+        self.advance_base()
+        self.tip_merge_view('UNKNOWN')
+        self.assertIn('GitHub merge state: UNKNOWN', self.cli('tip-merge', 'x-1', code=2))
+        self.assertEqual(self.tip, self.git(self.remote, 'rev-parse', 'feat/demo'))
+
+    def test_tip_merge_refuses_if_base_moves_while_gating(self):
+        self.advance_base()
+        self.tip_merge_view('DIRTY')
+        self.git(self.repo, 'commit', '-qm', 'next base', '--allow-empty')
+        next_base = self.git(self.repo, 'rev-parse', 'HEAD')
+        # Add the object to the bare remote without moving main until the gate.
+        self.git(self.repo, 'push', '-q', 'origin', f'{next_base}:refs/heads/next-base')
+        receipt = json.loads(self.receipt.read_text())
+        receipt['gates'].append(dict(command=f'git --git-dir="$HOME/origin.git" update-ref refs/heads/main {next_base}',
+                                     exit=0, time='2026-12-17T10:00:00Z'))
+        self.receipt.write_text(json.dumps(receipt))
+        self.assertIn('base moved; rerun tip-merge', self.cli('tip-merge', 'x-1', code=1))
+        self.assertEqual(next_base, self.git(self.remote, 'rev-parse', 'main'))
+        self.assertEqual(self.tip, self.git(self.remote, 'rev-parse', 'feat/demo'))
+        self.assertEqual(self.tip, self.git(self.tree, 'rev-parse', 'HEAD'))
+        self.assertEqual(receipt, json.loads(self.receipt.read_text()))
+
+    def prepare_tip_merge_round(self, *, conflict):
+        self.use_real_documents()
+        brief = Path(self.prepare())
+        brief.write_text(re.sub(r'<<FILL: (.*?)>>', 'Verified fixture.', brief.read_text())
+                         .replace('## Design\nVerified fixture.', NONVISUAL.rstrip()))
+        self.launch('start', 'x-1')
+        self.report.write_text('tested before the base moved')
+        self.advance_base(conflict=conflict)
+        self.terms.write_text('[]')  # The original build has ended; round must restart it.
+        self.env.update(SLOT='1', SLOT_JOB='fix_round', SLOT_REPLY='{"state":"granted"}')
+
+    def assert_tip_merge_sent_round_without_pushing(self, out):
+        self.assertIn('Sent a fix round to x-1', out)
+        self.assertIn('slot ask x-1 fix_round --json', (self.root/'slot-calls').read_text().splitlines())
+        self.assertTrue(json.loads(self.terms.read_text()))
+        self.assertEqual(self.tip, self.git(self.remote, 'rev-parse', 'feat/demo'))
+        self.assertEqual(self.tip, self.git(self.tree, 'rev-parse', 'HEAD'))
+        self.assertEqual('', self.git(self.tree, 'status', '--short'))
+        self.assertEqual(self.worktrees, self.git(self.repo, 'worktree', 'list', '--porcelain'))
+        self.assertIn(f'- Report: {self.docs}/report-r2.md', (self.docs/'loop.md').read_text())
+        return (self.docs/'brief-r2.md').read_text()
+
+    def test_tip_merge_conflict_aborts_and_sends_git_output(self):
+        self.prepare_tip_merge_round(conflict=True)
+        self.tip_merge_view('DIRTY')
+        out = self.cli('tip-merge', 'x-1', code=1)
+        self.assertIn('CONFLICT (content): Merge conflict in code', self.assert_tip_merge_sent_round_without_pushing(out))
+
+    def test_tip_merge_failing_gate_aborts_and_sends_the_log(self):
+        self.prepare_tip_merge_round(conflict=False)
+        self.tip_merge_view('BEHIND', [dict(status='COMPLETED', conclusion='FAILURE')])
+        receipt = json.loads(self.receipt.read_text())
+        receipt['gates'].append(dict(command='touch dirt; echo broken >&2; exit 7', exit=0,
+                                     time='2026-12-17T10:00:00Z'))
+        self.receipt.write_text(json.dumps(receipt))
+        out = self.cli('tip-merge', 'x-1', code=1)
+        log = self.docs/'gate-fail-1.log'
+        self.assertIn(str(log), self.assert_tip_merge_sent_round_without_pushing(out))
+        self.assertIn('stderr:\nbroken', log.read_text())
+        self.assertEqual(self.tip, json.loads(self.receipt.read_text())['tip'])
+
+    def test_tip_merge_does_not_restart_a_round_when_the_slot_is_waiting(self):
+        self.prepare_tip_merge_round(conflict=True)
+        self.tip_merge_view('DIRTY')
+        self.env['SLOT_REPLY'] = '{"state":"waiting"}'
+        loop = self.docs/'loop.md'
+        before = loop.read_bytes()
+        out = self.cli('tip-merge', 'x-1', code=1)
+        self.assertIn('waiting for a slot; nothing sent', out)
+        self.assertNotIn('Sent a fix round', out)
+        self.assertEqual(before, loop.read_bytes())
+        self.assertEqual([], json.loads(self.terms.read_text()))
+        self.assertFalse((self.docs/'brief-r2.md').exists())
+        self.assertEqual(self.tip, self.git(self.remote, 'rev-parse', 'feat/demo'))
+
     def test_regate_preserves_approval(self):
         self.advance_base()
         (self.root/'gated').unlink()
@@ -2247,6 +2633,26 @@ fi
         self.assertIn('--gate', self.cli('regate', 'x-1', code=2))
         self.cli('regate', 'x-1', '--gate', 'test -f other')
         self.assertEqual(json.loads(self.receipt.read_text())['gates'][0]['command'], 'test -f other')
+        self.assertIn(f'--match-head-commit {self.tip}', self.cli('approved', 'x-1'))
+
+    def test_legacy_reused_receipt_requires_explicit_regate(self):
+        self.advance_base()
+        tested = self.git(self.tree, 'rev-parse', 'HEAD^')  # Before the publish documents commit.
+        legacy = dict(json.loads(self.receipt.read_text()), tested=tested)
+        self.receipt.write_text(json.dumps(legacy))
+        for command in ('approved', 'regate'):
+            with self.subTest(command=command):
+                out = self.cli(command, 'x-1', code=2)
+                self.assertIn('missing documents', out)
+                self.assertIn('closeout.py regate x-1 --gate', out)
+                self.assertNotIn('--match-head-commit', out)
+        self.assertEqual(json.loads(self.receipt.read_text()), legacy)
+
+        self.cli('regate', 'x-1', '--gate', 'test -f other')
+        record = json.loads(self.receipt.read_text())
+        self.assertEqual(record['tip'], self.tip)
+        self.assertNotIn('tested', record)
+        self.assertEqual([gate['command'] for gate in record['gates']], ['test -f other'])
         self.assertIn(f'--match-head-commit {self.tip}', self.cli('approved', 'x-1'))
 
     def test_regate_failed_checkout(self):
@@ -2296,16 +2702,17 @@ fi
             dict(command='true', exit=0, time='2026-12-15T12:00:00+00:00')])))
         self.assertIn('publish again', self.cli('approved', 'x-1', code=2))
         self.receipt.unlink()
-        self.assertIn('closeout.py regate x-1 --gate', self.cli('approved', 'x-1', code=2))
+        for target in (('x-1',), ('--pull', PULL)):
+            with self.subTest(target=target):
+                error = self.cli('approved', *target, code=2)
+                self.assertIn('closeout.py regate x-1 --gate', error)
+                self.assertNotIn('gh pr merge', error)
 
     def test_approved_accepts_only_the_recorded_document_paths(self):
         self.advance_base()
         tested = self.git(self.tree, 'rev-parse', 'HEAD^')  # Before the publish documents commit.
         record = json.loads(self.receipt.read_text())
-        carried = dict(record, tested=tested)
-        self.receipt.write_text(json.dumps(carried))
-        self.assertIn('publish again', self.cli('approved', 'x-1', code=2))
-        carried['documents'] = ['builds/x-1/pr.md', 'builds/x-1/report.md']
+        carried = dict(record, tested=tested, documents=['builds/x-1/pr.md', 'builds/x-1/report.md'])
         self.receipt.write_text(json.dumps(carried))
         self.assertIn(f'--match-head-commit {self.tip}', self.cli('approved', 'x-1'))
         tree = self.git(self.tree, 'rev-parse', f'{tested}^{{tree}}')
@@ -2322,6 +2729,7 @@ fi
         self.git(self.tree, 'switch', '-q', 'feat/demo')
         self.receipt.write_text(json.dumps(dict(carried, tested=tested)))
         self.assertIn('publish again', self.cli('approved', 'x-1', code=2))
+        self.assertIn('publish again', self.cli('regate', 'x-1', '--gate', 'true', code=2))
 
     def test_approved_checks(self):
         self.approval_build()
@@ -2405,20 +2813,33 @@ fi
         self.assertNotIn('hc send t6', calls)
         self.assertEqual(calls.count('hc send t5 '), 2)
 
-    def test_hand_over_and_queue_refuse_records_only(self):
-        # docket-0my: only `approved` takes records_only; hand-over and queue still need Approve.
+    def test_hand_over_skips_records_only(self):
+        one, _, _ = self.queue_builds()
+        self.env.update(RECORDS_ONLY=one['url'], HC_TERMINAL_ID='t3')
+        url = one['url']
+        output = self.cli('hand-over', 'x-1')
+        self.assertIn(f'skip {url}: records only; merge with closeout.py approved --pull {url}',
+                      output.splitlines())
+        self.assertNotIn('gh pr merge', output)
+        calls = self.calls.read_text()
+        self.assertNotIn('docket note', calls)
+        self.assertNotIn('hc send', calls)
+
+    def test_queue_continues_past_records_only(self):
         one, _, own = self.queue_builds()
-        self.env['RECORDS_ONLY'] = one['url']
         self.env['HC_TERMINAL_ID'] = 't3'
-        error = self.cli('hand-over', 'x-1', code=2)
-        self.assertIn(f"{one['url']}: owner must press Approve", error)
-        self.env['HC_TERMINAL_ID'] = 't5'
-        self.env['RECORDS_ONLY'] = own['url']
-        for args in (('queue',), ('queue', '--gate')):
-            with self.subTest(args=args):
-                error = self.cli(*args, code=2)
-                self.assertIn(f"{own['url']}: owner must press Approve", error)
-                self.assertNotIn('gh pr merge', error)
+        self.cli('hand-over', 'x-1')
+        url = own['url']
+        self.env.update(RECORDS_ONLY=url, HC_TERMINAL_ID='t5')
+        (self.docs.parent/'x-3'/'gates.json').unlink()
+        skip = f'skip {url}: records only; merge with closeout.py approved --pull {url}'
+        pin = f"x-1 {one['url']} {one['headRefOid']}"
+        self.assertEqual(self.cli('queue').splitlines(), [skip, pin])
+        self.assertEqual(self.cli('queue', '--gate').splitlines(), [
+            skip, f'{pin} ready to merge',
+            f"gh pr merge 1 --merge --repo demo/alpha --match-head-commit {one['headRefOid']}",
+        ])
+        self.assertNotIn('gh pr merge', self.calls.read_text())
 
     def test_queue_order_and_pins(self):
         one, two, own = self.queue_builds()
@@ -2572,6 +2993,58 @@ fi
         self.env['VIEW'] = json.dumps(dict(self.view, headRefOid='b' * 40))
         self.assertNotIn('gh pr merge', self.cli('approved', '--pull', PULL, code=2))
 
+    def test_approved_accepts_only_a_valid_typed_verdict_at_the_pinned_head(self):
+        self.approval_build()
+        for reason in ('type_personal', 'type_prototyping'):
+            verdict = dict(json.loads(RECORD), reason=reason, approved_at=None)
+            for target in (('x-1',), ('--pull', PULL)):
+                with self.subTest(reason=reason, target=target):
+                    self.env['RECORD'] = json.dumps(verdict)
+                    self.assertEqual(self.cli('approved', *target),
+                                     f'approved {PULL}\ngh pr merge 7 --merge --repo demo/alpha --match-head-commit {HEAD}\n')
+            for change in (dict(head='b' * 40), dict(approved=False), dict(reason='type_unknown'),
+                           dict(approved_at='2026-12-19T10:00:00Z')):
+                with self.subTest(reason=reason, change=change):
+                    self.env['RECORD'] = json.dumps(dict(verdict, **change))
+                    self.assertNotIn('gh pr merge', self.cli('approved', 'x-1', code=2))
+
+    def test_approved_waits_when_docket_requires_owner_approval(self):
+        self.approval_build()
+        self.env['RECORD'] = json.dumps(dict(json.loads(RECORD), reason='missing', approved=False, approved_at=None))
+        error = self.cli('approved', 'x-1', code=2)
+        self.assertIn("press Approve on docket's Pull requests tab for the current head", error)
+        self.assertNotIn('gh pr merge', error)
+
+    def test_approved_carried_pins_the_current_head(self):
+        self.approval_build()
+        self.env['RECORD'] = json.dumps(dict(json.loads(RECORD), reason='approval_carried', approved_head='b' * 40,
+                                             approved_at='2026-12-17T10:00:00Z'))
+        for target in (('x-1',), ('--pull', PULL)):
+            with self.subTest(target=target):
+                self.assertEqual(self.cli('approved', *target),
+                                 f'approved {PULL}\ngh pr merge 7 --merge --repo demo/alpha --match-head-commit {HEAD}\n')
+
+    def test_approved_carried_refuses_a_bad_source_or_wrong_head(self):
+        self.approval_build()
+        record = dict(json.loads(RECORD), reason='approval_carried', approved_at='2026-12-17T10:00:00Z')
+        for change in ({}, {'approved_head': None}, {'approved_head': 'bad'}, {'approved_head': 'g' * 40},
+                       {'approved_head': 'b' * 40, 'head': 'c' * 40}):
+            with self.subTest(change=change):
+                self.env['RECORD'] = json.dumps(dict(record, **change))
+                self.assertNotIn('gh pr merge', self.cli('approved', '--pull', PULL, code=2))
+
+    def test_approved_names_blockers_from_a_nonzero_verdict(self):
+        self.approval_build()
+        self.env['RECORD'] = json.dumps(dict(json.loads(RECORD), approved=False, reason='blocked',
+                                            approved_at=None, blockers=['sk-12', 'docket-p9m.10']))
+        for exit_code in ('1', '0'):
+            with self.subTest(exit=exit_code):
+                self.env['EXIT'] = exit_code
+                out = self.cli('approved', 'x-1', code=2)
+                self.assertIn(f'{PULL}: blocked by sk-12, docket-p9m.10', out)
+                self.assertNotIn('gh pr merge', out)
+                self.assertNotIn('press Approve', out)
+
     def test_approved_refusals(self):
         self.approval_build()
         answer = dict(self.answer, pull=PULL, evidence=[PULL], history=[dict(action='accept', head=HEAD)])
@@ -2660,8 +3133,12 @@ fi
         self.approval_build()
         (self.docs/'loop.md').unlink()
         self.receipt.unlink()
-        self.assertEqual(self.cli('approved', '--pull', PULL),
-                         f'approved {PULL}\ngh pr merge 7 --merge --repo demo/alpha --match-head-commit {HEAD}\n')
+        for reason in ('owner_approved', 'records_only'):
+            with self.subTest(reason=reason):
+                self.env['RECORD'] = json.dumps(dict(json.loads(RECORD), reason=reason, approved_at=None))
+                self.assertEqual(self.cli('approved', '--pull', PULL),
+                                 f'approved {PULL}\ngh pr merge 7 --merge --repo demo/alpha --match-head-commit {HEAD}\n')
+        self.assertFalse((self.docs/'loop.md').exists())
         self.env['RECORD'] = RECORD + ' garbage'
         self.assertIn('press Approve', self.cli('approved', '--pull', PULL, code=2))
         for url in (PULL+'/', PULL+'?x', PULL[:-1]+'07', PULL.replace('https:', 'http:')):
@@ -2697,8 +3174,10 @@ fi
         kept = [dict(chat, address='far/t3'), dict(chat, address='t4', cwd=str(self.tree)),
                 dict(chat, address='t5', labels=dict(role='issue-chat', ticket='x-2'))]
         self.terms.write_text(json.dumps(self.terminals + [chat] + kept))
-        out = self.cli(*RETIRE)
+        out = self.cli(*RETIRE, code=1)
         self.assertIn('remove_issue_chats x-1: ok removed t3', out)
+        self.assertIn(f'keeping {self.tree}: live Herdr terminal t4', out)
+        self.assertTrue(self.tree.exists())
         self.assertEqual(json.loads(self.terms.read_text()), kept)
         calls = self.calls.read_text()
         self.assertLess(calls.index('docket close x-1'), calls.index('hc kill t3'))
@@ -2716,7 +3195,7 @@ fi
         labels = dict(ticket='x-1', scratch='1')
         self.terminals[1]['labels'] = labels  # also a child: remove only once
         self.terminals.extend(dict(address=t, state='finished', labels=labels) for t in ('t3', 't4'))
-        kept = [dict(address='t5', state='live', labels=labels),
+        kept = [dict(address='t5', state='live', cwd=str(self.repo), labels=labels),
                 dict(address='t6', state='finished', labels=dict(ticket='x-2')),
                 dict(address='t7', state='finished', labels=dict(ticket='x-2', scratch='1'))]
         self.terms.write_text(json.dumps(self.terminals + kept))
@@ -2747,7 +3226,7 @@ fi
         # Labels changed since the filtered listing. Neither terminal is ours.
         listed = dict(ticket='x-1', scratch='1')
         unrelated = [dict(address='t3', state='finished', listed_labels=listed, labels=dict(ticket='x-1')),
-                     dict(address='t4', state='live', listed_labels=listed, labels=dict(scratch='1')),
+                     dict(address='t4', state='live', cwd=str(self.repo), listed_labels=listed, labels=dict(scratch='1')),
                      dict(address='t5', state='finished')]
         self.terms.write_text(json.dumps(self.terminals + unrelated))
         self.cli(*RETIRE)
@@ -2777,12 +3256,12 @@ fi
             print('- Base SHA:', self.git(self.tree, 'rev-parse', 'HEAD'), file=loop)
         self.env.update(NO_PR='1', ANSWERS='[]')
 
-    def assert_retired_without_changes(self, out):
+    def assert_retired_without_changes(self, out, build_name='build'):
         self.assertIn('retired a build with no changes', out)
         self.assertNotIn('gh pr', self.calls.read_text())
         self.assertNotIn('verify_merged', out)
         self.assertIn('sync_main main: ok', out)
-        self.assertIn('build_previews build: ok', out)
+        self.assertIn(f'build_previews {build_name}: ok', out)
         self.assertIn('try_it_previews try-it-x-1: ok', out)
         self.assertEqual(self.terms.read_text(), '[]')
         self.assertFalse(self.tree.exists())
@@ -2790,6 +3269,11 @@ fi
 
     def test_no_pr_close_at_base(self):
         self.build_without_pr()
+        (self.tree/'.pi').mkdir()
+        (self.tree/'.pi/log').touch()
+        nested = self.tree/'skills/dispatch/.pi/jev-lens.log'
+        nested.parent.mkdir(parents=True)
+        nested.touch()
         self.assert_retired_without_changes(self.cli(*RETIRE))
         self.assertEqual(self.status.read_text(), 'closed')
         self.assertEqual((self.repo/'.git/dispatch-closed').read_text(), 'x-1\n')
@@ -2854,8 +3338,8 @@ fi
         self.assertNotIn('finished_epic', self.cli(*RETIRE))
 
     def test_retire(self):
-        unrelated = self.root / 'another-build'
-        self.git(self.repo, 'worktree', 'add', '-qb', 'another-build', unrelated)
+        (self.tree/'.pi').mkdir()
+        (self.tree/'.pi/log').touch()
         self.publish()
         self.git(self.tree, 'push', '-q', 'origin', 'HEAD:main')
         out = self.cli(*RETIRE)
@@ -2864,7 +3348,6 @@ fi
         self.assertIn('try_it_previews try-it-x-1: ok', out)
         self.assertIn('remove_terminals t1: ok removed t2 t1', out.splitlines())
         self.assertFalse(self.tree.exists())
-        self.assertTrue(unrelated.is_dir())
         self.assertNotIn('feat/demo', self.git(self.repo, 'branch'))
         self.assertEqual(self.terms.read_text(), '[]')
         self.assertEqual(self.status.read_text(), 'closed')
@@ -2872,15 +3355,30 @@ fi
         self.cli(*RETIRE)
         self.assertEqual(self.calls.read_text().count('docket close'), 1)
 
-    def test_retire_keeps_untracked_runtime_files(self):
+    def test_retire_and_sweep_distinguish_runtime_from_other_untracked_files(self):
         self.build_without_pr()
         runtime = self.tree / '.pi' / 'log'
         runtime.parent.mkdir()
         runtime.write_text('local data')
-        output = self.cli(*RETIRE)
-        self.assertIn(f'kept {self.tree}: untracked or ignored files', output)
+        self.terms.write_text('[]')
+        preview = subprocess.check_output([sys.executable, SCRIPT.with_name('worktree_sweep.py'), self.repo],
+                                          env=self.env, cwd=self.repo, text=True)
+        self.assertIn(f'kept {self.tree}: untracked or ignored files', preview)
+        self.terms.write_text(json.dumps(self.terminals))
+        local = self.tree / 'notes'
+        local.write_text('untracked notes')
+        self.assertIn('?? notes', self.cli(*RETIRE, code=2))
+        self.assertEqual(local.read_text(), 'untracked notes')
         self.assertEqual(runtime.read_text(), 'local data')
         self.assertIn('feat/demo', self.git(self.repo, 'branch'))
+
+    def test_retire_only_removes_its_target(self):
+        self.build_without_pr()
+        unrelated = self.root / 'another-build'
+        self.git(self.repo, 'worktree', 'add', '-qb', 'another-build', unrelated)
+        self.cli(*RETIRE)
+        self.assertFalse(self.tree.exists())
+        self.assertTrue(unrelated.is_dir())
 
     def test_retire_removes_earlier_attempts_only(self):
         self.build_without_pr()
@@ -2906,13 +3404,13 @@ fi
             *unrelated,
         ]
         self.terms.write_text(json.dumps(self.terminals))
-        out = self.cli(*RETIRE)
+        out = self.cli(*RETIRE, code=1)
         self.assertIn('remove_terminals t3: ok removed t1c t1 t2 t3', out.splitlines())
-        remaining = [row['address'] for row in json.loads(self.terms.read_text())]
-        self.assertEqual(remaining, ['u1', 'u2', 'u3', 'u4'])
-        self.assertIn(f'kept {self.tree}: live Herdr terminal u4', out)
+        self.assertIn(f'keeping {self.tree}: live Herdr terminal u4', out)
         self.assertTrue(self.tree.exists())
         self.assertIn('feat/demo', self.git(self.repo, 'branch'))
+        remaining = [row['address'] for row in json.loads(self.terms.read_text())]
+        self.assertEqual(remaining, ['u1', 'u2', 'u3', 'u4'])
         calls = self.calls.read_text().splitlines()
         self.assertEqual([line for line in calls if line.startswith('hc kill ')], ['hc kill t3'])
 
@@ -2956,8 +3454,8 @@ fi
         tip = self.merge_base_locally()
         out = self.cli(*RETIRE)
         self.assertEqual(out.count(tip), 1)
-        self.assertIn(f'kept {self.tree}: commits not on any remote branch', out)
-        self.assertEqual(self.git(self.tree, 'rev-parse', 'HEAD'), tip)
+        self.assertFalse(self.tree.exists())
+        self.assertNotIn('feat/demo', self.git(self.repo, 'branch'))
 
     def test_retire_two_local_base_merges(self):
         self.merge_published()
@@ -2967,8 +3465,7 @@ fi
         out = self.cli(*RETIRE)
         self.assertCountEqual([line for line in out.splitlines() if 'accepted local merge' in line],
                               [f'accepted local merge {first}', f'accepted local merge {second}'])
-        self.assertIn(f'kept {self.tree}: commits not on any remote branch', out)
-        self.assertEqual(self.git(self.tree, 'rev-parse', 'HEAD'), second)
+        self.assertFalse(self.tree.exists())
 
     def assert_local_work_preserved(self):
         tip = self.git(self.tree, 'rev-parse', 'HEAD')
@@ -3141,6 +3638,42 @@ fi
         self.assertTrue(body.rstrip().endswith(FOOTER))
         self.assertEqual(self.git(self.repo, 'worktree', 'list').count('\n'), 1)
 
+    def test_publish_uses_the_pull_request_as_the_ask_for_a_blocked_ticket(self):
+        self.env['BLOCKERS'] = json.dumps({'x-1': {
+            'blocked_by': ['y-1'],
+            'foreign_blockers': {'y-1': {'id': 'y-1', 'status': 'open', 'error': None}},
+        }})
+        self.env['HOLD_ERROR'] = 'hold requires a ready approved ticket'
+        out = self.publish()
+        calls = self.calls.read_text()
+        self.assertIn('gh pr create', calls)
+        self.assertNotIn('docket hold x-1 ', calls)
+        self.assertEqual(out.splitlines().count('x-1: The pull request is the ask; the ticket waits on y-1.'), 1)
+
+    def test_publish_places_the_review_hold_when_all_blockers_are_closed(self):
+        self.env['BLOCKERS'] = json.dumps({'x-1': {
+            'blocked_by': ['x-3', 'y-3'],
+            'foreign_blockers': {'y-3': {'id': 'y-3', 'status': 'closed', 'error': None}},
+        }})
+        self.publish()
+        self.assertEqual(json.loads((self.root/'holds').read_text()), {
+            'x-1': {'reason': 'Review the pull request', 'waits_on': URL},
+        })
+
+    def test_publish_uses_the_pull_request_as_the_ask_for_a_local_blocker(self):
+        self.env['BLOCKERS'] = json.dumps({'x-1': {'blocked_by': ['x-2']}})
+        self.env['HOLD_ERROR'] = 'hold requires a ready approved ticket'
+        out = self.publish()
+        self.assertIn('x-1: The pull request is the ask; the ticket waits on x-2.', out)
+        self.assertNotIn('docket hold x-1 ', self.calls.read_text())
+
+    def test_publish_fails_when_an_unblocked_tickets_review_hold_is_refused(self):
+        self.env['HOLD_ERROR'] = 'expected an open ticket in a configured repo'
+        out = self.publish(code=1)
+        self.assertIn('gh pr create', self.calls.read_text())
+        self.assertIn('failed at pull_request', out)
+        self.assertIn(self.env['HOLD_ERROR'], out)
+
     def test_publish_waits_for_brief_ask_lock_at_pull_request(self):
         self.env['HOLD_ASK_LOCK'] = '3'
         out = self.publish()
@@ -3223,7 +3756,7 @@ class FactoryStageTest(CloseoutTest):
         self.assertFalse((self.root/'runs').exists())
         self.assertEqual(self.checks(), [])
 
-    def test_publish_logs_review_publish_and_merge_approval(self):
+    def test_publish_logs_review_publish_and_merge_approval_for_unknown_routing(self):
         self.prepare('--self')
         self.assertEqual([s[:2] for s in self.stages()], [('start', 'select'), ('select', 'prepare'),
                                                           ('prepare', 'build')])
@@ -3232,6 +3765,73 @@ class FactoryStageTest(CloseoutTest):
                          [('build', 'review'), ('review', 'publish'), ('publish', 'merge-approval')])
         self.assertTrue(all(s[2] == 'allowed' for s in self.stages()))
         self.assertEqual(json.loads((self.root/'stages').read_text())['x-1'], 'merge-approval')
+
+    def test_prototyping_publish_skips_review_with_gate_evidence_at_pushed_head(self):
+        self.prepare('--self')
+        self.env['REVIEW_ROUTING'] = '{"project_type":"prototyping","needs_review":false}'
+        self.cli(*PUBLISH, '--gate', 'true')
+        self.assertEqual(self.stages()[3:], [('build', 'publish', 'allowed'),
+                                             ('publish', 'merge-approval', 'allowed')])
+        head = self.git(self.remote, 'rev-parse', 'feat/demo')
+        self.assertEqual([(e['check'], e['head'], e['result'], e['stage'], e['evidence'])
+                          for e in self.checks()], [('gate', head, 'pass', 'build', 'builds/x-1/gates.json')])
+
+    def test_publish_keeps_review_when_docket_requires_it(self):
+        self.prepare('--self')
+        self.env['REVIEW_ROUTING'] = '{"project_type":"production","needs_review":true}'
+        self.cli(*PUBLISH, '--gate', 'true')
+        self.assertEqual(self.stages()[3:], [('build', 'review', 'allowed'), ('review', 'publish', 'allowed'),
+                                             ('publish', 'merge-approval', 'allowed')])
+
+    def test_publish_keeps_review_when_routing_errors_even_with_false_output(self):
+        self.prepare('--self')
+        self.env.update(REVIEW_ROUTING='{"project_type":"prototyping","needs_review":false}',
+                        REVIEW_ROUTING_EXIT='2')
+        self.cli(*PUBLISH, '--gate', 'true')
+        self.assertEqual(self.stages()[3], ('build', 'review', 'allowed'))
+
+    def test_publish_keeps_review_when_needs_review_is_zero(self):
+        self.prepare('--self')
+        self.env['REVIEW_ROUTING'] = '{"project_type":"prototyping","needs_review":0}'
+        self.cli(*PUBLISH, '--gate', 'true')
+        self.assertEqual(self.stages()[3], ('build', 'review', 'allowed'))
+
+    def test_prototyping_visible_publish_keeps_review_and_try_it(self):
+        self.prepare('--self')
+        loop = self.docs/'loop.md'
+        loop.write_text(loop.read_text().replace('- Design: None: nothing a user sees changes.\n', ''))
+        self.report.write_text('Visible build report')
+        self.env['REVIEW_ROUTING'] = '{"project_type":"prototyping","needs_review":false}'
+        _, _, body, _, _ = self.design_body(self.git(self.repo, 'rev-parse', 'HEAD'))
+        self.body.write_text(body)
+        self.cli(*PUBLISH, '--gate', 'true')
+        self.assertEqual(self.stages()[3:], [('build', 'review', 'allowed'), ('review', 'try-it', 'allowed'),
+                                             ('try-it', 'publish', 'allowed'),
+                                             ('publish', 'merge-approval', 'allowed')])
+
+    def test_prototyping_fix_round_keeps_review_from_correct(self):
+        self.use_real_documents()
+        brief = Path(self.prepare())
+        brief.write_text(re.sub(r'<<FILL: (.*?)>>', 'Verified fixture.', brief.read_text())
+                         .replace('## Design\nVerified fixture.', NONVISUAL.rstrip()))
+        self.launch('start', 'x-1')
+        self.report.write_text('First report')
+        self.env['REVIEW_ROUTING'] = '{"project_type":"prototyping","needs_review":false}'
+        self.cli(*PUBLISH, '--gate', 'false', code=1)
+        self.assertEqual(self.stages()[-1], ('prepare', 'build', 'allowed'))
+        self.terms.write_text('[]')
+        self.env.update(SLOT='1', SLOT_JOB='fix_round', SLOT_REPLY='{"state":"granted"}')
+        findings = self.root/'findings.md'
+        findings.write_text('## This round\nFix the failed gate.')
+        self.launch('round', 'x-1', '--from', findings)
+        (self.docs/'report-r2.md').write_text('Corrected report')
+        self.cli(*PUBLISH, '--gate', 'true')
+        self.assertEqual(self.stages()[3:], [('build', 'review', 'allowed'), ('review', 'correct', 'allowed'),
+                                             ('correct', 'review', 'allowed'), ('review', 'publish', 'allowed'),
+                                             ('publish', 'merge-approval', 'allowed')])
+        head = self.git(self.remote, 'rev-parse', 'feat/demo')
+        self.assertEqual([(e['check'], e['head'], e['result'], e['stage']) for e in self.checks()[-2:]],
+                         [('gate', head, 'pass', 'correct'), ('review', head, 'pass', 'review')])
 
     def test_review_start_records_entry_before_publish_without_duplicating_it(self):
         self.prepare('--self')
@@ -3267,8 +3867,9 @@ class FactoryStageTest(CloseoutTest):
                          [('gate', head, 'pass', 'build'), ('review', head, 'pass', 'review')])
         self.assertTrue(all('tested' not in e for e in checks))
 
-    def test_publish_carries_a_gate_pass_across_a_tree_unchanged_merge_and_documents(self):
+    def test_prototyping_publish_carries_gate_pass_across_a_tree_unchanged_merge_and_documents(self):
         self.prepare('--self')
+        self.env['REVIEW_ROUTING'] = '{"project_type":"prototyping","needs_review":false}'
         self.git(self.repo, 'commit', '-qm', 'new base', '--allow-empty')
         self.git(self.repo, 'push', '-q', 'origin', 'main')
         start = self.git(self.tree, 'rev-parse', 'HEAD')
@@ -3278,8 +3879,9 @@ class FactoryStageTest(CloseoutTest):
         head = self.git(self.remote, 'rev-parse', 'feat/demo')
         self.assertNotEqual(head, start)
         self.assertEqual((self.root/'runs').read_text().splitlines(), [start])
-        self.assertEqual([(e['head'], e.get('tested')) for e in self.checks() if e['check'] == 'gate'],
-                         [(start, None), (head, start)])
+        self.assertEqual([(e['check'], e['head'], e.get('tested'), e['result']) for e in self.checks()],
+                         [('gate', start, None, 'pass'), ('gate', head, start, 'pass')])
+        self.assertEqual(self.stages()[3], ('build', 'publish', 'allowed'))
 
     def test_publish_reruns_instead_of_carrying_when_the_initial_merge_changes_the_tree(self):
         self.prepare('--self')
@@ -3348,6 +3950,35 @@ class FactoryStageTest(CloseoutTest):
         self.cli('approved', 'x-1')
         self.assertEqual(self.stages()[-1][:2], ('merge-approval', 'integrate'))  # A rerun logs nothing new.
 
+    def test_approved_pull_logs_the_pinned_integrate_row(self):
+        self.approval_build()
+        self.by_hand('review', 'publish', 'merge-approval')
+        self.assertIn(f'gh pr merge 7 --merge --repo demo/alpha --match-head-commit {HEAD}',
+                      self.cli('approved', '--pull', PULL).splitlines())
+        entry = self.stage_log()[-1]
+        self.assertEqual((entry['from'], entry['to'], entry['graph']), ('merge-approval', 'integrate', 'allowed'))
+        self.assertEqual(entry['evidence'], f'{PULL} at {HEAD}')
+        self.cli('approved', 'x-1')
+        self.assertEqual(self.stage_log()[-1], entry)
+        self.assertEqual(self.stages().count(('merge-approval', 'integrate', 'allowed')), 1)
+
+    def test_approved_pull_saves_typed_verdict_for_retire(self):
+        self.approval_build()
+        self.by_hand('review', 'publish', 'merge-approval')
+        self.env['RECORD'] = json.dumps(dict(json.loads(RECORD), reason='type_personal', approved_at=None))
+        self.cli('approved', '--pull', PULL)
+        receipt = self.repo/'.git/dispatch-typed-verdict-x-1.json'
+        self.assertEqual(json.loads(receipt.read_text()), dict(pull=PULL, head=HEAD, reason='type_personal'))
+
+    def test_approved_pull_does_not_substitute_a_different_pr_for_the_branch(self):
+        self.approval_build()
+        self.by_hand('review', 'publish', 'merge-approval')
+        self.env['PRS'] = json.dumps([dict(self.pr, url=PULL+'0')])
+        out = self.cli('approved', '--pull', PULL, code=2)
+        self.assertIn('requested pull does not match the recorded build PR', out)
+        self.assertNotIn('gh pr merge', out)
+        self.assertEqual(self.stages()[-1][:2], ('publish', 'merge-approval'))
+
     def test_records_only_merge_logs_integrate(self):
         self.approval_build()
         self.by_hand('review', 'publish', 'merge-approval')
@@ -3373,6 +4004,95 @@ class FactoryStageTest(CloseoutTest):
         self.git(self.remote, 'update-ref', 'refs/heads/main', 'feat/demo')
         self.git(self.tree, 'branch', '--unset-upstream')
         self.cli(*RETIRE)
+
+    def typed_retire_fixture(self, reason, *, merged=True):
+        self.prepare('--self')
+        self.cli(*PUBLISH, '--gate', 'true')
+        head = self.git(self.tree, 'rev-parse', 'HEAD')
+        pr = dict(url=PULL, state='OPEN', headRefOid=head, headRefName='feat/demo', baseRefName='main')
+        view = dict(pr, statusCheckRollup=[])
+        self.env.update(PRS=json.dumps([pr]), VIEW=json.dumps(view), PR_HEAD=head, URL=PULL,
+                        CHECKOUT=json.dumps(dict(reason='tracked', checkout=str(self.repo))),
+                        RECORD=json.dumps(dict(json.loads(RECORD), head=head, reason=reason, approved_at=None)))
+        self.cli('approved', 'x-1')
+        if merged:
+            self.git(self.remote, 'update-ref', 'refs/heads/main', 'feat/demo')
+        self.git(self.tree, 'branch', '--unset-upstream')
+        del self.env['VIEW']
+        return head, view
+
+    def test_retire_sends_one_personal_merge_notice_even_after_retry(self):
+        head, _ = self.typed_retire_fixture('type_personal')
+        self.env['FAIL_AFTER_MESSAGE'] = '1'
+        self.assertIn('typed_merge_notice', self.cli(*RETIRE, code=1))
+        messages = self.root/'messages'
+        saved = messages.read_text()
+        del self.env['FAIL_AFTER_MESSAGE']
+        self.cli(*RETIRE)
+        self.assertEqual(messages.read_text(), saved)
+        notice, = json.loads(saved)
+        self.assertEqual(notice['title'], 'Merged by the personal rule')
+        self.assertIn(PULL, notice['body'])
+        self.assertIn(head, notice['body'])
+        self.assertIn('Revert', notice['body'])
+
+    def test_retire_retry_waits_for_the_writer_if_retire_was_killed(self):
+        self.typed_retire_fixture('type_personal')
+        fifo = self.root/'notice-go'
+        os.mkfifo(fifo)
+        # Open both directions so sending the resume signal in finally never blocks.
+        fd = os.open(fifo, os.O_RDWR)
+        self.env['INTERRUPT_NOTICE'] = '1'
+        try:
+            child = subprocess.run([sys.executable, str(SCRIPT), *RETIRE], cwd=self.repo, env=self.env,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
+            self.assertEqual(child.returncode, -9)
+            self.assertIn('a merge notice is still being filed', self.cli(*RETIRE, code=1))
+        finally:
+            os.write(fd, b'go\n')
+            os.close(fd)
+            subprocess.run([sys.executable, '-c', 'import fcntl, sys; '
+                            'fcntl.flock(open(sys.argv[1]), fcntl.LOCK_EX)',
+                            str(self.repo/'.git/dispatch-merge-notice.lock')], check=True, timeout=10)
+        self.cli(*RETIRE)
+        notice, = json.loads((self.root/'messages').read_text())
+        self.assertEqual(notice['title'], 'Merged by the personal rule')
+
+    def test_retire_notifies_after_a_prototyping_merge(self):
+        head, _ = self.typed_retire_fixture('type_prototyping')
+        self.cli(*RETIRE)
+        notice, = json.loads((self.root/'messages').read_text())
+        self.assertEqual(notice['title'], 'Merged by the personal rule')
+        self.assertIn(head, notice['body'])
+
+    def test_retire_does_not_notify_for_a_later_owner_verdict(self):
+        head, view = self.typed_retire_fixture('type_prototyping')
+        self.env.update(VIEW=json.dumps(view), RECORD=json.dumps(dict(json.loads(RECORD), head=head)))
+        self.cli('approved', 'x-1')
+        del self.env['VIEW']
+        self.cli(*RETIRE)
+        self.assertFalse((self.root/'messages').exists())
+
+    def test_retire_does_not_notify_at_a_different_merge_head(self):
+        self.typed_retire_fixture('type_personal')
+        self.env['PR_HEAD'] = 'b' * 40
+        self.cli(*RETIRE)
+        self.assertFalse((self.root/'messages').exists())
+
+    def test_retire_preserves_the_notice_until_the_merge_is_verified(self):
+        self.typed_retire_fixture('type_personal', merged=False)
+        self.assertIn('tip not merged', self.cli(*RETIRE, code=1))
+        self.assertFalse((self.root/'messages').exists())
+        self.git(self.remote, 'update-ref', 'refs/heads/main', 'feat/demo')
+        self.cli(*RETIRE)
+        notice, = json.loads((self.root/'messages').read_text())
+        self.assertEqual(notice['title'], 'Merged by the personal rule')
+
+    def test_retire_does_not_notify_for_a_different_pull_request(self):
+        self.typed_retire_fixture('type_personal')
+        self.env['URL'] = 'https://github.com/demo/alpha/pull/8'
+        self.cli(*RETIRE)
+        self.assertFalse((self.root/'messages').exists())
 
     def test_retire_releases_self_slot(self):
         self.env.update(SLOT='1')
@@ -3459,7 +4179,7 @@ class FactoryStageTest(CloseoutTest):
 
         out = self.cli(*RETIRE)
 
-        self.assert_retired_without_changes(out)
+        self.assert_retired_without_changes(out, build_name='x-1-build')
         self.assertEqual(self.status.read_text(), 'closed')
         self.assertEqual(self.stages(), [('start', 'select', 'allowed'), ('select', 'prepare', 'allowed'),
                                          ('prepare', 'end', 'allowed')])
@@ -3476,7 +4196,7 @@ class FactoryStageTest(CloseoutTest):
 
         out = self.cli(*KEEP, '--question', 'Proceed?')
 
-        self.assert_retired_without_changes(out)
+        self.assert_retired_without_changes(out, build_name='x-1-build')
         self.assertEqual(self.status.read_text(), 'open')
         self.assertIn('x-1: x-q-123', out)
         calls = self.calls.read_text()
@@ -3524,6 +4244,80 @@ class FactoryStageTest(CloseoutTest):
         self.cli(*RETIRE)
         self.assertEqual(self.stages()[-1], ('build', 'end', 'allowed'))
 
+    def test_retire_keep_abandon_reuses_runner_end_without_an_ask(self):
+        self.prepare('--self')
+        self.by_hand('end')
+        before = self.stage_log()
+        self.calls.write_text('')
+
+        self.cli('retire', 'x-1', '--keep', 'owner abandoned', '--abandon')
+
+        self.assertFalse(self.tree.exists())
+        self.assertFalse(self.git(self.repo, 'branch', '--list', 'feat/demo'))
+        self.assertEqual(self.status.read_text(), 'open')
+        self.assertEqual(self.stage_log(), before)
+        calls = self.calls.read_text()
+        for call in ('docket question ', 'docket step ', 'docket hold x-1 ', 'docket stage '):
+            self.assertNotIn(call, calls)
+
+    def test_retire_keep_abandon_refuses_without_a_logged_end(self):
+        self.prepare('--self')
+        out = self.cli('retire', 'x-1', '--keep', 'owner abandoned', '--abandon', code=2)
+        self.assertIn('--abandon needs an already logged end', out)
+        self.assertTrue(self.tree.exists())
+        self.assertEqual(self.stages()[-1][1], 'build')
+
+    def test_retire_keep_abandon_accepts_end_from_prepare_without_a_terminal(self):
+        self.prepare_without_start()
+        self.by_hand('end')
+        before = self.stage_log()
+        out = self.cli('retire', 'x-1', '--keep', 'owner abandoned', '--abandon')
+        self.assert_retired_without_changes(out, build_name='x-1-build')
+        self.assertNotIn('remove_terminals', out)
+        self.assertEqual(self.stage_log(), before)
+
+    def test_retire_keep_abandon_keeps_existing_waits_after_merge(self):
+        self.prepare('--self')
+        self.cli(*PUBLISH, '--gate', 'true')
+        self.git(self.remote, 'update-ref', 'refs/heads/main', 'feat/demo')
+        self.git(self.tree, 'branch', '--unset-upstream')
+        self.by_hand('end')
+        before = self.stage_log()
+        holds = self.root/'holds'
+        waits = {'x-1': {'reason': 'wait for pull', 'waits_on': URL}}
+        holds.write_text(json.dumps(waits))
+
+        self.cli('retire', 'x-1', '--keep', 'owner abandoned', '--abandon')
+
+        self.assertEqual(json.loads(holds.read_text()), waits)
+        self.assertEqual(self.stage_log(), before)
+        self.assertFalse(self.tree.exists())
+
+    def test_retire_keep_abandon_refuses_a_live_child_after_end(self):
+        self.prepare_without_start()
+        self.launch('start', 'x-1')
+        self.by_hand('end')
+        terminals = json.loads(self.terms.read_text())
+        terminals.append(dict(address='tchild', parent=terminals[0]['address'], state='live'))
+        self.terms.write_text(json.dumps(terminals))
+        self.calls.write_text('')
+
+        out = self.cli('retire', 'x-1', '--keep', 'owner abandoned', '--abandon', code=2)
+
+        self.assertIn('live child tchild', out)
+        self.assertTrue(self.tree.exists())
+        self.assertNotIn('hc kill', self.calls.read_text())
+
+    def test_retire_keep_abandon_refuses_unpublished_commits_after_end(self):
+        self.prepare_without_start()
+        self.git(self.tree, 'commit', '-qm', 'unpublished', '--allow-empty')
+        self.by_hand('end')
+        head = self.git(self.tree, 'rev-parse', 'HEAD')
+        out = self.cli('retire', 'x-1', '--keep', 'owner abandoned', '--abandon', code=2)
+        self.assertIn('no pull requests found', out)
+        self.assertEqual(self.git(self.repo, 'rev-parse', 'refs/heads/feat/demo'), head)
+        self.assertEqual(self.git(self.tree, 'rev-parse', 'HEAD'), head)
+
     def test_retire_keep_logs_new_dependency_hold_before_abandoning(self):
         self.prepare('--self', '--also', 'x-2')
         self.cli(*KEEP, '--waits-on', 'x-4')
@@ -3535,6 +4329,24 @@ class FactoryStageTest(CloseoutTest):
                          [('hold', 'owner', 'build', 'x-1 waits on x-4: needs review'),
                           ('hold', 'owner', 'build', 'x-2 waits on x-4: needs review')])
         self.assertEqual(rows[-1]['to'], 'end')
+
+    def test_preparing_again_after_retiring_an_unconfirmed_design_round_stays_on_graph(self):
+        self.env.update(DESIGN='{}', NO_PR='yes')
+        brief = Path(self.prepare())
+        brief.write_text('## Design\nDesign round: mockups only\n')
+        ended = [dict(self.terminals[0], state='finished'), self.terminals[1]]
+        self.env['TERMS'] = json.dumps(ended)
+        self.assertIn('startup unconfirmed for t1', self.launch('start', 'x-1', code=1))
+        self.assertIn('- Terminal: t1', (self.docs/'loop.md').read_text().splitlines())
+        self.assertEqual(self.stages()[-1], ('select', 'prepare', 'allowed'))
+
+        self.cli('retire', 'x-1', '--design-round', '--discard-design-branch')
+        # File the old brief aside so the fake docket can reuse the brief path.
+        brief.rename(brief.with_name('brief-retired.md'))
+        self.launch('prepare', 'x-1', '--name', 'x-1-retry', '--worktree', self.tree, '--branch', 'feat/demo')
+
+        self.assertEqual(self.stages()[2:], [('prepare', 'end', 'allowed'), ('start', 'select', 'allowed'),
+                                            ('select', 'prepare', 'allowed')])
 
     def test_design_round_retire_leaves_the_stage_at_design(self):
         self.mockups()

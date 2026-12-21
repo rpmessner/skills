@@ -2,7 +2,7 @@
 id: sk-rjs
 title: "Factory scorers and benchmarks for builds"
 type: task
-status: open
+status: closed
 priority: 1
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-19
+close_reason: "Merged in PR #253"
+stage: "end"
 ---
 
 ## For you

@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Read and append validated updates to a dispatch loop.md record: model and terminal
-changes, and the append-only stage log (stage changes, events, tally)."""
+changes, the append-only stage and runner logs, and tally."""
 import argparse
+from collections import defaultdict
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import fcntl
 import json
@@ -259,9 +261,12 @@ def update(ticket, *, model=None, coordinator=None, recovery=None, terminal=None
 
 
 STAGE_LOG_PREFIX = '- Stage log: '
+RUNNER_LOG_PREFIX = '- Runner: '
 SCORES_PREFIX = '- Scores: '
 PHASE1_BUILDS = 10  # docs/specs/factory.md decision 6
 TALLY_WINDOW = 5    # the last builds that must have no off-graph step
+PHASE_W_BUILDS = 10  # docs/specs/factory-runner.md decision 29
+PHASE_W_WINDOW = 5
 
 
 class StageGraph(NamedTuple):
@@ -328,6 +333,12 @@ def utc_now():
 def parse_stage_log(text):
     return [json.loads(line[len(STAGE_LOG_PREFIX):])
             for line in text.splitlines() if line.startswith(STAGE_LOG_PREFIX)]
+
+
+def parse_runner_log(text):
+    """Read Runner records in file order, independently of the stage log."""
+    return [json.loads(line[len(RUNNER_LOG_PREFIX):])
+            for line in text.splitlines() if line.startswith(RUNNER_LOG_PREFIX)]
 
 
 def current_stage(entries):
@@ -459,10 +470,8 @@ def _set_docket_stage(ticket, before, target):
     raise ValueError('\n'.join(errors))
 
 
-def _append_entry(ticket, make_entry, *, make_check=None):
-    """Append under the loop lock, keeping a review check and its move in the same write.
-    Confirm the docket stage before appending. If the append fails after docket moves,
-    retry that move without setting docket again."""
+@contextmanager
+def _locked_loop(ticket):
     loop = Path(_docket('doc', 'path', 'loop', ticket).strip())
     if not loop.exists():
         raise ValueError(f'no build recorded for {ticket}')
@@ -472,6 +481,14 @@ def _append_entry(ticket, make_entry, *, make_check=None):
         text = record.read()
         if os.fstat(record.fileno()).st_nlink != 1 or fields(text).get('Tickets', '').split()[:1] != [ticket]:
             raise ValueError(f'inspect existing build: {loop}')
+        yield record, text
+
+
+def _append_entry(ticket, make_entry, *, make_check=None, existing_event=None):
+    """Append under the loop lock, keeping a review check and its move in the same write.
+    Confirm the docket stage before appending. If the append fails after docket moves,
+    retry that move without setting docket again."""
+    with _locked_loop(ticket) as (record, text):
         entries = parse_stage_log(text)
         current = current_stage(entries)
         docket_stage = _docket_stage(ticket)
@@ -483,6 +500,10 @@ def _append_entry(ticket, make_entry, *, make_check=None):
                 hint = (f'; if a change to {docket_stage} was half written, finish it first: '
                         f'loop_record.py stage {ticket} --to {docket_stage} --reason R --evidence E --foreman ADDR')
             raise ValueError(f'docket stage {docket_stage!r} does not match last logged stage {current!r}{hint}')
+        if existing_event:
+            prior = existing_event(entries, entry)
+            if prior is not None:
+                return prior
         new_entries = [make_check(current), entry] if make_check else [entry]
         if entry['kind'] == 'stage' and not (entries and half_written):
             _set_docket_stage(ticket, docket_stage, entry['to'])
@@ -537,7 +558,44 @@ def record_stage(ticket, to, *, reason, evidence, foreman, head=None, review=Non
 HOLD_CAUSES = ('missing-rule', 'timeout', 'result-unknown', 'agent-failed', 'launch-failed',
                'install-failed', 'usage-limit', 'rebuild', 'owner')
 RECOVERY_OUTCOMES = ('resume', 'owner', 'abandon')
-EVENT_DETAILS = {'hold': ('cause', 'state', 'fact', 'recovery'), 'recovery': ('outcome', 'resume_at')}
+EVENT_DETAILS = {'hold': ('cause', 'state', 'fact', 'recovery'), 'recovery': ('outcome', 'resume_at'),
+                 'hold-recovery': ('hold_index', 'recovery')}
+
+
+def _link_hold(holds, receipt):
+    index = receipt['hold_index']
+    if type(index) is not int or index not in holds:
+        raise ValueError(f'no earlier hold at stage-log index {index!r}')
+    prior = holds[index].get('recovery')
+    address = receipt['recovery']
+    if prior is not None and prior != address:
+        raise ValueError(f'hold at stage-log index {index} already names {prior}')
+    holds[index] = dict(holds[index], recovery=address)
+
+
+def _hold_receipts(entries):
+    holds, receipts = {}, {}
+    for index, entry in enumerate(entries, 1):
+        if entry.get('kind') != 'event':
+            continue
+        if entry['event'] == 'hold':
+            holds[index] = entry
+        elif entry['event'] == 'hold-recovery':
+            _link_hold(holds, entry)
+            receipts[entry['hold_index']] = entry
+    return holds, receipts
+
+
+def read_holds(text):
+    """Return holds keyed by one-based Stage log index, with recovery receipts applied."""
+    holds, _ = _hold_receipts(parse_stage_log(text))
+    return holds
+
+
+def _existing_hold_recovery(entries, entry):
+    holds, receipts = _hold_receipts(entries)
+    _link_hold(holds, entry)
+    return receipts.get(entry['hold_index'])
 
 
 def record_event(ticket, event, *, foreman, reason=None, evidence=None, legacy=False, **details):
@@ -565,18 +623,107 @@ def record_event(ticket, event, *, foreman, reason=None, evidence=None, legacy=F
             required.append('resume_at')
         elif 'resume_at' in fields:
             raise ValueError('resume_at is only for recovery outcome resume')
+    if event == 'hold-recovery':
+        required = ['hold_index', 'recovery']
     for key, value in (('reason', reason), ('evidence', evidence)):
         if value is not None:
             fields[key] = _note(key, value)
     missing = [key for key in required if key not in fields]
     if missing:
         raise ValueError(f'{event} event requires {", ".join(missing)}')
+    existing_event = None
+    if event == 'hold-recovery':
+        if not re.fullmatch(r'[1-9][0-9]*', fields['hold_index']):
+            raise ValueError('--hold-index must be a positive Stage log index')
+        if not re.fullmatch(r'[A-Za-z0-9][\w./:-]*', fields['recovery']):
+            raise ValueError('--recovery must be an hc address')
+        fields['hold_index'] = int(fields['hold_index'])
+        existing_event = _existing_hold_recovery
     check_coordinator(foreman)
 
     def make(current):
         return {'at': utc_now(), 'kind': 'event', 'event': event, 'stage': current,
                 'foreman': foreman, **fields}
-    return _append_entry(ticket, make)
+    return _append_entry(ticket, make, existing_event=existing_event)
+
+
+# docs/specs/factory-runner.md, decision 23
+RUNNER_FIELDS = {
+    'watch': {'entry_at': str, 'from': str, 'coordinator_to': str, 'runner_to': (str, type(None)),
+              'agree': bool, 'facts': list, 'runner_version': str, 'factory_digest': str},
+    'agent': {'worker': str, 'harness': str, 'model': str, 'terminal': str, 'round': int,
+              'head': str, 'inputs': list},
+    'result': {'worker': str, 'path': str, 'outcome': str},
+    'relay_attempt': {'relay_id': str, 'terminal': str},
+    'relay_delivered': {'relay_id': str, 'terminal': str},
+}
+
+RELAY_TRANSITIONS = {
+    ('unsent', 'relay_attempt'): 'ambiguous',
+    ('ambiguous', 'relay_delivered'): 'delivered',
+}
+RELAY_KINDS = frozenset(kind for _, kind in RELAY_TRANSITIONS)
+
+
+def _check_runner_fields(kind, details):
+    schema = RUNNER_FIELDS.get(kind)
+    if schema is None:
+        raise ValueError(f'unknown runner kind {kind!r}; expected one of {", ".join(RUNNER_FIELDS)}')
+    if not isinstance(details, dict):
+        raise ValueError(f'{kind} runner fields must be a JSON object')
+    missing = schema.keys() - details.keys()
+    if missing:
+        raise ValueError(f'{kind} runner record requires {", ".join(sorted(missing))}')
+    unexpected = details.keys() - schema.keys()
+    if unexpected:
+        raise ValueError(f'unexpected fields for {kind}: {", ".join(sorted(unexpected))}')
+    for key, expected in schema.items():
+        types = expected if isinstance(expected, tuple) else (expected,)
+        if type(details[key]) not in types:
+            raise ValueError(f'{kind} runner field {key} must be {" or ".join(t.__name__ for t in types)}')
+
+
+def _replay_relays(entries):
+    relays = {}
+    for entry in entries:
+        kind = entry['kind']
+        if kind not in RELAY_KINDS:
+            continue
+        _check_runner_fields(kind, {key: value for key, value in entry.items() if key not in ('at', 'kind')})
+        relay_id, terminal = entry['relay_id'], entry['terminal']
+        for key in ('relay_id', 'terminal'):
+            if _note(key, entry[key]) != entry[key]:
+                raise ValueError(f'{key} must not have surrounding whitespace')
+        state, target = relays.get(relay_id, ('unsent', None))
+        next_state = RELAY_TRANSITIONS.get((state, kind))
+        if next_state is None:
+            raise ValueError(f'{relay_id}: cannot record {kind} when relay is {state}')
+        if target is not None and terminal != target:
+            raise ValueError(f'{relay_id}: relay terminal does not match attempt')
+        relays[relay_id] = next_state, terminal
+    return relays
+
+
+def relay_status(text, relay_id):
+    """Replay receipts for a logical answer; invalid history raises rather than authorizing a send."""
+    return _replay_relays(parse_runner_log(text)).get(relay_id, ('unsent', None))[0]
+
+
+def record_runner(ticket, kind, details):
+    """Append one runner fact without reading or updating the docket stage."""
+    _ticket(ticket)
+    _check_runner_fields(kind, details)
+    relay = kind in RELAY_KINDS
+    with _locked_loop(ticket) as (record, text):
+        entry = {'at': utc_now(), 'kind': kind, **details}
+        if relay:
+            _replay_relays([*parse_runner_log(text), entry])
+        line = RUNNER_LOG_PREFIX + json.dumps(entry, allow_nan=False) + '\n'
+        record.write(('\n' if text and not text.endswith('\n') else '') + line)
+        record.flush()
+        if relay:
+            os.fsync(record.fileno())
+    return entry
 
 
 REVIEW_EXITS = {
@@ -625,17 +772,148 @@ def record_check(ticket, check, *, head, result, evidence, foreman, tested=None)
     return _append_entry(ticket, make)
 
 
+def _watch_by_stage(stages, watches):
+    """Match the decision-23 watch fields to stage moves, not Runner append times."""
+    keys = [(stage.get('at'), stage.get('from'), stage.get('to')) for stage in stages]
+    indexes = defaultdict(list)
+    for index, key in enumerate(keys):
+        indexes[key].append(index)
+    observed = {}
+    for watch in watches:
+        key = (watch['entry_at'], watch['from'], watch['coordinator_to'])
+        fact = next((fact for fact in watch['facts']
+                     if isinstance(fact, str) and fact.startswith('stage log index ')), None)
+        if fact is None:
+            matches = indexes.get(key, ())
+            if len(matches) != 1:
+                continue
+            index, = matches
+        else:
+            match = re.fullmatch(r'stage log index ([0-9]+)', fact)
+            if not match:
+                continue
+            index = int(match[1])
+            if not (index < len(keys) and keys[index] == key):
+                continue
+        # A second watch of the same move cannot erase a recorded disagreement.
+        observed[index] = observed.get(index, True) and watch['agree'] is True
+    return observed
+
+
+def _attempt_logs(entries):
+    log = []
+    for entry in entries:
+        if log and entry.get('kind') == 'stage' and entry.get('from') == 'start':
+            yield log
+            log = []
+        log.append(entry)
+    if log:
+        yield log
+
+
+def _watched_builds(ticket, entries, stages, watches):
+    # Acceptance 11: "Every coordinator stage change in a followed skills build has a `watch` line".
+    observed = _watch_by_stage(stages, watches)
+    offset = 0
+    for attempt, log in enumerate(_attempt_logs(entries)):
+        moves = [entry for entry in log if entry.get('kind') == 'stage']
+        watched = [i for i in range(offset, offset + len(moves)) if i in observed]
+        offset += len(moves)
+        if not watched:
+            continue
+        followed = (moves[0]['from'] == 'start' and moves[0]['to'] == 'select'
+                    and moves[-1]['to'] == 'end' and len(watched) == len(moves)
+                    and all(left['to'] != 'end' and left['to'] == right['from']
+                            for left, right in zip(moves, moves[1:])))
+        yield {'order': (stages[watched[-1]]['at'], ticket, attempt), 'followed': followed,
+               'agree': all(observed[i] for i in watched), 'log': log}
+
+
+def _review_second(at):
+    if not isinstance(at, str):
+        return None
+    # Strip fractional seconds before parsing; Python 3.9 only accepts certain precisions.
+    match = re.fullmatch(r'(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:[.,]\d+)?(Z|[+-]\d\d:\d\d)', at)
+    if not match:
+        return None
+    clock, zone = match.groups()
+    try:
+        return datetime.fromisoformat(clock + ('+00:00' if zone == 'Z' else zone))
+    except ValueError:
+        return None
+
+
+def _audit_reviews(builds):
+    # Acceptance 14: "each review has its own entry time, and no review exit shares a second
+    # with review entry". Foreman counts exits without a timed entry in the missing total too.
+    entries = missing = same_second = 0
+    for build in builds:
+        seen = set()
+        entered = None
+        for row in build['log']:
+            if row.get('kind') != 'stage' or 'review' not in (row.get('from'), row.get('to')):
+                continue
+            at = _review_second(row.get('at'))
+            if row['from'] == 'review':
+                missing += entered is None
+                same_second += entered is not None and entered == at
+                entered = None
+            if row['to'] == 'review':
+                entries += 1
+                missing += at is None or at in seen
+                seen.add(at)
+                entered = at
+    return {'entries': entries, 'missing_or_repeated_entries': missing, 'same_second_exits': same_second,
+            'violations': missing + same_second}
+
+
+def _phase_w(watched):
+    # Decision 29: "followed 10 skills builds from select to end and agreed on every stage change
+    # in the last 5. A disagreement is filed as a ticket and resets the count of 5."
+    watched.sort(key=lambda build: build['order'])
+    followed = streak = 0
+    for build in watched:
+        followed += build['followed']
+        if not build['agree']:
+            streak = 0
+        elif build['followed']:
+            streak = min(streak + 1, PHASE_W_WINDOW)
+    # Acceptance 14: "In the last 5 watched builds ... Each recovery, fallback or hold that
+    # happens is logged." Include attempts watched only in part, but not unwatched attempts.
+    last = watched[-PHASE_W_WINDOW:]
+    events = dict.fromkeys(('recovery', 'fallback', 'hold'), 0)
+    for build in last:
+        for row in build['log']:
+            event = row.get('event')
+            if row.get('kind') == 'event' and event in events:
+                events[event] += 1
+    return {'followed_builds': followed, 'agreed_streak': streak,
+            'bar_met': followed >= PHASE_W_BUILDS and streak == PHASE_W_WINDOW,
+            'last5': {'reviews': _audit_reviews(last), 'events': events}}
+
+
 def tally(paths):
-    """Phase-1 progress over loop records, one per ticket file (a file can hold several builds):
-    whole-flow builds, off-graph steps, last builds clean."""
+    """Phase-1 progress over loop records, plus Phase W measures when watch rows exist."""
     builds = []
-    for path in paths:
-        stages = [e for e in parse_stage_log(Path(path).read_text(encoding='utf-8')) if e.get('kind') == 'stage']
+    watch = {'agree': 0, 'disagree': 0, 'no_row': []}
+    watched = []
+    for path in map(Path, paths):
+        text = path.read_text(encoding='utf-8')
+        ticket = path.parent.name
+        watches = [entry for entry in parse_runner_log(text) if entry['kind'] == 'watch']
+        for entry in watches:
+            watch['agree' if entry['agree'] else 'disagree'] += 1
+            if entry['runner_to'] is None:
+                watch['no_row'].append({'ticket': ticket, **entry})
+        entries = parse_stage_log(text)
+        stages = [e for e in entries if e.get('kind') == 'stage']
+        if watches:
+            watched.extend(_watched_builds(ticket, entries, stages, watches))
         if not stages:
             continue
         first = stages[0]
         builds.append({
-            'ticket': Path(path).parent.name,
+            'ticket': ticket,
             'first_at': first['at'],
             'whole_flow': first['from'] == 'start' and first['to'] == 'select'
             and any(e['to'] == 'close-out' for e in stages),
@@ -643,7 +921,7 @@ def tally(paths):
         })
     builds.sort(key=lambda b: (b['first_at'], b['ticket']))
     last = builds[-TALLY_WINDOW:]
-    return {
+    summary = {
         'builds': len(builds),
         'whole_flow': sum(1 for b in builds if b['whole_flow']),
         'off_graph_steps': sum(b['off_graph'] for b in builds),
@@ -651,16 +929,40 @@ def tally(paths):
         'last5': {'builds': len(last),
                   'clean': len(last) == TALLY_WINDOW and all(b['off_graph'] == 0 for b in last)},
     }
+    if watch['agree'] or watch['disagree']:
+        summary['watch'] = watch
+        summary['phase_w'] = _phase_w(watched)
+    return summary
 
 
 def tally_text(summary):
     last = summary['last5']
-    return '\n'.join([
+    lines = [
         f"builds with a stage log: {summary['builds']}",
         f"whole flow (select through close-out): {summary['whole_flow']} of {PHASE1_BUILDS}",
         f"off-graph steps: {summary['off_graph_steps']} in {summary['off_graph_builds']} builds",
         f"last 5 builds clean: {'yes' if last['clean'] else 'no'} ({last['builds']} of {TALLY_WINDOW} available)",
-    ])
+    ]
+    if 'watch' in summary:
+        watch = summary['watch']
+        lines.append(f"runner watch: {watch['agree']} agree, {watch['disagree']} disagree "
+                     f"({len(watch['no_row'])} with no matching row)")
+        phase = summary['phase_w']
+        streak = phase['agreed_streak']
+        reviews = phase['last5']['reviews']
+        events = phase['last5']['events']
+        lines.extend([
+            f"followed from select to end: {phase['followed_builds']} of {PHASE_W_BUILDS}",
+            f"last {PHASE_W_WINDOW} agreed: {'yes' if streak == PHASE_W_WINDOW else 'no'} "
+            f"({streak} of {PHASE_W_WINDOW} consecutive followed builds)",
+            f"Phase W bar: {'met' if phase['bar_met'] else 'not met'}",
+            f"last {PHASE_W_WINDOW} watched builds — reviews: {reviews['entries']} entries, "
+            f"{reviews['missing_or_repeated_entries']} missing or repeated entry times, "
+            f"{reviews['same_second_exits']} same-second exits ({reviews['violations']} violations)",
+            f"last {PHASE_W_WINDOW} watched builds — events: "
+            f"{events['recovery']} recovery, {events['fallback']} fallback, {events['hold']} hold",
+        ])
+    return '\n'.join(lines)
 
 
 def main():
@@ -681,18 +983,23 @@ def main():
     stg.add_argument('--head', help='full SHA for a review check or a head-bound stage move')
     stg.add_argument('--review-result', choices=CHECK_RESULTS['review'])
     stg.add_argument('--review-evidence')
-    evt = commands.add_parser('event', help='log a fallback, recovery, hold or needs-coordinator event')
+    evt = commands.add_parser('event', help='append a stage-log event')
     evt.add_argument('ticket')
-    evt.add_argument('event', nargs='?', help='hold, recovery, fallback or needs-coordinator')
+    evt.add_argument('event', nargs='?', help='hold, hold-recovery, recovery, fallback or needs-coordinator')
     evt.add_argument('--event', dest='legacy_event', help='legacy event syntax')
     evt.add_argument('--reason')
     evt.add_argument('--evidence')
     evt.add_argument('--foreman', default=os.environ.get('HC_TERMINAL_ID', ''),
                      help='live hc address of the foreman (default: current terminal)')
-    for keys in EVENT_DETAILS.values():
-        for key in keys:
-            evt.add_argument('--' + key.replace('_', '-'))
-    tal = commands.add_parser('tally', help='phase-1 progress over loop records')
+    for key in dict.fromkeys(key for keys in EVENT_DETAILS.values() for key in keys):
+        evt.add_argument('--' + key.replace('_', '-'),
+                         help='one-based Stage log row of the hold' if key == 'hold_index' else None)
+    run = commands.add_parser('runner', help='append a runner record: ' + ', '.join(RUNNER_FIELDS))
+    run.add_argument('ticket')
+    run.add_argument('kind')
+    run.add_argument('fields', metavar='JSON', type=json.loads, help='JSON object of fields for this kind')
+    tal = commands.add_parser('tally', help='stage progress and Phase W measures over loop records')
+    tal.add_argument('--json', action='store_true', help='emit the summary as JSON')
     tal.add_argument('paths', nargs='*', help='loop.md files; default builds/*/loop.md')
     args = parser.parse_args()
     if Path.cwd().resolve() != main_checkout(Path.cwd()):
@@ -718,9 +1025,13 @@ def main():
                              evidence=args.evidence, foreman=args.foreman,
                              legacy=bool(args.legacy_event) and not details, **details)
         print(f"{args.ticket}: {entry['event']} at {entry['stage']}")
+    elif args.command == 'runner':
+        entry = record_runner(args.ticket, args.kind, args.fields)
+        print(f"{args.ticket}: runner {entry['kind']}")
     elif args.command == 'tally':
         paths = [Path(p) for p in args.paths] or sorted(Path('builds').glob('*/loop.md'))
-        print(tally_text(tally(paths)))
+        summary = tally(paths)
+        print(json.dumps(summary) if args.json else tally_text(summary))
 
 
 if __name__ == '__main__':

@@ -34,7 +34,6 @@ RULES = (
     ('live', 'keep', 'live Herdr terminal'),
     ('unknown terminals', 'keep', 'cannot verify Herdr terminals'),
     ('current', 'keep', 'current working directory'),
-    ('wrong branch', 'keep', 'does not match the recorded branch'),
     ('detached', 'keep', 'detached HEAD'),
     ('protected', 'keep', 'base branch'),
     ('unpublished missing', 'keep', 'missing worktree with commits not on any remote branch'),
@@ -47,7 +46,6 @@ RULES = (
     ('merged', 'remove', 'merged into the remote base'),
     ('unpublished', 'keep', 'commits not on any remote branch'),
     ('unknown base', 'keep', 'remote base not available'),
-    ('unmerged retirement', 'keep', 'not merged into the remote base'),
     ('recorded', 'keep', 'worktree named by a loop record'),
     ('not legacy', 'keep', 'unmerged and not at a legacy sibling path'),
     ('destination', 'keep', 'migration destination already exists or is unsafe'),
@@ -173,7 +171,7 @@ def destination(repo, tree):
     return repo.with_name(repo.name + '-worktrees') / tree.path.name
 
 
-def inspect(repo, tree, terminals, branches, records, migrate, *, expected_branch=None):
+def inspect(repo, tree, terminals, branches, records, migrate):
     path = tree.path
     facts = set()
     if path == repo:
@@ -187,8 +185,6 @@ def inspect(repo, tree, terminals, branches, records, migrate, *, expected_branc
         facts.add('current')
     if not path.is_dir() or path.resolve() != path or tree.prunable:
         facts.add('unsafe path')
-    if expected_branch is not None and tree.branch != expected_branch:
-        facts.add('wrong branch')
     if not tree.branch.startswith('refs/heads/'):
         facts.add('detached')
     protected, base = branches
@@ -199,7 +195,7 @@ def inspect(repo, tree, terminals, branches, records, migrate, *, expected_branc
         if decision.reason == 'live Herdr terminal':
             return Decision('keep', issue)
         if (facts == {'unsafe path'} and tree.prunable and not os.path.lexists(path)
-                and expected_branch is None and git(repo, 'rev-parse', '--verify', tree.branch) == tree.tip):
+                and git(repo, 'rev-parse', '--verify', tree.branch) == tree.tip):
             return decide({'prunable' if on_remote(repo, tree.tip) else 'unpublished missing'})
         return decision
     if (git(path, 'rev-parse', '--show-toplevel') != str(path)
@@ -223,8 +219,6 @@ def inspect(repo, tree, terminals, branches, records, migrate, *, expected_branc
         facts.add('unpublished')
     if not base:
         facts.add('unknown base')
-    if expected_branch is not None:
-        facts.add('unmerged retirement')
     if path in records:
         facts.add('recorded')
     if path.parent != repo.parent:
@@ -250,8 +244,7 @@ def error_text(exc):
     return os.fsdecode(exc.stderr).strip() if getattr(exc, 'stderr', None) else str(exc)
 
 
-def sweep(repo, names, *, records_repo=None, apply=False, move=False, only=None):
-    """When only=(path, branch), retire that exact worktree; never move or prune others."""
+def sweep(repo, names, *, records_repo=None, apply=False, move=False):
     if not (repo / '.git').is_dir() or any(key in os.environ for key in
                                            ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE')):
         raise ValueError('expected a main checkout without Git overrides')
@@ -259,28 +252,20 @@ def sweep(repo, names, *, records_repo=None, apply=False, move=False, only=None)
     if not trees or trees[0].path != repo:
         raise ValueError('expected the main checkout')
     branches = refs(repo, names)
-    migrating = not only and (not apply or move)
+    migrating = not apply or move
     records_root = records_repo or repo
     records = recorded_paths(repo, records_root) if migrating else set()
     terminals = terminal_snapshot()
-    path, branch = only or (None, None)
 
     def check(tree, snapshot, base_refs, paths):
         try:
-            return inspect(repo, tree, snapshot, base_refs, paths, migrating, expected_branch=branch)
+            return inspect(repo, tree, snapshot, base_refs, paths, migrating)
         except ERRORS as exc:
             return Decision('keep', f'cannot verify worktree: {error_text(exc)}')
 
-    plan = [(tree, check(tree, terminals, branches, records)) for tree in trees if path is None or path == tree.path]
-    if only and not plan:
-        if os.path.lexists(path):
-            print(f'kept {path}: not a registered worktree')
-            return 'keep'
-        print(f'absent {path}: not registered; nothing to remove')
-        return 'absent'
-
+    plan = [(tree, check(tree, terminals, branches, records)) for tree in trees]
     # Git's prune is repository-wide. Run it only if every prunable registration
-    # is safe and the set is unchanged. Targeted retirement never prunes.
+    # is safe and the set is unchanged.
     prunable = {tree for tree in trees if tree.prunable}
     prune_plan = {tree for tree, decision in plan if decision.action == 'prune'}
     if prune_plan:
@@ -318,8 +303,6 @@ def sweep(repo, names, *, records_repo=None, apply=False, move=False, only=None)
         verb = 'kept' if action == 'keep' else f'{action}d' if apply else f'would {action}'
         suffix = f' -> {target}' if action == 'move' else ''
         print(f'{verb} {tree.path}{suffix}: {reason}')
-    if only:
-        return action
     print(f'Summary: remove={counts["remove"]} move={counts["move"]} keep={counts["keep"]}')
     return counts
 

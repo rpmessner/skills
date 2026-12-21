@@ -2,7 +2,7 @@
 id: sk-yrv
 title: "go-queue starts exactly docket's grants"
 type: task
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: ["sk-sj4"]
@@ -11,8 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
+closed: 2026-12-20
+close_reason: "Merged in PR #277: coordinators start exactly docket's grants (go-state --grants), with the 10-minute lapse and pause documented and no slot holds."
+stage: "end"
 ---
 
 ## For you

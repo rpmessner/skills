@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Break the code in memory and require a NEW finding for each mutant's rule
-and config. No file but the generated FactoryTables.tla is written, and it is
-restored. Exit 0 only when every break is caught."""
+"""Break the code or model and require a NEW finding for each mutant's rule
+and config. Only the generated FactoryTables.tla is written in the checkout,
+and it is restored. Exit 0 only when every break is caught."""
 import sys
 
 import check  # noqa: E402  (puts the dispatch scripts on sys.path)
@@ -13,6 +13,22 @@ def drop_row(key):
     def apply():
         saved = launch.FACTORY_STEPS.pop(key)
         return lambda: launch.FACTORY_STEPS.__setitem__(key, saved)
+    return apply
+
+
+def set_row(key, stages):
+    """Add a row, or change the stages of one that exists."""
+    def apply():
+        missing = object()
+        saved = launch.FACTORY_STEPS.get(key, missing)
+        launch.FACTORY_STEPS[key] = stages
+
+        def restore():
+            if saved is missing:
+                del launch.FACTORY_STEPS[key]
+            else:
+                launch.FACTORY_STEPS[key] = saved
+        return restore
     return apply
 
 
@@ -30,12 +46,33 @@ def drop_edge(frm, to):
     return apply
 
 
+def drop_abandon_wildcard():
+    real = loop_record.stage_graph
+
+    def broken(*args, **kwargs):
+        graph = real(*args, **kwargs)
+        return graph._replace(wildcard=graph.wildcard - {'end'})
+
+    loop_record.stage_graph = broken
+    return lambda: setattr(loop_record, 'stage_graph', real)
+
+
 MUTANTS = (
+    ('OnGraph', 'factory.yaml loses the wildcard to end used by runner abandon', drop_abandon_wildcard),
     ('OnGraph', 'factory.yaml loses the edge merge-approval -> review', drop_edge('merge-approval', 'review')),
+    ('OnGraph', 'factory.yaml loses the edge build -> publish', drop_edge('build', 'publish')),
     ('StartTracked', "FACTORY_STEPS loses ('launch', 'prepare')", drop_row(('launch', 'prepare'))),
-    ('ReviewTracked', "FACTORY_STEPS loses ('review-start', 'build')", drop_row(('review-start', 'build'))),
+    ('StartTracked', "FACTORY_STEPS loses ('startup fallback', 'prepare')",
+     drop_row(('startup fallback', 'prepare'))),
+    ('StartTracked', "FACTORY_STEPS loses ('startup fallback', 'design')",
+     drop_row(('startup fallback', 'design'))),
+    ('OnGraph', "FACTORY_STEPS gains ('launch', 'correct'): a restart in a fix round logs correct -> build",
+     set_row(('launch', 'correct'), ('build',))),
+    # review-start refuses a stage that has no row, so a lost row is not a wrong log; a wrong row is.
+    ('ReviewTracked', "FACTORY_STEPS ('review-start', 'build') logs publish, not review",
+     set_row(('review-start', 'build'), ('publish',))),
     ('StartTracked', "FACTORY_STEPS loses ('round sent back', 'review')", drop_row(('round sent back', 'review'))),
-    ('FixRoundTracked', "FACTORY_STEPS loses ('round', 'build')", drop_row(('round', 'build'))),
+    ('FixRoundTracked', "FACTORY_STEPS loses ('round', 'review')", drop_row(('round', 'review'))),
     ('StartTracked', "FACTORY_STEPS loses ('round', 'try-it')", drop_row(('round', 'try-it'))),
     ('StartTracked', "FACTORY_STEPS loses ('round sent back', 'try-it')", drop_row(('round sent back', 'try-it'))),
     ('PublishTracked', "FACTORY_STEPS loses ('publish', 'build')", drop_row(('publish', 'build'))),
@@ -44,6 +81,8 @@ MUTANTS = (
      drop_row(('approved', 'merge-approval'))),
     ('MergedTracked', "FACTORY_STEPS loses ('merged', 'integrate')", drop_row(('merged', 'integrate'))),
     ('EndTracked', "FACTORY_STEPS loses ('retired', 'close-out')", drop_row(('retired', 'close-out'))),
+    ('OnGraph', "FACTORY_STEPS loses ('retired design round', 'prepare')",
+     drop_row(('retired design round', 'prepare'))),
 )
 
 
@@ -59,6 +98,22 @@ FAULT_MUTANTS = (
 )
 
 
+def old_restart_guard():
+    model = (check.HERE / f'{check.SPEC}.tla').read_text(encoding='utf-8')
+    header = '\nRestart ==\n'
+    if model.count(header) != 1:
+        raise ValueError('expected exactly one Restart action')
+    return model.replace(header, header + '  /\\ ~commits\n', 1)
+
+
+def report_mutant(config, rule, what, new):
+    caught = sorted(line for line in new if line.startswith(f'{config} | {rule} |'))
+    print(f"{'caught' if caught else 'MISSED'}  {config} {rule}: {what}")
+    if caught:
+        print(f'        {caught[0]}')
+    return not caught
+
+
 def main():
     known = check.known_findings()
     missed = 0
@@ -71,11 +126,9 @@ def main():
                 seen = check.collect(show=lambda line: None)
             finally:
                 restore()
-            caught = [line for line in seen - known if line.startswith(f'{config} | {rule} |')]
-            missed += not caught
-            print(f"{'caught' if caught else 'MISSED'}  {config} {rule}: {what}")
-            if caught:
-                print(f'        {sorted(caught)[0]}')
+            missed += report_mutant(config, rule, what, seen - known)
+        seen = check.collect(show=lambda line: None, model=old_restart_guard())
+        missed += report_mutant('NoFaults', 'RestartAfterWork', 'Restart requires ~commits again', seen - known)
     finally:
         check.collect(show=lambda line: None)  # put FactoryTables.tla back in step with the code
     return 1 if missed else 0

@@ -9,6 +9,10 @@ import unittest
 
 SCRIPT = Path(__file__).resolve().with_name('go-state.py')
 GO = {'by': 'owner', 'at': '2026-12-13T21:47:13Z'}
+SEND_BACK = dict(id='a-q-28a5193e18c43196', ticket='a-1', kind='review', status='answered',
+                 created='2026-12-20T00:01:06.688957219Z', answered='2026-12-20T01:00:00.123456789Z',
+                 answer={'review': {'decision': 'send_back', 'comments': [
+                     dict(note='notes/research/probe.md', section='Summary', text='Add a comparison')]}})
 
 
 def ticket(ticket_id, status, go=None, kind='task', blocked_by=(), labels=()):
@@ -20,7 +24,8 @@ class GoStateTest(unittest.TestCase):
     def run_script(self, tickets, queued=(), running=(), ready=(), pickup=None, builds=(),
                    published=(), holds=None, other=(), stalled=(), skipped=(), questions=(), steps=(),
                    why=None, board=None, labels=None, peer=None, scope=None, chats=(),
-                   reviewed=(), limits=None, preparations=()):
+                   reviewed=(), limits=None, preparations=(), capacity=None, read_grants=False,
+                   report_time=None):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         subprocess.run(['git', 'init', '-q', temp.name], check=True)
@@ -49,7 +54,10 @@ class GoStateTest(unittest.TestCase):
             terminals.append({'address': address, 'state': 'live', 'status': status})
             (folder / 'loop.md').write_text(
                 f'- Branch: fix/{key}\n- Terminal: {address}\n- Report: {folder}/report-r2.md\n')
-            (folder / ('report-r2.md' if current else 'report.md')).touch()
+            report = folder / ('report-r2.md' if current else 'report.md')
+            report.touch()
+            if report_time is not None:
+                os.utime(report, (report_time, report_time))
             with (folder / 'loop.md').open('a') as loop:
                 for ticket_id, name in reviewed:
                     if ticket_id == key:
@@ -87,6 +95,8 @@ else: sys.exit(2)
                 'assert sys.argv[5:7] == ["--state", "open"]\n'
                 f'print(json.dumps([{{}}] if sys.argv[4] in {published!r} else []))\n')
             gh.chmod(0o755)
+        if callable(board):
+            board = board(root)
         docket = root / 'docket'
         docket.write_text(
             f'#!{sys.executable}\nimport json,sys\n'
@@ -127,7 +137,10 @@ else: sys.exit(2)
             '    print(json.dumps([t for t in tickets if t["id"] in ready or\n'
             '                      (t["id"] in queued and pickup.get(t["id"]) != "needs_design")]))\n'
             'elif sys.argv[1:]==["capacity","--json"]:\n'
-            f'    print(json.dumps({{"ids": {running!r}, "running": {len(running) if running is not None else None}}}))\n'
+            f'    extra = {capacity!r}\n'
+            '    if extra == "fail": sys.exit(2)\n'
+            f'    print(json.dumps({{"ids": {running!r}, "running": {len(running) if running is not None else None},'
+            ' **(extra or {})}))\n'
             'else: sys.exit(2)\n')
         docket.chmod(0o755)
         env = os.environ.copy()
@@ -140,7 +153,8 @@ else: sys.exit(2)
             state.mkdir(parents=True, exist_ok=True)
             text = limits if isinstance(limits, str) else json.dumps(limits)
             (state / 'limited.json').write_text(text)
-        result = subprocess.run([sys.executable, str(SCRIPT)], capture_output=True, text=True,
+        command = [sys.executable, str(SCRIPT)] + (['--grants'] if read_grants else [])
+        result = subprocess.run(command, capture_output=True, text=True,
                                 cwd=temp.name, env={**env, 'PATH': temp.name, 'HOME': temp.name,
                                                     'XDG_DATA_HOME': temp.name,
                                                     'XDG_STATE_HOME': str(root / 'state'),
@@ -176,6 +190,38 @@ else: sys.exit(2)
         self.assertEqual(out['go_outside_queue'], [])
         self.assertTrue((self.root/'ready').exists())
 
+    def test_pending_instruction_kinds_on_empty_board(self):
+        row = dict(ticket('a-1', 'in_progress'), body=(
+            '- 2026-01-01 user: [instruction stop stop round 2 terminal t2] resume a-1\n'
+            '- 2026-01-01 user: [instruction resume] resume a-1\n'
+            '- 2026-01-01 user: [instruction change] change the export\n'
+            '- 2026-01-01 user: [instruction wrong-ticket] resume a-2\n'
+            '- 2026-01-01 user: [instruction extra-text] resume a-1 after lunch\n'
+            '- 2026-01-01 user: [instruction wrong-case] Resume a-1\n'
+            '- 2026-01-01 user: [instruction extra-space] resume  a-1'))
+        result, out = self.run_script([row], board=dict(board='empty'), read_grants=True)
+        self.assertEqual(result.returncode, 4, result.stderr)
+        self.assertEqual(out['pending_instructions'], [
+            dict(id='stop', ticket='a-1', kind='stop'),
+            dict(id='resume', ticket='a-1', kind='resume'),
+            dict(id='change', ticket='a-1', kind='ordinary'),
+            dict(id='wrong-ticket', ticket='a-1', kind='ordinary'),
+            dict(id='extra-text', ticket='a-1', kind='ordinary'),
+            dict(id='wrong-case', ticket='a-1', kind='ordinary'),
+            dict(id='extra-space', ticket='a-1', kind='ordinary'),
+        ])
+
+    def test_abandon_text_is_an_ordinary_instruction(self):
+        row = dict(ticket('a-1', 'in_progress'), body=(
+            '- 2026-01-01 user: [instruction terse] abandon a-1\n'
+            '- 2026-01-01 user: [instruction prose] Do not abandon this build'))
+        result, out = self.run_script([row], board=dict(board='empty'), read_grants=True)
+        self.assertEqual(result.returncode, 4, result.stderr)
+        self.assertEqual(out['pending_instructions'], [
+            dict(id='terse', ticket='a-1', kind='ordinary'),
+            dict(id='prose', ticket='a-1', kind='ordinary'),
+        ])
+
     def test_docket_board_replaces_local_rules(self):
         board = dict(board='work', stale_holds=[dict(id='a-1', reason='duplicate', age_minutes=1)],
                      finished_epics=[], go_outside_queue=[], needs_design=[], needs_attention=[],
@@ -186,7 +232,7 @@ else: sys.exit(2)
             '- 2026-01-01 user: [instruction old acting] started\n'
             '- 2026-01-01 user: [instruction old done] verified\n'
             '- 2026-01-01 user: [instruction abc] change'))
-        result, out = self.run_script([row], queued=None, board=board, skipped=['not a build'])
+        result, out = self.run_script([row], queued=None, board=board, skipped=['not a build'], questions=None)
         self.assertEqual(out['pending_instructions'], [dict(id='abc', ticket='a-1', kind='ordinary')])
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(out['skipped'], board['skipped_builds'])
@@ -198,6 +244,50 @@ else: sys.exit(2)
         result, out = self.run_script([], board=board)
         self.assertEqual(result.returncode, 1)
         self.assertIn('no history', result.stderr)
+
+    def test_reports_capacity_grants_even_when_the_board_is_empty(self):
+        grant = dict(ticket='a-1', job='fix_round', slot='shared',
+                     at='2099-01-01T00:00:00Z', expires='2099-01-01T00:10:00Z')
+        board = dict(board='empty', stale_holds=[], finished_epics=[], go_outside_queue=[],
+                     needs_design=[], needs_attention=[], skipped_builds=[], unreported=[])
+        for summary in (board, None):
+            with self.subTest(board=summary):
+                result, out = self.run_script([], board=summary, read_grants=True, capacity={
+                    'granted': [grant], 'next': ['a-2'], 'remaining': 0})
+                self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
+                self.assertEqual(out['board'], 'work')
+                self.assertEqual(out['granted'], [grant])
+
+    def test_background_board_read_does_not_acknowledge_a_project_pause(self):
+        board = dict(board='empty', stale_holds=[], finished_epics=[], go_outside_queue=[],
+                     needs_design=[], needs_attention=[], skipped_builds=[], unreported=[])
+        result, out = self.run_script([], board=board, capacity='fail')
+        self.assertEqual(result.returncode, 4, result.stderr or result.stdout)
+        self.assertNotIn('granted', out)
+
+    def test_slot_counts_without_a_grant_do_not_make_work(self):
+        row = ticket('a-1', 'open', GO)
+        result, out = self.run_script([row], queued=['a-1'], pickup={'a-1': 'waiting_for_slot'}, read_grants=True,
+                                      capacity={'granted': [], 'next': ['a-1'], 'remaining': 5})
+        self.assertEqual(result.returncode, 4, result.stderr or result.stdout)
+        self.assertNotIn('granted', out)
+        self.assertEqual(out['waiting_for_slot'], [{'id': 'a-1', 'prepared': False}])
+
+    def test_capacity_grants_respect_the_coordinator_scope(self):
+        rows = [dict(ticket(key, 'open', kind='epic'), parent=None) for key in ('a-1', 'a-2')]
+        rows += [dict(ticket(key, 'open', GO), parent=key[:3]) for key in ('a-1.1', 'a-2.1')]
+        grants = [dict(ticket=row['id'], job='design_round', slot='shared',
+                       at='2099-01-01T00:00:00Z', expires='2099-01-01T00:10:00Z') for row in rows[2:]]
+        board = dict(board='empty', stale_holds=[], finished_epics=[], go_outside_queue=[],
+                     needs_design=[], needs_attention=[], skipped_builds=[], unreported=[])
+        labels = dict(role='coordinator')
+        for own, peer, expected in [('a-1', None, grants[:1]), (None, 'a-1', grants[1:])]:
+            with self.subTest(own=own, peer=peer):
+                result, out = self.run_script(rows, board=board, read_grants=True, capacity={'granted': grants},
+                                              labels=dict(labels, scope=own) if own else labels,
+                                              peer=peer, scope=own or 'repo')
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(out['granted'], expected)
 
     def test_only_rescope_gets_an_hour_after_a_wait_ends(self):
         at = (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat()
@@ -391,6 +481,59 @@ else: sys.exit(2)
         self.assertEqual(result.returncode, 4, result.stderr)
         out = json.loads(result.stdout)
         self.assertEqual([r['id'] for r in out['unreported']], ['a-2'])
+
+    def test_legacy_wake_names_the_research_review_to_act_on(self):
+        stop = dict(kind='turn_ended', terminal='t0')
+        research = ticket('a-1', 'in_progress', GO, labels=['wayfinder:research'])
+        result, out = self.run_script(
+            [research], queued=['a-1'], pickup={'a-1': 'turn_ended'},
+            stalled=[dict(id='a-1', title='a-1', accounted=stop)],
+            builds=[('a-1', 'done', True)], questions=[SEND_BACK],
+            report_time=datetime(2026, 12, 20, tzinfo=timezone.utc).timestamp())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(out['unreported'], [])
+        self.assertEqual(out['send_back'], [dict(id='a-1', question=SEND_BACK['id'])])
+        self.assertEqual(out['needs_attention'], [dict(id='a-1', **stop)])
+
+    def test_stalled_board_wake_names_the_research_review_to_act_on(self):
+        stop = dict(kind='turn_ended', terminal='t0')
+        research = ticket('a-1', 'in_progress', GO, labels=['wayfinder:research'])
+
+        def board(root):
+            return dict(board='work', stale_holds=[], finished_epics=[], go_outside_queue=[],
+                        needs_design=[], needs_attention=[dict(id='a-1', **stop)], skipped_builds=[],
+                        unreported=[dict(id='a-1', report=str(root/'builds/a-1/report-r2.md'))],
+                        unreported_reason=None)
+
+        result, out = self.run_script(
+            [research], queued=None, board=board,
+            stalled=[dict(id='a-1', title='a-1', accounted=stop)],
+            builds=[('a-1', 'done', True)], questions=[SEND_BACK],
+            report_time=datetime(2026, 12, 20, tzinfo=timezone.utc).timestamp())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(out['unreported'], [])
+        self.assertEqual(out['send_back'], [dict(id='a-1', question=SEND_BACK['id'])])
+        self.assertEqual(out['needs_attention'], [dict(id='a-1', **stop)])
+
+    def test_revised_report_is_unreported_until_submitted_for_review(self):
+        research = ticket('a-1', 'in_progress', GO, labels=['wayfinder:research'])
+        result, out = self.run_script(
+            [research], builds=[('a-1', 'done', True)], questions=[SEND_BACK],
+            report_time=datetime(2026, 12, 20, 2, tzinfo=timezone.utc).timestamp())
+        self.assertEqual(result.returncode, 4, result.stderr)
+        self.assertEqual([row['id'] for row in out['unreported']], ['a-1'])
+        self.assertNotIn('send_back', out)
+
+    def test_earlier_send_back_does_not_override_latest_review(self):
+        research = ticket('a-1', 'in_progress', GO, labels=['wayfinder:research'])
+        withdrawn = dict(SEND_BACK, id='a-q-18a5193e18c43196', created='2026-12-20T02:00:00Z',
+                         status='withdrawn', answered=None, answer=None)
+        result, out = self.run_script(
+            [research], builds=[('a-1', 'done', True)], questions=[withdrawn, SEND_BACK],
+            report_time=datetime(2026, 12, 20, tzinfo=timezone.utc).timestamp())
+        self.assertEqual(result.returncode, 4, result.stderr)
+        self.assertEqual([row['id'] for row in out['unreported']], ['a-1'])
+        self.assertNotIn('send_back', out)
 
     def test_legacy_board_skips_only_exact_current_review(self):
         result, out = self.run_script(
