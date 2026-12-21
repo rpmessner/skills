@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate a factory runner verdict or recovery result and print its JSON record."""
+"""Validate a factory runner verdict, recovery or answerer result and print its JSON record."""
 import argparse
 import json
 from pathlib import Path
@@ -10,6 +10,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'scripts'))
 from check_factory import parse_frontmatter
 
 FULL_SHA = re.compile(r'[0-9a-fA-F]{40}')
+DOCKET_QUESTION_ID = re.compile(r'[a-z][a-z0-9_]*-q-[0-9a-fA-F]{16}')
+DOCKET_STEP_ID = re.compile(r'[a-z][a-z0-9_]*-s-[0-9a-fA-F]{16}')
 SEVERITIES = ('critical', 'important', 'minor')
 AXES = ('standards', 'spec', 'risk', 'ux')
 # Decision 20's per-build states; the runner separately owns recovery transition guards.
@@ -97,6 +99,26 @@ def read_recovery(text):
         require(text_field(data, 'resume_at') in RUNNER_STATES, 'resume_at must name a runner state')
     else:
         require('resume_at' not in data, 'resume_at is allowed for resume only')
+    if outcome == 'owner':
+        ask_id = text_field(data, 'waits_on')
+        require(DOCKET_QUESTION_ID.fullmatch(ask_id) or DOCKET_STEP_ID.fullmatch(ask_id),
+                'waits_on must be a Docket question or step ID (<prefix>-q/s-<16 hex digits>)')
+    return data
+
+
+def read_answerer(text):
+    data = json.loads(text, object_pairs_hook=unique_object, parse_constant=reject_constant)
+    require(isinstance(data, dict), 'answerer result must be a JSON object')
+    outcome = data.get('outcome')
+    require(outcome in ('answered', 'owner'), 'outcome must be answered or owner')
+    fields = ('answer', 'citation') if outcome == 'answered' else ('question_id',)
+    for field in fields:
+        text_field(data, field)
+    if outcome == 'owner':
+        require(DOCKET_QUESTION_ID.fullmatch(data['question_id']),
+                'question_id must be a Docket question ID (<prefix>-q-<16 hex digits>)')
+    extra = data.keys() - {'outcome', *fields}
+    require(not extra, f'unexpected field(s) for {outcome}: {", ".join(map(repr, sorted(extra)))}')
     return data
 
 
@@ -108,10 +130,17 @@ def main():
     verdict.add_argument('--head', help='require this exact branch head')
     recovery = kinds.add_parser('recovery', help='read a JSON recovery record')
     recovery.add_argument('file', type=Path)
+    answerer = kinds.add_parser('answerer', help='read a JSON answerer record')
+    answerer.add_argument('file', type=Path)
     args = parser.parse_args()
     try:
         text = args.file.read_text(encoding='utf-8')
-        data = read_verdict(text, args.head) if args.kind == 'verdict' else read_recovery(text)
+        if args.kind == 'verdict':
+            data = read_verdict(text, args.head)
+        elif args.kind == 'recovery':
+            data = read_recovery(text)
+        else:
+            data = read_answerer(text)
     except (OSError, ValueError) as exc:
         print(f'{args.file}: {exc}', file=sys.stderr)
         return 1
