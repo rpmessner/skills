@@ -102,6 +102,20 @@ class CheckFactoryCliTest(unittest.TestCase):
             with self.subTest(source=row["from"], event=row["event"]):
                 self.assertIn("start_pr_writer", row["effects"])
 
+    def test_design_review_files_an_open_question_before_retiring(self):
+        manifest = parse_yaml_mapping((ROOT / 'factory' / 'factory.yaml').read_text(encoding='utf-8'))
+        rows = manifest['x-runner']['rows']
+        state = "design_review"
+        for event, effects in (
+            ("verdict_pass", ["start_design_question_writer"]),
+            ("design_question_written", ["file_design_question"]),
+            ("design_question_open", ["retire_design_round"]),
+        ):
+            row, = (r for r in rows if r["from"] == state and r["event"] == event)
+            self.assertEqual(row["effects"], effects, event)
+            state = row["to"]
+        self.assertEqual(state, "design_pick")
+
     def test_held_owner_stop_has_a_guarded_resume_row(self):
         manifest = parse_yaml_mapping((ROOT / 'factory' / 'factory.yaml').read_text(encoding='utf-8'))
         rows = manifest['x-runner']['rows']
