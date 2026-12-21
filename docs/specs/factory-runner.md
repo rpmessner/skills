@@ -165,6 +165,16 @@ What moves to the runner, from that evidence:
     runner reads the file when Herdr reports the agent's turn ended. An agent that ends without a valid
     result file holds the build with cause `agent-failed`.
 
+    **Answerer result (rows 14–16):** The result file contains one JSON object with exactly the keys
+    for its outcome:
+    - `{"outcome":"answered","answer":"<answer>","citation":"<approved path or ticket reference>"}`
+      uses nonblank strings and cites the relevant section when available.
+    - `{"outcome":"owner","question_id":"<filed Docket question ID>"}` names the `text` question filed
+      on the build's ticket. The runner checks the question belongs to that ticket and relays
+      `answer.write` only when the question is answered.
+
+    `validate_result.py answerer <file>` checks the shape only and prints the validated object as JSON.
+
 ### Where it lives and how it is checked
 
 11. **(owner, sk-q-6ecfcbdaf8207800, superseding Q7 sk-q-1c2e20a9e9e018e6)** The runner lives in the
