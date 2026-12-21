@@ -2,7 +2,7 @@
 id: sk-xr6.55
 title: "A reviewed build waiting for a fix-round slot still counts as unreported and blocks the stop hook"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-21
-closed: null
-close_reason: null
-stage: "publish"
+closed: 2026-12-21
+close_reason: "Merged in PR 310 at e0bf263: go-state.py drops a report from unreported when docket shows a pending fix_round or a newer same-round review file exists; five gates passed at the published head. Stop-hook path without capacity: docket-nwi.41."
+stage: "end"
 ---
 
 ## For you
