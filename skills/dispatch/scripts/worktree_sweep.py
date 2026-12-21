@@ -11,6 +11,7 @@ import runpy
 import subprocess
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import loop_record
 
 
