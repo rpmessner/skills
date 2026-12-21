@@ -2,7 +2,7 @@
 id: sk-xr6.37
 title: "loop_record tally reports the four phase-W measures foreman computes today"
 type: task
-status: open
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-20
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-20
+close_reason: "Merged in PR #283: tally reports followed builds, the agreed streak, review timing and last-five event counts (phase_w JSON)."
+stage: "end"
 ---
 
 ## For you

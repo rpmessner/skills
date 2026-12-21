@@ -170,6 +170,23 @@ elif tool == 'docket':
         if os.getenv('SLOT') and (job == 'new' or (asked and '"granted"' in os.getenv('SLOT_REPLY', ''))):
             capacity['granted'] = [dict(ticket='x-1', job=job, expires='2099-01-01T00:00:00Z')]
         print(json.dumps(capacity))
+    elif args == ['message', 'ls', '--json']:
+        path = root/'messages'
+        print(path.read_text() if path.exists() else '[]')
+    elif args[:2] == ['message', 'new']:
+        path = root/'messages'
+        rows = json.loads(path.read_text()) if path.exists() else []
+        draft = dict(zip(args[2::2], args[3::2]))
+        if os.getenv('INTERRUPT_NOTICE') and not (root/'interrupted-notice').exists():
+            import signal
+            (root/'interrupted-notice').touch()
+            os.kill(os.getppid(), signal.SIGKILL)  # Simulate losing this test's retire process, not its writer.
+            with (root/'notice-go').open() as resume:
+                resume.read()
+        rows.append(dict(author=draft['--from'], ticket=draft['--ticket'], title=draft['--title'],
+                         body=draft['--body'], evidence=[draft['--evidence']]))
+        path.write_text(json.dumps(rows))
+        if os.getenv('FAIL_AFTER_MESSAGE'): sys.exit('message saved before the error')
     elif args[:2] == ['step', 'list']: print(os.getenv('STEPS', '[]'))
     elif args[:2] == ['step', 'create']: print('{"id":"x-s-123"}')
     elif args[:2] == ['question', 'new']:
@@ -2723,6 +2740,28 @@ fi
         self.env['VIEW'] = json.dumps(dict(self.view, headRefOid='b' * 40))
         self.assertNotIn('gh pr merge', self.cli('approved', '--pull', PULL, code=2))
 
+    def test_approved_accepts_only_a_valid_typed_verdict_at_the_pinned_head(self):
+        self.approval_build()
+        for reason in ('type_personal', 'type_prototyping'):
+            verdict = dict(json.loads(RECORD), reason=reason, approved_at=None)
+            for target in (('x-1',), ('--pull', PULL)):
+                with self.subTest(reason=reason, target=target):
+                    self.env['RECORD'] = json.dumps(verdict)
+                    self.assertEqual(self.cli('approved', *target),
+                                     f'approved {PULL}\ngh pr merge 7 --merge --repo demo/alpha --match-head-commit {HEAD}\n')
+            for change in (dict(head='b' * 40), dict(approved=False), dict(reason='type_unknown'),
+                           dict(approved_at='2026-12-19T10:00:00Z')):
+                with self.subTest(reason=reason, change=change):
+                    self.env['RECORD'] = json.dumps(dict(verdict, **change))
+                    self.assertNotIn('gh pr merge', self.cli('approved', 'x-1', code=2))
+
+    def test_approved_waits_when_docket_requires_owner_approval(self):
+        self.approval_build()
+        self.env['RECORD'] = json.dumps(dict(json.loads(RECORD), reason='missing', approved=False, approved_at=None))
+        error = self.cli('approved', 'x-1', code=2)
+        self.assertIn("press Approve on docket's Pull requests tab for the current head", error)
+        self.assertNotIn('gh pr merge', error)
+
     def test_approved_carried_pins_the_current_head(self):
         self.approval_build()
         self.env['RECORD'] = json.dumps(dict(json.loads(RECORD), reason='approval_carried', approved_head='b' * 40,
@@ -3580,6 +3619,95 @@ class FactoryStageTest(CloseoutTest):
         self.git(self.remote, 'update-ref', 'refs/heads/main', 'feat/demo')
         self.git(self.tree, 'branch', '--unset-upstream')
         self.cli(*RETIRE)
+
+    def typed_retire_fixture(self, reason, *, merged=True):
+        self.prepare('--self')
+        self.cli(*PUBLISH, '--gate', 'true')
+        head = self.git(self.tree, 'rev-parse', 'HEAD')
+        pr = dict(url=PULL, state='OPEN', headRefOid=head, headRefName='feat/demo', baseRefName='main')
+        view = dict(pr, statusCheckRollup=[])
+        self.env.update(PRS=json.dumps([pr]), VIEW=json.dumps(view), PR_HEAD=head, URL=PULL,
+                        CHECKOUT=json.dumps(dict(reason='tracked', checkout=str(self.repo))),
+                        RECORD=json.dumps(dict(json.loads(RECORD), head=head, reason=reason, approved_at=None)))
+        self.cli('approved', 'x-1')
+        if merged:
+            self.git(self.remote, 'update-ref', 'refs/heads/main', 'feat/demo')
+        self.git(self.tree, 'branch', '--unset-upstream')
+        del self.env['VIEW']
+        return head, view
+
+    def test_retire_sends_one_personal_merge_notice_even_after_retry(self):
+        head, _ = self.typed_retire_fixture('type_personal')
+        self.env['FAIL_AFTER_MESSAGE'] = '1'
+        self.assertIn('typed_merge_notice', self.cli(*RETIRE, code=1))
+        messages = self.root/'messages'
+        saved = messages.read_text()
+        del self.env['FAIL_AFTER_MESSAGE']
+        self.cli(*RETIRE)
+        self.assertEqual(messages.read_text(), saved)
+        notice, = json.loads(saved)
+        self.assertEqual(notice['title'], 'Merged by the personal rule')
+        self.assertIn(PULL, notice['body'])
+        self.assertIn(head, notice['body'])
+        self.assertIn('Revert', notice['body'])
+
+    def test_retire_retry_waits_for_the_writer_if_retire_was_killed(self):
+        self.typed_retire_fixture('type_personal')
+        fifo = self.root/'notice-go'
+        os.mkfifo(fifo)
+        # Open both directions so sending the resume signal in finally never blocks.
+        fd = os.open(fifo, os.O_RDWR)
+        self.env['INTERRUPT_NOTICE'] = '1'
+        try:
+            child = subprocess.run([sys.executable, str(SCRIPT), *RETIRE], cwd=self.repo, env=self.env,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
+            self.assertEqual(child.returncode, -9)
+            self.assertIn('a merge notice is still being filed', self.cli(*RETIRE, code=1))
+        finally:
+            os.write(fd, b'go\n')
+            os.close(fd)
+            subprocess.run([sys.executable, '-c', 'import fcntl, sys; '
+                            'fcntl.flock(open(sys.argv[1]), fcntl.LOCK_EX)',
+                            str(self.repo/'.git/dispatch-merge-notice.lock')], check=True, timeout=10)
+        self.cli(*RETIRE)
+        notice, = json.loads((self.root/'messages').read_text())
+        self.assertEqual(notice['title'], 'Merged by the personal rule')
+
+    def test_retire_notifies_after_a_prototyping_merge(self):
+        head, _ = self.typed_retire_fixture('type_prototyping')
+        self.cli(*RETIRE)
+        notice, = json.loads((self.root/'messages').read_text())
+        self.assertEqual(notice['title'], 'Merged by the personal rule')
+        self.assertIn(head, notice['body'])
+
+    def test_retire_does_not_notify_for_a_later_owner_verdict(self):
+        head, view = self.typed_retire_fixture('type_prototyping')
+        self.env.update(VIEW=json.dumps(view), RECORD=json.dumps(dict(json.loads(RECORD), head=head)))
+        self.cli('approved', 'x-1')
+        del self.env['VIEW']
+        self.cli(*RETIRE)
+        self.assertFalse((self.root/'messages').exists())
+
+    def test_retire_does_not_notify_at_a_different_merge_head(self):
+        self.typed_retire_fixture('type_personal')
+        self.env['PR_HEAD'] = 'b' * 40
+        self.cli(*RETIRE)
+        self.assertFalse((self.root/'messages').exists())
+
+    def test_retire_preserves_the_notice_until_the_merge_is_verified(self):
+        self.typed_retire_fixture('type_personal', merged=False)
+        self.assertIn('tip not merged', self.cli(*RETIRE, code=1))
+        self.assertFalse((self.root/'messages').exists())
+        self.git(self.remote, 'update-ref', 'refs/heads/main', 'feat/demo')
+        self.cli(*RETIRE)
+        notice, = json.loads((self.root/'messages').read_text())
+        self.assertEqual(notice['title'], 'Merged by the personal rule')
+
+    def test_retire_does_not_notify_for_a_different_pull_request(self):
+        self.typed_retire_fixture('type_personal')
+        self.env['URL'] = 'https://github.com/demo/alpha/pull/8'
+        self.cli(*RETIRE)
+        self.assertFalse((self.root/'messages').exists())
 
     def test_retire_releases_self_slot(self):
         self.env.update(SLOT='1')

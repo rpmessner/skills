@@ -2,7 +2,7 @@
 id: sk-xr6.32
 title: "hc contract check covers every hc call the house scripts make"
 type: bug
-status: open
+status: closed
 priority: 1
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-20
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-20
+close_reason: "Merged in PR #280: the hc contract exercises all 22 house call shapes on the installed hc, and a static scan fails on an uncovered call."
+stage: "end"
 ---
 
 ## For you
