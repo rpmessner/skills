@@ -372,6 +372,7 @@ x-runner:
       to: writing_pr
       effects:
         - log_publish
+        - start_pr_writer
     - from: trying
       event: try_failed
       source: agent
@@ -445,7 +446,7 @@ x-runner:
       to: closing
       effects:
         - sync_main
-        - install
+        - install # The runner starts the close-out evidence writer after closeout.py install succeeds.
     - from: closing
       event: evidence_written
       source: agent

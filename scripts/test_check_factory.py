@@ -94,6 +94,14 @@ class CheckFactoryCliTest(unittest.TestCase):
         self.assertIn("11 stages", result.stdout)
         self.assertIn("9 workers", result.stdout)
 
+    def test_every_row_entering_writing_pr_starts_the_pr_writer(self):
+        manifest = parse_yaml_mapping((ROOT / "factory" / "factory.yaml").read_text(encoding="utf-8"))
+        entries = [row for row in manifest["x-runner"]["rows"] if row["to"] == "writing_pr"]
+        self.assertTrue(entries, "no rows enter writing_pr")
+        for row in entries:
+            with self.subTest(source=row["from"], event=row["event"]):
+                self.assertIn("start_pr_writer", row["effects"])
+
     def test_design_review_files_an_open_question_before_retiring(self):
         manifest = parse_yaml_mapping((ROOT / 'factory' / 'factory.yaml').read_text(encoding='utf-8'))
         rows = manifest['x-runner']['rows']
@@ -169,6 +177,12 @@ class CheckFactoryCliTest(unittest.TestCase):
 
     def runner_result(self, runner, manifest=VALID_FACTORY):
         return self.run_cli(str(self.make_factory(manifest=manifest + runner)))
+
+    def test_runner_rejects_pr_writing_without_starting_the_writer(self):
+        runner = self.RUNNER.replace("building", "writing_pr")
+        result = self.runner_result(runner)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("row 1 (go_ready): entering 'writing_pr' requires 'start_pr_writer'", result.stdout)
 
     def test_runner_row_names_state_with_no_stage(self):
         result = self.runner_result(self.RUNNER.replace("- building", "- other"))
