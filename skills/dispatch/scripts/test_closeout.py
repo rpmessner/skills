@@ -1,7 +1,10 @@
+from contextlib import contextmanager
 import json
 import os
 import re
 from pathlib import Path
+import shlex
+import signal
 import subprocess
 import sys
 import tempfile
@@ -2307,6 +2310,117 @@ No'''
         self.assertIn('0.5', log)
         self.assertIn('before', log)
         self.assertIn(command, log)
+
+    @staticmethod
+    def process_running(pid):
+        try:
+            state = Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[0]
+        except FileNotFoundError:
+            return False
+        return state != 'Z'
+
+    @contextmanager
+    def running_gate(self):
+        # The child ignores TERM and closes its output. Waiting only for the gate
+        # shell or its output pipes would miss it.
+        child_code = ('import os, signal, time; from pathlib import Path; '
+                      'signal.signal(signal.SIGTERM, signal.SIG_IGN); '
+                      '(Path.home()/"pids").write_text(f"{os.getppid()} {os.getpid()}"); time.sleep(60)')
+        command = (f'{shlex.quote(sys.executable)} -c {shlex.quote(child_code)} '
+                   '</dev/null >/dev/null 2>&1 & wait')
+        caller = subprocess.Popen([sys.executable, '-S', SCRIPT, 'gate', 'x-1', '--gate', command],
+                                  cwd=self.repo, env=self.env, start_new_session=True,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        pids = self.root/'pids'
+        try:
+            deadline = time.monotonic() + 10
+            while not (pids.exists() and pids.read_text().strip()):
+                self.assertIsNone(caller.poll(), 'caller exited before starting the gate')
+                self.assertLess(time.monotonic(), deadline, 'gate did not start')
+                time.sleep(.01)
+            gate, child = map(int, pids.read_text().split())
+            self.assertEqual(os.getpgid(child), gate)
+            yield caller, gate, child
+        finally:
+            if caller.poll() is None:
+                caller.kill()
+            caller.wait(timeout=10)
+            if pids.exists() and pids.read_text().strip():
+                gate, child = map(int, pids.read_text().split())
+                if self.process_running(gate) or self.process_running(child):
+                    try:
+                        os.killpg(gate, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                self.wait_for_gate_exit(gate, child)
+                pids.unlink()
+
+    def wait_for_gate_exit(self, gate, child):
+        deadline = time.monotonic() + 8
+        while self.process_running(gate) or self.process_running(child):
+            self.assertLess(time.monotonic(), deadline, f'cancelled gate survived (PIDs {gate}, {child})')
+            time.sleep(.02)
+
+    @unittest.skipUnless(sys.platform == 'linux', 'Linux process lifetime')
+    def test_gate_forwards_caller_sigterm_to_stubborn_child(self):
+        with self.running_gate() as (caller, gate, child):
+            caller.send_signal(signal.SIGTERM)
+            self.assertNotEqual(caller.wait(timeout=10), 0)
+            self.wait_for_gate_exit(gate, child)
+        self.assertFalse((self.docs/'gates.json').exists())
+        self.cli('gate', 'x-1', '--gate', 'true')
+
+    @unittest.skipUnless(sys.platform == 'linux', 'Linux parent-death signal')
+    def test_gate_reports_the_previous_supervisor_after_caller_sigkill(self):
+        with self.running_gate() as (caller, gate, child):
+            status = Path(f'/proc/{gate}/stat').read_text().rsplit(')', 1)[1].split()
+            supervisor = int(status[1])
+            caller.kill()
+            self.assertEqual(caller.wait(timeout=10), -signal.SIGKILL)
+            self.wait_for_gate_exit(gate, child)
+            deadline = time.monotonic() + 5
+            while self.process_running(supervisor):
+                self.assertLess(time.monotonic(), deadline, 'gate supervisor did not exit')
+                time.sleep(.02)
+        out = self.cli('gate', 'x-1', '--gate', 'true', code=2)
+        self.assertIn(f'interrupted gate supervisor PID {supervisor}', out)
+        self.assertFalse((self.docs/'gates.json').exists())
+        self.cli('gate', 'x-1', '--gate', 'true')
+
+    @unittest.skipUnless(sys.platform == 'linux', 'Linux process lifetime')
+    def test_caller_group_cancel_kills_gate(self):
+        for signum in (signal.SIGTERM, signal.SIGKILL):
+            with self.subTest(signal=signum), self.running_gate() as (caller, gate, child):
+                os.killpg(caller.pid, signum)
+                self.assertNotEqual(caller.wait(timeout=10), 0)
+                self.wait_for_gate_exit(gate, child)
+                self.assertFalse((self.docs/'gates.json').exists())
+
+    @unittest.skipUnless(sys.platform == 'linux', 'Linux process lifetime')
+    def test_gate_forwards_caller_sigint(self):
+        with self.running_gate() as (caller, gate, child):
+            caller.send_signal(signal.SIGINT)
+            self.assertEqual(caller.wait(timeout=10), 130)
+            self.wait_for_gate_exit(gate, child)
+        self.assertFalse((self.docs/'gates.json').exists())
+
+    @unittest.skipUnless(sys.platform == 'linux', 'Linux process lifetime')
+    def test_publish_refuses_while_gate_supervisor_holds_lock(self):
+        with self.running_gate() as (caller, gate, child):
+            status = Path(f'/proc/{gate}/stat').read_text().rsplit(')', 1)[1].split()
+            supervisor = int(status[1])
+            # Hold the supervisor in cleanup so this tests the inherited lock,
+            # rather than the retired caller's lock or the stale marker.
+            os.kill(supervisor, signal.SIGSTOP)
+            try:
+                caller.kill()
+                self.assertEqual(caller.wait(timeout=10), -signal.SIGKILL)
+                out = self.cli(*PUBLISH, '--gate', 'true', code=2)
+                self.assertIn(f'publish already running for x-1 (gate supervisor PID {supervisor})', out)
+            finally:
+                os.kill(supervisor, signal.SIGCONT)
+            self.wait_for_gate_exit(gate, child)
+        self.assertFalse((self.docs/'gates.json').exists())
 
     def test_publish_gate_timeout(self):
         out = self.cli(*PUBLISH, '--gate-timeout', '0.5', '--gate', 'sleep 60', code=1)
