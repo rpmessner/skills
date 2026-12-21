@@ -80,8 +80,34 @@ class ValidateResultTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('stale', result.stderr)
 
-    def test_accepts_recovery_outcomes(self):
-        for outcome, extra in [('resume', {'resume_at': 'reviewing'}), ('owner', {}), ('abandon', {})]:
+    def test_owner_recovery_requires_ask_id(self):
+        data = dict(outcome='owner', reason='Needs owner input',
+                    evidence='Filed question sk-q-0123456789abcdef')
+        missing = self.cli('recovery', json.dumps(data))
+        self.assertEqual(missing.returncode, 1, missing.stderr)
+        self.assertEqual(missing.stdout, '')
+        self.assertIn('waits_on', missing.stderr)
+
+        for ask_id in ('sk-q-0123456789abcdef', 'sk-s-0123456789abcdef'):
+            with self.subTest(ask_id=ask_id):
+                record = dict(data, waits_on=ask_id)
+                result = self.cli('recovery', json.dumps(record))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(result.stdout), record)
+
+    def test_refuses_malformed_recovery_ask_ids(self):
+        for ask_id in (None, 123, 'sk-xr6.59', 'sk-q-1234', 'sk-s-0123456789abcdeg',
+                       'sk-q-0123456789abcdef\n', '../sk-s-0123456789abcdef'):
+            with self.subTest(ask_id=ask_id):
+                data = dict(outcome='owner', reason='Needs owner input', evidence='See the hold record',
+                            waits_on=ask_id)
+                result = self.cli('recovery', json.dumps(data))
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertEqual(result.stdout, '')
+                self.assertIn('waits_on', result.stderr)
+
+    def test_accepts_other_recovery_outcomes(self):
+        for outcome, extra in [('resume', {'resume_at': 'reviewing'}), ('abandon', {})]:
             with self.subTest(outcome=outcome):
                 data = dict(outcome=outcome, reason='Resolved the hold', evidence='See the hold record', **extra)
                 result = self.cli('recovery', json.dumps(data))
@@ -130,7 +156,8 @@ class ValidateResultTest(unittest.TestCase):
             ({'resume_at': 'reviewing'}, 'resume only'),
         ]:
             with self.subTest(overrides=overrides):
-                data = dict(outcome='owner', reason='Needs owner input', evidence='Filed question sk-q-1')
+                data = dict(outcome='owner', reason='Needs owner input', evidence='See the hold record',
+                            waits_on='sk-q-0123456789abcdef')
                 data.update(overrides)
                 result = self.cli('recovery', json.dumps(data))
                 self.assertNotEqual(result.returncode, 0)

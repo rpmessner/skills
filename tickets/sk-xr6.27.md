@@ -2,7 +2,7 @@
 id: sk-xr6.27
 title: "Relaunch records: where an abandoned attempt's brief and loop go"
 type: bug
-status: open
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-20
-closed: null
-close_reason: null
-stage: "publish"
+closed: 2026-12-21
+close_reason: "Merged in PR 300 at 100e57e: says where an abandoned attempt records go; gates passed at the published head."
+stage: "end"
 ---
 
 ## For you

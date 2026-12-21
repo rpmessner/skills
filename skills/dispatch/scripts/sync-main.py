@@ -84,15 +84,15 @@ def in_checkout(code):
 
 
 @contextmanager
-def locked_project(*, records=False, expected=None):
+def locked_project(*, records=False, expected=None, git_lock_timeout=ask.GIT_LOCK_TIMEOUT):
     """Lock tickets first, then the linked checkout, without moving ticket operations."""
     with ExitStack() as locks:
-        locks.enter_context(ask.git_lock())
+        locks.enter_context(ask.git_lock(git_lock_timeout))
         current = project() if expected is None else expected
         code, _ = current
         if code and not records and code != Path.cwd():
             with in_checkout(code):
-                locks.enter_context(ask.git_lock())
+                locks.enter_context(ask.git_lock(git_lock_timeout))
         yield current
 
 

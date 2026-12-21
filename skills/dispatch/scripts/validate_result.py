@@ -12,6 +12,7 @@ from check_factory import parse_frontmatter, parse_yaml_mapping
 
 FULL_SHA = re.compile(r'[0-9a-fA-F]{40}')
 DOCKET_QUESTION_ID = re.compile(r'[a-z][a-z0-9_]*-q-[0-9a-fA-F]{16}')
+DOCKET_STEP_ID = re.compile(r'[a-z][a-z0-9_]*-s-[0-9a-fA-F]{16}')
 SEVERITIES = ('critical', 'important', 'minor')
 AXES = ('standards', 'spec', 'risk', 'ux')
 
@@ -111,6 +112,10 @@ def read_recovery(text):
         require(text_field(data, 'resume_at') in runner_states(), 'resume_at must name a runner state')
     else:
         require('resume_at' not in data, 'resume_at is allowed for resume only')
+    if outcome == 'owner':
+        ask_id = text_field(data, 'waits_on')
+        require(DOCKET_QUESTION_ID.fullmatch(ask_id) or DOCKET_STEP_ID.fullmatch(ask_id),
+                'waits_on must be a Docket question or step ID (<prefix>-q/s-<16 hex digits>)')
     return data
 
 
