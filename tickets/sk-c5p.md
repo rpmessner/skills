@@ -2,7 +2,7 @@
 id: sk-c5p
 title: "publish succeeds for a ticket whose pull request waits on a blocker"
 type: bug
-status: open
+status: closed
 priority: 1
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "publish"
+closed: 2026-12-20
+close_reason: "Merged in PR #279: publish skips the review hold for a ticket blocked on another."
+stage: "end"
 ---
 
 ## For you
