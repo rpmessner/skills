@@ -538,10 +538,14 @@ class CloseoutTest(unittest.TestCase):
         base = self.work_branch()
         self.git(self.tree, 'merge', '--ff-only', base)
         _, head, body, _, _ = self.design_body(base)
-        self.body.write_text(body.replace(base, self.git(self.repo, 'rev-parse', 'HEAD~1')))
+        earlier = self.git(self.repo, 'rev-parse', 'HEAD~1')
+        other = self.git(self.repo, 'commit-tree', f'{earlier}^{{tree}}', '-p', earlier, '-m', 'other base')
+        self.body.write_text(body.replace(f'Captured: {base}', f'Captured: {other}'))
         self.assertIn(f'Captured: {base} {head}', self.publish(2))
-        self.body.write_text(body)
+        self.body.write_text(body.replace(f'Captured: {base}', f'Captured: {earlier}'))
         self.assertIn(URL, self.publish())
+        final = self.git(self.remote, 'rev-parse', 'feat/demo')
+        self.assertIn(f'Captured: {base} {final}', (self.root/'body').read_text())
 
     def design_body(self, base):
         proposal = 'e' * 64
@@ -662,6 +666,75 @@ class CloseoutTest(unittest.TestCase):
         self.assertEqual(self.body.read_text(), body)
         self.assertFalse((self.root/'checked').exists())
 
+    def test_design_publish_carries_capture_across_test_only_main_move(self):
+        base = self.git(self.repo, 'rev-parse', 'HEAD')
+        _, head, body, _, _ = self.design_body(base)
+        self.body.write_text(body)
+        files = ('test_code.py', 'code_test.rs', 'app/test/fixtures.bin', 'app/tests/fixtures.bin')
+        for name in files:
+            path = self.repo/name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text('changed on main\n')
+        self.git(self.repo, 'add', '--', *files)
+        self.git(self.repo, 'commit', '-qm', 'change tests')
+        target = self.git(self.repo, 'rev-parse', 'HEAD')
+        self.git(self.repo, 'push', '-q', 'origin', 'main')
+
+        self.assertIn(URL, self.publish())
+        final = self.git(self.remote, 'rev-parse', 'feat/demo')
+        self.assertNotEqual(final, head)
+        self.git(self.remote, 'merge-base', '--is-ancestor', target, final)
+        self.assertEqual((self.root/'body').read_text(), body.replace(f'Captured: {base} {head}',
+                                                                      f'Captured: {target} {final}'))
+        self.assertEqual(self.body.read_text(), body)
+
+    def test_design_publish_names_source_removed_by_main_rename_into_tests(self):
+        base = self.git(self.repo, 'rev-parse', 'HEAD')
+        _, head, body, _, _ = self.design_body(base)
+        self.body.write_text(body)
+        self.git(self.repo, 'mv', 'code', 'test_code.py')
+        self.git(self.repo, 'commit', '-qm', 'move source into tests')
+        target = self.git(self.repo, 'rev-parse', 'HEAD')
+        self.git(self.repo, 'push', '-q', 'origin', 'main')
+
+        failure = self.publish(1)
+        final = self.git(self.tree, 'rev-parse', 'HEAD')
+        self.assertIn(f'recapture the final comparison: code changed since {head[:12]}; '
+                      f'put "Captured: {target} {final}" in Evidence', failure)
+        self.assertFalse(self.git(self.remote, 'branch', '--list', 'feat/demo'))
+
+    def test_design_publish_compares_capture_with_the_merged_head(self):
+        base = self.git(self.repo, 'rev-parse', 'HEAD')
+        (self.tree/'code').write_text('new')
+        _, _, body, _, _ = self.design_body(base)
+        self.body.write_text(body)
+        (self.tree/'code').write_text('old')
+        self.git(self.tree, 'commit', '-qam', 'take code from main instead')
+        (self.repo/'code').write_text('new')
+        self.git(self.repo, 'commit', '-qam', 'change code on main')
+        self.git(self.repo, 'push', '-q', 'origin', 'main')
+
+        self.assertIn(URL, self.publish())
+        self.assertEqual(self.git(self.remote, 'show', 'feat/demo:code'), 'new')
+
+    def test_design_publish_carries_ancestor_capture_after_report_commit(self):
+        base = self.git(self.repo, 'rev-parse', 'HEAD')
+        _, head, body, _, _ = self.design_body(base)
+        self.body.write_text(body.replace(f'Captured: {base} {head}', f'Captured: {base} {base}'))
+
+        self.assertIn(URL, self.publish())
+        final = self.git(self.remote, 'rev-parse', 'feat/demo')
+        self.assertIn(f'Captured: {base} {final}', (self.root/'body').read_text())
+
+    def test_design_publish_refuses_unrelated_capture_head_with_same_tree(self):
+        base = self.git(self.repo, 'rev-parse', 'HEAD')
+        _, head, body, _, _ = self.design_body(base)
+        other = self.git(self.tree, 'commit-tree', f'{head}^{{tree}}', '-p', base, '-m', 'other head')
+        self.body.write_text(body.replace(f'Captured: {base} {head}', f'Captured: {base} {other}'))
+
+        self.assertIn(f'captured head {other[:12]} is not an ancestor', self.publish(2))
+        self.assertFalse(self.git(self.remote, 'branch', '--list', 'feat/demo'))
+
     def test_design_publish_asks_docket_to_check_the_posted_body(self):
         base = self.work_branch()
         _, head, body, _, _ = self.design_body(base)
@@ -705,18 +778,20 @@ class CloseoutTest(unittest.TestCase):
         failure = self.cli(*PUBLISH, '--gate', 'exit 9', code=1)
         final = self.git(self.tree, 'rev-parse', 'HEAD')
         self.assertIn(f'Captured: {base} {final}', failure)
-        self.assertIn('recapture', failure)
+        reason = f'recapture the final comparison: code changed since {head[:12]}; '
+        self.assertIn(reason, failure)
         self.assertEqual(self.git(self.remote, 'branch', '--list', 'feat/demo'), '')
-        self.assertIn(f'Captured: {base} {final}', self.publish(2))
+        self.assertIn(f'{reason}put "Captured: {base} {final}" in Evidence', self.publish(2))
         self.body.write_text(body.replace(head, final))
         self.assertIn(URL, self.publish())
 
     def test_design_publish(self):
         base = self.git(self.repo, 'rev-parse', 'HEAD')
         question, head, body, summary, table = self.design_body(base)
+        other = self.git(self.tree, 'commit-tree', f'{head}^{{tree}}', '-p', base, '-m', 'other head')
         for bad in [body.replace(field, '') for field in summary.splitlines()] + [
                 body.replace(table, '```\n' + table + '\n```'), body.replace(table, '<!--\n' + table + '\n-->'),
-                body.replace(table, '### Not verified\n' + table), body.replace(head, base),
+                body.replace(table, '### Not verified\n' + table), body.replace(head, other),
                 body.replace('Visual change:', '> Visual change:'), body.replace('Design:', 'Design:\nDesign:'),
                 body.replace('text/new.png', 'text/plan.png'), body.replace('![]', '[]', 1),
                 body.replace('test/demo', 'other/demo'), body.replace('Tickets:', 'Tickets: x-1\nTickets:'),
