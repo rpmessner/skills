@@ -2561,7 +2561,7 @@ fi
         self.assertEqual(self.tip, self.git(self.tree, 'rev-parse', 'HEAD'))
         self.assertEqual('', self.git(self.tree, 'status', '--short'))
         self.assertEqual(self.worktrees, self.git(self.repo, 'worktree', 'list', '--porcelain'))
-        self.assertIn(f'- Report: {self.docs}/report-r2.md', (self.docs/'loop.md').read_text())
+        self.assertIn('- Report: ~/demo/builds/x-1/report-r2.md\n', (self.docs/'loop.md').read_text())
         return (self.docs/'brief-r2.md').read_text()
 
     def test_tip_merge_conflict_aborts_and_sends_git_output(self):
