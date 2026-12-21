@@ -83,7 +83,7 @@ About 2 seconds. It rewrites `V/FactoryTables.tla` from the code, runs TLC 1.7.4
    python3 .claude/skills/verify-factory-stage-log/replay.py prepare launch publish published approved publish published
    ```
 
-   Procedure names: `prepare`, `launch`, `launch design round`, `review-start`, `round`, `round sent back`, `publish`, `publish skip review`, `publish visible`, `published`, `approved`, `merged`, `retired`, `abandoned`, `startup fallback`, `startup design fallback` (quote the names with spaces). `FAIL` before a name makes that procedure's next log write fail; `hand:<stage>` runs the printed command. Steps that log nothing (a commit, Ryan's Approve, the merge) have no word.
+   Procedure names: `prepare`, `launch`, `launch design round`, `review-start`, `round`, `round sent back`, `publish`, `publish skip review`, `publish visible`, `published`, `approved`, `merged`, `retired`, `retired design round`, `abandoned`, `startup fallback`, `startup design fallback` (quote the names with spaces). `FAIL` before a name makes that procedure's next log write fail; `hand:<stage>` runs the printed command. Steps that log nothing (a commit, Ryan's Approve, the merge) have no word.
 3. Decide:
    - The replay shows the same log as the path, and each step can really be run in that order (check the guard in the code the table above names): **a bug in the code.** Report it with the path. Do not edit the model, the rules or `known-findings.txt` to make it pass.
    - A step cannot happen in the code (a guard refuses it), or the replay logs something else: **the model is wrong.** Fix the action's guard in `FactoryStageLog.tla` from the code and say what was wrong.
@@ -105,10 +105,9 @@ About 2 seconds. It rewrites `V/FactoryTables.tla` from the code, runs TLC 1.7.4
 
 ## Known findings at the sync commit
 
-Two findings are open. Both were replayed on the real code and reported on 2026-12-21; neither has a ticket yet. Their lines are in `known-findings.txt`.
+Finding D is open. Its lines are in `known-findings.txt`.
 
 - **D. Open.** A startup fallback after a design round logs nothing. `FACTORY_STEPS` has `('startup fallback', 'prepare')` and no row for `design`, and a build prepared after a design round is at `design` when it starts. Path: a design round is launched and retired, the real build is prepared, `launch.py start` cannot confirm startup, `launch.py fallback` continues the build. The log stays at `design` through publish, Approve, merge and retire, and `review-start` refuses the build. A `round` followed by a `restart` then logs `design → build` in the middle of a fix round. Replay: `prepare "launch design round" prepare "startup fallback" publish published approved merged retired` logs nothing after `prepare → design`. While D is open, any other break that leaves an after-pick build at `design` prints the same lines and reads as `KNOWN`.
-- **E. Open.** A design round whose startup was never confirmed is retired with no log entry (`closeout.py retire --design-round --discard-design-branch`), so the log stays at `prepare`. The ticket's next `launch.py prepare` then logs `prepare → select`, which is off-graph. Replay: `prepare prepare`.
 
 Fixed:
 

@@ -1830,7 +1830,12 @@ def remove_tree(a):
 def remove_branch(a):
     release_self_slot(a)  # Before the branch goes: the loop record is still there.
     if a.mockups:
-        return archive_design_branch(a)
+        archive = archive_design_branch(a)
+        if a.discard_design_branch:
+            LAUNCH['factory_step'](a.ticket, 'retired design round',
+                                   reason='design round retired before entering design',
+                                   evidence='retire --design-round --discard-design-branch')
+        return archive
     delete_branch(a)
     if not a.abandon:
         LAUNCH['factory_step'](a.ticket, 'abandoned' if a.unchanged else 'retired',

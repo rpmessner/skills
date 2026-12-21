@@ -4133,6 +4133,24 @@ class FactoryStageTest(CloseoutTest):
                           ('hold', 'owner', 'build', 'x-2 waits on x-4: needs review')])
         self.assertEqual(rows[-1]['to'], 'end')
 
+    def test_preparing_again_after_retiring_an_unconfirmed_design_round_stays_on_graph(self):
+        self.env.update(DESIGN='{}', NO_PR='yes')
+        brief = Path(self.prepare())
+        brief.write_text('## Design\nDesign round: mockups only\n')
+        ended = [dict(self.terminals[0], state='finished'), self.terminals[1]]
+        self.env['TERMS'] = json.dumps(ended)
+        self.assertIn('startup unconfirmed for t1', self.launch('start', 'x-1', code=1))
+        self.assertIn('- Terminal: t1', (self.docs/'loop.md').read_text().splitlines())
+        self.assertEqual(self.stages()[-1], ('select', 'prepare', 'allowed'))
+
+        self.cli('retire', 'x-1', '--design-round', '--discard-design-branch')
+        # File the old brief aside so the fake docket can reuse the brief path.
+        brief.rename(brief.with_name('brief-retired.md'))
+        self.launch('prepare', 'x-1', '--name', 'x-1-retry', '--worktree', self.tree, '--branch', 'feat/demo')
+
+        self.assertEqual(self.stages()[2:], [('prepare', 'end', 'allowed'), ('start', 'select', 'allowed'),
+                                            ('select', 'prepare', 'allowed')])
+
     def test_design_round_retire_leaves_the_stage_at_design(self):
         self.mockups()
         self.assertEqual(self.stages()[-1][1], 'design')
