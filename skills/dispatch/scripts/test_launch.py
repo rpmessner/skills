@@ -210,7 +210,8 @@ elif name == 'docket' and args[0] == 'show' and args[2:] == ['--json']:
     labels = ['design'] if args[1] in os.getenv('MARKED', '').split() else []
     specified = args[1] in os.getenv('SPECIFIED', '').split()
     stages = json.loads(Path(os.environ['STAGES']).read_text()) if Path(os.environ['STAGES']).exists() else {}
-    print(json.dumps(dict(id=args[1], labels=labels, body=os.getenv('NOTES',''), status='in_progress', parent='demo-epic',
+    status = json.loads(os.getenv('TICKET_STATUSES', '{}')).get(args[1], 'in_progress')
+    print(json.dumps(dict(id=args[1], labels=labels, body=os.getenv('NOTES',''), status=status, parent='demo-epic',
                           visual='specified' if specified else 'yes' if labels else 'no',
                           visual_quote='Align left.\\nKeep it blue.' if specified else None,
                           go=None, blocked_by=['demo-2'], **({'stage': stages[args[1]]} if args[1] in stages else {}))))
@@ -1752,7 +1753,7 @@ else:
         self.assertIn('coordinator', self.fill_from({}, code=2))
         self.assertFalse(self.brief.exists())
 
-    def test_first_launch_claims_only_unclaimed_build_tickets_after_confirmation(self):
+    def test_first_launch_ignores_tickets_outside_the_build_or_ready_queue(self):
         self.prepare('--also', 'demo-2', 'demo-3', 'demo-4')
         self.fill()
         self.env['READY'] = json.dumps([dict(id='demo-1', pickup='unclaimed'),
@@ -1913,17 +1914,37 @@ else:
 
     def test_go_self_claims_unclaimed_tickets(self):
         # sk-73e: a self build left its ticket open, so the stalled-Go hook blocked.
+        self.env['TICKET_STATUSES'] = json.dumps({'demo-1': 'open'})
         self.assertEqual(self.go('--self', '--design', 'none').strip(), str(self.tree))
         self.assertEqual([c for c in self.calls if c[:2] == ['docket', 'update']],
                          [['docket', 'update', 'demo-1', '--status', 'in_progress']])
         self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
 
+    def test_go_self_claims_a_granted_ticket(self):
+        self.slots()
+        self.grants(('demo-1', 'new', '2099-01-01T00:00:00Z'))
+        self.env['READY'] = json.dumps([dict(id='demo-1', pickup='granted', status='open')])
+        self.env['TICKET_STATUSES'] = json.dumps({'demo-1': 'open'})
+        self.go('--self', '--design', 'none')
+        self.assertEqual([c for c in self.calls if c[:2] == ['docket', 'update']],
+                         [['docket', 'update', 'demo-1', '--status', 'in_progress']])
+
     def test_go_self_leaves_a_claimed_ticket_alone(self):
-        self.env['READY'] = json.dumps([dict(id='demo-1', pickup='building', stale_claim=True)])
+        self.slots()
+        self.grants(('demo-1', 'new', '2099-01-01T00:00:00Z'))
+        self.env['READY'] = json.dumps([dict(id='demo-1', pickup='granted', status='in_progress')])
+        self.env['TICKET_STATUSES'] = json.dumps({'demo-1': 'in_progress'})
         self.go('--self', '--design', 'none')
         self.assertFalse(any(c[:2] == ['docket', 'update'] for c in self.calls))
 
+    def test_go_self_claims_an_open_sibling_outside_ready(self):
+        self.env['TICKET_STATUSES'] = json.dumps({'demo-2': 'open'})
+        self.go('--self', '--also', 'demo-2', 'demo-3', '--design', 'none')
+        self.assertEqual([c for c in self.calls if c[:2] == ['docket', 'update']],
+                         [['docket', 'update', 'demo-2', '--status', 'in_progress']])
+
     def test_prepare_self_does_not_claim(self):
+        self.env['TICKET_STATUSES'] = json.dumps({'demo-1': 'open'})
         self.prepare('--self', '--design', 'none')
         self.assertFalse(any(c[:2] == ['docket', 'update'] for c in self.calls))
 
@@ -2391,6 +2412,21 @@ else:
         self.grants(('demo-1', 'new', '2099-01-01T00:00:00.123456789Z'), status='limit reached', remaining=0)
         self.assertEqual(self.cli('start', 'demo-1'), 't9')
 
+    def test_first_launch_claims_granted_and_slot_waiting_tickets_after_confirmation(self):
+        self.prepare('--also', 'demo-2', 'demo-3')
+        self.fill()
+        self.slots()
+        self.grants(('demo-1', 'new', '2099-01-01T00:00:00Z'))
+        self.env['READY'] = json.dumps([dict(id='demo-1', pickup='granted', status='open'),
+                                        dict(id='demo-2', pickup='waiting_for_slot', status='open'),
+                                        dict(id='demo-3', pickup='waiting_for_slot', status='in_progress')])
+        self.assertEqual(self.cli('start', 'demo-1'), 't9')
+        self.assertEqual([c for c in self.calls if c[:3] == ['hc', 'get', 't9'] or c[:2] == ['docket', 'update']], [
+            ['hc', 'get', 't9', '--json'],
+            ['docket', 'update', 'demo-1', '--status', 'in_progress'],
+            ['docket', 'update', 'demo-2', '--status', 'in_progress'],
+        ])
+
     def test_new_start_names_lapsed_and_mismatched_grants(self):
         self.prepare()
         self.fill()
@@ -2589,17 +2625,17 @@ else:
     def test_self_build_releases_slot_on_failed_claim(self):
         self.slots()
         self.grants(('demo-1', 'new', '2099-01-01T00:00:00Z'))
-        self.env['READY'] = 'not json'  # the claim read fails after prepare
+        self.env.update(TICKET_STATUSES='{"demo-1":"open"}', FAIL_CLAIM='demo-1')
         self.go('--self', '--design', 'none', code=2)
         self.assertEqual(self.slot_calls(), [['self', 'demo-1', '--json'], ['release', 'demo-1', '--json']])
 
     def test_self_build_release_probe_failure_does_not_mask_failed_claim(self):
         self.slots()
         self.grants(('demo-1', 'new', '2099-01-01T00:00:00Z'))
-        self.env.update(READY='not json', FAIL_RELEASE_PROBE='1')
+        self.env.update(TICKET_STATUSES='{"demo-1":"open"}', FAIL_CLAIM='demo-1', FAIL_RELEASE_PROBE='1')
         error = self.go('--self', '--design', 'none', code=2)
         self.assertIn('slot release demo-1 skipped', error)
-        self.assertIn('Expecting value', error)
+        self.assertIn("'update', 'demo-1', '--status', 'in_progress'", error)
 
     def test_granted_slot_starts_while_ready_says_waiting(self):
         # docket-nwi.11: capacity grants on read; ready --go can still say waiting_for_slot.
