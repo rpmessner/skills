@@ -15,7 +15,7 @@ Set `D=~/dev/utils/skills/skills/dispatch/scripts`. `coordinator-start [repo-pat
 
 Never push a default branch. **Never file a question to merge or approve a PR**, including `--pull` or a URL as evidence. Only docket’s Approve authorizes the current PR head. Never merge without the pinned command printed by `closeout.py approved`.
 
-- Before discovery or launch (`[docket] ready: <ids>`), read `launch.md`. For a build, use `launch.py go <ticket> --name <build> --branch <branch> [--model <model>] --from <fills-file>` instead of separate prepare, fill and start commands. Use those steps for recovery only; inspect an attempted launch before retrying.
+- Before discovery or launch (`[docket] ready: <ids>`), read `launch.md`. For a build, use `launch.py go <ticket> --name <ticket-id>-<slug> --branch <branch> [--model <model>] --from <fills-file>` instead of separate prepare, fill and start commands. Use those steps for recovery only; inspect an attempted launch before retrying.
 - Before acting on `[<ticket> report] <path>` (including filing follow-ups), close-out, PR approval or merge, read `closeout.md`.
 - `[<ticket> question] <path>` is a build's question file, written because its `hc send` was refused: read the file at that path as you would a report.
 - Before model selection, switching, failure handling or a fix round, read `models.md`.

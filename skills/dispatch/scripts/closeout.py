@@ -1084,6 +1084,13 @@ def terminals(a):
             'cannot verify orphaned children')
     for child in children:
         require(child['state'] == 'finished', f'live child {child["address"]}')
+    if a.mockups:
+        for row in rows:
+            if parent and row['address'] == a.terminal:
+                row = parent
+            cwd = row.get('cwd')
+            if row['state'] == 'live' and cwd and Path(cwd).resolve().is_relative_to(a.tree):
+                raise ValueError(f'live terminal {row["address"]} in design worktree; finish it before retiring')
     return children + earlier + ([parent] if parent else [])
 
 
@@ -1413,15 +1420,16 @@ def check_retire(a):
             verify_images(a)
             questions = ask.rows(ask.docket('question', 'ls'))
             missing = [ticket for ticket in a.tickets if not any(
-                q.get('kind') == 'design' and ask.open_for(q, ticket, 'status') for q in questions)]
-            require(not missing, 'missing open design question; file the pictured questions per to-tickets: '
+                q.get('kind') == 'design' and q.get('ticket') == ticket and q['status'] in ('open', 'answered')
+                for q in questions)]
+            require(not missing, 'missing open or answered design question; file the pictured questions per to-tickets: '
                     + '; '.join(f'docket question new --ticket {ticket} --kind design' for ticket in missing))
     elif not a.unchanged:
         a.merged_pr = merged_pull(a)
         a.merged_url = a.merged_pr['url']
     if os.path.lexists(a.tree):
         clean(a)
-    if a.terminal:
+    if a.terminal or a.mockups:
         terminals(a)
 
 
@@ -1775,6 +1783,8 @@ def release_self_slot(a):
 
 def remove_tree(a):
     if os.path.lexists(a.tree):
+        if getattr(a, 'mockups', False):
+            terminals(a)
         for runtime in clean(a):
             shutil.rmtree(runtime)
         if getattr(a, 'mockups', False) and not a.retiring_tip:
@@ -1786,28 +1796,40 @@ def remove_tree(a):
 
 def remove_branch(a):
     release_self_slot(a)  # Before the branch goes: the loop record is still there.
+    if a.mockups:
+        return archive_design_branch(a)
     delete_branch(a)
-    # Retire's last step: the build has left the factory. A design round waits at design for the pick.
-    if not a.mockups:
-        LAUNCH['factory_step'](a.ticket, 'abandoned' if a.unchanged else 'retired',
-                               reason='retired without a pull request' if a.unchanged else 'build retired',
-                               evidence=f"retire --close {a.close}" if a.close else f'retire --keep {a.keep}')
-        try:
-            loop_record.append_scores(document(a.ticket, 'loop'), a.ticket, a.branch)
-        except (OSError, ValueError, subprocess.SubprocessError) as exc:
-            print(f'scores not written for {a.ticket}: {exc}', file=sys.stderr)
+    LAUNCH['factory_step'](a.ticket, 'abandoned' if a.unchanged else 'retired',
+                           reason='retired without a pull request' if a.unchanged else 'build retired',
+                           evidence=f"retire --close {a.close}" if a.close else f'retire --keep {a.keep}')
+    try:
+        loop_record.append_scores(document(a.ticket, 'loop'), a.ticket, a.branch)
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        print(f'scores not written for {a.ticket}: {exc}', file=sys.stderr)
+
+
+def archive_design_branch(a):
+    ref = 'refs/heads/' + a.branch
+    require('branch ' + ref not in git('.', 'worktree', 'list', '--porcelain').splitlines(),
+            'branch still checked out')
+    require(git('.', 'rev-parse', ref) == a.tip, 'design branch changed since retirement began')
+    stem = archive = 'archive/' + a.branch
+    number = 1
+    while git('.', 'branch', '--list', '--', archive):
+        number += 1
+        archive = f'{stem}-{number}'
+    run('git', 'branch', '-m', '--', a.branch, archive)
+    return archive
 
 
 def delete_branch(a):
     if git('.', 'branch', '--list', a.branch):
         local_tip = getattr(a, 'local_merge_tip', None)
-        if a.mockups or a.separate or local_tip:
+        if a.separate or local_tip:
             # branch -d checks the default checkout or upstream, neither of which
             # contains a local-only merge. Delete only the tip verified above.
             if local_tip:
                 tip = local_tip
-            elif a.mockups:
-                tip = a.tip
             else:
                 tip = a.base_sha if a.unchanged else verify_merged(a)
             ref = 'refs/heads/' + a.branch
@@ -2309,7 +2331,7 @@ def main():
     reason = retire.add_mutually_exclusive_group(required=True)
     reason.add_argument('--close')
     reason.add_argument('--design-round', action='store_true', help='keep tickets open after mockups')
-    retire.add_argument('--discard-design-branch', action='store_true', help='discard mockups without image proof')
+    retire.add_argument('--discard-design-branch', action='store_true', help='archive mockups without question or image proof')
     forms = '--keep requires exactly one of --step, --question or --waits-on'
     reason.add_argument('--keep', metavar='REASON', help=forms)
     retire.add_argument('--step', help='what the owner should try and see')
@@ -2387,10 +2409,12 @@ def execute(a):
             if effect in (remove_issue_chats, remove_terminals, remove_scratch) and detail:
                 result += ' removed ' + ' '.join(detail)
             if effect is ticket and a.mockups:
-                result = 'open for design approval'
+                result = 'kept open'
             elif effect is ticket:
                 result = 'closed' if a.close else 'open on hold' if a.waits_on else f"open, waiting on the owner ({', '.join(a.ask_ids)})"
-            if effect is remove_branch and a.unchanged:
+            if effect is remove_branch and a.mockups:
+                result = f'archived as {detail}'
+            elif effect is remove_branch and a.unchanged:
                 result = 'retired a build with no changes'
             if effect not in (approved, queue) and (effect not in (remove_issue_chats, typed_merge_notice) or detail):
                 print(f'{effect.__name__} {target(a, effect)}: {result}', flush=True)

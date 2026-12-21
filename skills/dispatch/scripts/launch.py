@@ -127,14 +127,20 @@ def document(ticket, kind):
     return path
 
 
-def check_retired(ticket, loop, terminals, checkout):
+def check_retired(ticket, loop, terminals, checkout, *, after_pick_granted=False):
     previous = loop.read_text()
     fields = loop_record.read(ticket, previous)
     tree = Path(fields['Worktree'])
     terminal = fields.get('Terminal', '').split()
-    if (not tree.is_absolute() or os.path.lexists(tree) or loop.stat().st_nlink != 1
+    if not tree.is_absolute() or loop.stat().st_nlink != 1:
+        raise ValueError(f'inspect existing build: {loop}')
+    if (os.path.lexists(tree)
             or (terminal and any(row.get('address') == terminal[0] for row in terminals))
             or git(checkout, 'branch', '--list', '--', fields['Branch'])):
+        if after_pick_granted and fields['Design'] == [DESIGN_ROUND]:
+            command = shlex.join(['python3', str(Path(__file__).resolve().with_name('closeout.py')),
+                                  'retire', ticket, '--design-round'])
+            raise ValueError(f'{ticket}: retire the existing design round first: {command}; then rerun go')
         raise ValueError(f'inspect existing build: {loop}')
     return previous
 
@@ -233,10 +239,16 @@ def earlier_attempt(row, name, ticket, tree):
             and labels.get('scratch') != '1')
 
 
-def available(name, tickets, tree, *, previous=None):
+def all_terminals():
     rows = json.loads(output('hc', 'ls', '--all', '--json'))['terminals']
     if not isinstance(rows, list):
         raise ValueError('invalid hc terminal list')
+    return rows
+
+
+def available(name, tickets, tree, *, previous=None, rows=None):
+    if rows is None:
+        rows = all_terminals()
     if previous and not re.fullmatch(r't[0-9a-z]+', previous):
         raise ValueError('invalid previous terminal')
     live = None
@@ -889,10 +901,8 @@ def factory_event(ticket, event, **fields):
     print(f"event {ticket}: {event} at {entry['stage']}", file=sys.stderr, flush=True)
 
 
-def prepare(args, project):
+def prepare(args, project, *, after_pick_granted=False):
     repo = Path.cwd()
-    if not re.fullmatch(r'[a-z0-9]+(-[a-z0-9]+)*', args.name):
-        raise ValueError('expected a kebab-case build name')
     # A broken repo factory file stops the launch; a repo without one runs on the shared factory alone.
     repo_factory.load(repo)
     checkout = project[0] or repo
@@ -901,8 +911,6 @@ def prepare(args, project):
         raise ValueError(f'symlink worktree target: {target}')
     tree = target.resolve()
     tickets = [args.ticket, *args.also]
-    if not all(re.fullmatch(r'[a-zA-Z0-9][\w.-]*', ticket) for ticket in tickets):
-        raise ValueError('invalid ticket')
     if len(set(tickets)) != len(tickets):
         raise ValueError('duplicate ticket')
     if args.complex and (args.model or args.self):
@@ -915,9 +923,11 @@ def prepare(args, project):
         check_approval(design, tickets, launching=True, records=False)
     elif args.design is not None:
         raise ValueError('--design is for --self; fill ## Design in the brief')
-    terminals, _ = available(args.name, tickets, tree)
+    terminals = all_terminals()
     loop = document(args.ticket, 'loop')
-    previous = check_retired(args.ticket, loop, terminals, checkout) if loop.exists() else None
+    previous = (check_retired(args.ticket, loop, terminals, checkout, after_pick_granted=after_pick_granted)
+                if loop.exists() else None)
+    available(args.name, tickets, tree, rows=terminals)
     if not args.self or design == [DESIGN_ROUND]:
         report = document(args.ticket, 'report')
         if report.exists():
@@ -2292,9 +2302,9 @@ def review_start(ticket):
                  head=head)
 
 
-def prepare_build(args):
+def prepare_build(args, *, after_pick_granted=False):
     with SYNC['locked_project']() as project:
-        checked_model = prepare(args, project)
+        checked_model = prepare(args, project, after_pick_granted=after_pick_granted)
     factory_step(args.ticket, 'prepare', reason='Go ticket selected; worktree, branch and loop record prepared',
                  evidence=f'launch.py {args.command} --name {args.name} --branch {args.branch}')
     if args.self:
@@ -2326,7 +2336,7 @@ def main():
     actions.add_parser('set', help=argparse.SUPPRESS).add_argument('model', nargs='?')
     prep = argparse.ArgumentParser(add_help=False)
     prep.add_argument('ticket')
-    prep.add_argument('--name', required=True)
+    prep.add_argument('--name', required=True, help='build name: <ticket id>-<slug> (lowercase kebab-case slug)')
     prep.add_argument('--branch', required=True)
     prep.add_argument('--also', nargs='+', action='extend', default=[])
     prep.add_argument('--worktree', type=Path)
@@ -2378,27 +2388,34 @@ def main():
     if args.command in ('prepare', 'go'):
         if args.command == 'go' and not args.self and not args.source:
             go.error('--from is required for a build')
+        if not all(re.fullmatch(r'[a-zA-Z0-9][\w.-]*', ticket) for ticket in [args.ticket, *args.also]):
+            raise ValueError('invalid ticket')
+        if not re.fullmatch(re.escape(args.ticket) + r'-[a-z0-9]+(?:-[a-z0-9]+)*', args.name):
+            raise ValueError(f'expected build name <ticket id>-<slug> with a lowercase kebab-case slug, '
+                             f'for example {args.ticket}-build')
         ranked_slots = (args.self or args.command == 'go') and slots_supported()
         if args.self and ranked_slots:
             mockups = args.design in (['round'], [DESIGN_ROUND])
             capacity = read_capacity(args.ticket)
-            if not mockups and after_pick(args.ticket):
+            picked = not mockups and after_pick(args.ticket)
+            if picked:
                 slot_ask(args.ticket, 'after_pick', capacity)
             else:
                 require_grant(args.ticket, 'design_round' if mockups else 'new', grant_for(capacity, args.ticket))
             slot_self(args.ticket)  # Held until retire; a failed prepare gives it back here.
             try:
-                prepare_build(args)
+                prepare_build(args, after_pick_granted=picked and args.command == 'go')
             except BaseException:
                 release_slot(args.ticket)
                 raise
             checked_model = None
         else:
-            if (ranked_slots and args.command == 'go' and after_pick(args.ticket)
-                    and brief_design(args.source.read_text()) != [DESIGN_ROUND]):
+            picked = (ranked_slots and args.command == 'go' and after_pick(args.ticket)
+                      and brief_design(args.source.read_text()) != [DESIGN_ROUND])
+            if picked:
                 # Ask before prepare writes; a waiting ask changes nothing.
                 slot_ask(args.ticket, 'after_pick', read_capacity(args.ticket))
-            checked_model = prepare_build(args)
+            checked_model = prepare_build(args, after_pick_granted=picked)
         if args.command == 'go' and not args.self:
             try:
                 fill(args.ticket, args.source)

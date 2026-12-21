@@ -72,7 +72,7 @@ class LaunchTest(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name).resolve()
         self.repo = self.root / 'ticket repo'
-        self.tree = self.root / 'demo-build'
+        self.tree = self.root / 'demo-1-build'
         self.docs = self.repo / 'builds/demo-1'
         self.brief = self.docs / 'brief.md'
         self.loop = self.docs / 'loop.md'
@@ -426,7 +426,21 @@ else:
         self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
 
     def prepare(self, *args, branch='feat/demo-1-launch', **kwargs):
-        return self.cli('prepare', 'demo-1', '--name', 'demo-build', '--branch', branch, *args, **kwargs)
+        return self.cli('prepare', 'demo-1', '--name', 'demo-1-build', '--branch', branch, *args, **kwargs)
+
+    def test_prepare_uses_full_build_name_for_git_worktree(self):
+        for ticket, name in (
+            ('sk-xr6.32', 'sk-xr6.32-hc-contract'),
+            ('docket-xg4.29', 'docket-xg4.29-footer'),
+            ('sk-dlo', 'sk-dlo-build-names'),
+        ):
+            with self.subTest(ticket=ticket):
+                branch = f'feat/{name}'
+                brief = Path(self.cli('prepare', ticket, '--name', name, '--branch', branch))
+                tree = self.root / name
+                self.assertEqual(self.git('rev-parse', '--show-toplevel', cwd=tree), str(tree))
+                self.assertEqual(self.git('branch', '--show-current', cwd=tree), branch)
+                self.assertIn(f'- Build name: {name}\n', brief.with_name('loop.md').read_text())
 
     def fill(self, design=NONE):
         text = self.brief.read_text().replace('<<FILL: Design>>', design)
@@ -453,7 +467,7 @@ else:
 
     def live_build(self, status, design=NONE):
         self.park(design=design)
-        row = dict(address='t9', name='demo-build', state='live', cwd=str(self.tree))
+        row = dict(address='t9', name='demo-1-build', state='live', cwd=str(self.tree))
         self.env.update(ADDRESS='t9', LIVE=status, TERMINALS=json.dumps([row]),
                         READY='[{"id":"demo-1","pickup":"turn_ended"}]',
                         STALLED='{"tickets":[{"id":"demo-1","accounted":{"kind":"turn_ended","terminal":"t9"}}]}',
@@ -545,7 +559,7 @@ else:
     def previous_terminal_loop(self):
         self.park()  # Terminal t9, launched by an earlier start.
         self.loop.write_text(self.loop.read_text().replace('- Terminal: t9\n', '- Previous terminal: t8\n- Terminal: t9\n'))
-        self.env.update(TERMINALS='[{"address":"t9","name":"demo-build","state":"finished"}]',
+        self.env.update(TERMINALS='[{"address":"t9","name":"demo-1-build","state":"finished"}]',
                         READY='[{"id":"demo-1","pickup":"unclaimed"}]')
         source = self.root / 'findings.md'
         source.write_text('## This round\nFix the gate.')
@@ -624,7 +638,7 @@ else:
 
     def test_resume_parked_build(self):
         self.park()
-        self.env['TERMINALS'] = '[{"address":"t9","name":"demo-build","state":"finished"}]'
+        self.env['TERMINALS'] = '[{"address":"t9","name":"demo-1-build","state":"finished"}]'
         # Every pi build leaves its harness log folder at the worktree root.
         (self.tree/'.pi').mkdir()
         (self.tree/'.pi/jev-lens.log').touch()
@@ -702,7 +716,7 @@ else:
         for state in ('live', 'stopped'):
             self.env['TERMINALS'] = json.dumps([dict(address='t9', state=state, cwd='/other')])
             self.unchanged('round', 't9')
-        self.env['TERMINALS'] = '[{"address":"t9","name":"demo-build","state":"finished"}]'
+        self.env['TERMINALS'] = '[{"address":"t9","name":"demo-1-build","state":"finished"}]'
         self.brief = Path(self.cli('round', 'demo-1'))
         self.fill()
         self.env['TERMINALS'] = '[{"address":"t9","state":"live","cwd":"/other"}]'
@@ -899,7 +913,7 @@ else:
         self.unchanged('start', 'HEAD changed')
 
     def go(self, *args, code=0):
-        return self.cli('go', 'demo-1', '--name', 'demo-build', '--branch', 'feat/demo-1-launch',
+        return self.cli('go', 'demo-1', '--name', 'demo-1-build', '--branch', 'feat/demo-1-launch',
                         *args, code=code)
 
     def limited_build(self):
@@ -908,7 +922,7 @@ else:
         self.cli('start', 'demo-1')
         self.log.write_text('')
         self.env.update(GET=json.dumps(dict(state='live', status=dict(app='pi', state='error'), turn=4,
-                                            labels=dict(ticket='demo-1'), cwd=str(self.tree), name='demo-build')),
+                                            labels=dict(ticket='demo-1'), cwd=str(self.tree), name='demo-1-build')),
                         MODELS='provider model context\nopenai-codex gpt-6.3-astra 128K\nanthropic claude-opus-5-5 128K',
                         SCREEN='Error: 429 Too Many Requests\n───── /tmp ─\n─────\n49K (18.0%) • 55 tok/s    gpt-6.3-astra • medium\nBifrost · on',
                         AFTER_MODEL='───── /tmp ─\n─────\nCurrent model: anthropic/claude-opus-5-5\nBifrost · on',
@@ -967,8 +981,8 @@ else:
         if startup:
             self.env['GET'] = json.dumps(dict(state='live', turn=1, status=dict(app='pi', state='error', msg=error)))
         self.cli('start', 'demo-1', code=1 if startup else 0)
-        old = dict(address='t9', name='demo-build', state='finished', cwd=str(self.tree),
-                   argv=['env', 'DEVSERVE_OWNER=demo-build', 'pi', '--model', 'anthropic/claude-opus-5-5'],
+        old = dict(address='t9', name='demo-1-build', state='finished', cwd=str(self.tree),
+                   argv=['env', 'DEVSERVE_OWNER=demo-1-build', 'pi', '--model', 'anthropic/claude-opus-5-5'],
                    labels={'ticket': 'demo-1'}, turn=4, status=None)
         self.env.update(ADDRESS='t10', TERMINALS=json.dumps([old]), SLOT='1',
                         DETAILS=json.dumps({'t9': old, 't10': dict(state='live', turn=0,
@@ -1107,13 +1121,13 @@ else:
         self.assertIsNotNone(json.loads((directory/'limited.json').read_text())['host/default']['until'])
         self.env.update(ADDRESS='t10', GET='{"state":"live","status":{"state":"working"},"turn":1}',
                         READY='[{"id":"demo-2","pickup":"unclaimed"}]', CAPACITY='{"running":0,"next":["demo-2"]}')
-        self.cli('prepare', 'demo-2', '--name', 'next', '--branch', 'feat/next')
+        self.cli('prepare', 'demo-2', '--name', 'demo-2-next', '--branch', 'feat/next')
         self.brief = self.repo/'builds/demo-2/brief.md'
         self.fill()
         self.cli('start', 'demo-2')
         self.assertEqual([c for c in self.calls if c[:2] == ['hc', 'run']][-1][-2], 'other/custom')
         self.cli('reset-limit', 'host/default')
-        self.cli('prepare', 'demo-3', '--name', 'reset', '--branch', 'feat/reset')
+        self.cli('prepare', 'demo-3', '--name', 'demo-3-reset', '--branch', 'feat/reset')
         self.assertIn('- Model: host/default', (self.repo/'builds/demo-3/loop.md').read_text())
 
     def test_fallback_expiry_and_explicit_pin(self):
@@ -1124,7 +1138,7 @@ else:
                                                       'other/custom': {'until': None}}))
         self.prepare()
         self.assertIn(f'- Model: {default}', self.loop.read_text())
-        self.cli('prepare', 'demo-2', '--name', 'next', '--branch', 'feat/next', '--model', 'other/custom')
+        self.cli('prepare', 'demo-2', '--name', 'demo-2-next', '--branch', 'feat/next', '--model', 'other/custom')
         self.assertIn('- Model: other/custom', (self.repo/'builds/demo-2/loop.md').read_text())
 
     def test_fallback_no_remaining_model_proposes_one_question_without_sending(self):
@@ -1300,6 +1314,49 @@ else:
     def test_go(self):
         self.assert_go_launches('anthropic/claude-haiku-5-5')
 
+    def test_go_launches_with_full_build_name(self):
+        name = 'docket-xg4.29-footer'
+        self.env.update(READY='[{"id":"docket-xg4.29","pickup":"unclaimed"}]',
+                        CAPACITY='{"running":0,"next":["docket-xg4.29"]}')
+        self.assertEqual(self.cli('go', 'docket-xg4.29', '--name', name, '--branch', 'feat/footer',
+                                  '--from', self.brief_source()).splitlines()[-1], 't9')
+        tree = self.root / name
+        self.assertEqual(self.git('rev-parse', '--show-toplevel', cwd=tree), str(tree))
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertEqual(run[run.index('--cwd') + 1], str(tree))
+        self.assertEqual(run[run.index('--name') + 1], name)
+        self.assertIn('herdr.space=docket-xg4.29-footer', self.run_labels(run))
+
+    def test_go_reuses_explicit_worktree_without_changing_build_name(self):
+        tree = self.root / 'another folder'
+        branch = 'feat/contract'
+        self.git('worktree', 'add', '-q', '-b', branch, str(tree))
+        self.assertEqual(self.cli('go', 'demo-1', '--name', 'demo-1-hc-contract', '--branch', branch,
+                                  '--worktree', tree, '--from', self.brief_source()).splitlines()[-1], 't9')
+        self.assertFalse((self.root / 'demo-1-hc-contract').exists())
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertEqual(run[run.index('--cwd') + 1], str(tree))
+        self.assertEqual(run[run.index('--name') + 1], 'demo-1-hc-contract')
+        self.assertIn('herdr.space=demo-1-hc-contract', self.run_labels(run))
+
+    def test_new_build_refuses_invalid_names_before_preparing_or_taking_slots(self):
+        self.env['SLOT'] = '1'
+        source = self.brief_source()
+        for command, options in (('prepare', ()), ('go', ('--from', source)),
+                                 ('go', ('--self', '--design', 'none'))):
+            for name in ('xr6-32-hc-contract', 'sk-xr6-32-hc-contract', 'sk-xr6.33-hc-contract', 'counted',
+                         'sk-xr6.32', 'sk-xr6.32-hc.contract', 'sk-xr6.32-hc--contract',
+                         'sk-xr6.32-HC-contract'):
+                with self.subTest(command=command, options=options, name=name):
+                    self.log.write_text('')
+                    error = self.cli(command, 'sk-xr6.32', '--name', name, '--branch', 'feat/contract',
+                                     *options, code=2)
+                    self.assertIn('<ticket id>-<slug>', error)
+                    self.assertIn('sk-xr6.32-build', error)
+                    self.assertFalse((self.root / name).exists())
+                    self.assertFalse((self.repo / 'builds').exists())
+                    self.assertFalse(any(c[:2] in (['docket', 'slot'], ['hc', 'run']) for c in self.calls))
+
     def test_builder_model_comes_from_worker_file_on_next_launch(self):
         self.prepare()
         self.assertIn('- Model: anthropic/claude-haiku-5-5\n', self.loop.read_text())
@@ -1317,7 +1374,7 @@ else:
         self.cli('start', 'demo-1')
         run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
         self.assertEqual(run[run.index('--model') + 1], 'provider/one-off')
-        self.cli('prepare', 'demo-2', '--name', 'next', '--branch', 'feat/next')
+        self.cli('prepare', 'demo-2', '--name', 'demo-2-next', '--branch', 'feat/next')
         self.assertIn('- Model: anthropic/claude-haiku-5-5\n', (self.repo/'builds/demo-2/loop.md').read_text())
 
     def test_model_set_is_gone_and_points_at_worker_file(self):
@@ -1422,7 +1479,7 @@ else:
         model = re.search(r'^- Model: anthropic/(.+)$', self.loop.read_text(), re.M)[1]
         import textwrap
         self.env.update(GET=json.dumps(dict(state='live', status=dict(app='pi', state='error'), turn=4,
-                                            labels=dict(ticket='demo-1'), cwd=str(self.tree), name='demo-build')),
+                                            labels=dict(ticket='demo-1'), cwd=str(self.tree), name='demo-1-build')),
                         MODELS=GPT_LISTING,
                         SCREEN='\n'.join(textwrap.wrap(CREDIT_ERROR, 96))
                         + '\nIf this looks like a pi bug, use /bug to send a report to the developers.'
@@ -1442,9 +1499,9 @@ else:
         # New launches go on with Sol, and complex slices with Astra.
         self.env.update(ADDRESS='t10', GET='{"state":"live","status":{"state":"working"},"turn":1}',
                         READY='[{"id":"demo-2","pickup":"unclaimed"}]', CAPACITY='{"running":0,"next":["demo-2"]}')
-        self.cli('prepare', 'demo-2', '--name', 'next', '--branch', 'feat/next')
+        self.cli('prepare', 'demo-2', '--name', 'demo-2-next', '--branch', 'feat/next')
         self.assertIn('- Model: openai-codex/gpt-6.2-sol\n', (self.repo/'builds/demo-2/loop.md').read_text())
-        self.cli('prepare', 'demo-3', '--name', 'hard', '--branch', 'feat/hard', '--complex')
+        self.cli('prepare', 'demo-3', '--name', 'demo-3-hard', '--branch', 'feat/hard', '--complex')
         self.assertIn('- Model: openai-codex/gpt-6.3-astra\n', (self.repo/'builds/demo-3/loop.md').read_text())
 
     def test_credit_error_in_a_complex_build_switches_to_astra(self):
@@ -1801,7 +1858,7 @@ else:
         gh_dir = Path(env['GH_CONFIG_DIR'])
         self.assertNotEqual(gh_dir, self.root)
         self.assertEqual(list(gh_dir.iterdir()), [])
-        self.assertEqual(env['DEVSERVE_OWNER'], 'demo-build')
+        self.assertEqual(env['DEVSERVE_OWNER'], 'demo-1-build')
         self.assertEqual(env['HOME'], inherited['HOME'])
         self.assertEqual(env['GIT_TERMINAL_PROMPT'], '0')
         ssh = shlex.split(env['GIT_SSH_COMMAND'])
@@ -1835,8 +1892,8 @@ else:
         self.assertIn('t9', self.cli('start', 'demo-1'))
         run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
         self.assertEqual(run[:run.index('--') + 2],
-                         ['hc', 'run', '--bg', '--outlive-parent', '--json', '--name', 'demo-build',
-                          '--cwd', str(self.tree), '--label', 'ticket=demo-1', '--label', 'herdr.space=demo-build',
+                         ['hc', 'run', '--bg', '--outlive-parent', '--json', '--name', 'demo-1-build',
+                          '--cwd', str(self.tree), '--label', 'ticket=demo-1', '--label', 'herdr.space=demo-1-build',
                           '--', 'env'])
         self.assertEqual(run[run.index('pi'):], ['pi', '--model', 'provider/test', self.prompt(self.brief)])
         self.assertIn(['docket', 'hold', 'demo-2', '--reason', 'Built in the same build as demo-1',
@@ -1907,7 +1964,7 @@ else:
         self.assertEqual(self.cli('start', 'demo-1'), 't9')
         run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
         self.assertEqual(run[run.index('--cwd') + 1], str(self.tree))
-        self.assertIn('herdr.space=demo-build', run)
+        self.assertIn('herdr.space=demo-1-build', run)
         i = run.index('pi')
         self.assertEqual(run[i:i + 3], ['pi', '--model', 'anthropic/claude-haiku-5-5'])
         loop = self.loop.read_text()
@@ -2251,9 +2308,9 @@ else:
     def test_unretired_self_change(self):
         self.prepare('--self', '--design', 'none')
         original = self.loop.read_bytes()
-        self.cli('prepare', 'demo-1', '--name', 'second', '--branch', 'feat/second', code=2)
+        self.cli('prepare', 'demo-1', '--name', 'demo-1-second', '--branch', 'feat/second', code=2)
         self.assertEqual(self.loop.read_bytes(), original)
-        self.assertFalse((self.root/'second').exists())
+        self.assertFalse((self.root/'demo-1-second').exists())
 
     def test_retirement_stopped_before_branch_removal(self):
         self.prepare('--self', '--design', 'none')
@@ -2679,7 +2736,7 @@ else:
         self.unchanged('restart', 'no launched terminal')
         self.cli('start', 'demo-1')
         self.log.write_text('')
-        row = dict(address='t9', name='demo-build', state='live', cwd=str(self.tree))
+        row = dict(address='t9', name='demo-1-build', state='live', cwd=str(self.tree))
         self.env.update(LIVE='idle', TERMINALS=json.dumps([row]))
         self.unchanged('restart', 'still live')
         del self.env['LIVE'], self.env['TERMINALS']
@@ -2742,15 +2799,15 @@ else:
 
     def test_restart_finished_stale_claim(self):
         self.failed_start()
-        self.env.update(TERMINALS='[{"address":"t9","state":"finished","name":"demo-build"}]',
+        self.env.update(TERMINALS='[{"address":"t9","state":"finished","name":"demo-1-build"}]',
                         READY=json.dumps([CLAIM]), CAPACITY='{"running":0,"next":[],"remaining":1,"status":"available"}')
         self.assertEqual(self.cli('restart', 'demo-1'), 't10')
         self.assertNotIn('Restart model:', self.loop.read_text())
 
     def test_restart_after_two_failed_attempts(self):
         self.failed_start()
-        t9 = dict(address='t9', name='demo-build', state='finished', cwd=str(self.tree))
-        t10 = dict(address='t10', name='demo-build', state='finished', cwd=str(self.tree))
+        t9 = dict(address='t9', name='demo-1-build', state='finished', cwd=str(self.tree))
+        t10 = dict(address='t10', name='demo-1-build', state='finished', cwd=str(self.tree))
         self.env.update(GET='{"state":"live","turn":0,"status":{"state":"idle"}}',
                         TERMINALS=json.dumps([t9]))
         pending = self.tree/'old <<FILL: status>>'
@@ -2774,20 +2831,20 @@ else:
 
     def test_restart_refuses_unrelated_same_name_terminal(self):
         self.failed_start()
-        t9 = dict(address='t9', name='demo-build', state='finished', cwd=str(self.tree))
+        t9 = dict(address='t9', name='demo-1-build', state='finished', cwd=str(self.tree))
         other_tree = str(self.root / 'other-build')
         cases = [
-            ('different cwd', dict(address='t1', name='demo-build', state='finished', cwd=other_tree),
+            ('different cwd', dict(address='t1', name='demo-1-build', state='finished', cwd=other_tree),
              dict(ticket='demo-1')),
-            ('different ticket', dict(address='t1', name='demo-build', state='finished', cwd=str(self.tree)),
+            ('different ticket', dict(address='t1', name='demo-1-build', state='finished', cwd=str(self.tree)),
              dict(ticket='demo-2')),
-            ('live same build', dict(address='t1', name='demo-build', state='live', cwd=str(self.tree)),
+            ('live same build', dict(address='t1', name='demo-1-build', state='live', cwd=str(self.tree)),
              dict(ticket='demo-1')),
-            ('live different cwd', dict(address='t1', name='demo-build', state='live', cwd=other_tree),
+            ('live different cwd', dict(address='t1', name='demo-1-build', state='live', cwd=other_tree),
              dict(ticket='demo-2')),
-            ('scratch session', dict(address='t1', name='demo-build', state='finished', cwd=str(self.tree)),
+            ('scratch session', dict(address='t1', name='demo-1-build', state='finished', cwd=str(self.tree)),
              dict(ticket='demo-1', scratch='1')),
-            ('issue chat', dict(address='t1', name='demo-build', state='finished', cwd=str(self.tree)),
+            ('issue chat', dict(address='t1', name='demo-1-build', state='finished', cwd=str(self.tree)),
              dict(ticket='demo-1', role='issue-chat')),
         ]
         for label, row, labels in cases:
@@ -2796,7 +2853,7 @@ else:
                     TERMINALS=json.dumps([row, t9]),
                     DETAILS=json.dumps({'t1': dict(row, labels=labels), 't9': dict(t9, labels={'ticket': 'demo-1'})}),
                 )
-                self.unchanged('restart', 'name in use: demo-build')
+                self.unchanged('restart', 'name in use: demo-1-build')
 
     def test_idle_does_not_confirm(self):
         self.prepare()
@@ -2915,7 +2972,7 @@ else:
         self.git('update-ref', 'refs/remotes/origin/work', 'HEAD', cwd=code)
         self.env.update(OTHER=str(code), BRANCHES=json.dumps(dict(
             code_repo=str(code), work_branch='work', default_branch='main')))
-        self.tree = code.parent/'demo-build'
+        self.tree = code.parent/'demo-1-build'
         self.assertEqual(self.prepare(), str(self.brief))
         self.assertIn(str(self.tree), self.loop.read_text())
         self.assertIn(str(self.repo), self.brief.read_text())
@@ -2947,7 +3004,7 @@ else:
         self.assertIn('branch', self.prepare('--worktree', self.tree, code=2))
 
     def test_name_in_use(self):
-        self.env['NAME'] = 'demo-build'
+        self.env['NAME'] = 'demo-1-build'
         self.assertIn('name', self.prepare(code=2))
         self.assertFalse(self.tree.exists())
 
@@ -2985,7 +3042,7 @@ else:
                      str(self.repo), str(self.tree), str(self.docs / 'report.md'), self.git('rev-parse', 'HEAD')):
             self.assertIn(item, text)
         self.assertNotIn('{model}', text)
-        for item in ('anthropic/claude-haiku-5-5', 'demo-build', 'feat/demo-1-launch', str(self.brief),
+        for item in ('anthropic/claude-haiku-5-5', 'demo-1-build', 'feat/demo-1-launch', str(self.brief),
                      'Fix rounds: 0', self.git('rev-parse', 'HEAD')):
             self.assertIn(item, self.loop.read_text())
 
@@ -3015,7 +3072,7 @@ else:
         self.git('-c', 'user.name=Test', '-c', 'user.email=test@example.org',
                  'commit', '-qm', 'parked', '--allow-empty', cwd=self.tree)
         (self.docs/'report.md').write_text('first report')
-        row = dict(address='t9', name='demo-build', state='live', cwd=str(self.tree))
+        row = dict(address='t9', name='demo-1-build', state='live', cwd=str(self.tree))
         self.env.update(ADDRESS='t9', HC_TERMINAL_ID='t76', LIVE='idle', TERMINALS=json.dumps([row]),
                         READY='[{"id":"demo-1","pickup":"turn_ended"}]',
                         STALLED='{"tickets":[{"id":"demo-1","accounted":{"kind":"turn_ended","terminal":"t9"}}]}',
@@ -3077,7 +3134,7 @@ else:
         self.log.write_text('')
         self.env.update(
             GET=json.dumps(dict(state='live', status=dict(app='antigravity', state='error'), turn=2,
-                                labels=dict(ticket='demo-1'), cwd=str(self.tree), name='demo-build')),
+                                labels=dict(ticket='demo-1'), cwd=str(self.tree), name='demo-1-build')),
             SCREEN='Error: 429 usage limit reached\n──────────\n> Auto mode\n──────────\n? for shortcuts   auto · Gemini 4 Neon · medium',
         )
         err = self.cli('fallback', 'demo-1', code=2)
@@ -3090,7 +3147,7 @@ else:
         self.log.write_text('')
         self.env.update(ADDRESS='t10', GET='{"state":"live","status":{"state":"working"},"turn":1}',
                         READY='[{"id":"demo-2","pickup":"unclaimed"}]', CAPACITY='{"running":0,"next":["demo-2"]}')
-        self.cli('go', 'demo-2', '--name', 'next-pi', '--branch', 'feat/next-pi', '--from', source)
+        self.cli('go', 'demo-2', '--name', 'demo-2-next-pi', '--branch', 'feat/next-pi', '--from', source)
         next_loop = (self.repo/'builds/demo-2/loop.md').read_text()
         self.assertIn('- Harness: pi\n', next_loop)
         self.assertIn('- Model: openai-codex/gpt-6.2-sol\n', next_loop)
@@ -3100,7 +3157,7 @@ else:
 
         # Resetting the limit restores agy for subsequent launches.
         self.cli('reset-limit', 'agy:gemini-4-neon-medium')
-        self.cli('prepare', 'demo-3', '--name', 'back-agy', '--branch', 'feat/back-agy')
+        self.cli('prepare', 'demo-3', '--name', 'demo-3-back-agy', '--branch', 'feat/back-agy')
         third_loop = (self.repo/'builds/demo-3/loop.md').read_text()
         self.assertIn('- Harness: agy\n', third_loop)
         self.assertIn('- Model: gemini-4-neon-medium\n', third_loop)
@@ -3149,7 +3206,7 @@ else:
                  'commit', '-qm', 'parked', '--allow-empty', cwd=self.tree)
         (self.tree / '.agents' / 'hooks.json').unlink()
         (self.docs/'report.md').write_text('first report')
-        row = dict(address='t9', name='demo-build', state='live', cwd=str(self.tree))
+        row = dict(address='t9', name='demo-1-build', state='live', cwd=str(self.tree))
         findings = self.root/'findings.md'
         findings.write_text('## This round\nFix the guard.\n')
         self.log.write_text('')
@@ -3189,7 +3246,7 @@ else:
         self.git('-c', 'user.name=Test', '-c', 'user.email=test@example.org',
                  'commit', '-qm', 'parked', '--allow-empty', cwd=self.tree)
         (self.docs/'report.md').write_text('first report')
-        row = dict(address='t9', name='demo-build', state='live', cwd=str(self.tree))
+        row = dict(address='t9', name='demo-1-build', state='live', cwd=str(self.tree))
         findings = self.root/'findings.md'
         findings.write_text('## This round\nFix the guard.\n')
         self.log.write_text('')
@@ -3237,7 +3294,7 @@ else:
         self.git('-c', 'user.name=Test', '-c', 'user.email=test@example.org',
                  'commit', '-qm', 'parked', '--allow-empty', cwd=self.tree)
         (self.docs/'report.md').write_text('first report')
-        row = dict(address='t9', name='demo-build', state='live', cwd=str(self.tree))
+        row = dict(address='t9', name='demo-1-build', state='live', cwd=str(self.tree))
         findings = self.root/'findings.md'
         findings.write_text('## This round\nFix the guard.\n')
         quota_screen = (
@@ -3302,7 +3359,7 @@ else:
         self.env.update(
             MODELS='openai-codex gpt-6.3-astra\nanthropic claude-opus-5-5',
             GET=json.dumps(dict(state='live', status=dict(app='antigravity', state='blocked'), turn=2,
-                                labels=dict(ticket='demo-1'), cwd=str(self.tree), name='demo-build')),
+                                labels=dict(ticket='demo-1'), cwd=str(self.tree), name='demo-1-build')),
             SCREEN=(
                 'Individual quota reached. Resets in 4 hours.\n'
                 '> Upgrade\n'
@@ -3329,7 +3386,7 @@ else:
         self.env.update(
             MODELS='openai-codex gpt-6.3-astra\nanthropic claude-opus-5-5',
             GET=json.dumps(dict(state='live', status=dict(app='antigravity', **status), turn=2,
-                                labels=dict(ticket='demo-1'), cwd=str(self.tree), name='demo-build')),
+                                labels=dict(ticket='demo-1'), cwd=str(self.tree), name='demo-1-build')),
             SCREEN=screen)
 
     def agy_mark(self):
@@ -3458,26 +3515,29 @@ else:
         self.fill()
         self.assertEqual(self.cli('start', 'demo-1'), 't9')
         run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
-        self.assertIn('herdr.space=demo-build', self.run_labels(run))
+        self.assertIn('herdr.space=demo-1-build', self.run_labels(run))
         self.assertEqual(run[run.index('--cwd') + 1], str(self.tree))
 
         self.log.write_text('')
         self.env.update(ADDRESS='t10', READY='[{"id":"demo-2","pickup":"unclaimed"}]',
                         CAPACITY='{"running":0,"next":["demo-2"]}')
-        self.cli('prepare', 'demo-2', '--name', 'agy-build', '--branch', 'feat/demo-2-agy',
+        self.cli('prepare', 'demo-2', '--name', 'demo-2-agy-build', '--branch', 'feat/demo-2-agy',
                  '--model', 'agy:gemini-4-neon-medium')
         agy_brief = self.repo / 'builds/demo-2/brief.md'
         text = agy_brief.read_text().replace('<<FILL: Design>>', NONE)
         agy_brief.write_text(re.sub('<<FILL: .*?>>', 'done', text))
         self.assertEqual(self.cli('start', 'demo-2'), 't10')
         agy_run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
-        self.assertIn('herdr.space=agy-build', self.run_labels(agy_run))
-        self.assertEqual(agy_run[agy_run.index('--cwd') + 1], str(self.root / 'agy-build'))
+        self.assertIn('herdr.space=demo-2-agy-build', self.run_labels(agy_run))
+        self.assertEqual(agy_run[agy_run.index('--cwd') + 1], str(self.root / 'demo-2-agy-build'))
 
-    def test_restart_sets_herdr_space_label_for_pi(self):
+    def test_restart_preserves_a_legacy_build_name(self):
         self.failed_start()
+        self.loop.write_text(self.loop.read_text().replace('- Build name: demo-1-build\n',
+                                                           '- Build name: demo-build\n'))
         self.assertEqual(self.cli('restart', 'demo-1', '--model', 'second/model'), 't10')
         run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertEqual(run[run.index('--name') + 1], 'demo-build')
         self.assertIn('herdr.space=demo-build', self.run_labels(run))
         self.assertEqual(run[run.index('--cwd') + 1], str(self.tree))
 
@@ -3485,7 +3545,7 @@ else:
         self.failed_start()
         self.assertEqual(self.cli('restart', 'demo-1', '--model', 'agy:gemini-4-neon-medium'), 't10')
         run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
-        self.assertIn('herdr.space=demo-build', self.run_labels(run))
+        self.assertIn('herdr.space=demo-1-build', self.run_labels(run))
         self.assertEqual(run[run.index('--cwd') + 1], str(self.tree))
         self.assertIn('agy', run)
         self.assertTrue((self.tree / '.agents' / 'hooks.json').is_file())
@@ -3501,7 +3561,7 @@ else:
         findings.write_text('## This round\nFix the gate.\n')
         self.assertEqual(self.cli('round', 'demo-1', '--from', findings).splitlines()[-1], 't10')
         run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
-        self.assertIn('herdr.space=demo-build', self.run_labels(run))
+        self.assertIn('herdr.space=demo-1-build', self.run_labels(run))
         self.assertEqual(run[run.index('--cwd') + 1], str(self.tree))
 
     def test_round_launch_sets_herdr_space_label_for_agy(self):
@@ -3512,7 +3572,7 @@ else:
         findings.write_text('## This round\nFix the agy round.\n')
         self.assertEqual(self.cli('round', 'demo-1', '--from', findings).splitlines()[-1], 't10')
         run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
-        self.assertIn('herdr.space=demo-build', self.run_labels(run))
+        self.assertIn('herdr.space=demo-1-build', self.run_labels(run))
         self.assertEqual(run[run.index('--cwd') + 1], str(self.tree))
         self.assertIn('agy', run)
         self.assertTrue((self.tree / '.agents' / 'hooks.json').is_file())
@@ -3525,7 +3585,7 @@ else:
         first, = [c for c in self.calls if c[:2] == ['hc', 'run']]
         first_gh_dir = self.assert_no_github_credentials(first, 'pi')
         (first_gh_dir / 'hosts.yml').write_text('old build state')
-        row = dict(address='t9', name='demo-build', state='finished', cwd=str(self.tree))
+        row = dict(address='t9', name='demo-1-build', state='finished', cwd=str(self.tree))
         self.env.update(
             ADDRESS='t10',
             TERMINALS=json.dumps([row]),
@@ -3564,7 +3624,7 @@ else:
         self.assertEqual(out, 't10')
         run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
         self.assertIn('ticket=demo-1', run)
-        self.assertIn('herdr.space=demo-build', run)
+        self.assertIn('herdr.space=demo-1-build', run)
         self.assertIn('--outlive-parent', run)
         self.assertNotEqual(self.assert_no_github_credentials(run, 'pi'), first_gh_dir)
         self.assertEqual(run[run.index('pi'):],
@@ -3606,7 +3666,7 @@ else:
         self.cli('start', 'demo-1')
         hooks_file = self.tree / '.agents' / 'hooks.json'
         hooks_file.unlink()
-        row = dict(address='t9', name='demo-build', state='finished', cwd=str(self.tree))
+        row = dict(address='t9', name='demo-1-build', state='finished', cwd=str(self.tree))
         self.env.update(
             ADDRESS='t10',
             TERMINALS=json.dumps([row]),
@@ -3620,7 +3680,7 @@ else:
         self.assertEqual(self.git('status', '--porcelain', cwd=self.tree), '')
         run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
         self.assertIn('ticket=demo-1', run)
-        self.assertIn('herdr.space=demo-build', run)
+        self.assertIn('herdr.space=demo-1-build', run)
         self.assert_no_github_credentials(run, 'agy')
         agy_args = run[run.index('agy'):]
         self.assertEqual(agy_args, [
@@ -3691,7 +3751,7 @@ else:
         before = self.loop.read_text()
 
         # Still live
-        live_row = dict(address='t9', name='demo-build', state='live', cwd=str(self.tree))
+        live_row = dict(address='t9', name='demo-1-build', state='live', cwd=str(self.tree))
         self.env.update(TERMINALS=json.dumps([live_row]), LIVE='idle')
         self.log.write_text('')
         err = self.cli('resume', 'demo-1', code=2)
@@ -3701,7 +3761,7 @@ else:
 
         # Finished, no session id anywhere
         self.env.pop('LIVE', None)
-        finished_row = dict(address='t9', name='demo-build', state='finished', cwd=str(self.tree))
+        finished_row = dict(address='t9', name='demo-1-build', state='finished', cwd=str(self.tree))
         self.env.update(TERMINALS=json.dumps([finished_row]))
         self.log.write_text('')
         err = self.cli('resume', 'demo-1', code=2)
@@ -3803,7 +3863,7 @@ else:
                 'msg': "429 You've reached your monthly Google AI Ultra allowance in third-party apps.",
             },
         })
-        err = self.cli('go', 'demo-1', '--name', 'b-limit', '--branch', 'feat/limit', '--from', source, code=1)
+        err = self.cli('go', 'demo-1', '--name', 'demo-1-b-limit', '--branch', 'feat/limit', '--from', source, code=1)
         self.assertIn(house, err)
         self.assertIn('429', err)
         self.assertEqual(sum(c[:2] == ['hc', 'run'] for c in self.calls), 1)
@@ -3821,7 +3881,7 @@ else:
             READY='[{"id":"demo-2","pickup":"unclaimed"}]',
             CAPACITY='{"running":0,"next":["demo-2"]}',
         )
-        self.cli('go', 'demo-2', '--name', 'b-next', '--branch', 'feat/next', '--from', source)
+        self.cli('go', 'demo-2', '--name', 'demo-2-b-next', '--branch', 'feat/next', '--from', source)
         run = [c for c in self.calls if c[:2] == ['hc', 'run']][-1]
         self.assertEqual(run[run.index('--model') + 1], 'anthropic/claude-opus-5-5')  # Anthropic entries come before GPT.
 
@@ -3847,7 +3907,7 @@ else:
             ),
         )
         err = self.cli(
-            'go', 'demo-1', '--name', 'b-agy', '--branch', 'feat/agy',
+            'go', 'demo-1', '--name', 'demo-1-b-agy', '--branch', 'feat/agy',
             '--model', 'agy:gemini-4-neon-medium', '--from', source, code=1,
         )
         self.assertIn('agy:gemini-4-neon-medium', err)
@@ -3868,7 +3928,7 @@ else:
             SCREEN='Error: 429 Too Many Requests\nCurrent model: openai-codex/gpt-6.3-astra\n',
         )
         err = self.cli(
-            'go', 'demo-2', '--name', 'b-pi-screen', '--branch', 'feat/pi-screen',
+            'go', 'demo-2', '--name', 'demo-2-b-pi-screen', '--branch', 'feat/pi-screen',
             '--model', 'openai-codex/gpt-6.3-astra', '--from', source, code=1,
         )
         self.assertIn('openai-codex/gpt-6.3-astra', err)
@@ -3886,7 +3946,7 @@ else:
             SCREEN='Error: 401 unauthorized\nCurrent model: openai-codex/gpt-6.3-astra\n',
         )
         self.cli(
-            'go', 'demo-3', '--name', 'b-auth', '--branch', 'feat/auth',
+            'go', 'demo-3', '--name', 'demo-3-b-auth', '--branch', 'feat/auth',
             '--model', 'openai-codex/gpt-6.3-astra', '--from', source, code=1,
         )
         self.assertFalse((self.root / 'state' / 'dispatch' / 'limited.json').exists())
@@ -4125,7 +4185,7 @@ else:
         self.env.update(
             GET=json.dumps(dict(state='live', status=dict(app='pi', state='error',
                                                           msg=f'{CREDIT_ERROR}\nSee billing for details.'), turn=1,
-                                labels=dict(ticket='demo-1'), cwd=str(self.tree), name='demo-build')),
+                                labels=dict(ticket='demo-1'), cwd=str(self.tree), name='demo-1-build')),
             SCREEN=f'{CREDIT_ERROR}\n───── /tmp ─\n─────\nCurrent model: anthropic/claude-sonnet-5-5',
             AFTER_MODEL='Current model: openai-codex/gpt-6.2-sol',
         )
@@ -4168,7 +4228,7 @@ else:
         template = (SCRIPT.parents[1]/'brief-template.md').read_text()
         source.write_text(''.join(f'## {name}\n{NONE if name == "Design" else name}\n'
                                   for name in re.findall(r'<<FILL: (.*?)>>', template)))
-        result = subprocess.run([sys.executable, SCRIPT, 'go', 'demo-1', '--name', 'demo-build', '--branch',
+        result = subprocess.run([sys.executable, SCRIPT, 'go', 'demo-1', '--name', 'demo-1-build', '--branch',
                                  'feat/demo-1-launch', '--from', source], env=self.env, cwd=self.repo,
                                 capture_output=True, text=True, timeout=20)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -4182,7 +4242,7 @@ else:
         self.prepare()
         text = self.loop.read_text()
         self.assertIn(old, text)
-        self.assertIn('- Build name: demo-build\n', text)
+        self.assertIn('- Build name: demo-1-build\n', text)
         self.assertNotIn('old-build', text.replace(old, ''))
         self.assertEqual(self.stages()[-2:], [('start', 'select', 'allowed'), ('select', 'prepare', 'allowed')])
 
