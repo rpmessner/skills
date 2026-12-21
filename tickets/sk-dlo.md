@@ -2,7 +2,7 @@
 id: sk-dlo
 title: "Build names follow one pattern across projects"
 type: task
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-20
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-20
+close_reason: "Merged in PR #286: new builds are named <ticket id>-<slug> (the id keeps its dot), refused early with the pattern and a ticket example; running builds and explicit --worktree paths keep their names."
+stage: "end"
 ---
 
 ## For you

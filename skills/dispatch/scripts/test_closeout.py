@@ -1234,7 +1234,7 @@ class CloseoutTest(unittest.TestCase):
         template = (SCRIPT.parents[1]/'brief-template.md').read_text()
         fills.write_text(''.join(f'## {heading}\n{pick if heading == "Design" else heading}\n'
                                  for heading in re.findall(r'<<FILL: (.*?)>>', template)))
-        go = ('go', 'x-1', '--name', 'build', '--branch', 'feat/demo', '--from', str(fills))
+        go = ('go', 'x-1', '--name', 'x-1-build', '--branch', 'feat/demo', '--from', str(fills))
         loop = self.docs/'loop.md'
         previous = loop.read_text()
         self.assertIn('closeout.py retire x-1 --design-round', self.launch(*go, code=2))
@@ -1244,7 +1244,8 @@ class CloseoutTest(unittest.TestCase):
         self.assertIn('archived as archive/feat/demo', self.cli('retire', 'x-1', '--design-round'))
         self.assertEqual(self.git(self.repo, 'rev-parse', 'refs/heads/archive/feat/demo'), tip)
         self.assertEqual(self.launch(*go).splitlines()[-1], 't1')
-        self.assertEqual((self.tree/'code').read_text(), 'old')
+        # The after-pick build gets the default sibling folder named for it.
+        self.assertEqual((self.root/'x-1-build'/'code').read_text(), 'old')
         self.assertEqual(self.stage_log()[-1]['to'], 'build')
         self.assertEqual(json.loads(self.terms.read_text())[0]['state'], 'live')
 
@@ -1259,7 +1260,9 @@ class CloseoutTest(unittest.TestCase):
 
     def test_retire_keeps_a_live_answered_design_round(self):
         self.answered_round()
-        self.terms.write_text(json.dumps(self.terminals))
+        launched = json.loads(self.terms.read_text())
+        launched[0]['state'] = 'live'
+        self.terms.write_text(json.dumps(launched))
         terms = self.terms.read_text()
         refusal = self.cli('retire', 'x-1', '--design-round', code=2)
         self.assertIn('live terminal t1', refusal)
