@@ -484,7 +484,7 @@ def _locked_loop(ticket):
         yield record, text
 
 
-def _append_entry(ticket, make_entry, *, make_check=None):
+def _append_entry(ticket, make_entry, *, make_check=None, existing_event=None):
     """Append under the loop lock, keeping a review check and its move in the same write.
     Confirm the docket stage before appending. If the append fails after docket moves,
     retry that move without setting docket again."""
@@ -500,6 +500,10 @@ def _append_entry(ticket, make_entry, *, make_check=None):
                 hint = (f'; if a change to {docket_stage} was half written, finish it first: '
                         f'loop_record.py stage {ticket} --to {docket_stage} --reason R --evidence E --foreman ADDR')
             raise ValueError(f'docket stage {docket_stage!r} does not match last logged stage {current!r}{hint}')
+        if existing_event:
+            prior = existing_event(entries, entry)
+            if prior is not None:
+                return prior
         new_entries = [make_check(current), entry] if make_check else [entry]
         if entry['kind'] == 'stage' and not (entries and half_written):
             _set_docket_stage(ticket, docket_stage, entry['to'])
@@ -554,7 +558,44 @@ def record_stage(ticket, to, *, reason, evidence, foreman, head=None, review=Non
 HOLD_CAUSES = ('missing-rule', 'timeout', 'result-unknown', 'agent-failed', 'launch-failed',
                'install-failed', 'usage-limit', 'rebuild', 'owner')
 RECOVERY_OUTCOMES = ('resume', 'owner', 'abandon')
-EVENT_DETAILS = {'hold': ('cause', 'state', 'fact', 'recovery'), 'recovery': ('outcome', 'resume_at')}
+EVENT_DETAILS = {'hold': ('cause', 'state', 'fact', 'recovery'), 'recovery': ('outcome', 'resume_at'),
+                 'hold-recovery': ('hold_index', 'recovery')}
+
+
+def _link_hold(holds, receipt):
+    index = receipt['hold_index']
+    if type(index) is not int or index not in holds:
+        raise ValueError(f'no earlier hold at stage-log index {index!r}')
+    prior = holds[index].get('recovery')
+    address = receipt['recovery']
+    if prior is not None and prior != address:
+        raise ValueError(f'hold at stage-log index {index} already names {prior}')
+    holds[index] = dict(holds[index], recovery=address)
+
+
+def _hold_receipts(entries):
+    holds, receipts = {}, {}
+    for index, entry in enumerate(entries, 1):
+        if entry.get('kind') != 'event':
+            continue
+        if entry['event'] == 'hold':
+            holds[index] = entry
+        elif entry['event'] == 'hold-recovery':
+            _link_hold(holds, entry)
+            receipts[entry['hold_index']] = entry
+    return holds, receipts
+
+
+def read_holds(text):
+    """Return holds keyed by one-based Stage log index, with recovery receipts applied."""
+    holds, _ = _hold_receipts(parse_stage_log(text))
+    return holds
+
+
+def _existing_hold_recovery(entries, entry):
+    holds, receipts = _hold_receipts(entries)
+    _link_hold(holds, entry)
+    return receipts.get(entry['hold_index'])
 
 
 def record_event(ticket, event, *, foreman, reason=None, evidence=None, legacy=False, **details):
@@ -582,18 +623,28 @@ def record_event(ticket, event, *, foreman, reason=None, evidence=None, legacy=F
             required.append('resume_at')
         elif 'resume_at' in fields:
             raise ValueError('resume_at is only for recovery outcome resume')
+    if event == 'hold-recovery':
+        required = ['hold_index', 'recovery']
     for key, value in (('reason', reason), ('evidence', evidence)):
         if value is not None:
             fields[key] = _note(key, value)
     missing = [key for key in required if key not in fields]
     if missing:
         raise ValueError(f'{event} event requires {", ".join(missing)}')
+    existing_event = None
+    if event == 'hold-recovery':
+        if not re.fullmatch(r'[1-9][0-9]*', fields['hold_index']):
+            raise ValueError('--hold-index must be a positive Stage log index')
+        if not re.fullmatch(r'[A-Za-z0-9][\w./:-]*', fields['recovery']):
+            raise ValueError('--recovery must be an hc address')
+        fields['hold_index'] = int(fields['hold_index'])
+        existing_event = _existing_hold_recovery
     check_coordinator(foreman)
 
     def make(current):
         return {'at': utc_now(), 'kind': 'event', 'event': event, 'stage': current,
                 'foreman': foreman, **fields}
-    return _append_entry(ticket, make)
+    return _append_entry(ticket, make, existing_event=existing_event)
 
 
 # docs/specs/factory-runner.md, decision 23
@@ -890,17 +941,17 @@ def main():
     stg.add_argument('--head', help='full SHA for a review check or a head-bound stage move')
     stg.add_argument('--review-result', choices=CHECK_RESULTS['review'])
     stg.add_argument('--review-evidence')
-    evt = commands.add_parser('event', help='log a fallback, recovery, hold or needs-coordinator event')
+    evt = commands.add_parser('event', help='append a stage-log event')
     evt.add_argument('ticket')
-    evt.add_argument('event', nargs='?', help='hold, recovery, fallback or needs-coordinator')
+    evt.add_argument('event', nargs='?', help='hold, hold-recovery, recovery, fallback or needs-coordinator')
     evt.add_argument('--event', dest='legacy_event', help='legacy event syntax')
     evt.add_argument('--reason')
     evt.add_argument('--evidence')
     evt.add_argument('--foreman', default=os.environ.get('HC_TERMINAL_ID', ''),
                      help='live hc address of the foreman (default: current terminal)')
-    for keys in EVENT_DETAILS.values():
-        for key in keys:
-            evt.add_argument('--' + key.replace('_', '-'))
+    for key in dict.fromkeys(key for keys in EVENT_DETAILS.values() for key in keys):
+        evt.add_argument('--' + key.replace('_', '-'),
+                         help='one-based Stage log row of the hold' if key == 'hold_index' else None)
     run = commands.add_parser('runner', help='append a watch, agent or result record')
     run.add_argument('ticket')
     run.add_argument('kind')
