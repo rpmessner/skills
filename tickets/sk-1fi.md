@@ -2,7 +2,7 @@
 id: sk-1fi
 title: "retire keeps a research build's ticket open on its review question"
 type: bug
-status: open
+status: in_progress
 priority: 2
 parent: null
 blocked_by: []
@@ -13,7 +13,7 @@ labels: []
 created: 2026-12-19
 closed: null
 close_reason: null
-stage: "publish"
+stage: "review"
 ---
 
 ## For you
@@ -39,3 +39,4 @@ No
 
 ## Notes
 - 2026-12-19 docket: Backlog: Created without an approved epic
+- 2026-12-21 user: 2026-12-21 coordinator t5c8: claimed by hand for the existing build t369 (inherited, PR 263 open and conflicting, never reviewed). Merge round sent; review follows its report.
