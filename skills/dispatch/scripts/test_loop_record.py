@@ -799,6 +799,88 @@ else:
             'worker': 'reviewer', 'path': '~/dev/example/builds/demo-1/review.md', 'outcome': 'pass',
         })
 
+    def test_runner_relay_receipts_accept_only_their_exact_fields(self):
+        details = {'relay_id': 'answerer-7', 'terminal': 't2'}
+        self.stage_cmd('select')
+        stage_log = self.logged()
+        self.log.write_text('')
+        for kind in ('relay_attempt', 'relay_delivered'):
+            with self.subTest(kind=kind):
+                before = self.loop.read_bytes()
+                error = self.runner_cmd(kind, dict(details, answer='not recorded'), code=2)
+                self.assertIn(f'unexpected fields for {kind}: answer', error)
+                self.assertEqual(self.loop.read_bytes(), before)
+                error = self.runner_cmd(kind, {'relay_id': 'answerer-7'}, code=2)
+                self.assertIn(f'{kind} runner record requires terminal', error)
+                error = self.runner_cmd(kind, dict(details, relay_id=7), code=2)
+                self.assertIn('relay_id must be str', error)
+                self.assertEqual(self.loop.read_bytes(), before)
+                self.assert_runner_append(kind, details)
+        self.assertEqual(self.logged(), stage_log)
+        self.assertEqual(self.docket_stage(), 'select')
+        self.assertEqual([json.loads(line) for line in self.log.read_text().splitlines()],
+                         [['docket', 'doc', 'path', 'loop', 'demo-1']] * 2)
+
+    def test_runner_replay_distinguishes_unsent_ambiguous_and_delivered(self):
+        answer = {'relay_id': 'answerer-7', 'terminal': 't2'}
+        other = {'relay_id': 'answerer-8', 'terminal': 't2'}
+
+        def replay(relay_id):
+            return loop_record.relay_status(self.loop.read_text(), relay_id)
+
+        self.assertEqual(replay('answerer-7'), 'unsent')
+        self.runner_cmd('relay_attempt', answer)
+        self.assertEqual(replay('answerer-7'), 'ambiguous')
+        self.runner_cmd('relay_attempt', other)
+        self.runner_cmd('relay_delivered', other)
+        self.assertEqual(replay('answerer-7'), 'ambiguous')
+        self.assertEqual(replay('answerer-8'), 'delivered')
+        self.runner_cmd('relay_delivered', answer)
+        self.assertEqual(replay('answerer-7'), 'delivered')
+
+    def test_runner_refuses_to_repeat_an_attempt_or_confirm_the_wrong_send(self):
+        answer = {'relay_id': 'answerer-7', 'terminal': 't2'}
+
+        def refused(kind, details, why):
+            before = self.loop.read_bytes()
+            self.assertIn(why, self.runner_cmd(kind, details, code=2))
+            self.assertEqual(self.loop.read_bytes(), before)
+
+        refused('relay_delivered', answer, 'relay is unsent')
+        self.runner_cmd('relay_attempt', answer)
+        replacement = dict(answer, terminal='t3')
+        refused('relay_attempt', replacement, 'relay is ambiguous')
+        refused('relay_delivered', replacement, 'does not match attempt')
+        self.runner_cmd('relay_delivered', answer)
+        refused('relay_attempt', answer, 'relay is delivered')
+        refused('relay_delivered', answer, 'relay is delivered')
+
+    def test_runner_replay_rejects_a_delivery_without_its_attempt(self):
+        self.loop.write_text(BASE_LOOP + '- Runner: ' + json.dumps({
+            'kind': 'relay_delivered', 'at': '2026-12-21T10:00:00Z',
+            'relay_id': 'answerer-7', 'terminal': 't2',
+        }) + '\n')
+        with self.assertRaisesRegex(ValueError, 'relay is unsent'):
+            loop_record.relay_status(self.loop.read_text(), 'answerer-7')
+
+    def test_runner_does_not_report_success_when_a_relay_receipt_cannot_sync(self):
+        answer = {'relay_id': 'answerer-7', 'terminal': 't2'}
+        for kind, status in [('relay_attempt', 'ambiguous'), ('relay_delivered', 'delivered')]:
+            with self.subTest(kind=kind):
+                def fail_sync(fd):
+                    self.assertEqual(os.fstat(fd).st_ino, self.loop.stat().st_ino)
+                    self.assertEqual(loop_record.relay_status(self.loop.read_text(), answer['relay_id']), status)
+                    raise OSError('sync failed')
+
+                cwd = Path.cwd()
+                os.chdir(self.repo)
+                try:
+                    with patch.dict(os.environ, self.env), patch.object(os, 'fsync', side_effect=fail_sync):
+                        with self.assertRaisesRegex(OSError, 'sync failed'):
+                            loop_record.record_runner('demo-1', kind, answer)
+                finally:
+                    os.chdir(cwd)
+
     def test_runner_refuses_missing_fields_for_each_kind(self):
         for kind, missing in [('watch', 'runner_to'), ('agent', 'inputs'), ('result', 'path')]:
             with self.subTest(kind=kind):
@@ -819,10 +901,19 @@ else:
         self.assertEqual(self.loop.read_text(), BASE_LOOP)
 
     def test_runner_refuses_fields_outside_its_schema(self):
-        error = self.runner_cmd('result', {'worker': 'reviewer', 'path': 'review.md', 'outcome': 'pass',
-                                           'at': 'not-the-write-time'}, code=2)
-        self.assertIn('unexpected fields for result: at', error)
-        self.assertEqual(self.loop.read_text(), BASE_LOOP)
+        records = {
+            'watch': {'entry_at': '2026-12-19T10:00:00Z', 'from': 'start', 'coordinator_to': 'select',
+                      'runner_to': None, 'agree': False, 'facts': [], 'runner_version': '0.1.0',
+                      'factory_digest': 'digest'},
+            'agent': {'worker': 'reviewer', 'harness': 'pi', 'model': 'openai-codex/gpt-6.2-sol',
+                      'terminal': 't99', 'round': 2, 'head': 'a' * 40, 'inputs': []},
+            'result': {'worker': 'reviewer', 'path': 'review.md', 'outcome': 'pass'},
+        }
+        for kind, details in records.items():
+            with self.subTest(kind=kind):
+                error = self.runner_cmd(kind, dict(details, at='not-the-write-time'), code=2)
+                self.assertIn(f'unexpected fields for {kind}: at', error)
+                self.assertEqual(self.loop.read_text(), BASE_LOOP)
 
     def test_runner_cannot_append_while_the_loop_is_locked(self):
         with self.loop.open('r+') as locked:

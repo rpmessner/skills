@@ -905,6 +905,17 @@ else:
         self.assertEqual(self.loop.read_bytes(), before)
         self.assertFalse((self.docs / 'brief-r2.md').exists())
 
+    def test_real_build_refuses_a_round_brief_with_mockups_only(self):
+        self.env.update(MARKED='demo-1', QUESTION=json.dumps(QUESTION))
+        self.park(design=LINE)
+        self.brief = Path(self.cli('round', 'demo-1'))
+        self.fill('Design round: mockups only')
+        self.log.write_text('')
+
+        self.unchanged('start', 'Design: expected')
+        self.assertIn('- Design: ' + LINE + '\n', self.loop.read_text())
+        self.assertFalse(any(c[:2] in (['hc', 'run'], ['hc', 'send']) for c in self.calls))
+
     def test_round_rechecks_head(self):
         self.park()
         self.brief = Path(self.cli('round', 'demo-1'))
@@ -1972,10 +1983,10 @@ else:
                     status=self.git('status', '--porcelain', cwd=self.tree),
                     diff=self.git('diff', cwd=self.tree))
 
-    def brief_source(self):
+    def brief_source(self, design=NONE):
         template = (SCRIPT.parents[1] / 'brief-template.md').read_text()
         source = self.root / 'fills.md'
-        source.write_text('\n'.join(f'## {name}\n{NONE if name == "Design" else name + " filled"}'
+        source.write_text('\n'.join(f'## {name}\n{design if name == "Design" else name + " filled"}'
                                    for name in re.findall(r'<<FILL: (.*?)>>', template)))
         return source
 
@@ -2096,7 +2107,32 @@ else:
         self.assertNotIn('Launch:', self.loop.read_text())
         self.assertEqual(self.cli('start', 'demo-1'), 't9')
         self.assertIn('- Design: Design round: mockups only', self.loop.read_text())
-        self.unchanged('round', 'design round')
+
+    def test_round_starts_after_a_finished_design_round(self):
+        self.env['MARKED'] = 'demo-1'
+        self.park(design='Design round: mockups only')
+        self.env['TERMINALS'] = '[{"address":"t9","name":"demo-1-build","state":"finished"}]'
+        source = self.root / 'findings.md'
+        source.write_text('## This round\nRevise the mockups.')
+
+        self.assertEqual(self.cli('round', 'demo-1', '--from', source).splitlines()[-1], 't10')
+        self.assertIn('## Design\nDesign round: mockups only\n', (self.docs / 'brief-r2.md').read_text())
+        self.assertIn('- Design: Design round: mockups only\n', self.loop.read_text())
+        self.assertEqual(self.docket_stage(), 'design')
+
+    def test_round_sends_findings_to_an_idle_design_round(self):
+        self.env['MARKED'] = 'demo-1'
+        self.live_build('idle', design='Design round: mockups only')
+        self.slots()
+        self.grants(('demo-1', 'fix_round', '2099-01-01T00:00:00Z'))
+        source = self.root / 'findings.md'
+        source.write_text('## This round\nRevise the mockups.')
+
+        self.assertEqual(self.cli('round', 'demo-1', '--from', source).splitlines()[-1], 't9')
+        brief = self.docs / 'brief-r2.md'
+        self.assertIn('## Design\nDesign round: mockups only\n', brief.read_text())
+        self.assertEqual([c for c in self.calls if c[:2] in (['hc', 'run'], ['hc', 'send'])],
+                         [['hc', 'send', 't9', self.prompt(brief)]])
 
     def test_design_round_brief_names_evidence_path(self):
         self.prepare()
@@ -4281,6 +4317,61 @@ else:
         self.assertIn('- Build name: demo-1-build\n', text)
         self.assertNotIn('old-build', text.replace(old, ''))
         self.assertEqual(self.stages()[-2:], [('start', 'select', 'allowed'), ('select', 'prepare', 'allowed')])
+
+    def test_prepare_real_build_preserves_design_runner_receipts_in_order(self):
+        self.retired_loop(('start', 'select'), ('select', 'prepare'), ('prepare', 'design'))
+        receipts = [
+            '- Runner: {"kind":"agent", "worker":"reviewer", "terminal":"t8", "round":1}',
+            '- Runner: {"kind":"result", "worker":"reviewer", "outcome":"pass"}',
+            '- Runner: {"kind":"future_receipt", "round":1}',
+        ]
+        with self.loop.open('a') as record:
+            record.write('\n'.join(receipts) + '\n')
+
+        self.prepare()
+
+        self.assertEqual([line for line in self.loop.read_text().splitlines() if line.startswith('- Runner: ')],
+                         receipts)
+
+    def test_split_real_build_after_pick_takes_ranked_slot_before_prepare(self):
+        self.retired_loop(('start', 'select'), ('select', 'prepare'), ('prepare', 'design'))
+        before = self.loop.read_bytes()
+        self.env.update(MARKED='demo-1', QUESTION=json.dumps(QUESTION),
+                        READY='[{"id":"demo-1","pickup":"waiting_for_slot"}]')
+        self.slots('{"state":"waiting"}')
+        source = self.brief_source(LINE)
+
+        self.assertIn('waiting for a slot', self.prepare('--from', source, code=2))
+        ask = ['ask', 'demo-1', 'after_pick', '--json']
+        self.assertEqual(self.slot_calls(), [ask])
+        self.assertEqual(self.loop.read_bytes(), before)
+        self.assertFalse(self.tree.exists())
+        self.assertFalse(self.brief.exists())
+
+        self.log.write_text('')
+        self.slots()
+        self.env['GRANT_AFTER_ASK'] = json.dumps(dict(running=0, next=[], granted=[
+            dict(ticket='demo-1', job='after_pick', expires='2099-01-01T00:00:00Z')]))
+        self.prepare('--from', source)
+        self.assertEqual(self.slot_calls(), [ask])
+        self.assertIn('<<FILL: Design>>', self.brief.read_text())
+        self.assertFalse(any(call[:2] == ['hc', 'run'] for call in self.calls))
+        self.cli('fill', 'demo-1', '--from', source)
+        self.assertEqual(self.cli('start', 'demo-1'), 't9')
+        self.assertEqual(self.slot_calls(), [ask])
+        self.assertEqual(self.stages()[-1], ('design', 'build', 'allowed'))
+
+    def test_split_mockup_revision_does_not_ask_for_after_pick(self):
+        self.retired_loop(('start', 'select'), ('select', 'prepare'), ('prepare', 'design'))
+        self.env.update(MARKED='demo-1', READY='[{"id":"demo-1","pickup":"granted"}]')
+        self.slots()
+        self.grants(('demo-1', 'design_round', '2099-01-01T00:00:00Z'))
+        source = self.brief_source('Design round: mockups only')
+
+        self.prepare('--from', source)
+        self.cli('fill', 'demo-1', '--from', source)
+        self.assertEqual(self.cli('start', 'demo-1'), 't9')
+        self.assertEqual(self.slot_calls(), [])
 
     def test_real_build_after_a_design_round_logs_design_to_build(self):
         self.retired_loop(('start', 'select'), ('select', 'prepare'), ('prepare', 'design'))

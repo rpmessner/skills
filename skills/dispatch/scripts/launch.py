@@ -140,7 +140,7 @@ def check_retired(ticket, loop, terminals, checkout, *, after_pick_granted=False
         if after_pick_granted and fields['Design'] == [DESIGN_ROUND]:
             command = shlex.join(['python3', str(Path(__file__).resolve().with_name('closeout.py')),
                                   'retire', ticket, '--design-round'])
-            raise ValueError(f'{ticket}: retire the existing design round first: {command}; then rerun go')
+            raise ValueError(f'{ticket}: retire the existing design round first: {command}; then rerun the same command')
         raise ValueError(f'inspect existing build: {loop}')
     return previous
 
@@ -717,6 +717,7 @@ FACTORY_STEPS = {
     ('merged', 'merge-approval'): ('integrate', 'close-out'),  # Merged through the queue or a hand-over.
     ('merged', 'integrate'): ('close-out',),
     ('retired', 'close-out'): ('end',),
+    ('retired design round', 'prepare'): ('end',),  # Discarded before entering design.
     ('abandoned', '*'): ('end',),
     ('abandoned', 'end'): (),
 }
@@ -995,9 +996,9 @@ def prepare(args, project, *, after_pick_granted=False):
             for line in design:
                 note(record, 'Design', line)
         if previous is not None:
-            # The stage log is append-only across the ticket's builds; only the build fields restart.
+            # Stage history and runner receipts outlive individual builds of the ticket.
             record.write(''.join(line + '\n' for line in previous.splitlines()
-                                 if line.startswith(loop_record.STAGE_LOG_PREFIX)))
+                                 if line.startswith((loop_record.STAGE_LOG_PREFIX, loop_record.RUNNER_LOG_PREFIX))))
     if args.self:
         print(tree)
         return
@@ -1221,8 +1222,6 @@ def prepared(ticket, event):
             terminal = fields.get('Terminal', '').split()
             if not terminal or not re.fullmatch(r't[0-9a-z]+', terminal[0]):
                 raise ValueError(f'no valid Terminal; inspect {loop}')
-            if event == 'round' and DESIGN_ROUND in fields['Design']:
-                raise ValueError(f'design round; inspect {loop}')
             _, live = available(fields['Build name'], tickets, Path(fields['Worktree']), previous=terminal[0])
             if live and event in ('restart', 'resume'):
                 raise ValueError(f'recorded terminal {live} is still live')
@@ -1750,7 +1749,8 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
                        '--dangerously-skip-permissions', '-i', prompt]
         else:
             run_cmd = ['pi', '--model', model_name, prompt]
-        approved = check_approval(design, tickets, launching=not resuming, records=False)
+        approved = check_approval(design, tickets, launching=not resuming or fields['Design'] == [DESIGN_ROUND],
+                                  records=False)
         live_model = None
         if effect == 'send' and moving:
             if recorded_harness != 'pi' or harness != 'pi':
@@ -2358,7 +2358,8 @@ def main():
     prep.add_argument('--design', action='append', help=f'with --self: none, specified, round or repeat {DESIGN_FORM}')
     go = commands.add_parser('go', parents=[prep], help='prepare, fill and start (prepare only for --self)')
     go.add_argument('--from', dest='source', type=Path, help='fills file, required unless --self')
-    commands.add_parser('prepare', parents=[prep], help='prepare a worktree without starting')
+    prepare_cmd = commands.add_parser('prepare', parents=[prep], help='prepare a worktree without starting')
+    prepare_cmd.add_argument('--from', dest='source', type=Path, help='fills file for after-pick admission; does not fill')
     fill_cmd = commands.add_parser('fill', help='fill or retry a prepared brief')
     fill_cmd.add_argument('--from', dest='source', required=True, type=Path)
     brief_cmd = commands.add_parser('brief', help='brief a coordinator --self build so start runs it in place')
@@ -2399,12 +2400,14 @@ def main():
     if args.command in ('prepare', 'go'):
         if args.command == 'go' and not args.self and not args.source:
             go.error('--from is required for a build')
+        if args.command == 'prepare' and args.self and args.source is not None:
+            prepare_cmd.error('--from is only for a worker build')
         if not all(re.fullmatch(r'[a-zA-Z0-9][\w.-]*', ticket) for ticket in [args.ticket, *args.also]):
             raise ValueError('invalid ticket')
         if not re.fullmatch(re.escape(args.ticket) + r'-[a-z0-9]+(?:-[a-z0-9]+)*', args.name):
             raise ValueError(f'expected build name <ticket id>-<slug> with a lowercase kebab-case slug, '
                              f'for example {args.ticket}-build')
-        ranked_slots = (args.self or args.command == 'go') and slots_supported()
+        ranked_slots = (args.self or args.source is not None) and slots_supported()
         if args.self and ranked_slots:
             mockups = args.design in (['round'], [DESIGN_ROUND])
             capacity = read_capacity(args.ticket)
@@ -2421,7 +2424,7 @@ def main():
                 raise
             checked_model = None
         else:
-            picked = (ranked_slots and args.command == 'go' and after_pick(args.ticket)
+            picked = (ranked_slots and args.source is not None and after_pick(args.ticket)
                       and brief_design(args.source.read_text()) != [DESIGN_ROUND])
             if picked:
                 # Ask before prepare writes; a waiting ask changes nothing.
