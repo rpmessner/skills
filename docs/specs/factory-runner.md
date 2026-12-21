@@ -319,7 +319,7 @@ What moves to the runner, from that evidence:
     | 31 | merging | merge_verified (runner) | | closing | `sync-main.py`; `closeout.py install` |
     | 32 | closing | evidence_written (agent) | | closing | `closeout.py retire --close`; start follow-up; records PR (decision 24) |
     | 33 | closing | retired (runner) | | done | |
-    | 34 | any but waiting and the end states | abandoned (owner) | | abandoned | log end; `retire --keep` |
+    | 34 | any but waiting and the end states | abandoned (owner) | | abandoned | log `end`; `closeout.py retire T --keep REASON --abandon` with the owner's abandonment reason. Create no ask or hold. |
     | 35 | any but waiting and the end states | no row; timeout; result unknown; agent-failed; launch-failed; install-failed; usage limit | | held | log hold; `docket hold`; start recovery |
     | 36 | any but waiting and the end states | owner hold (owner) | | held | no recovery agent |
     | 37 | held | recovery resume (agent) | `resume_at` matches `return_to` | `return_to` | `docket release`; log recovery |

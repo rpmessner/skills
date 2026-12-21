@@ -453,7 +453,7 @@ x-runner:
       to: abandoned
       effects:
         - log_end
-        - retire_keep
+        - retire_keep # closeout.py retire T --keep REASON --abandon; REASON is the owner abandonment reason.
     - from: "*"
       # Fault observations can hold the build even when runner effects are not clear to run.
       event:
@@ -567,6 +567,7 @@ x-house:
     - recovery
     - hold
     - needs-coordinator
+    - hold-recovery
   abandon:
     from: "*"
     to: end
