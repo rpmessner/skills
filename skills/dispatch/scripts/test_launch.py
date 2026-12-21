@@ -231,6 +231,9 @@ elif name == 'docket' and args[:2] == ['slot', 'redeem']:
     grant, = [g for g in json.loads(os.environ['CAPACITY'])['granted'] if g['ticket'] == ticket]
     assert job == grant['job'] and identity == str(grant['admission']['id'])
     pin = dict(grant['admission'])
+    if os.getenv('EDIT_DESIGN_ON_REDEEM'):
+        fills = Path(os.environ['EDIT_DESIGN_ON_REDEEM'])
+        fills.write_text(fills.read_text().replace('None: nothing a user sees changes.', 'Design round: mockups only'))
     if os.getenv('REFRESHED_TIP'):
         pin['tip'] = os.environ['REFRESHED_TIP']
     launch = dict(ticket=ticket, project='demo', job=job, admission=pin)
@@ -2442,6 +2445,17 @@ else:
         self.assertIn(f'- Base: {tip}\n', self.brief.read_text())
         self.assertEqual(self.slot_calls(), [])
         self.assertEqual(self.cli('start', 'demo-1'), 't9')
+
+    def test_go_refuses_a_brief_changed_to_a_different_job_after_redemption(self):
+        source = self.brief_source()
+        self.enforced_grant('new')
+        self.env.update(TRACK_REDEEM='1', EDIT_DESIGN_ON_REDEEM=str(source), MARKED='demo-1',
+                        READY='[{"id":"demo-1","pickup":"needs_design","why":"missing"}]')
+        result = self.go('--from', source, code=2)
+        self.assertIn('redeemed for new, not design_round', result)
+        self.assertEqual(self.slot_calls(), [['redeem', 'demo-1', 'new', '42', '--json'],
+                                             ['launch-failed', 'demo-1', '42', '--json']])
+        self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
 
     def test_checked_self_redeems_once_and_builds_at_returned_tip(self):
         tip = self.upstream_tip()

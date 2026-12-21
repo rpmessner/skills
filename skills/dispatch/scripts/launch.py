@@ -1645,6 +1645,7 @@ class LaunchPermit:
     def __init__(self, ticket):
         self.ticket = ticket
         self.pin = None
+        self.job = None
         self.receipt = None
         self.state = 'unchecked'
 
@@ -1666,6 +1667,7 @@ class LaunchPermit:
                         row['ticket'] == self.ticket for row in capacity.get('launching', [])):
                     self.forget_receipt()
             raise
+        self.job = grant['job'] if self.pin else None
         event = 'self' if as_self else 'checked' if self.pin else 'legacy'
         self.state = PERMIT_STEPS[self.state, event]
 
@@ -2012,18 +2014,26 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
                                  'switch harness in place; ask Ryan')
             live_model = fallback.screen(live, fallback.catalog())[0]
         instruct.check_stops(tickets)  # Do not change Design on a refused start.
-        if ranked_slots and permit.pin is None:
-            capacity = read_capacity(ticket)
+        if ranked_slots or permit.pin is not None:
             if resuming:
-                grant = slot_ask(ticket, 'step_up' if moving else 'fix_round', capacity)
+                job = 'step_up' if moving else 'fix_round'
             elif restart or adopted:
-                grant = slot_ask(ticket, 'resume', capacity)
+                job = 'resume'
             elif not mockups and after_pick(ticket, loop_text):
-                grant = slot_ask(ticket, 'after_pick', capacity)
+                job = 'after_pick'
             else:
-                grant = grant_for(capacity, ticket)
-                require_grant(ticket, 'design_round' if mockups else 'new', grant)
-            permit.redeem(grant)
+                job = 'design_round' if mockups else 'new'
+            if permit.pin is not None:
+                if permit.job != job:
+                    raise ValueError(f'{ticket}: redeemed for {permit.job}, not {job}; {SLOT_RETRY}')
+            else:
+                capacity = read_capacity(ticket)
+                if job in ('new', 'design_round'):
+                    grant = grant_for(capacity, ticket)
+                    require_grant(ticket, job, grant)
+                else:
+                    grant = slot_ask(ticket, job, capacity)
+                permit.redeem(grant)
         permit.check_tip(tree, head, fresh=not (resuming or restart or adopted))
         if restart:
             if design != fields['Design']:
