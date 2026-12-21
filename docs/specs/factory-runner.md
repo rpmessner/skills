@@ -165,6 +165,16 @@ What moves to the runner, from that evidence:
     runner reads the file when Herdr reports the agent's turn ended. An agent that ends without a valid
     result file holds the build with cause `agent-failed`.
 
+    **Answerer result (rows 14–16):** The result file contains one JSON object with exactly the keys
+    for its outcome:
+    - `{"outcome":"answered","answer":"<answer>","citation":"<approved path or ticket reference>"}`
+      uses nonblank strings and cites the relevant section when available.
+    - `{"outcome":"owner","question_id":"<filed Docket question ID>"}` names the `text` question filed
+      on the build's ticket. The runner checks the question belongs to that ticket and relays
+      `answer.write` only when the question is answered.
+
+    `validate_result.py answerer <file>` checks the shape only and prints the validated object as JSON.
+
 ### Where it lives and how it is checked
 
 11. **(owner, sk-q-6ecfcbdaf8207800, superseding Q7 sk-q-1c2e20a9e9e018e6)** The runner lives in the
@@ -281,7 +291,8 @@ What moves to the runner, from that evidence:
     Event sources: **runner** (the result of its own effect), **agent** (a result file), **owner**
     (docket), **world** (Herdr, GitHub, docket records). Every runner-sourced row also has the guard
     `clear`: the repo is driving, not parked, and has no live repo coordinator or owner hold on the
-    ticket, read again just before the effect.
+    ticket, read again just before the effect. On `merge_failed`, run `closeout.py regate` once and
+    use the same result to choose between rows 29 and 30.
 
     | # | From | Event (source) | Guard | To | Effects |
     | --- | --- | --- | --- | --- | --- |
@@ -313,8 +324,8 @@ What moves to the runner, from that evidence:
     | 26 | publishing | gate_failed or conflict (runner) | | reviewing | log review; start reviewer with the log |
     | 27 | awaiting_approve | approved (owner: Approve on this head) | Approve names the current head | merging | `closeout.py approved`; run the printed merge through the guard (decision 31) |
     | 28 | awaiting_approve | head_changed or sent_back (world) | | reviewing | log review; start reviewer |
-    | 29 | merging | merge_failed (runner) | regate passes | merging | `closeout.py regate`, then `approved` again |
-    | 30 | merging | merge_failed (runner) | regate fails | reviewing | log review; start reviewer |
+    | 29 | merging | merge_failed (runner) | `closeout.py regate` result: pass | merging | `closeout.py approved` again |
+    | 30 | merging | merge_failed (runner) | `closeout.py regate` result: fail | reviewing | log review; start reviewer |
     | 31 | merging | merge_verified (runner) | | closing | `sync-main.py`; `closeout.py install` |
     | 32 | closing | evidence_written (agent) | | closing | `closeout.py retire --close`; start follow-up; records PR (decision 24) |
     | 33 | closing | retired (runner) | | done | |
