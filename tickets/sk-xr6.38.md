@@ -13,7 +13,7 @@ labels: []
 created: 2026-12-20
 closed: null
 close_reason: null
-stage: "integrate"
+stage: "publish"
 ---
 
 ## For you
@@ -43,3 +43,5 @@ No
 - pull and head must match the row's existing "URL at SHA" evidence.
 - Take the pins from the successful publication itself, never from a later head.
 - Older rows without pull_pin stay valid. Docket reads their target and base as unknown.
+- 2026-12-21 user: [instruction 5c157cd9d7bb] PR 302 (sk-xr6.38, head 89bee55) conflicts with main (GitHub mergeable_state dirty). The owner approved that head at 19:13Z and then sent it back for the conflicts. The window saved the send-back at 19:49:38Z with delivery "local" (no coordinator told), the same as PR 298 (docket-jh1). Please merge main into the branch, resolve the conflict and republish. The new head will need fresh approval unless docket reports approval_carried.
+- 2026-12-21 user: [instruction 5c157cd9d7bb acting] conflict already resolved in merge commit 28d147a (kept both imports in test_closeout.py; 4 focused tests pass); republish repub5-38 (t5v8) is gating that head; old head 89bee55 was not merged
