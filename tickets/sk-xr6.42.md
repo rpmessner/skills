@@ -2,7 +2,7 @@
 id: sk-xr6.42
 title: "approved --pull on a recorded build's PR logs no approval stage row"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-20
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-21
+close_reason: "Merged in PR 290 at ccb44ff: approved --pull on a recorded build PR logs the pinned merge-approval -> integrate row and typed receipt; all nine gates passed at the published head."
+stage: "end"
 ---
 
 ## For you
