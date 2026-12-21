@@ -9,7 +9,7 @@ read (which can lift a project pause). stdout is JSON:
                     never wayfinder (`wayfinder:*` label) map tickets
   map               Go'd wayfinder tickets and map epics, worked by their map session:
                     never work, slot, outside queue or stalled
-  unreported        stopped builds with a current report but no open PR
+  unreported        stopped builds whose current report still needs review and has no open PR
   send_back         research reports returned for revision (id, question), if any
   stale_holds       duplicate asks, owner holds beside a pull in review, closed targets, cleared limit holds, or rescope holds over an hour old
   limit_holds       holds waiting on an active provider usage limit in limited.json, if any
@@ -32,6 +32,7 @@ import fcntl
 import json
 from pathlib import Path
 import re
+from stat import S_ISREG
 import subprocess
 import sys
 
@@ -47,6 +48,7 @@ from launch import coordinator_scope, owned_ids, scope_flags
 
 # Legacy docket: stalled returned only tickets and skipped notes.
 STOPPED = {'turn_ended', 'build_blocked', 'build_error'}
+REPORT_NAME = re.compile(r'report(-r(?:[2-9]|[1-9][0-9]+))?\.md')
 # in_review: an open pull request with no build terminal; the pull request is the ask.
 # granted: docket-nwi.13 holds a slot for this job; launch.py starts or sends it now.
 PICKUPS = {'unclaimed', 'building', 'held', 'waiting_on_you', 'waiting_for_slot', 'granted', 'needs_design',
@@ -178,7 +180,7 @@ def unreported(tickets, excluded):
             continue
         report = Path(fields['Report'])
         if (report.parent != loop.parent or report.resolve() != report
-                or not re.fullmatch(r'report(?:-r(?:[2-9]|[1-9][0-9]+))?\.md', report.name)
+                or not REPORT_NAME.fullmatch(report.name)
                 or not report.is_file()):
             continue
         if terminals is None:
@@ -258,6 +260,24 @@ def reviewed(ticket):
         return False
     text = loop.read_text()
     return loop_record.reviewed(text, loop_record.current_report(text))
+
+
+def has_newer_review_file(row):
+    report_path = row.get('report')
+    if not isinstance(report_path, str) or not report_path:
+        return False
+    folder = Path.cwd() / 'builds' / row['id']
+    report = Path(report_path)
+    round_name = REPORT_NAME.fullmatch(report.name)
+    if report.parent != folder or not round_name or folder.resolve() != folder:
+        return False
+    review = report.with_name(f'review{round_name[1] or ""}.md')
+    try:
+        review_stat, report_stat = review.lstat(), report.lstat()
+    except OSError:
+        return False
+    return (S_ISREG(review_stat.st_mode) and S_ISREG(report_stat.st_mode)
+            and review_stat.st_mtime_ns > report_stat.st_mtime_ns)
 
 
 def board_limit_holds(report, parked):
@@ -371,7 +391,8 @@ def build_prepared(ticket):
 
 
 def emit(pending, work, outside, needs_design, attention, skipped, reports, stale, finished,
-         limit_holds=(), ready_to_resume=(), maps=(), slot_waits=(), grants=(), questions=None):
+         limit_holds=(), ready_to_resume=(), maps=(), slot_waits=(), grants=(), questions=None,
+         capacity=None):
     work = work or bool(grants)
     reports = [row for row in reports if not publishing(row['id']) and not reviewed(row['id'])]
     send_back = {}
@@ -379,7 +400,13 @@ def emit(pending, work, outside, needs_design, attention, skipped, reports, stal
         if questions is None:
             questions = ticket_rows('question', 'ls')
         send_back = research_send_backs(reports, questions)
-        reports = [row for row in reports if row['id'] not in send_back]
+    waiting = (capacity or {}).get('waiting', [])
+    fix_rounds = set()
+    if isinstance(waiting, list):
+        fix_rounds = {row['ticket'] for row in waiting if isinstance(row, dict)
+                      and row.get('job') == 'fix_round' and isinstance(row.get('ticket'), str)}
+    reports = [row for row in reports if row['id'] not in send_back and row['id'] not in fix_rounds
+               and not has_newer_review_file(row)]
     work = work or bool(send_back)
     waiting_for_slot = [{'id': key, 'prepared': build_prepared(key)} for key in slot_waits]
     print(json.dumps({"pending_instructions": pending, "go_outside_queue": outside, "board": "work" if work else "empty",
@@ -453,7 +480,7 @@ def main():
             return emit(pending, work, report['go_outside_queue'], report['needs_design'],
                         report['needs_attention'], report['skipped_builds'], reports, stale,
                         report['finished_epics'], limit_holds=limit_holds, ready_to_resume=ready_to_resume,
-                        slot_waits=slot_waits, grants=grants)
+                        slot_waits=slot_waits, grants=grants, capacity=capacity)
 
         # Legacy docket: reconstruct the board from the original stalled rows.
         if all_tickets is None:
@@ -535,7 +562,7 @@ def main():
         slot_waits = (key for key, pickup in queued.items() if pickup == 'waiting_for_slot')
         return emit(pending, work, outside, needs_design, attention, skipped, reports, stale, finished,
                     limit_holds=limit_holds, ready_to_resume=ready_to_resume, maps=maps,
-                    slot_waits=slot_waits, grants=grants, questions=questions)
+                    slot_waits=slot_waits, grants=grants, questions=questions, capacity=capacity)
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
         print(f"go-state: {error}", file=sys.stderr)
         return 1
