@@ -913,6 +913,7 @@ else:
                         SCREEN='Error: 429 Too Many Requests\n───── /tmp ─\n─────\n49K (18.0%) • 55 tok/s    gpt-6.3-astra • medium\nBifrost · on',
                         AFTER_MODEL='───── /tmp ─\n─────\nCurrent model: anthropic/claude-opus-5-5\nBifrost · on',
                         AFTER_PIN='Current model: anthropic/claude-opus-5-5\njev: ok  Bifrost · pinned')
+        self.grants(('demo-1', 'resume', '2099-01-01T00:00:00Z'))
 
     def typed_commands(self):
         commands = []
@@ -958,6 +959,136 @@ else:
         self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
         self.assertIn('demo-1 t9 openai-codex/gpt-6.3-astra -> anthropic/claude-opus-5-5: Error: 429 Too Many Requests', self.loop.read_text())
         self.assertIn('- Fallback model: anthropic/claude-opus-5-5', self.loop.read_text())
+
+    def finished_pi_build_with_saved_error(self, error, *, startup=False):
+        self.env['MODELS'] = GPT_LISTING
+        self.prepare('--model', 'anthropic/claude-opus-5-5')
+        self.fill()
+        if startup:
+            self.env['GET'] = json.dumps(dict(state='live', turn=1, status=dict(app='pi', state='error', msg=error)))
+        self.cli('start', 'demo-1', code=1 if startup else 0)
+        old = dict(address='t9', name='demo-build', state='finished', cwd=str(self.tree),
+                   argv=['env', 'DEVSERVE_OWNER=demo-build', 'pi', '--model', 'anthropic/claude-opus-5-5'],
+                   labels={'ticket': 'demo-1'}, turn=4, status=None)
+        self.env.update(ADDRESS='t10', TERMINALS=json.dumps([old]), SLOT='1',
+                        DETAILS=json.dumps({'t9': old, 't10': dict(state='live', turn=0,
+                                                                  status=dict(app='pi', state='idle'))}),
+                        READ_SCREEN='To resume this session: pi --session saved-pi-session')
+        self.grants(('demo-1', 'resume', '2099-01-01T00:00:00Z'))
+        encoded = '--' + str(self.tree).lstrip('/').replace('/', '-') + '--'
+        sdir = self.root/'.pi'/'agent'/'sessions'/encoded
+        sdir.mkdir(parents=True)
+        self.pi_session = sdir/'2026-12-19T00-00-00-000Z_saved-pi-session.jsonl'
+        entries = [dict(type='session', version=3, id='saved-pi-session', cwd=str(self.tree)),
+                   dict(type='message', id='error-msg', parentId=None,
+                        message=dict(role='assistant', stopReason='error', errorMessage=error,
+                                     provider='anthropic', model='claude-opus-5-5'))]
+        self.pi_session.write_text(''.join(json.dumps(entry) + '\n' for entry in entries))
+        self.log.write_text('')
+
+    def test_fallback_resumes_finished_pi_build_on_credit_error(self):
+        self.finished_pi_build_with_saved_error(CREDIT_ERROR)
+        self.git('-c', 'user.name=Test', '-c', 'user.email=test@example.org',
+                 'commit', '-qm', 'already worked', '--allow-empty', cwd=self.tree)
+        work = self.tree/'in-progress.txt'
+        work.write_text('keep this work')
+        head = self.git('rev-parse', 'HEAD', cwd=self.tree)
+        branch = self.git('branch', '--show-current', cwd=self.tree)
+        self.env['GRANT_AFTER_ASK'] = self.env['CAPACITY']
+        self.grants()
+        self.cli('fallback', 'demo-1')
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertEqual(run[run.index('--cwd') + 1], str(self.tree))
+        self.assertEqual(run[run.index('pi'):],
+                         ['pi', '--model', 'openai-codex/gpt-6.2-sol', '--session', 'saved-pi-session'])
+        self.assert_no_github_credentials(run, 'pi')
+        self.assertEqual(self.typed_commands(), [])
+        self.assertEqual([c[2:] for c in self.calls if c[:2] == ['hc', 'send']],
+                         [['t10', 'Continue the interrupted build from where you stopped. Follow the same brief.']])
+        self.assertLess(self.calls.index(['docket', 'slot', 'ask', 'demo-1', 'resume', '--json']), self.calls.index(run))
+        self.assertEqual(self.git('rev-parse', 'HEAD', cwd=self.tree), head)
+        self.assertEqual(self.git('branch', '--show-current', cwd=self.tree), branch)
+        self.assertEqual(work.read_text(), 'keep this work')
+        self.assertIn('- Previous terminal: t9\n- Terminal: t10\n', self.loop.read_text())
+        self.assertIn('- Fallback model: openai-codex/gpt-6.2-sol\n', self.loop.read_text())
+        self.assertEqual(self.events(), [('fallback', 'build')])
+        marks = json.loads((self.root/'state/dispatch/limited.json').read_text())
+        self.assertEqual(set(marks), {'anthropic/claude-haiku-5-5', 'anthropic/claude-sonnet-5-5',
+                                      'anthropic/claude-opus-5-5'})
+        self.assertTrue(all(mark['until'] is None for mark in marks.values()))
+
+    def test_fallback_after_exited_startup_logs_build_once(self):
+        self.finished_pi_build_with_saved_error(CREDIT_ERROR, startup=True)
+        self.assertEqual(self.docket_stage(), 'prepare')
+        self.cli('fallback', 'demo-1')
+        self.assertEqual(self.events(), [('fallback', 'prepare')])
+        self.assertEqual(self.stages().count(('prepare', 'build', 'allowed')), 1)
+        self.assertEqual(self.docket_stage(), 'build')
+
+    def test_fallback_logs_reopened_pi_switch_even_if_continuation_is_refused(self):
+        self.finished_pi_build_with_saved_error(CREDIT_ERROR)
+        self.env['SEND_ERROR'] = '1'
+        self.assertIn('returned non-zero exit status 9', self.cli('fallback', 'demo-1', code=2))
+        self.assertEqual(self.events(), [('fallback', 'build')])
+        self.assertIn('- Previous terminal: t9\n- Terminal: t10\n', self.loop.read_text())
+
+    def test_fallback_refuses_finished_pi_build_with_unrelated_error(self):
+        self.finished_pi_build_with_saved_error('401 authentication failure')
+        before = self.loop.read_text()
+        self.assertIn('inspect stopped build: hc get t9', self.cli('fallback', 'demo-1', code=2))
+        self.assertFalse(any(c[:2] in (['hc', 'run'], ['hc', 'send'], ['hc', 'keys']) for c in self.calls))
+        self.assertEqual(self.loop.read_text(), before)
+        self.assertFalse((self.root/'state/dispatch/limited.json').exists())
+
+    def test_fallback_refuses_finished_pi_after_a_later_successful_response(self):
+        self.finished_pi_build_with_saved_error(CREDIT_ERROR)
+        later = dict(type='message', id='success-msg', parentId='error-msg',
+                     message=dict(role='assistant', stopReason='stop', content=[]))
+        self.pi_session.write_text(self.pi_session.read_text() + json.dumps(later) + '\n')
+        self.assertIn('inspect stopped build: hc get t9', self.cli('fallback', 'demo-1', code=2))
+        self.assertFalse(any(c[:2] in (['hc', 'run'], ['hc', 'send'], ['hc', 'keys']) for c in self.calls))
+        self.assertFalse((self.root/'state/dispatch/limited.json').exists())
+
+    def test_fallback_waits_for_resume_slot_before_relaunching_stopped_pi(self):
+        self.finished_pi_build_with_saved_error(CREDIT_ERROR)
+        self.slots(reply='{"state":"waiting"}')
+        self.grants()
+        before = self.loop.read_text()
+        self.assertIn('waiting for a slot', self.cli('fallback', 'demo-1', code=2))
+        self.assertEqual(self.slot_calls(), [['ask', 'demo-1', 'resume', '--json']])
+        self.assertFalse(any(c[:2] in (['hc', 'run'], ['hc', 'send'], ['hc', 'keys']) for c in self.calls))
+        self.assertEqual(self.loop.read_text(), before)
+
+    def test_fallback_refuses_a_live_pi_build_with_a_current_report(self):
+        self.limited_build()
+        (self.docs/'report.md').write_text('Current report awaiting review')
+        self.assertIn('inspect stopped build: hc get t9', self.cli('fallback', 'demo-1', code=2))
+        self.assertFalse(any(c[:2] in (['hc', 'run'], ['hc', 'send'], ['hc', 'keys']) for c in self.calls))
+
+    def test_fallback_waits_for_resume_slot_before_switching_live_pi(self):
+        self.limited_build()
+        self.slots(reply='{"state":"waiting"}')
+        self.grants()
+        before = self.loop.read_text()
+        self.assertIn('waiting for a slot', self.cli('fallback', 'demo-1', code=2))
+        self.assertEqual(self.slot_calls(), [['ask', 'demo-1', 'resume', '--json']])
+        self.assertFalse(any(c[:2] in (['hc', 'run'], ['hc', 'send'], ['hc', 'keys']) for c in self.calls))
+        self.assertEqual(self.loop.read_text(), before)
+
+    def test_fallback_refuses_to_switch_live_pi_without_a_matching_live_resume_grant(self):
+        self.limited_build()
+        self.slots()
+        before = self.loop.read_text()
+        for grant, message in (
+                (('demo-1', 'resume', '2000-01-01T00:00:00Z'), 'grant for resume lapsed'),
+                (('demo-1', 'fix_round', '2099-01-01T00:00:00Z'), 'granted to fix_round, not resume'),
+                (('demo-2', 'resume', '2099-01-01T00:00:00Z'), 'no slot granted for resume')):
+            with self.subTest(grant=grant):
+                self.grants(grant)
+                self.log.write_text('')
+                self.assertIn(message, self.cli('fallback', 'demo-1', code=2))
+                self.assertFalse(any(c[:2] in (['hc', 'run'], ['hc', 'send'], ['hc', 'keys']) for c in self.calls))
+                self.assertEqual(self.loop.read_text(), before)
 
     def test_fallback_new_build_uses_first_listed_unlimited_then_reset_restores_default(self):
         self.limited_build()
@@ -1296,6 +1427,7 @@ else:
                         SCREEN='\n'.join(textwrap.wrap(CREDIT_ERROR, 96))
                         + '\nIf this looks like a pi bug, use /bug to send a report to the developers.'
                         + f'\n───── /tmp ─\n─────\n49K (18.0%)    (anthropic) {model} • medium')
+        self.grants(('demo-1', 'resume', '2099-01-01T00:00:00Z'))
 
     def test_credit_error_limits_all_anthropic_models_and_switches_to_sol(self):
         self.credit_build()
@@ -2497,6 +2629,14 @@ else:
         self.env['READY'] = '[{"id":"demo-1","pickup":"granted"}]'
         self.assertEqual(self.cli('restart', 'demo-1'), 't10')
 
+    def test_restart_names_the_ask_for_a_mismatched_grant(self):
+        self.failed_start()
+        self.slots()
+        self.grants(('demo-1', 'new', '2099-01-01T00:00:00Z'))
+        self.env['READY'] = '[{"id":"demo-1","pickup":"granted"}]'
+        self.unchanged('restart', 'run docket slot ask demo-1 resume')
+        self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
+
     def test_restart_after_idle_start(self):
         self.failed_start()
         self.unchanged('start', 'already attempted')
@@ -2509,11 +2649,12 @@ else:
         self.assertEqual(self.cli('restart', 'demo-1', '--model', 'second/model'), 't10')
         run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
         self.assertEqual(run[-3:], ['--model', 'second/model', self.prompt(self.brief)])
+        self.assertIn('?? .pi/session', self.brief.read_text())
         text = self.loop.read_text()
         self.assertTrue(text.startswith(before))
         self.assertIn('- Model: first/model', before)
         self.assertIn('- Terminal: t9', before)
-        self.assertRegex(text, r'- Restart: \S+ previous terminal t9, reason startup failed')
+        self.assertRegex(text, r'- Restart: \S+ previous terminal t9, reason terminal gone')
         self.assertIn('- Restart model: second/model', text)
         self.assertIn('- Restart terminal: t10', text)
         self.assertIn('status=working', text[len(before):])
@@ -2545,13 +2686,58 @@ else:
         report = self.docs/'report.md'
         report.touch()
         self.unchanged('restart', 'existing report')
-        report.unlink()
-        (self.tree/'work').touch()
-        self.unchanged('restart', 'dirty worktree')
-        (self.tree/'work').unlink()
+        self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
+
+    def test_restart_keeps_descendant_head_and_records_it(self):
+        self.failed_start()
+        self.slots()
+        self.grants(('demo-1', 'resume', '2099-01-01T00:00:00Z'))
+        self.env['READY'] = '[{"id":"demo-1","pickup":"granted"}]'
+        base = self.git('rev-parse', 'HEAD', cwd=self.tree)
         self.git('-c', 'user.name=Test', '-c', 'user.email=test@example.org',
                  'commit', '-qm', 'work', '--allow-empty', cwd=self.tree)
-        self.unchanged('restart', 'base')
+        head = self.git('rev-parse', 'HEAD', cwd=self.tree)
+        self.assertEqual(self.cli('restart', 'demo-1'), 't10')
+        self.assertEqual(self.git('rev-parse', 'HEAD', cwd=self.tree), head)
+        self.assertIn(f'- Base SHA: {base}\n', self.loop.read_text())
+        self.assertIn(f'- Restart HEAD: {head}\n', self.loop.read_text())
+
+    def test_restart_keeps_dirty_work_and_lists_it_in_the_brief(self):
+        self.prepare()
+        self.fill()
+        self.cli('start', 'demo-1')
+        self.log.write_text('')
+        self.env.update(ADDRESS='t10', BRIEF_SUFFIX='-r2')
+        self.slots()
+        self.grants(('demo-1', 'resume', '2099-01-01T00:00:00Z'))
+        self.env['READY'] = '[{"id":"demo-1","pickup":"granted"}]'
+        self.git('-c', 'user.name=Test', '-c', 'user.email=test@example.org',
+                 'commit', '-qm', 'work', '--allow-empty', cwd=self.tree)
+        staged = self.tree/'in progress.txt'
+        staged.write_text('staged')
+        self.git('add', 'in progress.txt', cwd=self.tree)
+        staged.write_text('staged plus edits')
+        untracked = self.tree/'new.txt'
+        untracked.write_text('untracked')
+
+        self.assertEqual(self.cli('restart', 'demo-1'), 't10')
+
+        self.assertEqual(self.git('show', ':in progress.txt', cwd=self.tree), 'staged')
+        self.assertEqual(staged.read_text(), 'staged plus edits')
+        self.assertEqual(untracked.read_text(), 'untracked')
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertEqual(run[-1], self.prompt(self.brief))
+        self.assertIn('## Restart worktree', self.brief.read_text())
+        self.assertIn('    AM "in progress.txt"\n    ?? new.txt', self.brief.read_text())
+
+    def test_restart_refuses_diverged_head(self):
+        self.git('-c', 'user.name=Test', '-c', 'user.email=test@example.org',
+                 'commit', '-qm', 'recorded base', '--allow-empty')
+        self.failed_start()
+        self.git('reset', '--soft', 'HEAD^', cwd=self.tree)
+        self.git('-c', 'user.name=Test', '-c', 'user.email=test@example.org',
+                 'commit', '-qm', 'diverged branch', '--allow-empty', cwd=self.tree)
+        self.unchanged('restart', 'worktree HEAD does not descend from recorded base')
         self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
 
     def test_restart_finished_stale_claim(self):
@@ -2567,7 +2753,11 @@ else:
         t10 = dict(address='t10', name='demo-build', state='finished', cwd=str(self.tree))
         self.env.update(GET='{"state":"live","turn":0,"status":{"state":"idle"}}',
                         TERMINALS=json.dumps([t9]))
+        pending = self.tree/'old <<FILL: status>>'
+        pending.touch()
         self.cli('restart', 'demo-1', code=1)
+        self.assertIn(pending.name, self.brief.read_text())
+        pending.unlink()
         del self.env['GET']
         self.env.update(
             ADDRESS='t11',
@@ -2579,6 +2769,7 @@ else:
             }),
         )
         self.assertEqual(self.cli('restart', 'demo-1'), 't11')
+        self.assertNotIn('## Restart worktree', self.brief.read_text())
         self.assertIn('- Restart terminal: t11', self.loop.read_text())
 
     def test_restart_refuses_unrelated_same_name_terminal(self):
@@ -3383,6 +3574,32 @@ else:
         self.assertIn('- Previous terminal: t9\n- Terminal: t10\n', loop)
         self.assertEqual(sum(1 for line in loop.splitlines() if line.startswith('- Terminal: ')), 1)
 
+    def test_resume_skips_limited_model_and_logs_fallback(self):
+        old = 'anthropic/claude-opus-5-5'
+        target = 'openai-codex/gpt-6.2-sol'
+        self.set_fallback(old, 'anthropic/claude-sonnet-5-5', target, 'anthropic/claude-haiku-5-5')
+        self.env['MODELS'] = GPT_LISTING
+        self.prepare('--model', old)
+        self.fill()
+        self.cli('start', 'demo-1')
+        state = self.root/'state'/'dispatch'
+        state.mkdir(parents=True)
+        (state/'limited.json').write_text(json.dumps({model: {'until': None} for model in
+                                                     (old, 'anthropic/claude-sonnet-5-5')}))
+        self.env.update(ADDRESS='t10', READ_SCREEN='To resume this session: pi --session saved-pi-session',
+                        GET='{"state":"live","status":{"app":"pi","state":"idle"},"turn":0}')
+        self.slots()
+        self.grants(('demo-1', 'resume', '2099-01-01T00:00:00Z'))
+        self.log.write_text('')
+        self.assertEqual(self.cli('resume', 'demo-1'), 't10')
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertEqual(run[run.index('pi'):], ['pi', '--model', target, '--session', 'saved-pi-session'])
+        self.assert_no_github_credentials(run, 'pi')
+        loop = self.loop.read_text()
+        self.assertEqual(loop.count(f'- Fallback model: {target}\n'), 1)
+        self.assertEqual(loop.count(f'- Fallback: t9 {old} -> {target}: recorded model is limited\n'), 1)
+        self.assertEqual(self.events(), [('fallback', 'build'), ('recovery', 'build')])
+
     def test_resume_agy_build_installs_guard_and_resumes_conversation(self):
         self.prepare('--model', 'agy:gemini-4-neon-medium')
         self.fill()
@@ -3914,6 +4131,7 @@ else:
         )
         self.cli('start', 'demo-1', code=1)
         self.assertEqual(self.stages()[-1][1], 'prepare')
+        self.grants(('demo-1', 'resume', '2099-01-01T00:00:00Z'))
 
     def test_fallback_after_startup_failure_logs_build_once(self):
         self.startup_limited_pi_build()

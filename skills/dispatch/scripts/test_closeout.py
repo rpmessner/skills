@@ -214,7 +214,9 @@ elif tool == 'docket':
         if args[1] == 'x-3': status = 'closed'
         labels = ['design'] if os.getenv('DESIGN') else []
         specified = args[1] in os.getenv('SPECIFIED', '').split()
+        blockers = json.loads(os.getenv('BLOCKERS', '{}')).get(args[1], {'blocked_by': []})
         print(json.dumps(dict(id=args[1], labels=labels, status=status, parent=os.getenv('EPIC'),
+                              **blockers,
                               visual='specified' if specified else 'yes' if labels else 'no',
                               visual_quote='Align left.\\nKeep it blue.' if specified else None,
                               body=(root/'notes').read_text() if (root/'notes').exists() else '',
@@ -240,6 +242,7 @@ elif tool == 'docket':
             if args[0] == 'release':
                 del holds[args[1]]
             else:
+                if os.getenv('HOLD_ERROR'): sys.exit(os.environ['HOLD_ERROR'])
                 holds[args[1]] = dict(reason=args[3], waits_on=args[5])
             path.write_text(json.dumps(holds))
     elif args[0] == 'note' and os.getenv('SAVE_NOTES'):
@@ -1958,6 +1961,29 @@ No'''
         self.cli(*PUBLISH, '--gate', command)
         self.assertEqual((self.root/'runs').read_text().splitlines(), [start])
 
+    def test_publish_reuses_builder_pass_after_no_op_base_merge(self):
+        command = 'git rev-parse HEAD >> "$HOME/runs"'
+        (self.tree/'code').write_text('feature')
+        self.git(self.tree, 'commit', '-qam', 'feature')
+        tested = self.git(self.tree, 'rev-parse', 'HEAD')
+        self.cli('gate', 'x-1', '--gate', command)
+        self.cli(*PUBLISH, '--gate', command)
+        tip = self.git(self.tree, 'rev-parse', 'HEAD')
+        self.assertEqual(self.git(self.tree, 'show', '-s', '--format=%P', tip), tested)
+        self.assertEqual((self.root/'runs').read_text().splitlines(), [tested])
+        pr = dict(url=PULL, state='OPEN', headRefOid=tip, headRefName='feat/demo', baseRefName='main',
+                  isCrossRepository=False, statusCheckRollup=[])
+        self.env.update(PRS=json.dumps([pr]), VIEW=json.dumps(pr), URL=PULL, RECORD=RECORD.replace(HEAD, tip),
+                        CHECKOUT=json.dumps(dict(checkout=str(self.repo), reason='tracked')))
+        merge = f'gh pr merge 7 --merge --repo demo/alpha --match-head-commit {tip}'
+        self.assertIn(merge, self.cli('approved', 'x-1'))
+        self.assertIn(merge, self.cli('approved', '--pull', PULL))
+        record = json.loads((self.docs/'gates.json').read_text())
+        self.assertEqual((record['tested'], record['tip']), (tested, tip))
+        self.assertEqual(record['documents'], ['builds/x-1/pr.md', 'builds/x-1/report.md'])
+        self.cli('regate', 'x-1')
+        self.assertEqual((self.root/'runs').read_text().splitlines(), [tested, tip])
+
     def test_document_retry_keeps_pass_after_clean_merge(self):
         command = 'echo ran >> "$HOME/runs"'
         self.cli('gate', 'x-1', '--gate', command)
@@ -2360,6 +2386,26 @@ fi
         self.assertEqual(json.loads(self.receipt.read_text())['gates'][0]['command'], 'test -f other')
         self.assertIn(f'--match-head-commit {self.tip}', self.cli('approved', 'x-1'))
 
+    def test_legacy_reused_receipt_requires_explicit_regate(self):
+        self.advance_base()
+        tested = self.git(self.tree, 'rev-parse', 'HEAD^')  # Before the publish documents commit.
+        legacy = dict(json.loads(self.receipt.read_text()), tested=tested)
+        self.receipt.write_text(json.dumps(legacy))
+        for command in ('approved', 'regate'):
+            with self.subTest(command=command):
+                out = self.cli(command, 'x-1', code=2)
+                self.assertIn('missing documents', out)
+                self.assertIn('closeout.py regate x-1 --gate', out)
+                self.assertNotIn('--match-head-commit', out)
+        self.assertEqual(json.loads(self.receipt.read_text()), legacy)
+
+        self.cli('regate', 'x-1', '--gate', 'test -f other')
+        record = json.loads(self.receipt.read_text())
+        self.assertEqual(record['tip'], self.tip)
+        self.assertNotIn('tested', record)
+        self.assertEqual([gate['command'] for gate in record['gates']], ['test -f other'])
+        self.assertIn(f'--match-head-commit {self.tip}', self.cli('approved', 'x-1'))
+
     def test_regate_failed_checkout(self):
         self.advance_base()
         hook = self.repo/'.git/hooks/post-checkout'
@@ -2413,10 +2459,7 @@ fi
         self.advance_base()
         tested = self.git(self.tree, 'rev-parse', 'HEAD^')  # Before the publish documents commit.
         record = json.loads(self.receipt.read_text())
-        carried = dict(record, tested=tested)
-        self.receipt.write_text(json.dumps(carried))
-        self.assertIn('publish again', self.cli('approved', 'x-1', code=2))
-        carried['documents'] = ['builds/x-1/pr.md', 'builds/x-1/report.md']
+        carried = dict(record, tested=tested, documents=['builds/x-1/pr.md', 'builds/x-1/report.md'])
         self.receipt.write_text(json.dumps(carried))
         self.assertIn(f'--match-head-commit {self.tip}', self.cli('approved', 'x-1'))
         tree = self.git(self.tree, 'rev-parse', f'{tested}^{{tree}}')
@@ -2433,6 +2476,7 @@ fi
         self.git(self.tree, 'switch', '-q', 'feat/demo')
         self.receipt.write_text(json.dumps(dict(carried, tested=tested)))
         self.assertIn('publish again', self.cli('approved', 'x-1', code=2))
+        self.assertIn('publish again', self.cli('regate', 'x-1', '--gate', 'true', code=2))
 
     def test_approved_checks(self):
         self.approval_build()
@@ -2516,20 +2560,33 @@ fi
         self.assertNotIn('hc send t6', calls)
         self.assertEqual(calls.count('hc send t5 '), 2)
 
-    def test_hand_over_and_queue_refuse_records_only(self):
-        # docket-0my: only `approved` takes records_only; hand-over and queue still need Approve.
+    def test_hand_over_skips_records_only(self):
+        one, _, _ = self.queue_builds()
+        self.env.update(RECORDS_ONLY=one['url'], HC_TERMINAL_ID='t3')
+        url = one['url']
+        output = self.cli('hand-over', 'x-1')
+        self.assertIn(f'skip {url}: records only; merge with closeout.py approved --pull {url}',
+                      output.splitlines())
+        self.assertNotIn('gh pr merge', output)
+        calls = self.calls.read_text()
+        self.assertNotIn('docket note', calls)
+        self.assertNotIn('hc send', calls)
+
+    def test_queue_continues_past_records_only(self):
         one, _, own = self.queue_builds()
-        self.env['RECORDS_ONLY'] = one['url']
         self.env['HC_TERMINAL_ID'] = 't3'
-        error = self.cli('hand-over', 'x-1', code=2)
-        self.assertIn(f"{one['url']}: owner must press Approve", error)
-        self.env['HC_TERMINAL_ID'] = 't5'
-        self.env['RECORDS_ONLY'] = own['url']
-        for args in (('queue',), ('queue', '--gate')):
-            with self.subTest(args=args):
-                error = self.cli(*args, code=2)
-                self.assertIn(f"{own['url']}: owner must press Approve", error)
-                self.assertNotIn('gh pr merge', error)
+        self.cli('hand-over', 'x-1')
+        url = own['url']
+        self.env.update(RECORDS_ONLY=url, HC_TERMINAL_ID='t5')
+        (self.docs.parent/'x-3'/'gates.json').unlink()
+        skip = f'skip {url}: records only; merge with closeout.py approved --pull {url}'
+        pin = f"x-1 {one['url']} {one['headRefOid']}"
+        self.assertEqual(self.cli('queue').splitlines(), [skip, pin])
+        self.assertEqual(self.cli('queue', '--gate').splitlines(), [
+            skip, f'{pin} ready to merge',
+            f"gh pr merge 1 --merge --repo demo/alpha --match-head-commit {one['headRefOid']}",
+        ])
+        self.assertNotIn('gh pr merge', self.calls.read_text())
 
     def test_queue_order_and_pins(self):
         one, two, own = self.queue_builds()
@@ -3293,6 +3350,42 @@ fi
             self.assertIn(text, body)
         self.assertTrue(body.rstrip().endswith(FOOTER))
         self.assertEqual(self.git(self.repo, 'worktree', 'list').count('\n'), 1)
+
+    def test_publish_uses_the_pull_request_as_the_ask_for_a_blocked_ticket(self):
+        self.env['BLOCKERS'] = json.dumps({'x-1': {
+            'blocked_by': ['y-1'],
+            'foreign_blockers': {'y-1': {'id': 'y-1', 'status': 'open', 'error': None}},
+        }})
+        self.env['HOLD_ERROR'] = 'hold requires a ready approved ticket'
+        out = self.publish()
+        calls = self.calls.read_text()
+        self.assertIn('gh pr create', calls)
+        self.assertNotIn('docket hold x-1 ', calls)
+        self.assertEqual(out.splitlines().count('x-1: The pull request is the ask; the ticket waits on y-1.'), 1)
+
+    def test_publish_places_the_review_hold_when_all_blockers_are_closed(self):
+        self.env['BLOCKERS'] = json.dumps({'x-1': {
+            'blocked_by': ['x-3', 'y-3'],
+            'foreign_blockers': {'y-3': {'id': 'y-3', 'status': 'closed', 'error': None}},
+        }})
+        self.publish()
+        self.assertEqual(json.loads((self.root/'holds').read_text()), {
+            'x-1': {'reason': 'Review the pull request', 'waits_on': URL},
+        })
+
+    def test_publish_uses_the_pull_request_as_the_ask_for_a_local_blocker(self):
+        self.env['BLOCKERS'] = json.dumps({'x-1': {'blocked_by': ['x-2']}})
+        self.env['HOLD_ERROR'] = 'hold requires a ready approved ticket'
+        out = self.publish()
+        self.assertIn('x-1: The pull request is the ask; the ticket waits on x-2.', out)
+        self.assertNotIn('docket hold x-1 ', self.calls.read_text())
+
+    def test_publish_fails_when_an_unblocked_tickets_review_hold_is_refused(self):
+        self.env['HOLD_ERROR'] = 'expected an open ticket in a configured repo'
+        out = self.publish(code=1)
+        self.assertIn('gh pr create', self.calls.read_text())
+        self.assertIn('failed at pull_request', out)
+        self.assertIn(self.env['HOLD_ERROR'], out)
 
     def test_publish_waits_for_brief_ask_lock_at_pull_request(self):
         self.env['HOLD_ASK_LOCK'] = '3'

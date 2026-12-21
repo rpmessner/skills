@@ -2,7 +2,7 @@
 id: sk-mk2
 title: "hc-contract.py's wait check fails intermittently"
 type: bug
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-20
+close_reason: "Merged in PR #270: hc-contract.py's wait check no longer ends on a message to its caller; 50/50 live runs pass."
+stage: "end"
 ---
 
 ## For you

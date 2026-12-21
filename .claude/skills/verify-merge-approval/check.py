@@ -258,7 +258,8 @@ class Checker:
 
         carried = dict(tip=A, gates=w.GATES_OK)
         for tested, documents, exact in (
-            (A, ABSENT, True), (B, ABSENT, False), (B, [], False),
+            (A, ABSENT, True), (w.SAME_TREE_AS_A, ABSENT, False), (w.SAME_TREE_AS_A, [], True),
+            (B, ABSENT, False), (B, [], False),
             (B, ['builds/ticket-1/pr.md'], True), (B, ['builds/ticket-1/'], False),
             (B, 'builds/ticket-1/pr.md', False), ('c' * 40, [], False), (None, [], False),
         ):

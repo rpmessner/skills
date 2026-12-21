@@ -1005,6 +1005,17 @@ def pull_request(a):
     return post_pull_request(a)
 
 
+def open_blockers(target):
+    ticket = json.loads(output('docket', 'show', target, '--json'))
+    foreign = ticket.get('foreign_blockers', {})
+    blockers = []
+    for blocker in ticket['blocked_by']:
+        row = foreign[blocker] if blocker in foreign else json.loads(output('docket', 'show', blocker, '--json'))
+        if row['status'] not in (None, 'closed'):
+            blockers.append(blocker)
+    return blockers
+
+
 def post_pull_request(a):
     prs = json.loads(output('gh', 'pr', 'list', '--head', a.branch, '--state', 'open',
                             '--json', 'url,baseRefName'))
@@ -1027,7 +1038,12 @@ def post_pull_request(a):
         with ask.checkout_lock():
             holds = json.loads(output('docket', 'hold', '--list', '--json'))
             for target in a.tickets:
-                if target not in holds:
+                if target in holds:
+                    continue
+                blockers = open_blockers(target)
+                if blockers:
+                    print(f'{target}: The pull request is the ask; the ticket waits on {", ".join(blockers)}.')
+                else:
                     run('docket', 'hold', target, '--reason', 'Review the pull request', '--waits-on', url)
         LAUNCH['factory_step'](a.ticket, 'published', reason='pull request open for the owner\'s Approve',
                                evidence=f'{url} at {a.head}')
@@ -1071,6 +1087,10 @@ def terminals(a):
     return children + earlier + ([parent] if parent else [])
 
 
+class LegacyGateReceipt(ValueError):
+    """A reused receipt predates recording the publish documents paths."""
+
+
 def gate_record(a, head):
     retry = 'invalid gates or changed head; review and publish again, then get fresh approval'
     path = safe_path(Path.cwd(), a.pr.parent/'gates.json')
@@ -1087,9 +1107,12 @@ def gate_record(a, head):
                     for g in record['gates']), retry)
     if 'tested' in record:
         tested = record['tested']
+        require(isinstance(tested, str) and re.fullmatch(r'(?:[0-9a-f]{40}|[0-9a-f]{64})', tested), retry)
+        if tested != head and 'documents' not in record:
+            raise LegacyGateReceipt(f"reused gate receipt is missing documents; run closeout.py regate {a.ticket} "
+                                    "--gate '<command>' for every repo and ticket check")
         documents = record.get('documents', [])
-        require(isinstance(tested, str) and re.fullmatch(r'(?:[0-9a-f]{40}|[0-9a-f]{64})', tested)
-                and isinstance(documents, list) and all(isinstance(p, str) for p in documents), retry)
+        require(isinstance(documents, list) and all(isinstance(p, str) for p in documents), retry)
         try:
             require(set(tested_diff('.', record, head)) <= set(documents), retry)
         except (OSError, subprocess.CalledProcessError) as exc:
@@ -1149,7 +1172,9 @@ def report_blockers(record, url, head):
 
 
 def require_approval(a, url, *, listed_head=None):
-    """Return the pinned command and the owner time (parsed for queue), or an approved verdict marker."""
+    """Return the pinned command and the owner time (parsed for queue), or an approved verdict marker.
+    Only `approved` gets a merge command for RECORDS_ONLY.
+    """
     repo, number = pull_target(url)
     view = json.loads(output('gh', 'pr', 'view', number, '--repo', repo, '--json',
                              'state,baseRefName,baseRefOid,headRefName,headRefOid,statusCheckRollup'))
@@ -1181,8 +1206,9 @@ def require_approval(a, url, *, listed_head=None):
         return None, None
     required = {'version', 'pull', 'head', 'approved', 'reason'}
     # Docket, not dispatch, decides when records-only and typed verdicts apply.
-    # Only `approved` takes them; hand-over and queue still need the owner's Approve.
-    allowed = ('owner_approved', APPROVAL_CARRIED, *WITHOUT_APPROVE) if a.command == 'approved' else ('owner_approved',)
+    # Only `approved` prints a merge for them or for a carried approval. hand-over and queue
+    # skip a records-only pull (docket-0my) and otherwise need the owner's Approve.
+    allowed = ('owner_approved', APPROVAL_CARRIED, *WITHOUT_APPROVE) if a.command == 'approved' else ('owner_approved', RECORDS_ONLY)
     carried = isinstance(record, dict) and record.get('reason') == APPROVAL_CARRIED
     optional = {'approved_at', 'approved_head'} if carried else {'approved_at'}
     require(isinstance(record, dict) and record.keys() - optional == required
@@ -1193,6 +1219,8 @@ def require_approval(a, url, *, listed_head=None):
     at = record.get('approved_at')
     if record['reason'] in WITHOUT_APPROVE:
         require(at is None, need)
+        if a.command != 'approved':
+            return None, RECORDS_ONLY
         at = record['reason']
     elif a.command == 'queue' or at is not None:
         at = merge_queue.parse_approved_at(url, at)
@@ -1283,6 +1311,10 @@ def handover_note(url, head):
     return f'[hand-over] {url} {head}'
 
 
+def skip_records_only(url):
+    print(f'skip {url}: records only; merge with closeout.py approved --pull {url}')
+
+
 def hand_over(a):
     scope = session_scope(coordinator='hand-over')
     require(scope, 'hand-over requires an initiative coordinator')
@@ -1291,7 +1323,10 @@ def hand_over(a):
     require(a.scope == scope, 'build outside coordinator scope')
     pr = build_pull(a)
     require(pr['isCrossRepository'] is False, 'need a same-repo PR')
-    require_approval(a, pr['url'], listed_head=pr['headRefOid'])
+    _, at = require_approval(a, pr['url'], listed_head=pr['headRefOid'])
+    if at == RECORDS_ONLY:
+        skip_records_only(pr['url'])
+        return
     note = handover_note(pr['url'], pr['headRefOid'])
     run('docket', 'note', a.ticket, note)
     notify(None, f'{a.ticket} {note}')
@@ -1927,7 +1962,12 @@ def check_regate(a):
     require(re.fullmatch('[0-9a-f]{40}', a.head) and
             git('.', 'rev-parse', 'refs/remotes/origin/' + a.branch) == a.head,
             'PR head differs from origin; review and publish again')
-    record = gate_record(a, a.head)
+    try:
+        record = gate_record(a, a.head)
+    except LegacyGateReceipt:
+        if not a.gate:
+            raise
+        record = None
     if not a.gate and record:
         a.gate = [g['command'] for g in record['gates']]
     require(a.gate and all(g.strip() for g in a.gate), 'provide --gate for every repo and ticket check')
@@ -2130,6 +2170,8 @@ def candidates(a):
         if 'verify' not in effects:
             continue
         command, item.at = require_approval(item, item.url, listed_head=item.head)
+        if item.at == RECORDS_ONLY:
+            skip_records_only(item.url)
         item.state, effects = merge_queue.step(state, 'approved' if command else 'unapproved')
         if 'order' not in effects:
             continue
