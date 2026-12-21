@@ -691,6 +691,7 @@ FACTORY_STEPS = {
     ('review-start', 'publish'): ('review',),
     ('review-start', 'merge-approval'): ('review',),
     ('review-start', 'integrate'): ('review',),
+    ('after-pick round', 'design'): ('build',),
     # The coordinator reviews a report before it sends findings, so a round closes that review.
     ('round', 'build'): ('review', 'correct'),
     ('round', 'correct'): ('review', 'correct'),
@@ -2020,6 +2021,10 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
             run_cmd = ['pi', '--model', model_name, prompt]
         approved = check_approval(design, tickets, launching=not resuming or fields['Design'] == [DESIGN_ROUND],
                                   records=False)
+        # Approval maps pictured picks to records (or None), and specified looks to quotes.
+        picked_live_round = (effect == 'send' and design == fields['Design']
+                             and any(not isinstance(value, str) for value in approved.values())
+                             and after_pick(ticket, loop_text))
         live_model = None
         if effect == 'send' and moving:
             if recorded_harness != 'pi' or harness != 'pi':
@@ -2029,7 +2034,9 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
             live_model = fallback.screen(live, fallback.catalog())[0]
         instruct.check_stops(tickets)  # Do not change Design on a refused start.
         if ranked_slots or permit.pin is not None:
-            if resuming:
+            if picked_live_round:
+                job = 'after_pick'
+            elif resuming:
                 job = 'step_up' if moving else 'fix_round'
             elif restart or adopted:
                 job = 'resume'
@@ -2084,7 +2091,7 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
         if permit.pin is not None and git(tree, 'rev-parse', 'HEAD') != head:
             raise ValueError('worktree HEAD changed during redemption')
         if round_guard is not None:
-            round_guard['committed'] = True  # From here a refusal must persist for the retry.
+            round_guard.update(committed=True, picked_live_round=picked_live_round)  # Later refusals persist.
             print(round_guard['brief'], flush=True)  # Announce the brief only once it is committed.
         if effect == 'send':
             if moving and live_model != selected:
@@ -2129,6 +2136,10 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
             print(address, flush=True)
             confirm(address, record, deadline, baseline, ticket=ticket, model=None if live else selected)
             if live:
+                if picked_live_round:
+                    build.close()  # The stage log takes the loop lock itself.
+                    factory_step(ticket, 'after-pick round', reason='picked design sent to the running build',
+                                 evidence=f'terminal {address}')
                 return  # The first launch already held sibling tickets.
             claim_failed = False
             if not resuming:
@@ -2853,7 +2864,11 @@ def main():
             reconcile_pending(args.ticket)
             original, brief = prepare_round(args.ticket, args.source)
 
+        guard = {'committed': False, 'brief': brief, 'picked_live_round': False}
+
         def log_round():
+            if guard['picked_live_round']:
+                return  # start logs the confirmed after-pick send, not a review correction.
             # The build -> review move of a round was made at the head the round starts from.
             try:
                 head = loop_record.read(args.ticket, document(args.ticket, 'loop').read_text()).get('Round HEAD')
@@ -2872,7 +2887,6 @@ def main():
             return None
         # Log only once the round is committed. A refusal before that restores loop.md
         # byte for byte, which would drop the entry after the docket stage had moved.
-        guard = {'committed': False, 'brief': brief}
         try:
             code = start(args.ticket, round_guard=guard)
         except BaseException as exc:
