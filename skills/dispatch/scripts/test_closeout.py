@@ -1360,9 +1360,9 @@ class CloseoutTest(unittest.TestCase):
 
     def test_self_closeout(self):
         self.assertEqual(self.prepare('--self'), str(self.tree))
-        self.calls.write_text('')
         self.assertIn('gate', self.cli(*PUBLISH, code=2))
         self.launch('review-start', 'x-1')
+        self.calls.write_text('')
         self.assertIn(URL, self.cli(*PUBLISH, '--gate', 'test -f builds/x-1/pr.md'))
         self.git(self.tree, 'push', '-q', 'origin', 'HEAD:main')
         self.cli(*RETIRE)
@@ -2557,9 +2557,11 @@ fi
         self.receipt.write_text(json.dumps(dict(base=base, tip=HEAD, gates=[
             dict(command='true', exit=0, time='2026-12-15T12:00:00+00:00')])))
 
-    def advance_base(self, conflict=False):
+    def advance_base(self, conflict=False, *, review=False):
         (self.tree/'code').write_text('feature')
         self.git(self.tree, 'commit', '-qam', 'feature')
+        if review:
+            self.launch('review-start', 'x-1')
         self.cli(*PUBLISH, '--gate', 'test "$(cat code)" = feature', '--gate', 'pwd > "$HOME/gated"')
         self.tip = self.git(self.tree, 'rev-parse', 'HEAD')
         stale = self.git(self.repo, 'rev-parse', 'origin/main')  # GitHub keeps the base it saw at the last push.
@@ -2635,7 +2637,7 @@ fi
                          .replace('## Design\nVerified fixture.', NONVISUAL.rstrip()))
         self.launch('start', 'x-1')
         self.report.write_text('tested before the base moved')
-        self.advance_base(conflict=conflict)
+        self.advance_base(conflict=conflict, review=True)
         self.terms.write_text('[]')  # The original build has ended; round must restart it.
         self.env.update(SLOT='1', SLOT_JOB='fix_round', SLOT_REPLY='{"state":"granted"}')
 
@@ -4004,7 +4006,7 @@ class FactoryStageTest(CloseoutTest):
 
     def test_regate_records_the_trial_merge_head_not_the_pr_head(self):
         self.prepare('--self')
-        self.advance_base()
+        self.advance_base(review=True)
         for result, status, command in [('pass', 0, 'true'), ('fail', 1, 'false')]:
             before = len(self.checks())
             self.cli('regate', 'x-1', '--gate', f'git rev-parse HEAD > "$HOME/trial"; {command}', code=status)
