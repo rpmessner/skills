@@ -26,7 +26,7 @@ Run `python3 "$D/ready-repos.py"` to list main-checkout frontiers. Report incomp
 New builds start from the repo’s base (`docket branch`: the work branch, else the default branch). For a separate work branch, fetch origin before preparing. Neither branch can be a build branch.
 If the base changes after launch, send the build “tip moved” or a merge round; the build cannot fetch to check.
 
-Name a new build `<ticket id>-<slug>`, for example `docket-xg4.29-footer` or `sk-xr6.22-reuse-receipt`. Use the primary ticket ID exactly, including any dot. Add a short lowercase kebab-case slug; a bare ticket ID is not enough.
+Name a new build `<ticket id>-<slug>`, for example `docket-xg4.29-footer` or `sk-xr6.22-reuse-receipt`. Use the primary ticket ID exactly, including any dot, and add a lowercase kebab-case slug. Keep the full name at most 32 characters, including the ticket ID and separator.
 
 The full name becomes the default sibling worktree folder, terminal name and `herdr.space` label. `--worktree <path>` keeps the supplied path and still uses the full name for the terminal and space label. Confirm sole ownership of that worktree and supply its actual branch, even if it is in another repo. Existing builds keep their names.
 

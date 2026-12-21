@@ -31,6 +31,7 @@ import repo_factory
 SYNC = runpy.run_path(str(Path(__file__).resolve().with_name('sync-main.py')))
 TEMPLATE = Path(__file__).resolve().parents[1] / 'brief-template.md'
 AGY_HOOK = Path(__file__).resolve().parents[3] / 'pi' / 'house-guard' / 'agy-hook.py'
+BUILD_NAME_LIMIT = 32
 
 
 def output(*args, **kwargs):
@@ -2340,7 +2341,9 @@ def main():
     actions.add_parser('set', help=argparse.SUPPRESS).add_argument('model', nargs='?')
     prep = argparse.ArgumentParser(add_help=False)
     prep.add_argument('ticket')
-    prep.add_argument('--name', required=True, help='build name: <ticket id>-<slug> (lowercase kebab-case slug)')
+    prep.add_argument('--name', required=True,
+                      help=f'build name: <ticket id>-<slug> (lowercase kebab-case slug, '
+                           f'max {BUILD_NAME_LIMIT} characters total)')
     prep.add_argument('--branch', required=True)
     prep.add_argument('--also', nargs='+', action='extend', default=[])
     prep.add_argument('--worktree', type=Path)
@@ -2397,6 +2400,12 @@ def main():
         if not re.fullmatch(re.escape(args.ticket) + r'-[a-z0-9]+(?:-[a-z0-9]+)*', args.name):
             raise ValueError(f'expected build name <ticket id>-<slug> with a lowercase kebab-case slug, '
                              f'for example {args.ticket}-build')
+        if len(args.name) > BUILD_NAME_LIMIT:
+            raise ValueError(f'Herdr build names are limited to {BUILD_NAME_LIMIT} characters (got {len(args.name)})')
+        # The ticket and slug checks already meet Herdr's alphanumeric start and non-ID shape rules.
+        if not re.fullmatch(r'[a-z0-9._-]+', args.name):
+            raise ValueError(f'Herdr cannot use build name {args.name!r}: '
+                             'allowed characters are a-z, 0-9, -, _, and .')
         ranked_slots = (args.self or args.command == 'go') and slots_supported()
         if args.self and ranked_slots:
             mockups = args.design in (['round'], [DESIGN_ROUND])
