@@ -2,7 +2,7 @@
 id: sk-xr6.46
 title: "Runner abandon row cannot call retire --keep, and a hold cannot name its recovery agent"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-21
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-21
+close_reason: "Merged in PR 293 at b1495e3: closeout.py retire --keep REASON --abandon and loop_record.py event hold-recovery; row 34 names the command; seven gates passed at the published head."
+stage: "end"
 ---
 
 ## For you
