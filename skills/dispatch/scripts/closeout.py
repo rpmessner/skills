@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import re
 import runpy
+import shlex
 import shutil
 import signal
 import subprocess
@@ -38,6 +39,7 @@ FOOTER = '🤖 Generated with [Claude Code](https://claude.com/claude-code)'
 TRAILER = 'Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>'
 DEFAULT_GATE_TIMEOUT = 1800
 GATE_KILL_GRACE = 2
+DEFAULT_MAX_BASE_MOVES = 3
 
 
 def gate_timeout_seconds(value):
@@ -486,7 +488,6 @@ def lock_build_tickets(a):
 
 def check_gate(a):
     lock_build(a)
-    a.moved = None
     instruct.check_stops(a.tickets)
     require(a.gate and all(g.strip() for g in a.gate), 'provide at least one --gate')
     clean(a)
@@ -501,6 +502,7 @@ def check_gate(a):
 
 def check_publish(a):
     check_gate(a)
+    a.base_moves = 0
     a.deletions = set()
     a.files = [a.report] if a.terminal else []
     a.files.append(a.pr)
@@ -564,27 +566,34 @@ def merge(a):
 
 
 class BaseMoved(ValueError):
-    """The base moved after publish's gates; execute merges it and reruns the gates once."""
+    """The base moved after publish's gates; execute retries merge, gates and push."""
 
 
 BASE_MOVED = 'base moved; sync and recapture'
 
 
+def publish_base_refusal(a, reason, *, detail=''):
+    rerun = shlex.join([sys.executable, str(Path(__file__).resolve()), *sys.argv[1:]])
+    message = f'{BASE_MOVED} ({reason}; base moves absorbed: {a.base_moves})\nRerun: {rerun}'
+    return ValueError(f'{message}\n{detail}' if detail else message)
+
+
 def merge_moved_base(a):
     # A fresh gate run is required at the merged head; a reused or carried pass covered the old base.
     a.receipt = None
-    a.target = a.moved
     subject = f'chore({a.ticket}): merge {a.base} into {a.branch}'
-    merging = subprocess.run(['git', 'merge', '--no-ff', '-m', subject, a.target], cwd=a.tree, capture_output=True)
+    merging = subprocess.run(['git', 'merge', '--no-ff', '-m', subject, a.next_base], cwd=a.tree, capture_output=True)
     if merging.returncode:
         # Leave the tree, and its gate pass, where the gates left them: the coordinator syncs and reruns.
         if Path(git(a.tree, 'rev-parse', '--path-format=absolute', '--git-path', 'MERGE_HEAD')).exists():
             run('git', 'merge', '--abort', cwd=a.tree)
         require(git(a.tree, 'rev-parse', 'HEAD') == a.head, 'commit changed during merge')
         detail = os.fsdecode(merging.stdout + merging.stderr).strip()
-        raise ValueError(f'{BASE_MOVED}\n{detail}' if detail else BASE_MOVED)
+        raise publish_base_refusal(a, 'could not merge the new base', detail=detail)
     clean(a)
     a.head = git(a.tree, 'rev-parse', 'HEAD')
+    a.target = a.next_base
+    a.base_moves += 1
 
 
 def check_copied_documents(a):
@@ -880,7 +889,7 @@ def gates(a, *, record_path=None):
         results = run_gates(a, a.tree, a.branch, a.head)
         base_source = 'local_tracking_ref' if a.command == 'gate' else 'origin'
         save_record(record, dict(base=a.target, base_source=base_source, tip=a.head, gates=results))
-    if a.command == 'publish' and not a.moved:
+    if a.command == 'publish' and not a.base_moves:
         # A failed gate leaves the build where review found it, so its fix round reads as findings.
         # A rerun after a moved base stays in publish, already logged.
         skip_review = bool(a.design) and not a.marked and review_not_required()
@@ -985,12 +994,16 @@ def push(a):
     require(git(a.tree, 'rev-parse', 'HEAD') == a.head, 'commit changed before push')
     default, base, target = checkout_base(a, refresh=True)
     if (default, base, target) != (a.default, a.base, a.target):
-        # One retry, only when the branch alone moved and the body names no base (Captured).
-        if (a.command == 'publish' and not a.moved and (default, base) == (a.default, a.base)
-                and not a.marked and not a.pictures):
-            a.moved = target
-            raise BaseMoved(f'base moved to {target}; merging it and rerunning the gates')
-        raise ValueError(BASE_MOVED)
+        if a.command != 'publish':
+            raise ValueError(BASE_MOVED)
+        if (default, base) != (a.default, a.base):
+            raise publish_base_refusal(a, 'base branch changed')
+        if a.marked or a.pictures:
+            raise publish_base_refusal(a, 'captured evidence needs the current base')
+        if a.base_moves >= a.max_base_moves:
+            raise publish_base_refusal(a, f'base-move limit reached ({a.max_base_moves})')
+        a.next_base = target
+        raise BaseMoved(f'base moved to {target}; merging it and rerunning the gates')
     if a.command == 'publish' and a.design:
         approvals = LAUNCH['check_approval'](a.design, a.tickets)
         if approvals:
@@ -2341,6 +2354,8 @@ def main():
     publish.add_argument('--title', required=True)
     publish.add_argument('--gate', action='append')
     publish.add_argument('--gate-timeout', default=str(DEFAULT_GATE_TIMEOUT), metavar='SECONDS')
+    publish.add_argument('--max-base-moves', type=int, default=DEFAULT_MAX_BASE_MOVES, metavar='N',
+                         help='maximum base moves to merge and retest before stopping (default: %(default)s)')
     gate = commands.add_parser('gate')
     gate.add_argument('ticket')
     gate.add_argument('--gate', action='append', required=True)
@@ -2395,6 +2410,8 @@ def main():
             a.gate_timeout = gate_timeout_seconds(a.gate_timeout)
         except ValueError as exc:
             parser.exit(2, f'refused: --gate-timeout {exc}\n')
+    if a.command == 'publish' and a.max_base_moves < 0:
+        publish.error('--max-base-moves must be nonnegative')
     if a.command == 'records' and not a.list and not (a.ticket and a.title):
         records.error('--ticket and --title are required unless listing')
     if a.command == 'retire':
@@ -2461,7 +2478,6 @@ def execute(a):
                 owner_line(a)
         except BaseMoved as moved:
             print(f'{effect.__name__} {target(a, effect)}: {moved}', flush=True)
-            # Merge, rerun the gates, then push again (push refuses a second move).
             plan = plan[:index] + (merge_moved_base, gates) + plan[index:]
             index -= 1
         except (ValueError, KeyError, TypeError, IndexError, OSError, subprocess.SubprocessError,
