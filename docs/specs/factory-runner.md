@@ -550,6 +550,9 @@ General (before phase W):
 
 Phase W (watch skills):
 
+`loop_record.py tally` is the source for the measures in acceptance items 12–14. It reads the
+Runner and stage log lines in `loop.md` and reports the measures as text or with `--json`.
+
 11. Every coordinator stage change in a followed skills build has a `watch` line in its `loop.md`.
 12. `foreman tally` reports 10 followed skills builds from select to end, with every stage change in the
     last 5 agreed.
