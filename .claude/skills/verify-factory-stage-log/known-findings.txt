@@ -19,9 +19,3 @@ OneFault | FixRoundTracked | build is fixing | log says design
 OneFault | MergedTracked | build is merged | log says design
 OneFault | PublishTracked | build is publishing | log says design
 OneFault | StartTracked | build is building | log says design
-
-# E. A design round whose startup was never confirmed is retired without a log entry; the next prepare logs prepare -> select.
-NoFaults | OnGraph | build is prepared | logs prepare -> select
-OneFault | OnGraph | build is building | logs prepare -> select
-OneFault | OnGraph | build is design | logs prepare -> select
-OneFault | OnGraph | build is prepared | logs prepare -> select

@@ -609,9 +609,10 @@ def check_copied_documents(a):
             continue
         message = '{file}: {reason}; {command}'.format(**error)
         path = Path(error['file'])
-        if (error['reason'] == 'not a document layout path'
-                and len(path.parts) == 3 and path.parts[0] == 'builds' and path.name == 'design-pack.md'):
-            message += f' (move it under {path.parent / "evidence"}/)'
+        if error['reason'] == 'not a document layout path' and len(path.parts) >= 3 and path.parts[0] == 'builds':
+            if len(path.parts) == 3 and path.name == 'design-pack.md':
+                message += f' (move it under {path.parent / "evidence"}/)'
+            message += ' (for abandoned attempts, see skills/dispatch/recovery.md → Abandoned attempt records)'
         failures.append(message)
     if failures:
         raise ValueError('\n'.join(failures))
@@ -1830,7 +1831,12 @@ def remove_tree(a):
 def remove_branch(a):
     release_self_slot(a)  # Before the branch goes: the loop record is still there.
     if a.mockups:
-        return archive_design_branch(a)
+        archive = archive_design_branch(a)
+        if a.discard_design_branch:
+            LAUNCH['factory_step'](a.ticket, 'retired design round',
+                                   reason='design round retired before entering design',
+                                   evidence='retire --design-round --discard-design-branch')
+        return archive
     delete_branch(a)
     if not a.abandon:
         LAUNCH['factory_step'](a.ticket, 'abandoned' if a.unchanged else 'retired',

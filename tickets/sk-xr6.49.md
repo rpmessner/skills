@@ -2,7 +2,7 @@
 id: sk-xr6.49
 title: "Stage-log model still forbids a restart with commits, which launch.py now allows"
 type: bug
-status: in_progress
+status: closed
 priority: 3
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: sk-zss.4
 labels: []
 created: 2026-12-21
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-21
+close_reason: "Merged in PR 295 at 9b6e6ba: the owner maintenance pass on the stage-log model committed unchanged and merged with the abandon action; check exits 0 with only known findings sk-xr6.56 and .57; 16 of 16 mutants caught. Guard mutant follow-up is sk-xr6.60."
+stage: "end"
 ---
 
 ## For you

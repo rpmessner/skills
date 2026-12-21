@@ -166,6 +166,8 @@ x-runner:
     design:
       - designing
       - design_review
+      - writing_design_question
+      - filing_design_question
       - design_pick
       - rebriefing
       - relaunching
@@ -243,10 +245,22 @@ x-runner:
     - from: design_review
       event: verdict_pass
       source: agent
+      to: writing_design_question
+      effects:
+        - start_design_question_writer
+    - from: writing_design_question
+      event: design_question_written
+      source: agent
+      to: filing_design_question
+      effects:
+        - file_design_question
+    - from: filing_design_question
+      event: design_question_open
+      source: runner
+      guard: clear
       to: design_pick
       effects:
         - retire_design_round
-        - start_design_question_writer
     - from: design_review
       event: verdict_findings
       source: agent

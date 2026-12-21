@@ -160,7 +160,9 @@ elif tool == 'docket':
         os.environ['PATH'] = os.environ['DOCKET_PATH']
         os.execvp('docket', ['docket', *args])
     elif args == ['check', '--all', '--json']:
-        print(os.getenv('CHECK_ALL', '{"valid":true,"errors":[]}'))
+        report = json.loads(os.getenv('CHECK_ALL', '{"valid":true,"errors":[]}'))
+        print(json.dumps(report))
+        sys.exit(0 if report['valid'] else 2)
     elif args[:2] == ['doc', 'path']:
         docs = Path.cwd()/'builds'/args[3]
         suffix = '-r2' if '--next' in args and args[2] in ('brief','report') and (docs/'report.md').exists() else ''
@@ -1414,6 +1416,40 @@ No'''
         self.assertIn('builds/x-1/report-r1.md: not a document layout path', out)
         self.assertIn('docket doc path report x-1 --next', out)
         self.assertNotIn('NOTES.md', out)
+        self.assertEqual(self.git(self.tree, 'status', '--short'), '')
+
+    def test_restart_with_archived_attempt_publishes_current_records(self):
+        brief = Path(self.prepare())
+        brief.write_text(NONVISUAL)
+        self.launch('start', 'x-1')
+        self.terms.write_text('[]')  # The first attempt stopped without a report.
+        loop = self.docs / 'loop.md'
+        snapshot = loop.read_text()
+        archive = self.root / '.local/state/dispatch/abandoned/demo/x-1/1'
+        archive.mkdir(parents=True)
+        (archive / 'brief.md').write_text(brief.read_text())
+        (archive / 'loop.md').write_text(snapshot)
+
+        self.launch('restart', 'x-1')
+        self.assertIn('previous terminal t1', loop.read_text())
+        self.report.write_text('verified after restart')
+        self.assertIn(URL, self.publish())
+
+        published = self.git(self.remote, 'ls-tree', '-r', '--name-only', 'feat/demo', 'builds/x-1')
+        self.assertEqual(published.splitlines(), ['builds/x-1/brief.md', 'builds/x-1/pr.md', 'builds/x-1/report.md'])
+        self.assertEqual(self.git(self.remote, 'show', 'feat/demo:builds/x-1/report.md'), 'verified after restart')
+        self.assertEqual((archive / 'brief.md').read_text(), NONVISUAL)
+        self.assertEqual((archive / 'loop.md').read_text(), snapshot)
+
+    def test_publish_refuses_abandoned_attempt_with_recovery_hint(self):
+        stray = 'builds/x-1/abandoned-2026-12-17/brief.md'
+        (self.repo / stray).parent.mkdir()
+        (self.repo / stray).write_text('abandoned brief')
+        self.env['CHECK_ALL'] = json.dumps(dict(valid=False, errors=[dict(
+            file=stray, reason='not a document layout path', command='docket doc path brief x-1')]))
+        out = self.publish(1)
+        self.assertIn(f'{stray}: not a document layout path', out)
+        self.assertIn('recovery.md → Abandoned attempt records', out)
         self.assertEqual(self.git(self.tree, 'status', '--short'), '')
 
     def test_publish_accepts_design_pack_under_evidence(self):
@@ -4132,6 +4168,24 @@ class FactoryStageTest(CloseoutTest):
                          [('hold', 'owner', 'build', 'x-1 waits on x-4: needs review'),
                           ('hold', 'owner', 'build', 'x-2 waits on x-4: needs review')])
         self.assertEqual(rows[-1]['to'], 'end')
+
+    def test_preparing_again_after_retiring_an_unconfirmed_design_round_stays_on_graph(self):
+        self.env.update(DESIGN='{}', NO_PR='yes')
+        brief = Path(self.prepare())
+        brief.write_text('## Design\nDesign round: mockups only\n')
+        ended = [dict(self.terminals[0], state='finished'), self.terminals[1]]
+        self.env['TERMS'] = json.dumps(ended)
+        self.assertIn('startup unconfirmed for t1', self.launch('start', 'x-1', code=1))
+        self.assertIn('- Terminal: t1', (self.docs/'loop.md').read_text().splitlines())
+        self.assertEqual(self.stages()[-1], ('select', 'prepare', 'allowed'))
+
+        self.cli('retire', 'x-1', '--design-round', '--discard-design-branch')
+        # File the old brief aside so the fake docket can reuse the brief path.
+        brief.rename(brief.with_name('brief-retired.md'))
+        self.launch('prepare', 'x-1', '--name', 'x-1-retry', '--worktree', self.tree, '--branch', 'feat/demo')
+
+        self.assertEqual(self.stages()[2:], [('prepare', 'end', 'allowed'), ('start', 'select', 'allowed'),
+                                            ('select', 'prepare', 'allowed')])
 
     def test_design_round_retire_leaves_the_stage_at_design(self):
         self.mockups()
