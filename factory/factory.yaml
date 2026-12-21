@@ -501,19 +501,19 @@ x-runner:
         - docket_release
         - log_recovery
     - from: held
-      event: recovery_owner # filed a question or step
+      event: recovery_owner # The validated result's waits_on names the Docket question or step on this ticket.
       source: agent
       to: held
       effects:
         - wait
     - from: held
       event:
-        - owner_released
-        - owner_answered
+        - owner_released # Observe an explicit owner release, not a request to release.
+        - owner_answered # Use the recovery result's waits_on, or the hold's linked ask if no recovery owner result.
       source: owner
       to: return_to
       effects:
-        - log_recovery
+        - log_recovery # Verify no active hold remains; for owner_answered the exact question is answered or step done.
     - from: held
       event: owner_resume # A pending instruction of kind resume, not an observed release.
       source: owner
