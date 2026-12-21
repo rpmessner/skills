@@ -64,7 +64,11 @@ blueprint:
       inputs: Build brief, approved design pick if any, and isolated worktree at base.
       outputs: Verified commits on the feature branch, recorded gate receipt, and build report.
       prompt: Implement the briefed slice using tdd, verify-before-claiming, and code-review, record the required gates, and send the report to the coordinator.
-      to: review
+      to:
+        - stage: publish
+          when: Docket review routing returns needs_review false for a non-visible build and the publish gates pass.
+        - stage: review
+          when: Review is required, routing is unknown, the change is visible, or findings send the build back.
 
     review:
       worker: coordinator
@@ -279,11 +283,19 @@ x-runner:
     - from: building
       event: reported # build message and report file
       source: world
+      guard: review_required_or_visible
       to: reviewing
       effects:
         - log_review
         - start_reviewer
-    # 14-16: a question and its answers stay in the interrupted stage.
+    - from: building
+      event: reported
+      source: world
+      guard: review_not_required_and_non_visible
+      to: writing_pr
+      effects:
+        - start_pr_writer # publish logs the stage only after gates pass.
+    # A question and its answers stay in the interrupted stage.
     - from:
         - designing
         - building
@@ -434,7 +446,7 @@ x-runner:
       guard: clear
       to: done
       effects: []
-    # 34-36: '*' includes interrupts but excludes the initial and end states.
+    # '*' includes interrupts but excludes the initial and end states.
     - from: "*"
       event: abandoned
       source: owner
