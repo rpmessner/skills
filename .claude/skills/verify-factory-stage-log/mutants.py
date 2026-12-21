@@ -64,13 +64,14 @@ MUTANTS = (
     ('StartTracked', "FACTORY_STEPS loses ('launch', 'prepare')", drop_row(('launch', 'prepare'))),
     ('StartTracked', "FACTORY_STEPS loses ('startup fallback', 'prepare')",
      drop_row(('startup fallback', 'prepare'))),
+    ('StartTracked', "FACTORY_STEPS loses ('startup fallback', 'design')",
+     drop_row(('startup fallback', 'design'))),
     ('OnGraph', "FACTORY_STEPS gains ('launch', 'correct'): a restart in a fix round logs correct -> build",
      set_row(('launch', 'correct'), ('build',))),
     # review-start refuses a stage that has no row, so a lost row is not a wrong log; a wrong row is.
     ('ReviewTracked', "FACTORY_STEPS ('review-start', 'build') logs publish, not review",
      set_row(('review-start', 'build'), ('publish',))),
     ('StartTracked', "FACTORY_STEPS loses ('round sent back', 'review')", drop_row(('round sent back', 'review'))),
-    # Not ('round', 'build'): its line, a fix round with the log at build, is open finding D in known-findings.txt.
     ('FixRoundTracked', "FACTORY_STEPS loses ('round', 'review')", drop_row(('round', 'review'))),
     ('StartTracked', "FACTORY_STEPS loses ('round', 'try-it')", drop_row(('round', 'try-it'))),
     ('StartTracked', "FACTORY_STEPS loses ('round sent back', 'try-it')", drop_row(('round sent back', 'try-it'))),

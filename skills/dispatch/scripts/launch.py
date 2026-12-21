@@ -678,6 +678,7 @@ FACTORY_STEPS = {
     ('launch design round', 'prepare'): ('design',),
     ('launch design round', 'design'): ('design',),
     ('startup fallback', 'prepare'): ('build',),
+    ('startup fallback', 'design'): ('build',),
     ('startup design fallback', 'prepare'): ('design',),
     ('review-start', 'build'): ('review',),
     ('review-start', 'correct'): ('review',),

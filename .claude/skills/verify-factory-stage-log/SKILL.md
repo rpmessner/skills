@@ -105,9 +105,8 @@ About 2 seconds. It rewrites `V/FactoryTables.tla` from the code, runs TLC 1.7.4
 
 ## Known findings at the sync commit
 
-Two findings are open. Both were replayed on the real code and reported on 2026-12-21; neither has a ticket yet. Their lines are in `known-findings.txt`.
+The open finding's lines are in `known-findings.txt`.
 
-- **D. Open.** A startup fallback after a design round logs nothing. `FACTORY_STEPS` has `('startup fallback', 'prepare')` and no row for `design`, and a build prepared after a design round is at `design` when it starts. Path: a design round is launched and retired, the real build is prepared, `launch.py start` cannot confirm startup, `launch.py fallback` continues the build. The log stays at `design` through publish, Approve, merge and retire, and `review-start` refuses the build. A `round` followed by a `restart` then logs `design → build` in the middle of a fix round. Replay: `prepare "launch design round" prepare "startup fallback" publish published approved merged retired` logs nothing after `prepare → design`. While D is open, any other break that leaves an after-pick build at `design` prints the same lines and reads as `KNOWN`.
 - **E. Open.** A design round whose startup was never confirmed is retired with no log entry (`closeout.py retire --design-round --discard-design-branch`), so the log stays at `prepare`. The ticket's next `launch.py prepare` then logs `prepare → select`, which is off-graph. Replay: `prepare prepare`.
 
 Fixed:
