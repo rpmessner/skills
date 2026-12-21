@@ -41,7 +41,7 @@ Yes if it changes any row here. The first two rows are generated from the code o
 | `ReviewStart` | `launch.py review-start` |
 | `Round` | `launch.py` `main` (`round` branch, including `--sent-back`), `prepared`, `prepare_round`; `skills/dispatch/closeout.md` → Try it send-back |
 | `EnterTryIt` | `skills/dispatch/closeout.md` → Try it before publish; `skills/dispatch/SKILL.md` → Factory (`loop_record.py stage` for unscripted steps) |
-| `PublishGates` | `gates`, `read_build` in `skills/dispatch/scripts/closeout.py` |
+| `PublishGates` | `gates`, `read_build`, `review_not_required` in `skills/dispatch/scripts/closeout.py` |
 | `PublishPost` | `closeout.py` `push`, `post_pull_request` |
 | `Approved` | `closeout.py` `approved`, `require_approval` |
 | `RetireTicket` | `closeout.py` `check_retire`, `ticket` |
@@ -81,7 +81,7 @@ About 2 seconds. It rewrites `V/FactoryTables.tla` from the code, runs TLC 1.7.4
    python3 .claude/skills/verify-factory-stage-log/replay.py prepare launch publish published approved publish published
    ```
 
-   Procedure names: `prepare`, `launch`, `launch design round`, `review-start`, `round`, `round sent back`, `publish`, `publish visible`, `published`, `approved`, `merged`, `retired`, `abandoned`. `FAIL` before a name makes that procedure's next log write fail; `hand:<stage>` runs the printed command. Steps that log nothing (a commit, Ryan's Approve, the merge) have no word.
+   Procedure names: `prepare`, `launch`, `launch design round`, `review-start`, `round`, `round sent back`, `publish`, `publish skip review`, `publish visible`, `published`, `approved`, `merged`, `retired`, `abandoned`. `FAIL` before a name makes that procedure's next log write fail; `hand:<stage>` runs the printed command. Steps that log nothing (a commit, Ryan's Approve, the merge) have no word.
 3. Decide:
    - The replay shows the same log as the path, and each step can really be run in that order (check the guard in the code the table above names): **a bug in the code.** Report it with the path. Do not edit the model, the rules or `known-findings.txt` to make it pass.
    - A step cannot happen in the code (a guard refuses it), or the replay logs something else: **the model is wrong.** Fix the action's guard in `FactoryStageLog.tla` from the code and say what was wrong.
@@ -114,6 +114,7 @@ No finding is open at this sync commit. Each was replayed on the real code with 
 Checked: every order of the actions above for one ticket, up to 2 builds on it and at most 1 failed log write.
 
 Assumed, not checked:
+- The CLI interprets docket routing and the Design record correctly. `PublishGates` explores both skip and normal routing for a non-visible build; a visible build takes only the normal route. The publish CLI tests check the routing input and the gate evidence at the pushed head.
 - For an explicitly logged try-it before publish, `review-start` records review and the coordinator records `try-it` by hand. `EnterTryIt` models that manual write succeeding. Publish can still fill missing stages in lazily. Other manual writes only replay the commands from an exit report, in order before the next procedure.
 - A process that is killed never reaches its exit report. Its warning names the stage that failed; the coordinator checks that stage in the log before anything else. The model does not cover a kill, and the retry is per process: a later process does not retry what an earlier one left unlogged.
 - `approved <ticket>` runs only while the pull request waits for Approve or was already verified; no fix round or publish after the merge; a build is retired only after it launched.
