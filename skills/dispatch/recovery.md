@@ -1,5 +1,15 @@
 ## Recovery
 
+### Interrupted redemption
+
+Retry the original command to inspect the redeemed launch, not to send it again. `launch.py` compares `docket capacity --json` → `launching` with Herdr's ticket and `docket.launch=<id>` labels. For an existing terminal, it also checks whether the turn advanced. If it finds the start, inspect the address with `hc get` and `hc read`. If the loop lacks that verified terminal, record it with `python3 "$D/loop_record.py" update <ticket> --terminal <address>` before continuing. A checked `--self` retry checks Docket's running slot instead of looking for a new terminal; inspect the worktree and loop.
+
+If the launch is still unresolved, leave its reservation in place. A missing terminal, transport timeout, or label without an advanced finishing turn is not proof of no start. `docket slot launch-failed <ticket> <id>` is only for positive proof that no start occurred and none can still occur. The launcher does this itself when it refuses the checked tip before submitting a turn.
+
+**Stale preparation, no launch:** on a fresh grant run `python3 "$D/launch.py" repin <ticket>` to fast-forward an untouched preparation to its granted tip, then `start`. Leave a dirty, moved or diverged worktree intact for review. Do not use `repin` to move a finishing branch; use the explicit tip merge in closeout.
+
+### Other recovery
+
 **After a Herdr upgrade:** run `python3 "$D/hc-contract.py"`. Update the pin in `scripts/hc_version.py` only after the check passes.
 
 **Coordinator ended:** Closing its pane or space can hang it up even with `--outlive-parent`. With no live coordinator, `coordinator-start [repo-path]` checks the newest finished one by `finished_ms`. Signal 1/15 or `killed` with exit 129/143 means hang-up/termination. Resume uses the `session` UUID label, or only for unlabelled sessions, a final `claude --resume <uuid>` line in a complete `hc read --json` and a matching Claude project session file. Otherwise it starts fresh. Use `--fresh` to skip recovery; live coordinators still win.
