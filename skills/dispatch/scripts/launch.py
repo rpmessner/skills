@@ -304,16 +304,23 @@ def type_slash(address, command):
     return output('hc', 'keys', address, '--', *keys, 'esc', 'enter', timeout=10)
 
 
-def send_to_build(address, message, *, harness=None):
+def send_to_build(address, message, *, harness=None, before_send=None):
     """Send a message to a build terminal; Pi slash commands go via `hc keys`, agy clears any quota menu first."""
     is_agy = harness == 'agy'
     if harness is None:
         row = json.loads(output('hc', 'get', address, '--json', timeout=10))
         is_agy = (row.get('status') or {}).get('app') == 'antigravity'
-    if not is_agy:
-        if isinstance(message, str) and message.startswith('/'):
-            return type_slash(address, message)
-        return output('hc', 'send', address, message)
+    if not is_agy and isinstance(message, str) and message.startswith('/'):
+        return type_slash(address, message)
+    if is_agy:
+        check_agy_editor(address)
+    if before_send is not None:
+        before_send()
+        return output('hc', 'send', address, message, timeout=60)
+    return output('hc', 'send', address, message)
+
+
+def check_agy_editor(address):
     view = output('hc', 'read', '--lines', '0', address, timeout=10)
     if fallback.agy_quota_menu(view):
         output('hc', 'keys', address, 'esc', timeout=10)
@@ -329,7 +336,6 @@ def send_to_build(address, message, *, harness=None):
             raise ValueError(f'agy quota menu still open on {address}; refusing to send')
     if not fallback.agy_editor_empty(view):
         raise ValueError(f'cannot verify empty agy editor on {address}; refusing to send')
-    return output('hc', 'send', address, message)
 
 
 def idle_turn(address):
@@ -678,6 +684,7 @@ FACTORY_STEPS = {
     ('launch design round', 'prepare'): ('design',),
     ('launch design round', 'design'): ('design',),
     ('startup fallback', 'prepare'): ('build',),
+    ('startup fallback', 'design'): ('build',),
     ('startup design fallback', 'prepare'): ('design',),
     ('review-start', 'build'): ('review',),
     ('review-start', 'correct'): ('review',),
@@ -905,7 +912,7 @@ def factory_event(ticket, event, **fields):
     print(f"event {ticket}: {event} at {entry['stage']}", file=sys.stderr, flush=True)
 
 
-def prepare(args, project, *, after_pick_granted=False):
+def prepare(args, project, *, after_pick_granted=False, permit=None):
     repo = Path.cwd()
     # A broken repo factory file stops the launch; a repo without one runs on the shared factory alone.
     repo_factory.load(repo)
@@ -953,10 +960,14 @@ def prepare(args, project, *, after_pick_granted=False):
         start_point = check_branch(checkout, args.branch, project)
         if tree.exists() or tree.is_symlink():
             raise ValueError(f'worktree path in use: {tree}')
+        if permit and permit.pin:
+            start_point = permit.pin['tip']
         git(checkout, 'worktree', 'add', '--no-track', '-b', args.branch, tree, start_point)
     else:
         check_branch(tree, args.branch, project)
     base = check_tree(tree, args.branch)
+    if permit:
+        permit.check_tip(tree, base, fresh=True, prepared=False)
     fields = {'Build name': args.name, 'Tickets': ' '.join(tickets), 'Worktree': tree,
               'Branch': args.branch, 'Base SHA': base, 'Coordinator': coordinator}
     if own:
@@ -1426,12 +1437,18 @@ def slots_supported():
 SLOT_RETRY = 'wait for the [docket] Slot granted notice and rerun the same command'
 
 
-def read_capacity(ticket):
+def capacity_snapshot():
     capacity = json.loads(output('docket', 'capacity', '--json'))
     if not isinstance(capacity, dict):
         raise ValueError('unreadable docket capacity')
+    return capacity
+
+
+def read_capacity(ticket, *, permit=None, pending=None):
+    capacity = capacity_snapshot()
     if capacity.get('status') == 'parked':
         raise ValueError(f'{ticket}: this project is parked; only the owner brings it back')
+    check_launching(ticket, capacity, permit, pending)
     return capacity
 
 
@@ -1482,6 +1499,243 @@ def slot_ask(ticket, kind, capacity):
             raise ValueError(f'{ticket}: {kind} slot ask returned {state}; nothing sent; {SLOT_RETRY}')
         grant = grant_for(read_capacity(ticket), ticket)
     require_grant(ticket, kind, grant)
+    return grant
+
+
+class RedeemRefused(ValueError):
+    pass
+
+
+def grant_identity(pin):
+    identity = pin.get('id') if isinstance(pin, dict) else None
+    if type(identity) is not int or identity <= 0:
+        raise ValueError('unreadable docket admission identity')
+    return identity
+
+
+def redeem_slot(ticket, grant, *, as_self=False):
+    # Docket PR 471, Proposal for Dispatch:
+    # “Keep the legacy flow when a grant has no `admission`. For an enforced grant, run
+    # `docket slot redeem TICKET JOB GRANT_ID --json` using exactly the grant’s `job`
+    # and `admission.id`. Start only on success, from the returned `launch.admission.tip`,
+    # and carry `docket.launch=<id>` on the new Herdr terminal or the existing terminal
+    # before starting a finishing turn. Use `--self` on the same redeem command for
+    # checked self starts; that response returns the refreshed pin as `admission`
+    # and records the start itself.”
+    if grant is None or 'admission' not in grant:
+        if as_self:
+            slot_self(ticket)
+        return None
+    pin = grant['admission']
+    identity = grant_identity(pin)
+    cmd = ['docket', 'slot', 'redeem', ticket, grant['job'], str(identity)]
+    if as_self:
+        cmd.append('--self')
+    result = subprocess.run([*cmd, '--json'], capture_output=True, text=True, timeout=60)
+    if result.returncode:
+        raise RedeemRefused(f'{ticket}: docket refused slot redemption: '
+                            f'{result.stderr.strip() or result.stdout.strip()}; {SLOT_RETRY}')
+    reply = json.loads(result.stdout)
+    if as_self:
+        context, state, job = reply, 'running', 'self'
+    else:
+        context, state, job = reply['launch'], 'launching', grant['job']
+    checked = context['admission']
+    if (reply['state'] != state or reply['ticket'] != ticket or context['ticket'] != ticket
+            or context['job'] != job or type(checked['id']) is not int or checked['id'] != identity
+            or checked['target'] != pin['target'] or not re.fullmatch(r'[0-9a-f]{40}', checked['tip'])):
+        raise ValueError(f'{ticket}: unreadable docket redemption receipt for {identity}; do not launch')
+    return checked
+
+
+def launch_receipt(ticket):
+    if not re.fullmatch(r'[a-zA-Z0-9][\w.-]*', ticket):
+        raise ValueError('invalid ticket')
+    common = git(Path.cwd(), 'rev-parse', '--path-format=absolute', '--git-common-dir')
+    return Path(common) / f'dispatch-launch-{ticket}.json'
+
+
+def matching_launch(ticket, identity, pending):
+    rows = json.loads(output('hc', 'ls', '--all', '--label', f'docket.launch={identity}',
+                             '--label', f'ticket={ticket}', '--json', timeout=15))['terminals']
+    if len(rows) != 1:
+        return None
+    address = rows[0]['address']
+    row = json.loads(output('hc', 'get', address, '--json', timeout=15))
+    labels = row['labels']
+    if (labels.get('docket.launch') != str(identity) or labels.get('ticket') != ticket
+            or labels.get('role') == 'issue-chat' or labels.get('scratch') == '1'
+            or row.get('address') != address):
+        return None
+    if pending is None or 'cwd' not in pending:
+        return address, False  # A label alone is not turn evidence on a live finishing terminal.
+    if row.get('cwd') != pending['cwd'] or row.get('name') != pending['name']:
+        return None
+    baseline = pending['baseline']
+    if baseline is None:
+        return address, True  # A newly registered terminal with the identity proves the launch.
+    turn = row.get('turn')
+    advanced = address == pending['address'] and type(turn) is int and turn > baseline
+    return address, advanced
+
+
+def check_launching(ticket, capacity, permit, pending):
+    # Docket PR 471, Proposal for Dispatch: “On an ambiguous interruption reconcile
+    # that same identity via `capacity --json` (`launching`) and matching Herdr turn
+    # evidence. Do not spawn again.” The local receipt survives Docket consuming
+    # `launching` on an early observation, even if hc never returned to this process.
+    launches = [row for row in capacity.get('launching', []) if row['ticket'] == ticket]
+    if len(launches) > 1:
+        raise ValueError(f'{ticket}: ambiguous docket launches; do not relaunch')
+    inflight = grant_identity(launches[0]['admission']) if launches else None
+    if pending is not None and 'cwd' not in pending:
+        identity = grant_identity(pending)
+        if pending['as_self'] and ticket in (capacity.get('ids') or []):
+            raise ValueError(f'{ticket}: docket counts checked self launch {identity} as running; '
+                             'inspect the worktree and loop; do not restart')
+        grant = grant_for(capacity, ticket)
+        if inflight is None and grant is not None and 'admission' in grant:
+            # No Herdr effect was submitted. The same grant can still be redeemed atomically,
+            # or Docket has issued a new one after the unused reservation ended.
+            launch_receipt(ticket).unlink()
+            return
+    if permit is not None and permit['id'] != inflight:
+        raise ValueError(f'{ticket}: redeemed launch {permit["id"]} is no longer in flight; do not launch')
+    if pending is None and (inflight is None or permit is not None):
+        return
+    identity = pending['id'] if pending is not None else inflight
+    evidence = matching_launch(ticket, identity, pending)
+    if evidence:
+        address, started = evidence
+        if started and inflight is None:
+            launch_receipt(ticket).unlink()
+            raise ValueError(f'{ticket}: docket launch {identity} already started at {address}; '
+                             f'inspect hc get {address} and the loop; do not relaunch')
+        raise ValueError(f'{ticket}: docket launch {identity} is unresolved; '
+                         f'inspect hc get {address}; do not relaunch')
+    raise ValueError(f'{ticket}: docket launch {identity} is unresolved (no matching Herdr evidence); '
+                     'do not relaunch')
+
+
+def reconcile_pending(ticket, owned=None):
+    if owned is not None and owned.state == 'checked':
+        return  # The current invocation's pre-redemption receipt is not a prior attempt.
+    try:
+        pending = json.loads(launch_receipt(ticket).read_text())
+    except FileNotFoundError:
+        return
+    grant_identity(pending)  # A truncated or malformed receipt is uncertainty, not permission.
+    read_capacity(ticket, pending=pending)
+
+
+def return_unused_launch(ticket, identity):
+    # “Run `docket slot launch-failed TICKET ID` only when the launcher can prove no
+    # start occurred and none can still occur. Treat a missing terminal or a
+    # transport timeout as uncertainty, not proof.” (Docket PR 471.)
+    try:
+        output('docket', 'slot', 'launch-failed', ticket, str(identity), '--json', timeout=60)
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(f'launch: {ticket}: could not return unused launch {identity}: {exc}', file=sys.stderr)
+        return False
+    return True
+
+
+PERMIT_STEPS = {
+    ('unchecked', 'legacy'): 'legacy',
+    ('unchecked', 'checked'): 'checked',
+    ('unchecked', 'self'): 'self',
+    ('checked', 'submit'): 'submitted',
+    ('submitted', 'acknowledge'): 'acknowledged',
+    ('self', 'acknowledge'): 'acknowledged',
+    ('legacy', 'acknowledge'): 'acknowledged',
+    ('unchecked', 'acknowledge'): 'acknowledged',  # Docket predates slots.
+}
+
+
+class LaunchPermit:
+    # Docket owns Granted -> Launching -> Started. The receipt fences interruption
+    # across those reads; only the current process can execute a checked permit.
+    def __init__(self, ticket):
+        self.ticket = ticket
+        self.pin = None
+        self.job = None
+        self.receipt = None
+        self.state = 'unchecked'
+
+    def __enter__(self):
+        return self
+
+    def redeem(self, grant, *, as_self=False):
+        if self.state != 'unchecked':
+            raise ValueError(f'{self.ticket}: already redeemed; do not relaunch')
+        if grant is not None and 'admission' in grant:
+            # A lost redeem reply may still have reserved the slot (or started --self).
+            self.write_receipt(dict(id=grant_identity(grant['admission']), as_self=as_self))
+        try:
+            self.pin = redeem_slot(self.ticket, grant, as_self=as_self)
+        except RedeemRefused:
+            if self.receipt:
+                capacity = capacity_snapshot()
+                if self.ticket not in (capacity.get('ids') or []) and not any(
+                        row['ticket'] == self.ticket for row in capacity.get('launching', [])):
+                    self.forget_receipt()
+            raise
+        self.job = grant['job'] if self.pin else None
+        event = 'self' if as_self else 'checked' if self.pin else 'legacy'
+        self.state = PERMIT_STEPS[self.state, event]
+
+    def check_tip(self, tree, head, *, fresh, prepared=True):
+        if self.pin is None:
+            return
+        tip = self.pin['tip']
+        if fresh and head != tip:
+            remedy = (f'run launch.py repin {self.ticket} then retry on a grant' if prepared else
+                      'provide a worktree at the checked tip or let launch create it')
+            raise ValueError(f'{self.ticket}: worktree HEAD {head} differs from checked target tip {tip}; {remedy}')
+        git(tree, 'rev-parse', '--verify', f'{tip}^{{commit}}')
+
+    def submit(self, tree, name, *, address=None, baseline=None):
+        if self.pin is None:
+            return
+        if self.state != 'checked':
+            raise ValueError(f'{self.ticket}: already submitted; do not relaunch')
+        self.write_receipt(dict(id=self.pin['id'], cwd=str(tree), name=name,
+                                address=address, baseline=baseline))
+        self.state = PERMIT_STEPS[self.state, 'submit']
+
+    def write_receipt(self, data):
+        receipt = launch_receipt(self.ticket)
+        with tempfile.TemporaryDirectory(dir=receipt.parent) as temp:
+            snapshot = Path(temp) / 'launch.json'
+            with snapshot.open('x') as file:
+                json.dump(data, file)
+                file.flush()
+                os.fsync(file.fileno())
+            if self.receipt is None:
+                os.link(snapshot, receipt)
+            else:
+                snapshot.replace(receipt)
+        self.receipt = receipt
+
+    def forget_receipt(self):
+        if self.receipt is not None:
+            self.receipt.unlink()
+            self.receipt = None
+
+    def acknowledge(self, record=None):
+        if record is not None and self.receipt is not None:
+            record.flush()
+        self.forget_receipt()
+        self.state = PERMIT_STEPS[self.state, 'acknowledge']
+
+    def __exit__(self, *_):
+        self.release_unused()
+
+    def release_unused(self):
+        if self.state == 'checked' and return_unused_launch(self.ticket, self.pin['id']):
+            self.forget_receipt()
+        elif self.state == 'self' and release_slot(self.ticket):
+            self.forget_receipt()
 
 
 def slot_self(ticket):
@@ -1500,9 +1754,10 @@ def release_slot(ticket):
                                 capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.SubprocessError, ValueError) as exc:
         print(f'launch: slot release {ticket} skipped: {exc}', file=sys.stderr)
-        return
+        return False
     if result.returncode:
         print(f'launch: slot release {ticket} skipped: {result.stderr.strip() or result.stdout.strip()}', file=sys.stderr)
+    return result.returncode == 0
 
 
 def after_pick(ticket, loop_text=None):
@@ -1556,7 +1811,7 @@ def restore_round(ticket, original, brief):
     brief.unlink(missing_ok=True)
 
 
-def build_command(ticket, name, tree, own, run_cmd):
+def build_command(ticket, name, tree, own, run_cmd, permit):
     # Each new terminal gets an empty gh directory, retired with the worktree's Git metadata.
     gh_dir = tempfile.mkdtemp(prefix='dispatch-gh-', dir=git(tree, 'rev-parse', '--absolute-git-dir'))
     unset = ('GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN',
@@ -1567,10 +1822,29 @@ def build_command(ticket, name, tree, own, run_cmd):
     return ['hc', 'run', '--bg', '--outlive-parent', '--json', '--name', name,
             '--cwd', tree, '--label', f'ticket={ticket}', '--label', f'herdr.space={name}',
             *(['--label', f'scope={own}'] if own else []),
+            *(['--label', f'docket.launch={permit.pin["id"]}'] if permit.pin else []),
             '--', 'env', *(f'-u{key}' for key in unset), f'DEVSERVE_OWNER={name}',
             f'GH_CONFIG_DIR={gh_dir}', f'GIT_SSH_COMMAND={ssh}', 'GIT_TERMINAL_PROMPT=0',
             'GIT_ASKPASS=', 'GIT_CONFIG_COUNT=1', 'GIT_CONFIG_KEY_0=credential.helper',
             'GIT_CONFIG_VALUE_0=', *run_cmd]
+
+
+def run_admitted(permit, ticket, name, tree, own, run_cmd):
+    command = build_command(ticket, name, tree, own, run_cmd, permit)
+    permit.submit(tree, name)
+    return json.loads(output(*command, timeout=60))['address']
+
+
+def send_admitted(permit, tree, name, address, baseline, prompt, *, harness):
+    def register_send():
+        row = json.loads(output('hc', 'get', address, '--json', timeout=15))
+        if row.get('turn') != baseline or row.get('state') != 'live' or (
+                (row.get('status') or {}).get('state') not in ('idle', 'done', 'error')):
+            raise ValueError(f'build turn changed; inspect hc get {address}')
+        output('hc', 'label', address, f'docket.launch={permit.pin["id"]}', timeout=15)
+        permit.submit(tree, name, address=address, baseline=baseline)
+
+    send_to_build(address, prompt, harness=harness, before_send=register_send if permit.pin else None)
 
 
 RESTART_WORKTREE_SECTION = '\n\n## Restart worktree\n<!-- launch.py generated -->\n'
@@ -1588,10 +1862,12 @@ def restart_brief(tree, text):
             + paths + '\n')
 
 
-def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=None):
+def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=None, permit=None):
     event = 'restart' if restart else 'start'
     with ExitStack() as build, ExitStack() as registration:
         registration.enter_context(ask.git_lock())
+        permit = permit or registration.enter_context(LaunchPermit(ticket))
+        reconcile_pending(ticket, owned=permit)
         # Restart checks the previous terminal inside prepared(). Keep that check
         # under the registration lock, but only hold the loop during confirmation.
         if restart:
@@ -1673,7 +1949,7 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
         harness, model_name = fallback.parse(selected)
         if harness == 'agy':
             install_agy_guard(tree)
-        capacity = read_capacity(ticket)
+        capacity = read_capacity(ticket, permit=permit.pin)
         ranked_slots = slots_supported()
         if type(capacity['running']) is not int or capacity['running'] < 0:
             raise ValueError('Herdr unreadable; cannot check capacity')
@@ -1752,16 +2028,27 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
                                  'switch harness in place; ask Ryan')
             live_model = fallback.screen(live, fallback.catalog())[0]
         instruct.check_stops(tickets)  # Do not change Design on a refused start.
-        if ranked_slots:
-            capacity = read_capacity(ticket)
+        if ranked_slots or permit.pin is not None:
             if resuming:
-                slot_ask(ticket, 'step_up' if moving else 'fix_round', capacity)
+                job = 'step_up' if moving else 'fix_round'
             elif restart or adopted:
-                slot_ask(ticket, 'resume', capacity)
+                job = 'resume'
             elif not mockups and after_pick(ticket, loop_text):
-                slot_ask(ticket, 'after_pick', capacity)
+                job = 'after_pick'
             else:
-                require_grant(ticket, 'design_round' if mockups else 'new', grant_for(capacity, ticket))
+                job = 'design_round' if mockups else 'new'
+            if permit.pin is not None:
+                if permit.job != job:
+                    raise ValueError(f'{ticket}: redeemed for {permit.job}, not {job}; {SLOT_RETRY}')
+            else:
+                capacity = read_capacity(ticket)
+                if job in ('new', 'design_round'):
+                    grant = grant_for(capacity, ticket)
+                    require_grant(ticket, job, grant)
+                else:
+                    grant = slot_ask(ticket, job, capacity)
+                permit.redeem(grant)
+        permit.check_tip(tree, head, fresh=not (resuming or restart or adopted))
         if restart:
             if design != fields['Design']:
                 design_error('restart must match loop.md')
@@ -1794,13 +2081,15 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
                 replace_brief(brief, text)
         baseline = idle_turn(live) if effect == 'send' else 0
         instruct.check_stops(tickets)
+        if permit.pin is not None and git(tree, 'rev-parse', 'HEAD') != head:
+            raise ValueError('worktree HEAD changed during redemption')
         if round_guard is not None:
             round_guard['committed'] = True  # From here a refusal must persist for the retry.
             print(round_guard['brief'], flush=True)  # Announce the brief only once it is committed.
         if effect == 'send':
             if moving and live_model != selected:
                 switch_live_model(live, selected)
-            send_to_build(live, prompt, harness=harness)
+            send_admitted(permit, tree, name, live, baseline, prompt, harness=harness)
         # A refused send is retryable; even a failed run can leave a live terminal.
         if restart:
             updated_brief = restart_brief(tree, text)
@@ -1820,8 +2109,9 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
             note(record, 'Launch', 'attempted')
         deadline = time.monotonic() + 60
         try:
-            address = live or json.loads(output(*build_command(ticket, name, tree, own, run_cmd),
-                                                timeout=60))['address']
+            if permit.pin is not None:
+                record.flush()  # An interrupted run must still leave an attempted launch in the loop.
+            address = live or run_admitted(permit, ticket, name, tree, own, run_cmd)
             if not isinstance(address, str) or not address.strip():
                 raise ValueError('missing hc run address')
             note(record, 'Restart terminal' if restart else 'Terminal', address)
@@ -1831,6 +2121,7 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
                     if harness != recorded_harness:
                         note(record, 'Fallback harness', harness)
                     note(record, 'Fallback model', model_name)
+            permit.acknowledge(record)
         except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
             return launch_error(record, exc)
         registration.close()
@@ -2040,7 +2331,8 @@ def confirm_resume(address, record, deadline):
     raise ValueError(f'startup unconfirmed for {address}: {last}')
 
 
-def resume_session(record, fields, text, scope, model_name, registration, *, switched=None, session_id=None):
+def resume_session(record, fields, text, scope, model_name, registration, permit, *, switched=None,
+                   session_id=None, continuation=None):
     name = fields['Build name']
     tickets = fields['Tickets'].split()
     tree = Path(fields['Worktree'])
@@ -2054,23 +2346,28 @@ def resume_session(record, fields, text, scope, model_name, registration, *, swi
                    '--conversation', session_id, '--dangerously-skip-permissions']
     else:
         run_cmd = ['pi', '--model', model_name, '--session', session_id]
+        if continuation is not None:
+            run_cmd.append(continuation)
     instruct.check_stops(tickets)
     deadline = time.monotonic() + 60
     try:
-        command = build_command(tickets[0], name, tree, scope, run_cmd)
-        address = json.loads(output(*command, timeout=60))['address']
+        address = run_admitted(permit, tickets[0], name, tree, scope, run_cmd)
         if not isinstance(address, str) or not address.strip():
             raise ValueError('missing hc run address')
         loop_record.record_terminal(record, text, previous, address)
         if switched:
             note(record, 'Fallback', switched)
             note(record, 'Fallback model', model_name)
+        permit.acknowledge(record)
     except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
         return launch_error(record, exc), None
     registration.close()
     try:
         print(address, flush=True)
-        confirm_resume(address, record, deadline)
+        if continuation is None:
+            confirm_resume(address, record, deadline)
+        else:
+            confirm(address, record, deadline, ticket=tickets[0], model=model_name)
     except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
         return launch_error(record, exc), address
     return None, address
@@ -2080,6 +2377,8 @@ def resume(ticket):
     with ExitStack() as build, ExitStack() as registration:
         registration.enter_context(ask.git_lock())
         registration.enter_context(instruct.checkout_lock())
+        permit = registration.enter_context(LaunchPermit(ticket))
+        reconcile_pending(ticket)
         record, fields, _, loop_text, _ = build.enter_context(prepared(ticket, 'resume'))
         tickets = fields['Tickets'].split()
         tree = Path(fields['Worktree'])
@@ -2092,8 +2391,7 @@ def resume(ticket):
             raise ValueError(f'{ticket}: coordinator scope changed since prepare')
         capacity = read_capacity(ticket)
         instruct.check_stops(tickets)
-        if slots_supported():
-            slot_ask(ticket, 'resume', capacity)
+        grant = slot_ask(ticket, 'resume', capacity) if slots_supported() else None
         previous = fields['Terminal'].split()[0]
         harness = fields.get('Harness', 'pi')
         recorded = fallback.format_spec(harness, fields['Model'])
@@ -2102,7 +2400,10 @@ def resume(ticket):
         target = available_model(ticket, recorded, prefer=prefer, harness=harness)
         _, model_name = fallback.parse(target)
         switched = f'{previous} {recorded} -> {target}: recorded model is limited' if target != recorded else None
-        code, address = resume_session(record, fields, loop_text, own, model_name, registration, switched=switched)
+        permit.redeem(grant)
+        permit.check_tip(tree, None, fresh=False)
+        code, address = resume_session(record, fields, loop_text, own, model_name, registration, permit,
+                                       switched=switched)
     if switched and not code:
         factory_event(ticket, 'fallback', reason='recorded model is limited', evidence=switched)
     return code, address
@@ -2114,7 +2415,10 @@ def switch(ticket):
     with ExitStack() as registration, ExitStack() as events, ExitStack() as build:
         registration.enter_context(ask.git_lock())
         registration.enter_context(instruct.checkout_lock())
+        permit = registration.enter_context(LaunchPermit(ticket))
+        reconcile_pending(ticket)
         record, fields, _, text, _ = build.enter_context(prepared(ticket, 'fallback'))
+        tree = Path(fields['Worktree'])
         tickets = fields['Tickets'].split()
         own, _ = check_scope(tickets)
         address = fields['Terminal'].split()[0]
@@ -2145,8 +2449,7 @@ def switch(ticket):
                     t in holds and (t == ticket or not isinstance(holds[t], dict) or holds[t].get('waits_on') != ticket)
                     for t in tickets):
                 raise ValueError(f'{ticket}: held or unreadable holds')
-            if json.loads(output('docket', 'capacity', '--json')).get('status') == 'parked':
-                raise ValueError('project is parked')
+            read_capacity(ticket, permit=permit.pin)
             instruct.check_stops(tickets)
             if type(row.get('turn')) is not int or row['turn'] < 0:
                 raise ValueError('invalid build turn')
@@ -2206,9 +2509,11 @@ def switch(ticket):
             old, bifrost, body = fallback.screen(address, listed)
             status = json.loads(output('hc', 'get', address, '--json')).get('status') or {}
             error = fallback.refusal(body, status.get('msg') if status.get('state') == 'error' else None)
-        slot_ask(ticket, 'resume', read_capacity(ticket))
+        grant = slot_ask(ticket, 'resume', read_capacity(ticket))
         if guard() != snapshot:
             raise ValueError('build turn changed; inspect before recording a limit')
+        permit.redeem(grant)
+        permit.check_tip(tree, None, fresh=False)
         marks = fallback.update(old, error)
         if not text.endswith('\n'):
             record.write('\n')
@@ -2226,14 +2531,16 @@ def switch(ticket):
             record.seek(0)
             text = record.read()
             evidence = f'{address} {old} -> {target}: {error}'
-            code, resumed = resume_session(record, fields, text, own, target, registration,
-                                           switched=evidence, session_id=session_id)
+            code, resumed = resume_session(record, fields, text, own, target, registration, permit,
+                                           switched=evidence, session_id=session_id,
+                                           continuation=continuation if permit.pin else None)
             if code:
                 raise ValueError(f'fallback restart unconfirmed; inspect {record.name}')
             events.callback(factory_event, ticket, 'fallback', reason='provider usage limit',
                             evidence=f'{address} -> {resumed} {old} -> {target}: {error}')
-            instruct.check_stops(tickets)
-            send_to_build(resumed, continuation, harness='pi')
+            if permit.pin is None:
+                instruct.check_stops(tickets)
+                send_to_build(resumed, continuation, harness='pi')
             continued_at = resumed
         else:
             def send(command):
@@ -2254,7 +2561,10 @@ def switch(ticket):
                 current, status = wait_screen(lambda m, s: m == target and 'Bifrost · pinned' in s)
                 if current != target or 'Bifrost · pinned' not in status:
                     raise ValueError(f'unconfirmed pinned model; inspect {address}')
-            send(continuation)
+            if guard() != snapshot:
+                raise ValueError('build turn changed; inspect before continuing')
+            send_admitted(permit, tree, fields['Build name'], address, turn, continuation, harness='pi')
+            permit.acknowledge(record)
             print(f'{ticket} {address}: {old} -> {target}; continuation sent')
             continued_at = address
     procedure = 'startup design fallback' if fields['Design'] == [DESIGN_ROUND] else 'startup fallback'
@@ -2307,9 +2617,10 @@ def review_start(ticket):
                  head=head)
 
 
-def prepare_build(args, *, after_pick_granted=False):
+def prepare_build(args, permit, *, ranked_slots=False):
     with SYNC['locked_project']() as project:
-        checked_model = prepare(args, project, after_pick_granted=after_pick_granted)
+        picked = prepare_slot(args, permit) if ranked_slots else False
+        checked_model = prepare(args, project, after_pick_granted=picked, permit=permit)
     factory_step(args.ticket, 'prepare', reason='Go ticket selected; worktree, branch and loop record prepared',
                  evidence=f'launch.py {args.command} --name {args.name} --branch {args.branch}')
     if args.self:
@@ -2323,6 +2634,118 @@ def prepare_build(args, *, after_pick_granted=False):
             if shown['status'] != 'in_progress':
                 output('docket', 'update', target, '--status', 'in_progress')
     return checked_model
+
+
+def prepare_slot(args, permit):
+    """An enforced go with a current grant creates its worktree at the redeemed tip."""
+    ticket = args.ticket
+    reconcile_pending(ticket)
+    pick = after_pick(ticket)
+    mockups = None
+    if args.self:
+        mockups = args.design in (['round'], [DESIGN_ROUND])
+    elif pick:
+        mockups = brief_design(args.source.read_text()) == [DESIGN_ROUND]
+    picked = pick and not mockups
+    if args.command == 'prepare' and not args.self:
+        if picked:
+            slot_ask(ticket, 'after_pick', read_capacity(ticket))
+        return picked  # Split preparation checks admission but does not start a turn.
+    try:
+        capacity = capacity_snapshot()
+    except (OSError, subprocess.SubprocessError, ValueError):
+        if args.self or picked:
+            raise
+        return False  # Prepare only; start still requires a readable capacity snapshot.
+    check_launching(ticket, capacity, None, None)
+    enforced = any(isinstance(row, dict) and row.get('ticket') == ticket and 'admission' in row
+                   for row in (capacity.get('granted') or []))
+    if not (args.self or picked or enforced):
+        return False  # Record-only go prepares first; start checks the grant.
+    if capacity.get('status') == 'parked':
+        raise ValueError(f'{ticket}: this project is parked; only the owner brings it back')
+    if mockups is None:
+        mockups = brief_design(args.source.read_text()) == [DESIGN_ROUND]
+    if picked:
+        grant = slot_ask(ticket, 'after_pick', capacity)
+    else:
+        job = 'design_round' if mockups else 'new'
+        grant = grant_for(capacity, ticket)
+        if args.self or (grant is not None and 'admission' in grant):
+            require_grant(ticket, job, grant)
+    if args.self or (grant is not None and 'admission' in grant):
+        permit.redeem(grant, as_self=args.self)
+    return picked and args.command == 'go'
+
+
+def prepare_or_go(args, ranked_slots):
+    permit = LaunchPermit(args.ticket)
+    try:
+        checked_model = prepare_build(args, permit, ranked_slots=ranked_slots)
+        if args.self:
+            with ask.git_lock():
+                permit.acknowledge()  # Docket already recorded the checked self start.
+        elif args.command == 'go':
+            try:
+                fill(args.ticket, args.source)
+            except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
+                raise ValueError(f'{exc}; retry launch.py fill {args.ticket} --from <file> '
+                                 f'then launch.py start {args.ticket}') from exc
+            try:
+                return start(args.ticket, model=args.model, checked_model=checked_model, permit=permit)
+            except ValueError as exc:
+                raise ValueError(f'{exc}; this build is already prepared; retry launch.py start {args.ticket}') from exc
+    finally:
+        if permit.state in ('checked', 'self'):
+            with ask.git_lock():
+                permit.release_unused()
+
+
+def repin(ticket):
+    """Explicitly fast-forward an unlaunched, untouched preparation without taking its grant."""
+    with ask.git_lock(), instruct.checkout_lock():
+        reconcile_pending(ticket)
+        with prepared(ticket, 'fill') as (record, fields, brief, text, _):
+            if fields['State'] != 'prepared' or any(key in loop_record.fields(text) for key in
+                                                    ('Terminal', 'Launch', 'Previous terminal', 'Adopted HEAD')):
+                raise ValueError('repin requires an unlaunched preparation at its original base')
+            tree = Path(fields['Worktree'])
+            tickets = fields['Tickets'].split()
+            own, _ = check_scope(tickets)
+            if loop_record.fields(text).get('Coordinator scope') != own:
+                raise ValueError(f'{ticket}: coordinator scope changed since prepare')
+            check_branch(tree, fields['Branch'], SYNC['project']())
+            available(fields['Build name'], tickets, tree)
+            base = fields['Base SHA']
+            if check_tree(tree, fields['Branch']) != base:
+                raise ValueError('repin requires HEAD at the original Base SHA')
+            if git(tree, 'status', '--porcelain=v1', '-uall', '--ignore-submodules=none'):
+                raise ValueError('repin requires a clean worktree')
+            body = brief.read_text()
+            mockups = brief_design(body) == [DESIGN_ROUND] if '<<FILL: Design>>' not in body else None
+            capacity = read_capacity(ticket)
+            grant = grant_for(capacity, ticket)
+            job = ('design_round' if mockups else 'after_pick' if after_pick(ticket, text) else 'new')
+            if mockups is None and grant is not None and grant['job'] == 'design_round':
+                job = 'design_round'  # An unfilled brief has no design decision yet.
+            require_grant(ticket, job, grant)
+            pin = grant.get('admission')
+            tip = pin.get('tip') if isinstance(pin, dict) else None
+            if not isinstance(tip, str) or not re.fullmatch(r'[0-9a-f]{40}', tip):
+                raise ValueError('repin requires an enforced grant with a checked target tip')
+            ancestry = subprocess.run(['git', '-C', tree, 'merge-base', '--is-ancestor', base, tip])
+            if ancestry.returncode == 1:
+                raise ValueError(f'checked target tip {tip} is not a fast-forward from {base}')
+            ancestry.check_returncode()
+            old_base = f'- Base: {base}\n'
+            if body.count(old_base) != 1:
+                raise ValueError('brief does not record the original base')
+            instruct.check_stops(tickets)
+            if tip != base:
+                git(tree, 'merge', '--ff-only', '--no-edit', tip)
+                replace_brief(brief, body.replace(old_base, f'- Base: {tip}\n', 1))
+                rewrite(record, text.replace(f'- Base SHA: {base}\n', f'- Base SHA: {tip}\n', 1))
+            print(f'{ticket}: prepared at {tip}; launch with launch.py start {ticket}')
 
 
 def main():
@@ -2362,6 +2785,7 @@ def main():
     design_cmd = commands.add_parser('design', help='record an approved pick for a running build')
     design_cmd.add_argument('--design', action='append', required=True, help=f'repeat {DESIGN_FORM}')
     start_cmd = commands.add_parser('start', help='start or retry a filled brief after a refused start')
+    commands.add_parser('repin', help='fast-forward an untouched preparation to its granted tip').add_argument('ticket')
     restart_cmd = commands.add_parser('restart', help='restart a gone build in its existing worktree')
     restart_cmd.add_argument('--model')
     resume_cmd = commands.add_parser('resume', help='reopen a finished build session in a new terminal')
@@ -2401,38 +2825,7 @@ def main():
             raise ValueError(f'expected build name <ticket id>-<slug> with a lowercase kebab-case slug, '
                              f'for example {args.ticket}-build')
         ranked_slots = (args.self or args.source is not None) and slots_supported()
-        if args.self and ranked_slots:
-            mockups = args.design in (['round'], [DESIGN_ROUND])
-            capacity = read_capacity(args.ticket)
-            picked = not mockups and after_pick(args.ticket)
-            if picked:
-                slot_ask(args.ticket, 'after_pick', capacity)
-            else:
-                require_grant(args.ticket, 'design_round' if mockups else 'new', grant_for(capacity, args.ticket))
-            slot_self(args.ticket)  # Held until retire; a failed prepare gives it back here.
-            try:
-                prepare_build(args, after_pick_granted=picked and args.command == 'go')
-            except BaseException:
-                release_slot(args.ticket)
-                raise
-            checked_model = None
-        else:
-            picked = (ranked_slots and args.source is not None and after_pick(args.ticket)
-                      and brief_design(args.source.read_text()) != [DESIGN_ROUND])
-            if picked:
-                # Ask before prepare writes; a waiting ask changes nothing.
-                slot_ask(args.ticket, 'after_pick', read_capacity(args.ticket))
-            checked_model = prepare_build(args, after_pick_granted=picked)
-        if args.command == 'go' and not args.self:
-            try:
-                fill(args.ticket, args.source)
-            except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
-                raise ValueError(f'{exc}; retry launch.py fill {args.ticket} --from <file> '
-                                 f'then launch.py start {args.ticket}') from exc
-            try:
-                return start(args.ticket, model=args.model, checked_model=checked_model)
-            except ValueError as exc:
-                raise ValueError(f'{exc}; this build is already prepared; retry launch.py start {args.ticket}') from exc
+        return prepare_or_go(args, ranked_slots)
     elif args.command == 'brief':
         return adopt(args.ticket, args.source, args.model)
     elif args.command == 'fallback':
@@ -2443,6 +2836,8 @@ def main():
                       reason=reason, evidence='launch.py hold-limit')
     elif args.command == 'reset-limit':
         fallback.update(args.model)
+    elif args.command == 'repin':
+        return repin(args.ticket)
     elif args.command == 'restart':
         return start(args.ticket, restart=True, model=args.model)
     elif args.command == 'resume':
@@ -2455,6 +2850,7 @@ def main():
         return review_start(args.ticket)
     elif args.command == 'round':
         with ask.git_lock():
+            reconcile_pending(args.ticket)
             original, brief = prepare_round(args.ticket, args.source)
 
         def log_round():

@@ -80,5 +80,6 @@ StepRows ==
   (<<"round sent back", "review">> :> <<"build">>) @@
   (<<"round sent back", "try-it">> :> <<"build">>) @@
   (<<"startup design fallback", "prepare">> :> <<"design">>) @@
+  (<<"startup fallback", "design">> :> <<"build">>) @@
   (<<"startup fallback", "prepare">> :> <<"build">>)
 ====
