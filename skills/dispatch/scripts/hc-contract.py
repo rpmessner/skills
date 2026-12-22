@@ -14,14 +14,17 @@ from hc_version import hc_version
 
 
 def call_shape(argv):
-    """The command and exact flag set, retaining the option terminator."""
-    flags = set()
+    """The command, flag set (including `--`), and label count for worker runs."""
+    options = []
     for arg in argv[1:]:
         if arg.startswith('-'):
-            flags.add(arg.split('=', 1)[0])
+            options.append(arg.split('=', 1)[0])
         if arg == '--':
             break
-    return argv[0], frozenset(flags)
+    flags = set(options)
+    # Worker launches share a flag set but use one more label in scratch mode.
+    labels = options.count('--label') if argv[0] == 'run' and '--parent' in flags else 0
+    return argv[0], frozenset(flags), labels
 
 
 # Every entry must execute successfully in a live run; test_hc_calls.py uses
@@ -29,7 +32,8 @@ def call_shape(argv):
 COVERED_SHAPES = frozenset(call_shape(spec.split()) for spec in (
     '--version',
     'exec --', 'exec --json -i --',
-    'run --bg --json --parent --cwd --label --',
+    'run --bg --json --parent --cwd --label --label --label --',  # worker
+    'run --bg --json --parent --cwd --label --label --label --label --',  # worker --scratch
     'run --bg --json --name --cwd --label --outlive-parent --',
     'run --bg --name --label --no-notify --',
     'ls --json', 'ls --label --json', 'ls --all --json', 'ls --all --label --json',
@@ -39,8 +43,9 @@ COVERED_SHAPES = frozenset(call_shape(spec.split()) for spec in (
 
 
 def describe(shape):
-    cmd, flags = shape
-    return ' '.join((cmd, *sorted(flags - {'--'}), *(['--'] if '--' in flags else [])))
+    cmd, flags, labels = shape
+    options = sorted([*(flags - {'--'}), *(['--label'] * max(0, labels - 1))])
+    return ' '.join((cmd, *options, *(['--'] if '--' in flags else [])))
 
 
 # A canonical tty keeps Escape in the input line. Acknowledging that *exact*
@@ -214,17 +219,20 @@ def check_terminal(probe, name, cwd, labels, selectors):
     return address
 
 
-def check_child(probe, parent, cwd, name):
+def check_child(probe, parent, cwd, name, *, extra_label=False):
     # The explicit-parent caller supplies no name. Discover a lost launch reply
     # with the nonce label, then independently verify ownership before cleanup.
     argv = [sys.executable, '-c', EXIT_ON_INTERRUPT]
     selector = f'contract={name}-child'
     labels = {'ticket': CLEANUP_TICKET, 'scratch': '1', 'contract': f'{name}-child'}
+    # Keep both disposable probes marked scratch while exercising both label counts.
+    if extra_label:
+        labels['runner.worker'] = 'contract'
+    selectors = [arg for key, value in labels.items() for arg in ('--label', f'{key}={value}')]
     address = None
     try:
         row = probe.object_reply('run', '--bg', '--json', '--parent', parent, '--cwd', cwd,
-                                 '--label', f'ticket={CLEANUP_TICKET}', '--label', 'scratch=1',
-                                 '--label', selector, '--', *argv)
+                                 *selectors, '--', *argv)
         candidate = launched(row)
         info = probe.object_reply('get', candidate, '--json')
         require(fields_match(info, address=candidate, argv=argv, parent=parent, cwd=cwd,
@@ -289,6 +297,7 @@ def main():
             try:
                 address = check_terminal(probe, name, cwd, labels, selectors)
                 check_child(probe, address, cwd, name)
+                check_child(probe, address, cwd, name, extra_label=True)
             finally:
                 # Use our unique name even if run allocated a terminal but lost its reply.
                 probe.cleanup(name)

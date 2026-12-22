@@ -35,6 +35,7 @@ RetryUnlogged == TRUE
 StepRows ==
   (<<"abandoned", "*">> :> <<"end">>) @@
   (<<"abandoned", "end">> :> <<>>) @@
+  (<<"after-pick round", "design">> :> <<"build">>) @@
   (<<"approved", "merge-approval">> :> <<"integrate">>) @@
   (<<"launch", "design">> :> <<"build">>) @@
   (<<"launch", "prepare">> :> <<"build">>) @@

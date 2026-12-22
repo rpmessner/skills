@@ -2,7 +2,7 @@
 id: sk-xr6.56
 title: "A startup fallback after a design round logs no stage, so the log stays at design to the end"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: ["sk-xr6.49"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: sk-xr6.49
 labels: []
 created: 2026-12-21
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-21
+close_reason: "Merged in PR 307 at 7681be3: startup fallback after a design round logs design to build; finding D closed, known-findings empty; seven gates passed at the published head."
+stage: "end"
 ---
 
 ## For you
