@@ -711,6 +711,7 @@ FACTORY_STEPS = {
     ('round sent back', 'publish'): ('review', 'build'),
     ('round sent back', 'integrate'): ('review', 'build'),
     ('publish', 'build', 'skip review'): ('publish',),
+    ('publish', 'publish', 'skip review'): (),
     ('publish', 'build'): ('review', 'publish'),
     ('publish', 'correct'): ('review', 'publish'),
     ('publish', 'review'): ('publish',),
@@ -889,8 +890,11 @@ def factory_step(ticket, procedure, *, reason, evidence, head=None, review=None,
 
 
 def _steps_after(procedure, current, *, skip_review=False):
-    if skip_review and (procedure, current, 'skip review') in FACTORY_STEPS:
-        return FACTORY_STEPS[procedure, current, 'skip review']
+    if skip_review:
+        row = (procedure, current, 'skip review')
+        if row not in FACTORY_STEPS:
+            raise ValueError(f'cannot skip review from {current}; run review before publishing')
+        return FACTORY_STEPS[row]
     return FACTORY_STEPS.get((procedure, current), FACTORY_STEPS.get((procedure, '*'), ()))
 
 
@@ -928,7 +932,10 @@ def prepare(args, project, *, after_pick_granted=False, permit=None):
     # A broken repo factory file stops the launch; a repo without one runs on the shared factory alone.
     repo_factory.load(repo)
     checkout = project[0] or repo
-    target = args.worktree or checkout.parent / args.name
+    container = checkout.with_name(checkout.name + '-worktrees')
+    if not args.worktree and container.is_symlink():
+        raise ValueError(f'symlink worktree directory: {container}')
+    target = args.worktree or container / args.name
     if target.is_symlink():
         raise ValueError(f'symlink worktree target: {target}')
     tree = target.resolve()

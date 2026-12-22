@@ -1,0 +1,197 @@
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+SCRIPT = Path(__file__).with_name('worktree_sweep.py')
+
+
+class SweepTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.repo = self.root / 'example repo'
+        self.container = self.root / 'example repo-worktrees'
+        self.env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM='1',
+                        PATH=f'{self.root}:{os.environ["PATH"]}', HC_LIST='[]')
+        self.git('init', '-qb', 'main', self.repo, cwd=self.root)
+        self.git('config', 'user.name', 'Fixture')
+        self.git('config', 'user.email', 'test@example.com')
+        (self.repo / 'tracked').write_text('base\n')
+        self.git('add', 'tracked')
+        self.git('commit', '-qm', 'base')
+        self.git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+        self.git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
+        hc = self.root / 'hc'
+        hc.write_text(f'#!{sys.executable}\n' + '''import json, os, sys
+rows = json.loads(os.environ['HC_LIST'])
+if sys.argv[1:] == ['ls', '--all', '--json']:
+    print(json.dumps({'terminals': [{k: v for k, v in row.items() if k != 'foreground'} for row in rows]}))
+elif sys.argv[1] == 'get':
+    print(json.dumps(next(row for row in rows if row['address'] == sys.argv[2])))
+else:
+    sys.exit(2)
+''')
+        hc.chmod(0o755)
+
+    def git(self, *args, cwd=None):
+        return subprocess.check_output(['git', '-C', cwd or self.repo, *args], env=self.env, text=True).strip()
+
+    def tree(self, name, *, legacy=False):
+        path = (self.root if legacy else self.container) / name
+        self.git('worktree', 'add', '-qb', name.replace(' ', '-'), path)
+        return path
+
+    def sweep(self, *options):
+        result = subprocess.run([sys.executable, SCRIPT, self.repo, *options], cwd=self.repo, env=self.env,
+                                text=True, capture_output=True, timeout=20)
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        return result.stdout
+
+    def test_merged_worktree_is_only_removed_on_apply(self):
+        tree = self.tree('merged')
+        self.assertIn(f'would remove {tree}', self.sweep())
+        self.assertTrue(tree.is_dir())
+        self.assertIn('merged', self.git('branch', '--list', 'merged'))
+        self.assertIn(f'removed {tree}', self.sweep('--apply'))
+        self.assertFalse(tree.exists())
+        self.assertEqual(self.git('branch', '--list', 'merged'), '')
+
+    def test_keeps_prepared_worktree_until_its_loop_ends(self):
+        self.env['HOME'] = str(self.root)
+        for label in ('absolute', 'home-relative'):
+            with self.subTest(path=label):
+                tree = self.tree(label)
+                path = tree if label == 'absolute' else Path('~') / tree.relative_to(self.root)
+                loop = self.repo / 'builds' / label / 'loop.md'
+                loop.parent.mkdir(parents=True)
+                prepared = (f'# Loop: {label}\n- Worktree: {path}\n'
+                            '- Stage log: {"kind":"stage","from":"select","to":"prepare"}\n')
+                loop.write_text(prepared)
+                reason = f'kept {tree}: named by an open loop record'
+                self.assertIn(reason, self.sweep())
+                self.assertIn(reason, self.sweep('--apply'))
+                self.assertTrue(tree.is_dir())
+                self.assertEqual(self.git('rev-parse', 'HEAD', cwd=tree), self.git('rev-parse', 'HEAD'))
+
+                ended = prepared + '- Stage log: {"kind":"stage","from":"prepare","to":"end"}\n'
+                loop.write_text(ended + '- Stage log: {\n')
+                self.assertIn(reason, self.sweep())
+                loop.write_text(ended)
+                self.assertIn(f'would remove {tree}', self.sweep())
+                self.assertIn(f'removed {tree}', self.sweep('--apply'))
+                self.assertFalse(tree.exists())
+                self.assertEqual(self.git('branch', '--list', label), '')
+
+    def test_keeps_unsafe_worktrees_and_their_branches(self):
+        dirty = self.tree('dirty')
+        (dirty / 'tracked').write_text('edited\n')
+        untracked = self.tree('untracked')
+        (untracked / 'newfile').touch()
+        ignored = self.tree('ignored')
+        (self.repo / '.git/info/exclude').write_text('ignored-file\n')
+        (ignored / 'ignored-file').touch()
+        unpublished = self.tree('unpublished', legacy=True)
+        self.git('commit', '-qm', 'local work', '--allow-empty', cwd=unpublished)
+        live = self.tree('live')
+        (live / 'sub').mkdir()
+        self.env['HC_LIST'] = json.dumps([
+            dict(address='t2', state='live', cwd=str(self.repo), foreground={'cwd': str(live / 'sub')}),
+        ])
+        locked = self.tree('locked')
+        self.git('worktree', 'lock', '--reason', 'fixture lock', locked)
+        detached = self.container / 'detached'
+        self.git('worktree', 'add', '-q', '--detach', detached)
+        hidden = self.tree('hidden')
+        self.git('update-index', '--assume-unchanged', 'tracked', cwd=hidden)
+        (hidden / 'tracked').write_text('not shown in status\n')
+
+        result = self.sweep('--apply', '--move')
+        for path, reason in ((self.repo, 'main checkout'), (dirty, 'uncommitted changes'),
+                             (untracked, 'untracked or ignored files'), (ignored, 'untracked or ignored files'),
+                             (unpublished, 'commits not on any remote branch'),
+                             (live, 'live Herdr terminal t2'), (locked, 'locked worktree'),
+                             (detached, 'detached HEAD'), (hidden, 'hidden or unmerged index entries')):
+            with self.subTest(path=path.name):
+                self.assertIn(f'kept {path}: {reason}', result)
+                self.assertTrue(path.exists())
+        self.assertEqual(self.git('rev-parse', 'refs/heads/unpublished'), self.git('rev-parse', 'HEAD', cwd=unpublished))
+        self.assertIn('Summary: remove=0 move=0 keep=9', result)
+
+    def test_move_requires_apply_and_only_moves_unrecorded_siblings(self):
+        legacy = self.tree('legacy build', legacy=True)
+        recorded = self.tree('recorded', legacy=True)
+        for tree in (legacy, recorded):
+            self.git('commit', '-qm', 'published work', '--allow-empty', cwd=tree)
+            self.git('update-ref', 'refs/remotes/origin/' + tree.name.replace(' ', '-'), self.git('rev-parse', 'HEAD', cwd=tree))
+        loop = self.repo / 'builds/fixture-1/loop.md'
+        loop.parent.mkdir(parents=True)
+        loop.write_text(f'- Worktree: {recorded}\n')
+
+        preview = self.sweep()
+        target = self.container / legacy.name
+        self.assertIn(f'would move {legacy} -> {target}', preview)
+        self.assertIn(f'kept {recorded}: named by an open loop record', preview)
+        self.assertIn('Summary: remove=0 move=1 keep=2', preview)
+        for options in (('--move',), ('--apply',)):
+            self.sweep(*options)
+            self.assertTrue(legacy.is_dir())
+            self.assertFalse(target.exists())
+        self.assertIn(f'moved {legacy} -> {target}', self.sweep('--move', '--apply'))
+        self.assertTrue(target.is_dir())
+        self.assertFalse(legacy.exists())
+        self.assertTrue(recorded.is_dir())
+        self.assertEqual(self.git('branch', '--show-current', cwd=target), 'legacy-build')
+
+    def test_prunes_missing_registration_without_deleting_its_branch(self):
+        tree = self.tree('missing')
+        # Simulate an already-missing directory rather than using Git to unregister it.
+        tree.rename(self.root / 'old-backup')
+        loop = self.repo / 'builds/missing/loop.md'
+        loop.parent.mkdir(parents=True)
+        loop.write_text(f'- Worktree: {tree}\n- Stage log: {{"kind":"stage","to":"prepare"}}\n')
+        self.assertIn(f'kept {tree}: named by an open loop record', self.sweep('--apply'))
+        with loop.open('a') as record:
+            record.write('- Stage log: {"kind":"stage","to":"end"}\n')
+        self.assertIn(f'would remove {tree}: missing worktree', self.sweep())
+        self.assertIn(str(tree), self.git('worktree', 'list', '--porcelain'))
+        self.assertIn(f'removed {tree}: missing worktree', self.sweep('--apply'))
+        self.assertNotIn(str(tree), self.git('worktree', 'list', '--porcelain'))
+        self.assertIn('missing', self.git('branch', '--list', 'missing'))
+
+    def test_sweeps_linked_code_against_its_configured_work_branch(self):
+        tree = self.tree('work-only')
+        self.git('commit', '-qm', 'landed on work', '--allow-empty', cwd=tree)
+        self.git('update-ref', 'refs/remotes/origin/work', self.git('rev-parse', 'HEAD', cwd=tree))
+        code = self.repo
+        tickets = self.root / 'tickets'
+        self.git('init', '-qb', 'main', tickets, cwd=self.root)
+        (tickets / 'docket.toml').touch()
+        docket = self.root / 'docket'
+        policy = json.dumps(dict(default_branch='main', work_branch='work', code_repo=str(code)))
+        docket.write_text(f'#!{sys.executable}\nimport sys\nassert sys.argv[1:] == ["branch", "--json"]\nprint({policy!r})\n')
+        docket.chmod(0o755)
+        recorded = self.tree('recorded', legacy=True)
+        self.git('commit', '-qm', 'not landed', '--allow-empty', cwd=recorded)
+        self.git('update-ref', 'refs/remotes/origin/recorded', self.git('rev-parse', 'HEAD', cwd=recorded))
+        loop = tickets / 'builds/fixture-1/loop.md'
+        loop.parent.mkdir(parents=True)
+        loop.write_text(f'- Worktree: {recorded}\n')
+
+        self.repo = tickets
+        result = self.sweep('--apply', '--move')
+        self.assertIn(f'removed {tree}', result)
+        self.assertIn(f'kept {recorded}: named by an open loop record', result)
+        self.assertFalse(tree.exists())
+        self.assertTrue(recorded.exists())
+
+    def test_failed_terminal_listing_keeps_merged_worktree(self):
+        tree = self.tree('merged')
+        self.env['HC_LIST'] = 'invalid JSON'
+        self.assertIn(f'kept {tree}: cannot verify Herdr terminals', self.sweep('--apply'))
+        self.assertTrue(tree.exists())

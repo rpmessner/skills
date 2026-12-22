@@ -2,7 +2,7 @@
 id: sk-xr6.38
 title: "Publish records the target branch and base SHA in the loop's publish stage"
 type: task
-status: open
+status: closed
 priority: 3
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-20
-closed: null
-close_reason: null
-stage: "publish"
+closed: 2026-12-21
+close_reason: "Merged in PR 302: the publish row records the pull, target and base"
+stage: "end"
 ---
 
 ## For you
@@ -46,3 +46,4 @@ No
 - 2026-12-21 user: [instruction 5c157cd9d7bb] PR 302 (sk-xr6.38, head 89bee55) conflicts with main (GitHub mergeable_state dirty). The owner approved that head at 19:13Z and then sent it back for the conflicts. The window saved the send-back at 19:49:38Z with delivery "local" (no coordinator told), the same as PR 298 (docket-jh1). Please merge main into the branch, resolve the conflict and republish. The new head will need fresh approval unless docket reports approval_carried.
 - 2026-12-21 user: [instruction 5c157cd9d7bb acting] conflict already resolved in merge commit 28d147a (kept both imports in test_closeout.py; 4 focused tests pass); republish repub5-38 (t5v8) is gating that head; old head 89bee55 was not merged
 - 2026-12-21 user: 2026-12-21 coordinator t5c8: repub6-38 timed out at 1800s on the serial 'python3 -m unittest discover -s skills/dispatch/scripts' gate (load average ~38) after merging a base move. Its gates.json predates run_tests.py; republishing with the seven run_tests.py gates every other build now records.
+- 2026-12-21 user: [instruction 5c157cd9d7bb done] PR 302 republished at 29e704650acc739827cab4122df10e8566d6b3b4: merged main 6538341 (conflict in test_closeout.py resolved in cb6041b), all seven gates passed on the merged head, GitHub reports MERGEABLE; awaiting fresh owner Approve
