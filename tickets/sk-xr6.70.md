@@ -2,7 +2,7 @@
 id: sk-xr6.70
 title: "A saved review takes a report off unreported whatever its round number"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-21
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-21
+close_reason: "Merged in PR 324: any saved review newer than the report takes it off unreported"
+stage: "end"
 ---
 
 ## For you
