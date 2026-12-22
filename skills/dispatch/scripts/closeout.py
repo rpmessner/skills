@@ -67,6 +67,9 @@ GATE_TRANSITIONS = {
     ('running', 'exited'): ('done', None),
     ('draining', 'exited'): ('done', None),
     ('killing', 'exited'): ('done', None),
+    ('running', 'cancelled exit'): ('done', 'sweep'),
+    ('draining', 'cancelled exit'): ('done', 'sweep'),
+    ('killing', 'cancelled exit'): ('done', 'sweep'),
 }
 
 
@@ -90,16 +93,32 @@ def gate_group(pgid, signum):
     return True
 
 
-def gate_running(gate, *, reap):
-    if gate.poll() is None:
-        return True
-    if reap:
+def reap_gate_children(gate):
+    """Reap exited children and return whether any children remain."""
+    while True:
         try:
-            while os.waitpid(-gate.pid, os.WNOHANG)[0]:
-                pass
+            pid, status = os.waitpid(-1, os.WNOHANG)
         except ChildProcessError:
-            pass
-    return gate_group(gate.pid, 0)
+            return False
+        if pid == 0:
+            return True
+        if pid == gate.pid:
+            # This supervisor is the sole waiter. Preserve the status for Popen.
+            gate.returncode = os.waitstatus_to_exitcode(status)
+
+
+def kill_gate_children(gate):
+    # As each direct child dies, the subreaper adopts its surviving children,
+    # including those in other sessions. Only signal PIDs we own and keep going
+    # until waitpid (not the racy procfs listing) says no children remain.
+    children = Path(f'/proc/self/task/{os.getpid()}/children')
+    while reap_gate_children(gate):
+        for pid in children.read_text().split():
+            try:
+                os.kill(int(pid), signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        time.sleep(.025)
 
 
 def supervise_gate(parent, command, locks):
@@ -133,8 +152,12 @@ def supervise_gate(parent, command, locks):
         with subprocess.Popen(('sh', '-ec', command), start_new_session=True) as gate:
             state, deadline = 'running', None
             while state != 'done':
-                if not gate_running(gate, reap=linux):
-                    event = 'exited'
+                if linux:
+                    reap_gate_children(gate)
+                else:
+                    gate.poll()
+                if gate.returncode is not None and not gate_group(gate.pid, 0):
+                    event = 'cancelled exit' if linux and cancelled else 'exited'
                 elif deadline is not None and time.monotonic() >= deadline:
                     event = 'grace expired'
                 elif cancelled:
@@ -147,6 +170,10 @@ def supervise_gate(parent, command, locks):
                     deadline = time.monotonic() + GATE_KILL_GRACE
                 elif effect == 'kill':
                     gate_group(gate.pid, signal.SIGKILL)
+                    if linux:
+                        kill_gate_children(gate)
+                elif effect == 'sweep':
+                    kill_gate_children(gate)
                 if state != 'done':
                     time.sleep(.025)
         return gate.returncode if gate.returncode >= 0 else 128 - gate.returncode
