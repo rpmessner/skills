@@ -2,7 +2,7 @@
 id: sk-xr6.58
 title: "A hold that waits on a parked repo goes stale every hour with nothing the coordinator may do"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-21
-closed: null
-close_reason: null
-stage: "merge-approval"
+closed: 2026-12-21
+close_reason: "Merged in PR 311: parked-repo holds"
+stage: "end"
 ---
 
 ## For you
