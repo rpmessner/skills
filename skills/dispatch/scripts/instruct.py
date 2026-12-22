@@ -1,5 +1,13 @@
 #!/usr/bin/env python3
-"""Read owner instructions and coordinator outcomes in ticket note order."""
+"""Read owner instructions and coordinator outcomes in ticket note order.
+
+status <id>: show one instruction's status and evidence.
+status <ticket> --json: read all instructions in the order they were recorded.
+Each row has id, kind, status, round (string), terminal, order (zero-based
+instruction-note index, updated by outcomes), and binding (boolean).
+Round, terminal and binding are null for non-stops. A ticket with no
+instructions returns [].
+"""
 import argparse
 from dataclasses import dataclass, replace
 import fcntl
@@ -112,6 +120,14 @@ def binding_stops(items):
                                          and later.order > item.order for later in items[index+1:]):
             continue
         yield item
+
+
+def ticket_status(ticket):
+    items = list(notes(show(ticket)).values())
+    binding = {item.id for item in binding_stops(items)}
+    return [dict(id=item.id, kind=item.kind, status=item.status, round=item.round,
+                 terminal=item.address, order=item.order,
+                 binding=item.id in binding if item.address else None) for item in items]
 
 
 def check_stops(tickets):
@@ -306,7 +322,9 @@ def main():
     create.add_argument('--text', required=True)
     create.add_argument('--stop', action='store_true')
     commands.add_parser('pending').add_argument('--json', action='store_true')
-    commands.add_parser('status').add_argument('id')
+    status = commands.add_parser('status')
+    status.add_argument('id', metavar='ID_OR_TICKET')
+    status.add_argument('--json', action='store_true', help='list all instructions for a ticket')
     record = commands.add_parser('outcome')
     for sub in (record, commands.add_parser('stop')):
         sub.add_argument('ticket')
@@ -322,6 +340,8 @@ def main():
             else:
                 for row in rows:
                     print(row['ticket'], row['id'], row['kind'])
+        elif args.command == 'status' and args.json:
+            print(json.dumps(ticket_status(args.id)))
         elif args.command == 'status':
             item, = (i for group in instruction_groups(args.id) for i in group if i.id == args.id)
             print(item.status, item.id, item.ticket, item.evidence or item.address or '')
