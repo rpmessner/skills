@@ -2,7 +2,7 @@
 id: sk-77o
 title: "publish gives up on the main checkout lock after 5 seconds"
 type: bug
-status: in_progress
+status: closed
 priority: 3
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-21
+close_reason: "Merged in PR 325: lock waits and timeouts name the holder"
+stage: "end"
 ---
 
 ## For you

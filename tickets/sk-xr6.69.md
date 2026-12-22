@@ -2,7 +2,7 @@
 id: sk-xr6.69
 title: "Publish keeps a design PR's capture when main moved only in tests or docs"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-21
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-21
+close_reason: "Merged in PR 322: a design PR keeps its capture when main moved only in tests or docs"
+stage: "end"
 ---
 
 ## For you
