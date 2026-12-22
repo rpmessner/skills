@@ -751,8 +751,13 @@ def check_publish(a):
                 LAUNCH['note'](record, 'Reviewed', f'{report} at {stamp}')
 
 
+def merge_subject(ticket, source, destination, *, trial=False):
+    action = 'trial merge' if trial else 'merge'
+    return f'chore({ticket}): {action} {source} into {destination}'
+
+
 def merge(a):
-    subject = f'chore({a.ticket}): merge {a.base} into {a.branch}'
+    subject = merge_subject(a.ticket, a.base, a.branch)
     # Invalidate before attempting the merge, including on interruption.
     safe_path(Path.cwd(), a.pr.parent/'gates.json').unlink(missing_ok=True)
     run('git', 'merge', '--no-ff', '-m', subject, a.target, cwd=a.tree)
@@ -785,7 +790,7 @@ def publish_base_refusal(a, reason, *, detail=''):
 def merge_moved_base(a):
     # A fresh gate run is required at the merged head; a reused or carried pass covered the old base.
     a.receipt = None
-    subject = f'chore({a.ticket}): merge {a.base} into {a.branch}'
+    subject = merge_subject(a.ticket, a.base, a.branch)
     merging = subprocess.run(['git', 'merge', '--no-ff', '-m', subject, a.next_base], cwd=a.tree, capture_output=True)
     if merging.returncode:
         # Leave the tree, and its gate pass, where the gates left them: the coordinator syncs and reruns.
@@ -2472,11 +2477,16 @@ def gate_tip_merge(a):
     try:
         with trial_tree(a, a.head) as tree:
             try:
-                run('git', 'merge', '--no-ff', '--no-edit', a.target, cwd=tree)
+                subject = merge_subject(a.ticket, a.base, a.branch)
+                run('git', 'merge', '--no-ff', '-m', subject, a.target, cwd=tree)
             except subprocess.CalledProcessError as exc:
+                # Git can leave MERGE_HEAD after commit-msg refuses a clean merge.
+                conflicts = git(tree, 'ls-files', '--unmerged')
                 if Path(git(tree, 'rev-parse', '--absolute-git-dir'), 'MERGE_HEAD').exists():
                     run('git', 'merge', '--abort', cwd=tree)
                 detail = os.fsdecode((exc.stdout or b'') + (exc.stderr or b'')).strip()
+                if not conflicts:
+                    raise ValueError(f'merge commit refused by a hook; nothing was pushed:\n{detail}') from exc
                 raise TipMergeFailure(f'git merge failed:\n{detail}') from exc
             a.merged = git(tree, 'rev-parse', 'HEAD')
             require(git(tree, 'show', '-s', '--format=%P', a.merged) == f'{a.head} {a.target}',
@@ -2522,7 +2532,8 @@ def regate(a):
     path = safe_path(Path.cwd(), a.pr.parent/'gates.json')
     path.unlink(missing_ok=True)  # Even a same-base rerun can fail.
     with trial_tree(a, a.head) as tree:
-        run('git', 'merge', '--no-ff', '--no-edit', a.target, cwd=tree)
+        subject = merge_subject(a.ticket, a.base, a.branch)
+        run('git', 'merge', '--no-ff', '-m', subject, a.target, cwd=tree)
         commit = git(tree, 'rev-parse', 'HEAD')
         tree_id = git(tree, 'rev-parse', 'HEAD^{tree}')
         results = run_gates(a, tree, '', commit)
@@ -2578,8 +2589,10 @@ def candidates(a):
 
 def trial_merge(item, base, commands):
     with trial_tree(item, base) as tree:
+        short = git(tree, 'rev-parse', '--short', item.head)
+        subject = merge_subject(item.ticket, short, item.base, trial=True)
         try:
-            run('git', 'merge', '--no-ff', '--no-edit', item.head, cwd=tree)
+            run('git', 'merge', '--no-ff', '-m', subject, item.head, cwd=tree)
         except subprocess.CalledProcessError as error:
             path = gate_log(item, f'git merge {item.head} into {base}', error)
             raise GateFailure(path, error, 'trial merge failed') from error
