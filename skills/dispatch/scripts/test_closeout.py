@@ -2574,7 +2574,7 @@ raise SystemExit(37)
                     for pid in children:
                         try:
                             state, parent, *_ = Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()
-                        except FileNotFoundError:
+                        except (FileNotFoundError, ProcessLookupError):
                             continue
                         zombies += state == 'Z' and int(parent) == supervisor.pid
                     if zombies <= 5 or time.monotonic() >= deadline:
@@ -2592,7 +2592,7 @@ raise SystemExit(37)
     def process_running(pid):
         try:
             state = Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[0]
-        except FileNotFoundError:
+        except (FileNotFoundError, ProcessLookupError):
             return False
         return state != 'Z'
 
