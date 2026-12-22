@@ -2,7 +2,7 @@
 id: sk-6us
 title: "Worktrees live in a <repo>-worktrees folder and are cleaned up automatically"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "merge-approval"
+closed: 2026-12-22
+close_reason: "Merged in PR 319: build worktrees live in <repo>-worktrees, with a dry-run sweep of old worktrees"
+stage: "end"
 ---
 
 ## For you
