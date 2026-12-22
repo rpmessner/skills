@@ -230,7 +230,7 @@ def outcome(args):
             raise ValueError('use stop for a stop instruction')
         _, outcome_effects = step(state, status, OUTCOME_TABLE)
         if 'complete_release' in outcome_effects:
-            if item.kind == 'resume':
+            if not item.address:
                 release_resumed(instructions, item)
             print(status, item.id)
             return

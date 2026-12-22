@@ -191,18 +191,36 @@ class Instructions(unittest.TestCase):
         self.assertEqual(json.loads(self.holds.read_text()), {})
         self.assertEqual(self.notes.read_text(), recorded)
 
-    def test_ordinary_done_replay_does_not_release_stop_hold(self):
+    def test_prose_resume_done_replay_releases_interrupted_hold(self):
         self.build()
         stop = self.new('--stop').split()[1]
         self.cli('stop', 'x-1', stop)
-        key = self.new().split()[1]
-        self.cli('outcome', 'x-1', key, 'acting', '--evidence', 'working')
+        text = 'Owner (2026-12-22, owner-chat): "resume". Lift the hold and carry on.'
+        resume = self.cli('new', 'x-1', '--text', text).split()[1]
+        self.cli('outcome', 'x-1', resume, 'acting', '--evidence', 'resuming')
         self.env['FAIL_RELEASE'] = '1'
-        failure = self.cli('outcome', 'x-1', key, 'done', '--evidence', 'confirmed', fail=True)
+        failure = self.cli('outcome', 'x-1', resume, 'done', '--evidence', 'confirmed', fail=True)
         self.assertIn("('docket', 'release', 'x-1')", failure)
         del self.env['FAIL_RELEASE']
+        self.assertEqual(json.loads(self.holds.read_text())['x-1']['waits_on'], f'instruction:{stop}')
+        recorded = self.notes.read_text()
+        self.assertIn(f'[instruction {resume} done] confirmed', recorded)
+
+        self.assertEqual(self.cli('outcome', 'x-1', resume, 'done', '--evidence', 'retried'),
+                         f'done {resume}')
+        self.assertEqual(json.loads(self.holds.read_text()), {})
+        self.assertEqual(self.notes.read_text(), recorded)
+
+    def test_ordinary_done_replay_does_not_release_stop_hold(self):
+        key = self.new().split()[1]
+        self.cli('outcome', 'x-1', key, 'acting', '--evidence', 'working')
+        self.cli('outcome', 'x-1', key, 'done', '--evidence', 'confirmed')
+        self.build()
+        stop = self.new('--stop').split()[1]
+        self.cli('stop', 'x-1', stop)
         recorded = self.notes.read_text()
         holds = self.holds.read_text()
+        self.assertEqual(json.loads(holds)['x-1']['waits_on'], f'instruction:{stop}')
 
         self.assertEqual(self.cli('outcome', 'x-1', key, 'done', '--evidence', 'retried'),
                          f'done {key}')
