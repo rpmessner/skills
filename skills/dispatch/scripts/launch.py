@@ -211,13 +211,12 @@ def ticket_terminals(ticket):
     return [row for row in rows if row['address'] not in addresses]
 
 
-def earlier_attempt(row, name, ticket, tree):
+def earlier_attempt(row, name, ticket, tree, *, previous_paths=()):
     if row.get('state') != 'finished' or row.get('name') != name:
         return False
-    cwd = row.get('cwd')
     address = row.get('address')
     target = Path(tree).resolve()
-    if not (isinstance(cwd, str) and cwd and Path(cwd).is_absolute() and Path(cwd).resolve() == target):
+    if not loop_record.terminal_cwd(row, target, previous_paths):
         return False
     if not (isinstance(address, str) and address):
         return False
@@ -227,13 +226,11 @@ def earlier_attempt(row, name, ticket, tree):
         return False
     if not isinstance(info, dict):
         return False
-    info_cwd = info.get('cwd')
     labels = info.get('labels')
     return (info.get('address') == address
             and info.get('state') == 'finished'
             and info.get('name') == name
-            and isinstance(info_cwd, str) and bool(info_cwd)
-            and Path(info_cwd).is_absolute() and Path(info_cwd).resolve() == target
+            and loop_record.terminal_cwd(info, target, previous_paths)
             and isinstance(labels, dict)
             and labels.get('ticket') == ticket
             and labels.get('role') != 'issue-chat'
@@ -247,7 +244,7 @@ def all_terminals():
     return rows
 
 
-def available(name, tickets, tree, *, previous=None, rows=None):
+def available(name, tickets, tree, *, previous=None, rows=None, previous_paths=()):
     if rows is None:
         rows = all_terminals()
     if previous and not re.fullmatch(r't[0-9a-z]+', previous):
@@ -263,7 +260,7 @@ def available(name, tickets, tree, *, previous=None, rows=None):
             live = previous
             continue
         if row.get('name') == name:
-            if earlier_attempt(row, name, tickets[0], tree):
+            if earlier_attempt(row, name, tickets[0], tree, previous_paths=previous_paths):
                 continue
             raise ValueError(f'name in use: {name}')
         if row['state'] != 'finished' and Path(row['cwd']).resolve() == tree:
@@ -1248,7 +1245,8 @@ def prepared(ticket, event):
             terminal = fields.get('Terminal', '').split()
             if not terminal or not re.fullmatch(r't[0-9a-z]+', terminal[0]):
                 raise ValueError(f'no valid Terminal; inspect {loop}')
-            _, live = available(fields['Build name'], tickets, Path(fields['Worktree']), previous=terminal[0])
+            _, live = available(fields['Build name'], tickets, Path(fields['Worktree']), previous=terminal[0],
+                                previous_paths=loop_record.moved_from(text))
             if live and event in ('restart', 'resume'):
                 raise ValueError(f'recorded terminal {live} is still live')
             if live:
@@ -1981,8 +1979,10 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
         if 'waiting_for_undo' in pickups:
             raise ValueError(f'{ticket}: wait for the undo window to end')
         live = None
+        previous_paths = loop_record.moved_from(loop_text)
         if resuming:
-            _, live = available(name, tickets, tree, previous=fields.get('Previous terminal'))
+            _, live = available(name, tickets, tree, previous=fields.get('Previous terminal'),
+                                previous_paths=previous_paths)
             _, effect = lifecycle_step('checking start', 'live' if live else 'gone')
         for pickup in pickups:
             if pickup == 'turn_ended' and live:
@@ -2011,7 +2011,7 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
             if capacity.get('status') == 'limit reached':
                 raise ValueError(f'{ticket}: limit reached; wait for a running build to finish')
         if ranked_slots and adopted and ticket in (capacity.get('ids') or []):
-            available(name, tickets, tree)
+            available(name, tickets, tree, previous_paths=previous_paths)
             raise ValueError(f'{ticket}: release the --self slot: run docket slot release {ticket}, then rerun start')
         if resuming or adopted or (restart and not proposal):
             if len(rows) > 1:
@@ -2026,7 +2026,7 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
                 (ranked_slots or in_next) and pickups in (['waiting_for_slot'], ['granted'])):
             raise ValueError(f'{ticket} not unclaimed in docket ready --go')
         if not resuming and not restart:
-            available(name, tickets, tree)
+            available(name, tickets, tree, previous_paths=previous_paths)
         if not ranked_slots and not live and not proposal and not in_next:
             remaining = capacity.get('remaining')
             if not ((resuming or restart or adopted) and capacity.get('status') == 'available' and type(remaining) is int and remaining > 0):
@@ -2252,10 +2252,7 @@ def terminal_session_id(harness, previous, *, exit_hint=False):
 
 
 def pi_session_files(tree):
-    base = Path(os.environ.get('PI_CODING_AGENT_SESSION_DIR')
-                or (Path(os.environ.get('PI_CODING_AGENT_DIR') or Path.home() / '.pi' / 'agent') / 'sessions'))
-    encoded = '--' + str(tree.resolve()).lstrip('/').replace('/', '-') + '--'
-    sdir = base / encoded
+    sdir = loop_record.pi_session_dir(tree)
     for path in sorted(sdir.glob('*.jsonl'), key=lambda p: (p.stat().st_mtime, p.name), reverse=True):
         try:
             with path.open() as handle:

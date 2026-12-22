@@ -68,6 +68,53 @@ def fields(text):
     return apply_restarts(dict(re.findall(r'^- ([\w ]+): (.+)$', text, re.M)), text)
 
 
+def worktree_path(value):
+    path = Path(value.strip()).expanduser()
+    return path.resolve() if path.is_absolute() else None
+
+
+def pi_session_dir(tree):
+    root = Path(os.environ.get('PI_CODING_AGENT_SESSION_DIR')
+                or Path(os.environ.get('PI_CODING_AGENT_DIR') or Path.home() / '.pi' / 'agent') / 'sessions')
+    key = str(tree.resolve()).lstrip('/').translate(str.maketrans('/\\:', '---'))
+    return root.resolve() / f'--{key}--'
+
+
+def moved_from(text):
+    return tuple(re.findall(r'^- Moved from: (/.+)$', text, re.M))
+
+
+def terminal_cwd(row, tree, previous_paths=()):
+    cwd = row.get('cwd')
+    return (isinstance(cwd, str) and Path(cwd).is_absolute()
+            and (Path(cwd).resolve() == tree
+                 or (row.get('state') == 'finished' and cwd in previous_paths)))
+
+
+def worktree_rewrite(text, old, new):
+    if '\n' in str(new) or '\r' in str(new):
+        raise ValueError(f'worktree path cannot be written to a loop record: {new!r}')
+    lines = list(re.finditer(r'^- Worktree: ([^\r\n]+)(\r?\n|$)', text, re.M))
+    if len(lines) != 1 or worktree_path(lines[0][1]) != old:
+        raise ValueError('expected exactly one matching Worktree field')
+    line = lines[0]
+    newline = line[2] or '\n'
+    return text[:line.start()] + f'- Worktree: {new}{newline}- Moved from: {old}{newline}' + text[line.end():]
+
+
+@contextmanager
+def lock_worktree_record(loop):
+    # Same inode lock as launch and stage writes. Replacing the file would detach that lock.
+    if loop.resolve() != loop or not loop.is_file():
+        raise ValueError(f'unsafe loop record: {loop}')
+    with loop.open('r+', encoding='utf-8', newline='') as record:
+        fcntl.flock(record, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        stat = os.fstat(record.fileno())
+        if stat.st_nlink != 1 or not os.path.samestat(stat, loop.lstat()):
+            raise ValueError(f'unsafe loop record: {loop}')
+        yield record
+
+
 def current_report(text):
     return os.path.expanduser(fields(text).get('Report', ''))
 
