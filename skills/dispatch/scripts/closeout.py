@@ -6,8 +6,9 @@ Publish leaves them alone; retire deletes them just before removing the worktree
 """
 import argparse
 from contextlib import ExitStack, contextmanager
-import fcntl
 from datetime import datetime, timezone
+import fcntl
+from fnmatch import fnmatchcase
 import json
 import math
 import os
@@ -621,9 +622,52 @@ def check_captures(a, approvals):
         require(pair[0] != pair[1], f'{key}: identical Before and After URLs')
         covered.add(key)
     require(covered == changes, f'missing Before/After in Evidence: {sorted(changes - covered)}')
-    captured = f'Captured: {a.target} {a.capture_head}'
-    require([line for line in evidence if line.startswith('Captured:')] == [captured],
-            f'recapture the final comparison and put "Captured: {a.target} {a.head}" in Evidence')
+    lines = [line for line in evidence if line.startswith('Captured:')]
+    oid = rf'[0-9a-f]{{{len(a.head)}}}'
+    pin = re.fullmatch(rf'Captured: ({oid}) ({oid})', lines[0]) if len(lines) == 1 else None
+    require(pin, recapture_message(a))
+    a.capture_base, a.capture_head = pin.groups()
+    require_capture_ancestor(a, a.capture_base, a.target, 'base')
+    if is_ancestor(a.tree, a.target, a.head):
+        check_capture_head(a)
+
+
+def recapture_message(a, reason=''):
+    detail = f': {reason}' if reason else ''
+    return f'recapture the final comparison{detail}; put "Captured: {a.target} {a.head}" in Evidence'
+
+
+def is_ancestor(tree, ancestor, head):
+    if ancestor == head:
+        return True
+    result = subprocess.run(['git', 'merge-base', '--is-ancestor', ancestor, head],
+                            cwd=tree, capture_output=True)
+    return result.returncode == 0
+
+
+def require_capture_ancestor(a, captured, current, kind):
+    require(is_ancestor(a.tree, captured, current), recapture_message(
+        a, f'captured {kind} {captured[:12]} is not an ancestor of {current[:12]}'))
+
+
+def capture_neutral(path):
+    parts = path.split('/')
+    name = parts[-1]
+    return (path.startswith(('builds/', 'tickets/', 'docs/specs/')) or name.endswith('.md')
+            or fnmatchcase(name, 'test_*.py') or fnmatchcase(name, '*_test.*')
+            or any(part in ('test', 'tests') for part in parts[:-1]))
+
+
+def check_capture_head(a):
+    if a.capture_head == a.head:
+        return
+    require_capture_ancestor(a, a.capture_head, a.head, 'head')
+    changed = git(a.tree, 'diff', '--name-only', '--no-renames', '--ignore-submodules=none',
+                  '-z', a.capture_head, a.head, '--').split('\0')
+    paths = [path for path in changed if path and not capture_neutral(path)]
+    if paths:
+        names = ', '.join(path if path.isprintable() else repr(path) for path in paths[:10])
+        raise ValueError(recapture_message(a, f'{names} changed since {a.capture_head[:12]}'))
 
 
 def lock_build(a):
@@ -689,14 +733,6 @@ def check_publish(a):
     if a.marked:
         # Commit the template; only the posted body names the resulting head.
         a.template = body
-        a.capture_head = a.head
-        # Retry a failed gate, push or gh call only at the exact tip publish left.
-        if a.pending.exists():
-            prior = a.pending.read_text().split()
-            if (len(prior) == 3 and prior[:2] == [a.target, a.head]
-                    and len(prior[2]) == len(a.head) and re.fullmatch('[0-9a-f]+', prior[2])
-                    and f'Captured: {a.target} {prior[2]}' in body):
-                a.capture_head = prior[2]
         check_captures(a, approvals)
     if a.terminal:
         with document(a.ticket, 'loop').open('r+') as record:
@@ -935,12 +971,13 @@ def documents(a):
     if CODE:
         # Publish the reviewed body without copying ticket records into code.
         a.head = git(a.tree, 'rev-parse', 'HEAD')
-        require(not a.marked or a.head == a.capture_head, 'recapture the final comparison')
         a.pending.touch()
-        return
-    with ExitStack() as phase:
-        closed = pending_tickets(a, phase)
-        write_documents(a, closed)
+    else:
+        with ExitStack() as phase:
+            closed = pending_tickets(a, phase)
+            write_documents(a, closed)
+    if a.marked:
+        check_capture_head(a)
 
 
 def write_documents(a, closed):
@@ -960,14 +997,6 @@ def write_documents(a, closed):
             a.receipt = None
         else:
             a.receipt = dict(a.receipt, documents=changed)
-    if a.marked and a.capture_head != a.head:
-        diff = subprocess.run(['git', 'diff', '--quiet', '--ignore-submodules=none', a.capture_head,
-                               a.head, '--', '.', ':(exclude)builds',
-                               *(f':(exclude,literal){p}' for p in a.files
-                                 if p.parent in (Path('tickets'), Path('docs/specs')))], cwd=a.tree)
-        require(diff.returncode == 0,
-                f'recapture the final comparison and put "Captured: {a.target} {a.head}" in Evidence')
-        a.pending.write_text(f'{a.target} {a.head} {a.capture_head}\n')
 
 
 def gate_log(a, command, error, *, head=None):
@@ -1108,13 +1137,13 @@ def run_gates(a, tree, branch, commit, *, commands=None):
 def posted_body(a):
     """The body sent to GitHub: docket requires Captured to name the pull request's head.
 
-    documents() proved nothing outside build records differs between the captured tip and that head.
+    documents() checked that only capture-neutral paths differ from the recorded head.
     """
     body = SYNC['scrub']((a.picture_body if a.pictures else a.reviewed_body).encode()).decode()
     if not a.marked:
         return body
-    return body.replace(f'Captured: {a.target} {a.capture_head}',
-                                   f'Captured: {a.target} {a.head}')
+    return body.replace(f'Captured: {a.capture_base} {a.capture_head}',
+                        f'Captured: {a.target} {a.head}')
 
 
 def check_posted_body(a):
