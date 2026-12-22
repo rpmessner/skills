@@ -137,6 +137,9 @@ elif tool == 'docket':
         print(os.environ[key])
     elif args == ['pull','show',os.environ['URL'],'--json']:
         assert Path.cwd() == root/'demo'
+        if os.getenv('INTERRUPT_APPROVED') == 'lookup':
+            import signal
+            os.kill(os.getppid(), signal.SIGKILL)
         print(os.environ['RECORD'], flush=True)
         if os.getenv('HANG'):
             import time
@@ -219,6 +222,9 @@ elif tool == 'docket':
         stages = json.loads((root/'stages').read_text()) if (root/'stages').exists() else {}
         stages[args[1]] = args[2]
         (root/'stages').write_text(json.dumps(stages))
+        if args[2] == 'integrate' and os.getenv('INTERRUPT_APPROVED') == 'integrate':
+            import signal
+            os.kill(os.getppid(), signal.SIGKILL)  # Docket moved; the test's approved process cannot append its row.
     elif args[0] == 'show':
         if args[1] == 'x-404': sys.exit('ticket not found')
         if args[1].startswith('y-'):
@@ -3839,10 +3845,10 @@ class FactoryStageTest(CloseoutTest):
     def heads(self):
         return {(e['from'], e['to']): e.get('head') for e in self.stage_log() if e['kind'] == 'stage'}
 
-    def by_hand(self, *stages):
+    def by_hand(self, *stages, evidence='test'):
         for to in stages:
             subprocess.run([sys.executable, SCRIPT.with_name('loop_record.py'), 'stage', 'x-1', '--to', to,
-                            '--reason', 'test', '--evidence', 'test', '--foreman', 't9'],
+                            '--reason', 'test', '--evidence', evidence, '--foreman', 't9'],
                            cwd=self.repo, env=self.env, check=True, capture_output=True)
 
     def checks(self):
@@ -4111,6 +4117,55 @@ class FactoryStageTest(CloseoutTest):
         self.assertEqual(self.stages()[-1][:2], ('prepare', 'build'))  # A failed gate publishes nothing.
         self.cli(*PUBLISH, '--gate', 'true')
         self.assertEqual([s[1] for s in self.stages()[3:]], ['review', 'publish', 'merge-approval'])
+
+    def test_approved_stops_on_an_interrupted_attempt_without_an_integrate_row(self):
+        self.approval_build()
+        self.by_hand('review', 'publish', 'merge-approval')
+        child = subprocess.run([sys.executable, '-S', SCRIPT, 'approved', 'x-1'], cwd=self.repo,
+                               env=dict(self.env, INTERRUPT_APPROVED='integrate'), capture_output=True,
+                               text=True, timeout=15)
+        self.assertEqual(child.returncode, -9, child.stdout + child.stderr)
+        self.assertNotIn('gh pr merge', child.stdout)
+        self.assertEqual(self.stages()[-1][:2], ('publish', 'merge-approval'))
+        attempts = [json.loads(line.partition(': ')[2]) for line in (self.docs/'loop.md').read_text().splitlines()
+                    if line.startswith('- Approval attempt: ')]
+        self.assertEqual([(attempt['pull'], attempt['head']) for attempt in attempts], [(PULL, HEAD)])
+        for args in [('x-1',), ('--pull', PULL)]:
+            with self.subTest(args=args):
+                out = self.cli('approved', *args, code=2)
+                self.assertIn(f'interrupted approval attempt for {PULL} at {HEAD}', out)
+                self.assertNotIn('gh pr merge', out)
+                self.assertEqual(self.stages()[-1][:2], ('publish', 'merge-approval'))
+        self.by_hand('integrate', evidence=f'{PULL} at {HEAD}')
+        self.assertIn('gh pr merge', self.cli('approved', 'x-1'))
+        self.assertEqual(self.stages().count(('merge-approval', 'integrate', 'allowed')), 1)
+
+    def test_an_older_integrate_row_does_not_clear_an_interrupted_recheck(self):
+        self.approval_build()
+        self.by_hand('review', 'publish', 'merge-approval')
+        self.cli('approved', 'x-1')
+        child = subprocess.run([sys.executable, '-S', SCRIPT, 'approved', '--pull', PULL], cwd=self.repo,
+                               env=dict(self.env, INTERRUPT_APPROVED='lookup'), capture_output=True,
+                               text=True, timeout=15)
+        self.assertEqual(child.returncode, -9, child.stdout + child.stderr)
+        self.assertNotIn('gh pr merge', child.stdout)
+        out = self.cli('approved', 'x-1', code=2)
+        self.assertIn(f'interrupted approval attempt for {PULL} at {HEAD}', out)
+        self.assertNotIn('gh pr merge', out)
+        self.assertEqual(self.stages().count(('merge-approval', 'integrate', 'allowed')), 1)
+
+    def test_approved_can_retry_a_returned_refusal(self):
+        self.approval_build()
+        self.by_hand('review', 'publish', 'merge-approval')
+        record = self.env['RECORD']
+        self.env['RECORD'] = json.dumps(dict(json.loads(record), approved=False, reason='missing'))
+        out = self.cli('approved', 'x-1', code=2)
+        self.assertIn('owner must press Approve', out)
+        self.assertNotIn('gh pr merge', out)
+        self.assertEqual(self.stages()[-1][:2], ('publish', 'merge-approval'))
+        self.env['RECORD'] = record
+        self.assertIn('gh pr merge', self.cli('approved', '--pull', PULL))
+        self.assertEqual(self.stages()[-1], ('merge-approval', 'integrate', 'allowed'))
 
     def test_approved_merge_logs_integrate(self):
         self.approval_build()

@@ -402,6 +402,7 @@ x-runner:
       effects:
         - log_review
         - start_reviewer_with_log
+    # 27: an unresolved loop.md approval attempt is result_unknown (row 35), not a merge command.
     - from: awaiting_approve
       event: approved
       source: owner
@@ -420,6 +421,7 @@ x-runner:
         - log_review
         - start_reviewer
     # 29-30: run closeout.py regate once per merge_failed event, before choosing a row.
+    # On an interrupted approval retry in row 29, use result_unknown (row 35).
     - from: merging
       event: merge_failed
       source: runner

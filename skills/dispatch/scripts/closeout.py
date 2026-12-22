@@ -1497,10 +1497,18 @@ def approved(a):
         pr = build_pull(a)
         url = pr['url']
         require(requested is None or requested == url, 'requested pull does not match the recorded build PR')
-        if pr['state'] == 'MERGED':
+        merged = pr['state'] == 'MERGED'
+        head = pr['headRefOid']
+        stage = loop_record.begin_approval(a.ticket, url, head, already_merged=merged)
+        if merged:
             print(f'already merged {url}')
             return
-        command, at = require_approval(a, url, listed_head=pr['headRefOid'])
+        try:
+            command, at = require_approval(a, url, listed_head=head)
+        except (ValueError, KeyError, TypeError, IndexError, OSError, subprocess.SubprocessError):
+            # A returned refusal only read inputs. A killed process never reaches this cleanup.
+            loop_record.finish_approval(a.ticket)
+            raise
         receipt = typed_verdict_path(a)
         if at in TYPED_REASONS:
             save_record(receipt, dict(pull=url, head=pr['headRefOid'], reason=at))
@@ -1510,8 +1518,8 @@ def approved(a):
                   APPROVAL_CARRIED: 'docket carried owner approval to this head',
                   'type_personal': 'docket allowed this head by the personal rule',
                   'type_prototyping': 'docket allowed this head by the prototyping rule'}.get(at, 'owner approved this head')
-        LAUNCH['factory_step'](a.ticket, 'approved', reason=reason,
-                               evidence=f"{url} at {pr['headRefOid']}")
+        LAUNCH['factory_step'](a.ticket, 'approved', reason=reason, evidence=f'{url} at {head}')
+        loop_record.finish_approval(a.ticket, require_receipt=stage == 'merge-approval')
     print(f'approved {url}')
     print(command)
 
