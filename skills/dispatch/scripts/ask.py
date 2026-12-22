@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """File a single owner ask from chat, coordinator or closeout."""
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 import fcntl
 import json
 import math
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import sys
+import tempfile
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -17,6 +19,7 @@ import docket_query
 
 ASK_LOCK_TIMEOUT = 60
 GIT_LOCK_TIMEOUT = 5
+HOLDER_COMMAND = re.compile(r'[\w.-]{1,80}(?: [a-z][a-z-]{0,39})?', re.ASCII)
 
 
 def ask_lock_timeout():
@@ -41,9 +44,57 @@ def git_lock(timeout=GIT_LOCK_TIMEOUT):
 
 
 @contextmanager
+def record_git_holder(path):
+    command = Path(sys.argv[0]).name or 'python'
+    if len(sys.argv) > 1 and re.fullmatch(r'[a-z][a-z-]{0,39}', sys.argv[1]):
+        command += ' ' + sys.argv[1]
+    if not HOLDER_COMMAND.fullmatch(command):
+        command = 'python'
+    record = None
+    cleanup = None
+    try:
+        with suppress(OSError):
+            record = tempfile.NamedTemporaryFile(dir=path.parent, prefix=f'{path.name}.', delete=False)
+            cleanup = Path(record.name)
+            # The sidecar's own flock lets readers reject records left by crashed holders.
+            fcntl.flock(record, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            record.write(json.dumps(dict(command=command, pid=os.getpid())).encode('ascii'))
+            record.flush()
+            os.replace(cleanup, path)
+            cleanup = path
+        yield
+    finally:
+        if cleanup is not None:
+            with suppress(OSError):
+                cleanup.unlink()
+        if record is not None:
+            with suppress(OSError):
+                record.close()
+
+
+def git_holder_suffix(path):
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, 'rb') as record:
+            if not stat.S_ISREG(os.fstat(record.fileno()).st_mode):
+                return ''
+            try:
+                fcntl.flock(record, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                holder = json.loads(record.read(256))
+                command, pid = holder['command'], holder['pid']
+                if isinstance(command, str) and HOLDER_COMMAND.fullmatch(command) and type(pid) is int and pid > 0:
+                    return f' (held by {command}, pid {pid})'
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return ''
+
+
+@contextmanager
 def repo_lock(name, purpose, timeout, *, directory=False):
     common = subprocess.check_output(['git', 'rev-parse', '--git-common-dir'], text=True).rstrip('\n')
-    path = Path(common)/name
+    path = Path(common).absolute()/name
+    holder = path.with_name('dispatch-git-holder')
     flags = os.O_RDONLY | os.O_DIRECTORY if directory else os.O_WRONLY | os.O_CREAT
     lock = os.open(path, flags | os.O_NOFOLLOW, 0o600)
     try:
@@ -57,12 +108,18 @@ def repo_lock(name, purpose, timeout, *, directory=False):
                 remaining = deadline - time.monotonic()
                 if remaining > 0:
                     if not waiting:
-                        print(f'waiting for {purpose} lock', file=sys.stderr, flush=True)
+                        suffix = git_holder_suffix(holder) if directory else ''
+                        print(f'waiting for {purpose} lock{suffix}', file=sys.stderr, flush=True)
                         waiting = True
                     time.sleep(min(0.05, remaining))
                 if time.monotonic() >= deadline:
-                    raise TimeoutError(f'{purpose} lock busy after {timeout}s; retry') from None
-        yield
+                    suffix = git_holder_suffix(holder) if directory else ''
+                    raise TimeoutError(f'{purpose} lock busy after {timeout}s{suffix}; retry') from None
+        if directory:
+            with record_git_holder(holder):
+                yield
+        else:
+            yield
     finally:
         os.close(lock)
 
