@@ -2,7 +2,7 @@
 id: sk-xr6.62
 title: "A publish fails after its gates pass when main moves twice, and each rerun repeats a 20-minute gate run"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-21
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-21
+close_reason: "Merged in PR 312 at f996a11: publish absorbs up to three base moves (--max-base-moves), re-gating each merged head; refusals print the rerun command; seven gates passed at the published head."
+stage: "end"
 ---
 
 ## For you
@@ -29,3 +29,4 @@ No
 
 ## Notes
 - 2026-12-21 user: 2026-12-21 coordinator t5c8: third case. sk-xr6.38 republish (repub5-38) merged one base move, re-gated, then refused at push with 'base moved; sync and recapture' because PRs 307 and 308 merged during its gates. Cost: one full seven-gate cycle (~35 min) plus a rerun.
+- 2026-12-21 user: 2026-12-21 coordinator t5c8: fourth case. sk-xr6.54 republish (repub-54) merged one move (818a106), re-gated nine gates, then refused at push because PR 309 merged meanwhile. Rerun as repub2-54.

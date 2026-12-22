@@ -220,6 +220,17 @@ class HcCallsTest(unittest.TestCase):
             'new.py:3: uncovered hc ls --json --table',
         ])
 
+    def test_unprobed_label_count_on_worker_launch_is_rejected(self):
+        source = '''def probe():
+            return output('hc', 'run', '--bg', '--json', '--parent', parent, '--cwd', cwd,
+                          '--label', 'ticket=x', '--label', 'runner.worker=x', '--label', 'runner.round=1',
+                          *(['--label', 'scratch=1'] if scratch else []),
+                          *(['--label', 'extra=1'] if extra else []), '--', 'env', *run)
+'''
+        self.assertEqual(uncovered_calls('new.py', source), [
+            'new.py:2: uncovered hc run --bg --cwd --json --label --label --label --label --label --parent --',
+        ])
+
     def test_literal_shell_commands_are_also_checked(self):
         self.assertEqual(uncovered_calls('new.py', 'os.system("hc ls --table")'),
                          ['new.py:1: uncovered hc ls --table'])

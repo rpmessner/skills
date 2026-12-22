@@ -76,6 +76,8 @@ class Checker:
         a = argparse.Namespace(command='approved', ticket=w.TICKET if ticket else None,
                                pull=None if ticket else URL)
         logged = []
+        if ticket:
+            (self.folder / 'builds' / w.TICKET / 'loop.md').write_text(f'- Tickets: {w.TICKET}\n')
         self.closeout.LAUNCH['factory_step'] = lambda *args, **kw: logged.append((args, kw))
         out = io.StringIO()
         try:

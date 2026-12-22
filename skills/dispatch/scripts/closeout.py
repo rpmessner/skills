@@ -6,8 +6,9 @@ Publish leaves them alone; retire deletes them just before removing the worktree
 """
 import argparse
 from contextlib import ExitStack, contextmanager
-import fcntl
 from datetime import datetime, timezone
+import fcntl
+from fnmatch import fnmatchcase
 import json
 import math
 import os
@@ -207,8 +208,56 @@ def command_dir(args, cwd):
     return CODE if cwd in (None, '.') and args[0] in ('git', 'gh') else cwd
 
 
+def rate_limit_wait(stderr, headers, exhausted):
+    retry = headers.get('retry-after')
+    if retry is not None:
+        return f'wait at least {retry} seconds'
+    reset = headers.get('x-ratelimit-reset') if exhausted else None
+    stated = re.search(r'\brate limit resets? at (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)\b', stderr, re.I)
+    try:
+        if stated:
+            when = datetime.strptime(stated[1].upper(), '%Y-%m-%dT%H:%M:%SZ')
+        elif reset is not None:
+            when = datetime.fromtimestamp(reset, timezone.utc)
+        else:
+            when = None
+        if when is not None:
+            return f'wait until {when:%Y-%m-%d %H:%M:%S} UTC'
+    except (ValueError, OverflowError, OSError):
+        pass
+    return 'wait a few minutes; GitHub did not say when'
+
+
+def check_gh_rate_limit(error):
+    if error.cmd[0] != 'gh':
+        return
+    stderr = os.fsdecode(error.stderr or b'')
+    if not re.search(r'\brate limit(?: already)? exceeded\b|\bexceeded (?:the |a |your )?'
+                     r'(?:(?:primary|secondary|API) )?rate limit\b', stderr, re.I):
+        return
+    response = os.fsdecode(error.stdout or b'') + '\n' + stderr
+    headers = {name.lower(): int(value) for name, value in re.findall(
+        r'^(retry-after|x-ratelimit-(?:reset|remaining)):[ \t]*([0-9]{1,12})[ \t\r]*$', response, re.I | re.M)}
+    exhausted = headers.get('x-ratelimit-remaining') == 0
+    if re.search(r'\bsecondary rate limit\b', stderr, re.I):
+        limit = 'secondary rate limit'
+    elif exhausted or re.search(r'\bprimary rate limit\b', stderr, re.I):
+        limit = 'primary rate limit'
+    else:
+        limit = 'API rate limit'
+    api = ' GraphQL' if re.search(r'\bGraphQL:', stderr, re.I) else ''
+    wait = rate_limit_wait(stderr, headers, exhausted or limit == 'primary rate limit')
+    command = shlex.join([sys.executable, *sys.argv])
+    raise ValueError(f'GitHub{api} {limit} exceeded; {wait}. Then rerun: {command}') from error
+
+
 def output(*args, cwd=None):
-    return os.fsdecode(subprocess.check_output(args, cwd=command_dir(args, cwd), stderr=subprocess.PIPE)).removesuffix('\n')
+    try:
+        data = subprocess.check_output(args, cwd=command_dir(args, cwd), stderr=subprocess.PIPE)
+    except subprocess.CalledProcessError as error:
+        check_gh_rate_limit(error)
+        raise
+    return os.fsdecode(data).removesuffix('\n')
 
 
 def git(cwd, *args):
@@ -573,9 +622,52 @@ def check_captures(a, approvals):
         require(pair[0] != pair[1], f'{key}: identical Before and After URLs')
         covered.add(key)
     require(covered == changes, f'missing Before/After in Evidence: {sorted(changes - covered)}')
-    captured = f'Captured: {a.target} {a.capture_head}'
-    require([line for line in evidence if line.startswith('Captured:')] == [captured],
-            f'recapture the final comparison and put "Captured: {a.target} {a.head}" in Evidence')
+    lines = [line for line in evidence if line.startswith('Captured:')]
+    oid = rf'[0-9a-f]{{{len(a.head)}}}'
+    pin = re.fullmatch(rf'Captured: ({oid}) ({oid})', lines[0]) if len(lines) == 1 else None
+    require(pin, recapture_message(a))
+    a.capture_base, a.capture_head = pin.groups()
+    require_capture_ancestor(a, a.capture_base, a.target, 'base')
+    if is_ancestor(a.tree, a.target, a.head):
+        check_capture_head(a)
+
+
+def recapture_message(a, reason=''):
+    detail = f': {reason}' if reason else ''
+    return f'recapture the final comparison{detail}; put "Captured: {a.target} {a.head}" in Evidence'
+
+
+def is_ancestor(tree, ancestor, head):
+    if ancestor == head:
+        return True
+    result = subprocess.run(['git', 'merge-base', '--is-ancestor', ancestor, head],
+                            cwd=tree, capture_output=True)
+    return result.returncode == 0
+
+
+def require_capture_ancestor(a, captured, current, kind):
+    require(is_ancestor(a.tree, captured, current), recapture_message(
+        a, f'captured {kind} {captured[:12]} is not an ancestor of {current[:12]}'))
+
+
+def capture_neutral(path):
+    parts = path.split('/')
+    name = parts[-1]
+    return (path.startswith(('builds/', 'tickets/', 'docs/specs/')) or name.endswith('.md')
+            or fnmatchcase(name, 'test_*.py') or fnmatchcase(name, '*_test.*')
+            or any(part in ('test', 'tests') for part in parts[:-1]))
+
+
+def check_capture_head(a):
+    if a.capture_head == a.head:
+        return
+    require_capture_ancestor(a, a.capture_head, a.head, 'head')
+    changed = git(a.tree, 'diff', '--name-only', '--no-renames', '--ignore-submodules=none',
+                  '-z', a.capture_head, a.head, '--').split('\0')
+    paths = [path for path in changed if path and not capture_neutral(path)]
+    if paths:
+        names = ', '.join(path if path.isprintable() else repr(path) for path in paths[:10])
+        raise ValueError(recapture_message(a, f'{names} changed since {a.capture_head[:12]}'))
 
 
 def lock_build(a):
@@ -641,14 +733,6 @@ def check_publish(a):
     if a.marked:
         # Commit the template; only the posted body names the resulting head.
         a.template = body
-        a.capture_head = a.head
-        # Retry a failed gate, push or gh call only at the exact tip publish left.
-        if a.pending.exists():
-            prior = a.pending.read_text().split()
-            if (len(prior) == 3 and prior[:2] == [a.target, a.head]
-                    and len(prior[2]) == len(a.head) and re.fullmatch('[0-9a-f]+', prior[2])
-                    and f'Captured: {a.target} {prior[2]}' in body):
-                a.capture_head = prior[2]
         check_captures(a, approvals)
     if a.terminal:
         with document(a.ticket, 'loop').open('r+') as record:
@@ -887,12 +971,13 @@ def documents(a):
     if CODE:
         # Publish the reviewed body without copying ticket records into code.
         a.head = git(a.tree, 'rev-parse', 'HEAD')
-        require(not a.marked or a.head == a.capture_head, 'recapture the final comparison')
         a.pending.touch()
-        return
-    with ExitStack() as phase:
-        closed = pending_tickets(a, phase)
-        write_documents(a, closed)
+    else:
+        with ExitStack() as phase:
+            closed = pending_tickets(a, phase)
+            write_documents(a, closed)
+    if a.marked:
+        check_capture_head(a)
 
 
 def write_documents(a, closed):
@@ -912,14 +997,6 @@ def write_documents(a, closed):
             a.receipt = None
         else:
             a.receipt = dict(a.receipt, documents=changed)
-    if a.marked and a.capture_head != a.head:
-        diff = subprocess.run(['git', 'diff', '--quiet', '--ignore-submodules=none', a.capture_head,
-                               a.head, '--', '.', ':(exclude)builds',
-                               *(f':(exclude,literal){p}' for p in a.files
-                                 if p.parent in (Path('tickets'), Path('docs/specs')))], cwd=a.tree)
-        require(diff.returncode == 0,
-                f'recapture the final comparison and put "Captured: {a.target} {a.head}" in Evidence')
-        a.pending.write_text(f'{a.target} {a.head} {a.capture_head}\n')
 
 
 def gate_log(a, command, error, *, head=None):
@@ -1060,13 +1137,13 @@ def run_gates(a, tree, branch, commit, *, commands=None):
 def posted_body(a):
     """The body sent to GitHub: docket requires Captured to name the pull request's head.
 
-    documents() proved nothing outside build records differs between the captured tip and that head.
+    documents() checked that only capture-neutral paths differ from the recorded head.
     """
     body = SYNC['scrub']((a.picture_body if a.pictures else a.reviewed_body).encode()).decode()
     if not a.marked:
         return body
-    return body.replace(f'Captured: {a.target} {a.capture_head}',
-                                   f'Captured: {a.target} {a.head}')
+    return body.replace(f'Captured: {a.capture_base} {a.capture_head}',
+                        f'Captured: {a.target} {a.head}')
 
 
 def check_posted_body(a):
@@ -1104,7 +1181,9 @@ def submit(a, *args, cwd=None):
     with child:
         stdout, stderr = child.communicate()
         if child.returncode:
-            raise subprocess.CalledProcessError(child.returncode, args, stdout, stderr)
+            error = subprocess.CalledProcessError(child.returncode, args, stdout, stderr)
+            check_gh_rate_limit(error)
+            raise error
         return os.fsdecode(stdout).removesuffix('\n')
 
 
@@ -1198,7 +1277,8 @@ def post_pull_request(a):
                 else:
                     run('docket', 'hold', target, '--reason', 'Review the pull request', '--waits-on', url)
         LAUNCH['factory_step'](a.ticket, 'published', reason='pull request open for the owner\'s Approve',
-                               evidence=f'{url} at {a.head}')
+                               evidence=f'{url} at {a.head}',
+                               pull_pin=dict(pull=url, head=a.head, target=a.base, base=a.target))
 
 
 def owner_line(a):
@@ -1446,10 +1526,18 @@ def approved(a):
         pr = build_pull(a)
         url = pr['url']
         require(requested is None or requested == url, 'requested pull does not match the recorded build PR')
-        if pr['state'] == 'MERGED':
+        merged = pr['state'] == 'MERGED'
+        head = pr['headRefOid']
+        stage = loop_record.begin_approval(a.ticket, url, head, already_merged=merged)
+        if merged:
             print(f'already merged {url}')
             return
-        command, at = require_approval(a, url, listed_head=pr['headRefOid'])
+        try:
+            command, at = require_approval(a, url, listed_head=head)
+        except (ValueError, KeyError, TypeError, IndexError, OSError, subprocess.SubprocessError):
+            # A returned refusal only read inputs. A killed process never reaches this cleanup.
+            loop_record.finish_approval(a.ticket)
+            raise
         receipt = typed_verdict_path(a)
         if at in TYPED_REASONS:
             save_record(receipt, dict(pull=url, head=pr['headRefOid'], reason=at))
@@ -1459,8 +1547,8 @@ def approved(a):
                   APPROVAL_CARRIED: 'docket carried owner approval to this head',
                   'type_personal': 'docket allowed this head by the personal rule',
                   'type_prototyping': 'docket allowed this head by the prototyping rule'}.get(at, 'owner approved this head')
-        LAUNCH['factory_step'](a.ticket, 'approved', reason=reason,
-                               evidence=f"{url} at {pr['headRefOid']}")
+        LAUNCH['factory_step'](a.ticket, 'approved', reason=reason, evidence=f'{url} at {head}')
+        loop_record.finish_approval(a.ticket, require_receipt=stage == 'merge-approval')
     print(f'approved {url}')
     print(command)
 
@@ -1555,7 +1643,14 @@ def check_retire(a):
     build(a)
     require(a.design_round == a.mockups and (not a.discard_design_branch or a.mockups),
             'use --design-round only and always for a design round')
-    require(a.mockups or (a.close or a.keep or '').strip(), 'supply a reason')
+    require(a.mockups or a.review or (a.close or a.keep or '').strip(), 'supply a reason')
+    if a.review:
+        questions = ask.rows(ask.docket('question', 'ls'))
+        a.ask_ids = []
+        for target in ([a.ticket] if a.only_primary else a.tickets):
+            reviews = [q for q in questions if q.get('kind') == 'review' and ask.open_for(q, target, 'status')]
+            require(len(reviews) == 1, f'{target} needs exactly one open review question for --review')
+            a.ask_ids.append(ask.record_id(reviews[0]))
     if a.abandon:
         require(json.loads(output('docket', 'show', a.ticket, '--json')).get('stage') == 'end',
                 '--abandon needs docket at end')
@@ -1823,6 +1918,9 @@ def owner_ask(a, target, *, preflight=False):
 
 
 def ticket(a):
+    if a.review:
+        run('docket', 'check')
+        return
     parents = set()
     targets = [a.ticket] if a.only_primary else a.tickets
     if not (a.abandon or a.mockups or a.unchanged):
@@ -2004,7 +2102,7 @@ def remove_branch(a):
                                    evidence='retire --design-round --discard-design-branch')
         return archive
     delete_branch(a)
-    if not a.abandon:
+    if not (a.abandon or a.review):
         LAUNCH['factory_step'](a.ticket, 'abandoned' if a.unchanged else 'retired',
                                reason='retired without a pull request' if a.unchanged else 'build retired',
                                evidence=f"retire --close {a.close}" if a.close else f'retire --keep {a.keep}')
@@ -2544,6 +2642,7 @@ def main():
     reason = retire.add_mutually_exclusive_group(required=True)
     reason.add_argument('--close')
     reason.add_argument('--design-round', action='store_true', help='keep tickets open after mockups')
+    reason.add_argument('--review', action='store_true', help='keep tickets on their existing research review')
     retire.add_argument('--discard-design-branch', action='store_true', help='archive mockups without question or image proof')
     forms = '--keep requires exactly one of --step, --question, --waits-on or --abandon'
     reason.add_argument('--keep', metavar='REASON', help=forms)
@@ -2631,6 +2730,8 @@ def execute(a):
                 result += ' removed ' + ' '.join(detail)
             if effect is ticket and (a.mockups or a.abandon):
                 result = 'kept open'
+            elif effect is ticket and a.review:
+                result = f"unchanged, waiting on research review ({', '.join(a.ask_ids)})"
             elif effect is ticket:
                 result = 'closed' if a.close else 'open on hold' if a.waits_on else f"open, waiting on the owner ({', '.join(a.ask_ids)})"
             if effect is remove_branch and a.mockups:

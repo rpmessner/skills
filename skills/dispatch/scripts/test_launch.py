@@ -417,6 +417,12 @@ else:
         self.assertEqual(run[-1], f'{body}\n\nRead the runner packet at {json.dumps(str(packet))} and do what it says.')
         self.assertFalse(any(c[:2] == ['hc', 'send'] for c in self.calls))
 
+    def test_scratch_worker_adds_the_scratch_label(self):
+        self.cli('worker', 'reviewer', 'sk-x', '--scratch')
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        options = run[:run.index('--')]
+        self.assertIn(('--label', 'scratch=1'), list(zip(options, options[1:])))
+
     def test_worker_model_edit_changes_only_model_argv(self):
         self.cli('worker', 'reviewer', 'sk-x')
         first, = [c for c in self.calls if c[:2] == ['hc', 'run']]
@@ -490,6 +496,7 @@ else:
             ('sk-xr6.32', 'sk-xr6.32-hc-contract'),
             ('docket-xg4.29', 'docket-xg4.29-footer'),
             ('sk-dlo', 'sk-dlo-build-names'),
+            ('sk-xr6.63', 'sk-xr6.63-abcdefghijklmnopqrstuv'),  # 32 characters
         ):
             with self.subTest(ticket=ticket):
                 branch = f'feat/{name}'
@@ -498,6 +505,31 @@ else:
                 self.assertEqual(self.git('rev-parse', '--show-toplevel', cwd=tree), str(tree))
                 self.assertEqual(self.git('branch', '--show-current', cwd=tree), branch)
                 self.assertIn(f'- Build name: {name}\n', brief.with_name('loop.md').read_text())
+
+    def test_new_build_refuses_name_over_32_characters_before_preparing(self):
+        self.env['SLOT'] = '1'
+        source = self.brief_source()
+        name = 'sk-xr6.32-abcdefghijklmnopqrstuvw'
+        branch = 'feat/too-long'
+        for command, options in (('prepare', ()), ('go', ('--from', source)),
+                                 ('go', ('--self', '--design', 'none'))):
+            with self.subTest(command=command, options=options):
+                self.log.write_text('')
+                error = self.cli(command, 'sk-xr6.32', '--name', name, '--branch', branch, *options, code=2)
+                self.assertIn('32 characters', error)
+                self.assertIn('got 33', error)
+                self.assertFalse((self.root / name).exists())
+                self.assertEqual(self.git('branch', '--list', branch), '')
+                self.assertFalse((self.repo / 'builds' / 'sk-xr6.32' / 'loop.md').exists())
+                self.assertFalse(any(c[:2] in (['docket', 'slot'], ['hc', 'run']) for c in self.calls))
+
+    def test_prepare_refuses_non_herdr_characters_in_ticket_prefix(self):
+        for ticket in ('Demo-1', 'démø-2'):
+            with self.subTest(ticket=ticket):
+                error = self.cli('prepare', ticket, '--name', f'{ticket}-build',
+                                 '--branch', f'feat/{ticket}', code=2)
+                self.assertIn('a-z, 0-9, -, _, and .', error)
+                self.assertFalse((self.root / f'{ticket}-build').exists())
 
     def fill(self, design=NONE):
         text = self.brief.read_text().replace('<<FILL: Design>>', design)
@@ -2796,6 +2828,75 @@ else:
         self.assertIn('not unclaimed in docket ready --go', self.cli('start', 'demo-1', code=2))
         self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
 
+    def picked_live_design(self):
+        self.live_build('idle')
+        # Seed a live build waiting at the design gate, not a mockups-only brief.
+        build = self.logged()[-1]
+        self.assertEqual(build['to'], 'build')
+        self.loop.write_text(self.loop.read_text().replace('- Stage log: ' + json.dumps(build),
+                                                          '- Stage log: ' + json.dumps(dict(build, to='design'))))
+        (self.root/'stages.json').write_text(json.dumps({'demo-1': 'design'}))
+        self.assertEqual(self.stages()[-1], ('prepare', 'design', 'allowed'))
+        self.env.update(MARKED='demo-1', QUESTION=json.dumps(QUESTION))
+        self.cli('design', 'demo-1', '--design', LINE)
+        source = self.root/'findings.md'
+        source.write_text('## This round\nBuild the picked design.')
+        return source
+
+    def test_live_after_pick_round_sends_on_existing_grant(self):
+        source = self.picked_live_design()
+        self.slots()
+        self.grants(('demo-1', 'after_pick', '2099-01-01T00:00:00Z'))
+        self.env.update(READY='[{"id":"demo-1","pickup":"granted"}]',
+                        STALLED='{"tickets":[{"id":"demo-1","accounted":{"kind":"waiting_for_slot"}}]}')
+
+        self.assertEqual(self.cli('round', 'demo-1', '--from', source).splitlines()[-1], 't9')
+        self.assertEqual(self.slot_calls(), [])
+        self.assertEqual([c for c in self.calls if c[:2] in (['hc', 'run'], ['hc', 'send'])],
+                         [['hc', 'send', 't9', self.prompt(self.docs/'brief-r2.md')]])
+        self.assertEqual(self.stages()[-1], ('design', 'build', 'allowed'))
+        self.assertEqual(self.docket_stage(), 'build')
+        self.assertEqual(self.events(), [])
+
+    def test_live_after_pick_round_rejects_fix_round_grant(self):
+        source = self.picked_live_design()
+        self.enforced_grant('fix_round')
+        before = self.loop.read_bytes()
+
+        error = self.cli('round', 'demo-1', '--from', source, code=2)
+        self.assertIn('granted to fix_round, not after_pick', error)
+        self.assertEqual(self.slot_calls(), [])
+        self.assertFalse(any(c[:2] in (['hc', 'send'], ['hc', 'run']) for c in self.calls))
+        self.assertEqual(self.loop.read_bytes(), before)
+        self.assertFalse((self.docs/'brief-r2.md').exists())
+        self.assertEqual(self.docket_stage(), 'design')
+
+    def test_live_after_pick_round_asks_for_after_pick(self):
+        source = self.picked_live_design()
+        self.slots()
+        self.env['GRANT_AFTER_ASK'] = json.dumps(dict(running=1, next=[], granted=[
+            dict(ticket='demo-1', job='after_pick', expires='2099-01-01T00:00:00Z')]))
+        self.assertEqual(self.cli('round', 'demo-1', '--from', source).splitlines()[-1], 't9')
+        self.assertEqual(self.slot_calls(), [['ask', 'demo-1', 'after_pick', '--json']])
+
+    def test_live_after_pick_round_redeems_after_pick(self):
+        source = self.picked_live_design()
+        self.enforced_grant('after_pick')
+
+        self.assertEqual(self.cli('round', 'demo-1', '--from', source).splitlines()[-1], 't9')
+        self.assertEqual(self.slot_calls(), [['redeem', 'demo-1', 'after_pick', '42', '--json']])
+        self.assertEqual(self.stages()[-1], ('design', 'build', 'allowed'))
+
+    def test_refused_live_after_pick_send_stays_in_design(self):
+        source = self.picked_live_design()
+        self.slots()
+        self.grants(('demo-1', 'after_pick', '2099-01-01T00:00:00Z'))
+        self.env['SEND_ERROR'] = '1'
+
+        self.cli('round', 'demo-1', '--from', source, code=2)
+        self.assertEqual(self.stages()[-1], ('prepare', 'design', 'allowed'))
+        self.assertEqual(self.docket_stage(), 'design')
+
     def test_round_asks_for_grant_then_sends(self):
         self.live_build('idle')
         self.slots()
@@ -2857,6 +2958,8 @@ else:
         source.write_text('## This round\nFix the gate.')
         self.assertEqual(self.cli('round', 'demo-1', '--from', source).splitlines()[-1], 't9')
         self.assertEqual(self.slot_calls(), [])
+        self.assertEqual(self.stages()[-2:], [('build', 'review', 'allowed'), ('review', 'correct', 'allowed')])
+        self.assertEqual(self.docket_stage(), 'correct')
 
     def test_prepared_round_requires_a_grant_for_start(self):
         self.park()
