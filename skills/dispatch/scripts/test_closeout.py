@@ -4595,6 +4595,7 @@ class FactoryStageTest(CloseoutTest):
         Path(self.prepare()).write_text(NONVISUAL)
         self.launch('start', 'x-1')
         self.report.write_text('tested')
+        self.launch('review-start', 'x-1')
         self.cli(*PUBLISH, '--gate', 'true')
         self.git(self.remote, 'update-ref', 'refs/heads/main', 'feat/demo')
         self.git(self.tree, 'branch', '--unset-upstream')
