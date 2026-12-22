@@ -928,7 +928,10 @@ def prepare(args, project, *, after_pick_granted=False, permit=None):
     # A broken repo factory file stops the launch; a repo without one runs on the shared factory alone.
     repo_factory.load(repo)
     checkout = project[0] or repo
-    target = args.worktree or checkout.parent / args.name
+    container = checkout.with_name(checkout.name + '-worktrees')
+    if not args.worktree and container.is_symlink():
+        raise ValueError(f'symlink worktree directory: {container}')
+    target = args.worktree or container / args.name
     if target.is_symlink():
         raise ValueError(f'symlink worktree target: {target}')
     tree = target.resolve()

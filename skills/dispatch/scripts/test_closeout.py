@@ -1371,6 +1371,18 @@ class CloseoutTest(unittest.TestCase):
             question, proposal=proposal, design_approved=True, approved_option='Keep colour')))
         return f'x-1 x-q-1 {proposal} Keep colour'
 
+    def test_design_discard_refuses_unrelated_live_terminal_in_worktree(self):
+        self.mockups()
+        rows = json.loads(self.terms.read_text())
+        rows.append(dict(address='t8', state='live', cwd=str(self.repo),
+                         foreground={'cwd': str(self.tree / 'child')}))
+        self.terms.write_text(json.dumps(rows))
+        out = self.cli('retire', 'x-1', '--design-round', '--discard-design-branch', code=1)
+        self.assertIn(f'keeping {self.tree}: live Herdr terminal t8', out)
+        self.assertTrue(self.tree.exists())
+        self.assertIn('feat/demo', self.git(self.repo, 'branch'))
+        self.assertNotIn('hc kill t8', self.calls.read_text())
+
     def test_design_retire_does_not_overwrite_an_earlier_archive(self):
         self.answered_round()
         earlier = self.git(self.repo, 'rev-parse', 'HEAD')
@@ -1398,7 +1410,7 @@ class CloseoutTest(unittest.TestCase):
         self.assertEqual(self.git(self.repo, 'rev-parse', 'refs/heads/archive/feat/demo'), tip)
         self.assertEqual(self.launch(*go).splitlines()[-1], 't1')
         # The after-pick build gets the default sibling folder named for it.
-        self.assertEqual((self.root/'x-1-build'/'code').read_text(), 'old')
+        self.assertEqual((self.root/'demo-worktrees'/'x-1-build'/'code').read_text(), 'old')
         self.assertEqual(self.stage_log()[-1]['to'], 'build')
         self.assertEqual(json.loads(self.terms.read_text())[0]['state'], 'live')
 
@@ -1500,9 +1512,10 @@ class CloseoutTest(unittest.TestCase):
         self.assertIn(URL, self.cli(*PUBLISH, '--gate', 'test -f builds/x-1/pr.md'))
         self.git(self.tree, 'push', '-q', 'origin', 'HEAD:main')
         self.cli(*RETIRE)
-        self.assertEqual([line for line in self.calls.read_text().splitlines()
-                          if line.startswith('hc ') and line != 'hc get t9 --json'],  # The stage log's foreman.
-                         ['hc ls --all --label role=issue-chat --label ticket=x-1 --json'])
+        calls = self.calls.read_text().splitlines()
+        self.assertIn('hc ls --all --label role=issue-chat --label ticket=x-1 --json', calls)
+        self.assertIn('hc ls --all --json', calls)
+        self.assertFalse(any(line.startswith(('hc kill ', 'hc rm ')) for line in calls))
         self.assertFalse(self.tree.exists())
         self.assertEqual(self.status.read_text(), 'closed')
 
@@ -3474,8 +3487,10 @@ fi
         kept = [dict(chat, address='far/t3'), dict(chat, address='t4', cwd=str(self.tree)),
                 dict(chat, address='t5', labels=dict(role='issue-chat', ticket='x-2'))]
         self.terms.write_text(json.dumps(self.terminals + [chat] + kept))
-        out = self.cli(*RETIRE)
+        out = self.cli(*RETIRE, code=1)
         self.assertIn('remove_issue_chats x-1: ok removed t3', out)
+        self.assertIn(f'keeping {self.tree}: live Herdr terminal t4', out)
+        self.assertTrue(self.tree.exists())
         self.assertEqual(json.loads(self.terms.read_text()), kept)
         calls = self.calls.read_text()
         self.assertLess(calls.index('docket close x-1'), calls.index('hc kill t3'))
@@ -3493,7 +3508,7 @@ fi
         labels = dict(ticket='x-1', scratch='1')
         self.terminals[1]['labels'] = labels  # also a child: remove only once
         self.terminals.extend(dict(address=t, state='finished', labels=labels) for t in ('t3', 't4'))
-        kept = [dict(address='t5', state='live', labels=labels),
+        kept = [dict(address='t5', state='live', cwd=str(self.repo), labels=labels),
                 dict(address='t6', state='finished', labels=dict(ticket='x-2')),
                 dict(address='t7', state='finished', labels=dict(ticket='x-2', scratch='1'))]
         self.terms.write_text(json.dumps(self.terminals + kept))
@@ -3524,7 +3539,7 @@ fi
         # Labels changed since the filtered listing. Neither terminal is ours.
         listed = dict(ticket='x-1', scratch='1')
         unrelated = [dict(address='t3', state='finished', listed_labels=listed, labels=dict(ticket='x-1')),
-                     dict(address='t4', state='live', listed_labels=listed, labels=dict(scratch='1')),
+                     dict(address='t4', state='live', cwd=str(self.repo), listed_labels=listed, labels=dict(scratch='1')),
                      dict(address='t5', state='finished')]
         self.terms.write_text(json.dumps(self.terminals + unrelated))
         self.cli(*RETIRE)
@@ -3694,6 +3709,31 @@ fi
         self.cli(*RETIRE)
         self.assertEqual(self.calls.read_text().count('docket close'), 1)
 
+    def test_retire_and_sweep_distinguish_runtime_from_other_untracked_files(self):
+        self.build_without_pr()
+        runtime = self.tree / '.pi' / 'log'
+        runtime.parent.mkdir()
+        runtime.write_text('local data')
+        self.terms.write_text('[]')
+        preview = subprocess.check_output([sys.executable, SCRIPT.with_name('worktree_sweep.py'), self.repo],
+                                          env=self.env, cwd=self.repo, text=True)
+        self.assertIn(f'kept {self.tree}: untracked or ignored files', preview)
+        self.terms.write_text(json.dumps(self.terminals))
+        local = self.tree / 'notes'
+        local.write_text('untracked notes')
+        self.assertIn('?? notes', self.cli(*RETIRE, code=2))
+        self.assertEqual(local.read_text(), 'untracked notes')
+        self.assertEqual(runtime.read_text(), 'local data')
+        self.assertIn('feat/demo', self.git(self.repo, 'branch'))
+
+    def test_retire_only_removes_its_target(self):
+        self.build_without_pr()
+        unrelated = self.root / 'another-build'
+        self.git(self.repo, 'worktree', 'add', '-qb', 'another-build', unrelated)
+        self.cli(*RETIRE)
+        self.assertFalse(self.tree.exists())
+        self.assertTrue(unrelated.is_dir())
+
     def test_retire_removes_earlier_attempts_only(self):
         self.build_without_pr()
         with (self.docs/'loop.md').open('a') as loop:
@@ -3718,8 +3758,11 @@ fi
             *unrelated,
         ]
         self.terms.write_text(json.dumps(self.terminals))
-        out = self.cli(*RETIRE)
+        out = self.cli(*RETIRE, code=1)
         self.assertIn('remove_terminals t3: ok removed t1c t1 t2 t3', out.splitlines())
+        self.assertIn(f'keeping {self.tree}: live Herdr terminal u4', out)
+        self.assertTrue(self.tree.exists())
+        self.assertIn('feat/demo', self.git(self.repo, 'branch'))
         remaining = [row['address'] for row in json.loads(self.terms.read_text())]
         self.assertEqual(remaining, ['u1', 'u2', 'u3', 'u4'])
         calls = self.calls.read_text().splitlines()
@@ -4655,9 +4698,10 @@ class FactoryStageTest(CloseoutTest):
                                          ('prepare', 'end', 'allowed')])
         self.assertNotIn('remove_terminals', out)
         self.assertNotIn('remove_scratch', out)
-        self.assertEqual([line for line in self.calls.read_text().splitlines()
-                          if line.startswith('hc ') and line != 'hc get t9 --json'],
-                         ['hc ls --all --label role=issue-chat --label ticket=x-1 --json'])
+        calls = self.calls.read_text().splitlines()
+        self.assertIn('hc ls --all --label role=issue-chat --label ticket=x-1 --json', calls)
+        self.assertIn('hc ls --all --json', calls)
+        self.assertFalse(any(line.startswith(('hc kill ', 'hc rm ')) for line in calls))
 
     def test_retire_keeps_prepared_only_build_ticket_with_its_ask(self):
         self.prepare_without_start()
@@ -4671,7 +4715,10 @@ class FactoryStageTest(CloseoutTest):
         calls = self.calls.read_text()
         self.assertEqual(calls.count('docket question new'), 1)
         self.assertIn('docket note x-1 needs review', calls)
-        self.assertNotIn('hc ls ', calls)
+        self.assertIn('hc ls --all --json', calls)
+        self.assertNotIn('role=issue-chat', calls)
+        self.assertNotIn('hc kill ', calls)
+        self.assertNotIn('hc rm ', calls)
         self.assertEqual(self.stages()[-1], ('prepare', 'end', 'allowed'))
 
     def test_retire_refuses_started_build_missing_terminal(self):

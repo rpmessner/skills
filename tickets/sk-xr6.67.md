@@ -2,7 +2,7 @@
 id: sk-xr6.67
 title: "retire --abandon removes a build whose pull request closed unmerged"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-21
-closed: null
-close_reason: null
-stage: "merge-approval"
+closed: 2026-12-22
+close_reason: "Merged in PR 314: abandon of a closed PR retires cleanly"
+stage: "end"
 ---
 
 ## For you
