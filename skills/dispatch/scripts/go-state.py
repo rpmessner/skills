@@ -19,7 +19,7 @@ read (which can lift a project pause). stdout is JSON:
   granted          live grant entries from `docket capacity --json`, if any
   waiting_for_slot  slot waits (id, prepared), if any; prepared means an unlaunched
                     build has a filled brief and an existing recorded worktree
-  needs_attention   stopped builds not covered by a wait or review
+  needs_attention   stopped builds needing attention, including builds outside Go with no current report
   skipped           stopped builds needing manual PR checks, if any
   board             work for grants, finished_epics, needs_design, needs_attention, skipped, send_back or unclaimed/unapproved ready tickets, else empty
 Exit 1: read failed (unknown). Hidden marks (3) take precedence over empty (4).
@@ -46,8 +46,10 @@ import model_fallback
 from launch import coordinator_scope, owned_ids, scope_flags
 
 
+NATIVE_STOP = {'done': 'turn_ended', 'idle': 'turn_ended',
+               'blocked': 'build_blocked', 'error': 'build_error'}
 # Legacy docket: stalled returned only tickets and skipped notes.
-STOPPED = {'turn_ended', 'build_blocked', 'build_error'}
+STOPPED = set(NATIVE_STOP.values())
 REPORT_NAME = re.compile(r'report(-r(?:[2-9]|[1-9][0-9]+))?\.md')
 REVIEW_NAME = re.compile(r'review(-r(?:[2-9]|[1-9][0-9]+))?\.md')
 # in_review: an open pull request with no build terminal; the pull request is the ask.
@@ -238,6 +240,83 @@ def stopped_builds(report):
         else:
             attention.append(entry)
     return attention, skipped, accounted
+
+
+def report_newer_than_brief(loop, fields):
+    report = Path(fields.get('Report', '')).expanduser()
+    if report.parent != loop.parent or not REPORT_NAME.fullmatch(report.name):
+        return False
+    try:
+        report_stat = report.lstat()
+    except FileNotFoundError:
+        return False
+    if not S_ISREG(report_stat.st_mode):
+        return False
+    brief = Path(fields['Brief']).expanduser()
+    if brief.parent != loop.parent:
+        raise ValueError(f'invalid current brief for {loop.parent.name}')
+    brief_stat = brief.lstat()
+    if not S_ISREG(brief_stat.st_mode):
+        raise ValueError(f'invalid current brief for {loop.parent.name}')
+    return report_stat.st_mtime_ns > brief_stat.st_mtime_ns
+
+
+def stopped_outside_stalled(tickets, accounted):
+    builds = Path.cwd() / 'builds'
+    candidates = []
+    for ticket in tickets:
+        key = ticket['id']
+        if key in accounted:
+            continue
+        loop = builds / key / 'loop.md'
+        try:
+            if loop.parent.parent != builds or loop.resolve(strict=True) != loop:
+                continue
+            fields = loop_record.fields(loop.read_text())
+        except FileNotFoundError:
+            continue
+        if fields.get('Terminal') and fields.get('Brief'):
+            candidates.append((key, loop, fields))
+    if not candidates:
+        return []
+
+    listing = read(['hc', 'ls', '--json'])
+    rows = listing['terminals']
+    if not isinstance(rows, list):
+        raise ValueError('invalid hc terminal list')
+    statuses = {}
+    for row in rows:
+        address, state, status = row['address'], row['state'], row.get('status')
+        if (not isinstance(address, str) or not address or address in statuses
+                or state != 'live' or status not in (None, 'working', *NATIVE_STOP)):
+            raise ValueError('incomplete hc terminal list')
+        statuses[address] = status
+
+    attention = []
+    for key, loop, fields in candidates:
+        address = fields['Terminal']
+        if address not in statuses and '/' in address:
+            machine = address.split('/', 1)[0]
+            if not any(row['name'] == machine and row['state'] == 'connected'
+                       for row in listing.get('machines', [])):
+                raise ValueError(f'incomplete hc terminal list for {machine}')
+        if statuses.get(address) not in NATIVE_STOP:
+            continue
+        detail = read(['hc', 'get', address, '--json'])
+        labels = detail['labels']
+        if (detail['address'] != address or detail['state'] != 'live' or not isinstance(labels, dict)
+                or any(not isinstance(value, str) for value in labels.values())):
+            raise ValueError(f'incomplete hc detail for {address}')
+        if labels.get('ticket') != key or labels.get('role') == 'issue-chat' or labels.get('scratch') == '1':
+            continue
+        native = detail['status']
+        status = None if native is None else native['state']
+        if status not in (None, 'working', *NATIVE_STOP):
+            raise ValueError(f'invalid hc status for {address}')
+        kind = NATIVE_STOP.get(status)
+        if kind and not report_newer_than_brief(loop, fields):
+            attention.append({'id': key, 'kind': kind, 'terminal': address})
+    return attention
 
 
 def publishing(ticket):
@@ -435,6 +514,13 @@ def emit(pending, work, outside, needs_design, attention, skipped, reports, stal
     return 0 if work else 4
 
 
+def scoped_tickets(tickets, own, peers):
+    if not (own or peers):
+        return tickets
+    owned = owned_ids(own, peers, tickets, (row['id'] for row in tickets))
+    return [row for row in tickets if row['id'] in owned]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('--grants', action='store_true',
@@ -483,21 +569,28 @@ def main():
             reports, stale, limit_holds, ready_to_resume = board_limit_holds(report, parked)
             ready_to_resume.extend({'id': key, 'parked_repo': row['parked_repo']}
                                    for key, row in parked.items() if row.get('ready_to_resume') is True)
-            work = report['board'] == 'work' or bool(ready_to_resume)
-            slot_waits = (row['id'] for row in report.get('tickets', ())
+            if all_tickets is None:
+                all_tickets = ticket_rows('ls')
+            tickets = scoped_tickets(all_tickets, own, peers)
+            stalled_rows = report.get('tickets', ())
+            accounted = {row['id'] for row in stalled_rows}
+            accounted.update(row['id'] for row in report['needs_attention'] + report['skipped_builds'])
+            extra_attention = stopped_outside_stalled(tickets, accounted)
+            extra_ids = {row['id'] for row in extra_attention}
+            reports = [row for row in reports if row['id'] not in extra_ids]
+            work = report['board'] == 'work' or bool(ready_to_resume or extra_attention)
+            slot_waits = (row['id'] for row in stalled_rows
                           if (row.get('accounted') or {}).get('kind') == 'waiting_for_slot')
             return emit(pending, work, report['go_outside_queue'], report['needs_design'],
-                        report['needs_attention'], report['skipped_builds'], reports, stale,
+                        report['needs_attention'] + extra_attention, report['skipped_builds'], reports, stale,
                         report['finished_epics'], limit_holds=limit_holds, ready_to_resume=ready_to_resume,
                         slot_waits=slot_waits, grants=grants, capacity=capacity)
 
         # Legacy docket: reconstruct the board from the original stalled rows.
         if all_tickets is None:
             all_tickets = ticket_rows('ls')
-        tickets = all_tickets
-        if flags:
-            owned = owned_ids(own, peers, tickets, (row['id'] for row in tickets))
-            tickets = [row for row in tickets if row['id'] in owned]
+        tickets = scoped_tickets(all_tickets, own, peers)
+        owned = {row['id'] for row in tickets}
         queued = {}
         needs_design = []
         maps = []
@@ -565,9 +658,11 @@ def main():
             stale = [row for row in stale if row['id'] in owned]
             limit_holds = [row for row in limit_holds if row['id'] in owned]
             ready_to_resume = [row for row in ready_to_resume if row['id'] in owned]
-        reports = unreported(tickets, excluded | waiting)
+        extra_attention = stopped_outside_stalled(tickets, accounted.keys())
+        reports = unreported(tickets, excluded | waiting | {row['id'] for row in extra_attention})
+        attention.extend(extra_attention)
         finished = finished_epics(tickets)
-        work = work or bool(finished or ready_to_resume)
+        work = work or bool(finished or ready_to_resume or extra_attention)
         slot_waits = (key for key, pickup in queued.items() if pickup == 'waiting_for_slot')
         return emit(pending, work, outside, needs_design, attention, skipped, reports, stale, finished,
                     limit_holds=limit_holds, ready_to_resume=ready_to_resume, maps=maps,
