@@ -84,6 +84,11 @@ if 'QUEUE' in os.environ:
 if tool == 'pi' and args[0] == '--list-models':
     print(args[1], 'example')
 elif tool == 'gh':
+    if 'GH_ERROR' in os.environ and ' '.join(args[:2]) == os.getenv('GH_FAIL_COMMAND', 'pr list'):
+        if 'GH_ERROR_STDOUT' in os.environ:
+            print(os.environ['GH_ERROR_STDOUT'])
+        print(os.environ['GH_ERROR'], file=sys.stderr)
+        sys.exit(1)
     if args == ['repo','view','--json','nameWithOwner','--jq','.nameWithOwner']:
         print('test/demo')
     elif args == ['repo','view','--json','url','--jq','.url']:
@@ -132,6 +137,9 @@ elif tool == 'docket':
         print(os.environ[key])
     elif args == ['pull','show',os.environ['URL'],'--json']:
         assert Path.cwd() == root/'demo'
+        if os.getenv('INTERRUPT_APPROVED') == 'lookup':
+            import signal
+            os.kill(os.getppid(), signal.SIGKILL)
         print(os.environ['RECORD'], flush=True)
         if os.getenv('HANG'):
             import time
@@ -210,9 +218,13 @@ elif tool == 'docket':
         if (root/'reopened').exists(): design['design_approved'] = False
         print(json.dumps(design))
     elif args[0] == 'stage':
+        if args[2] == os.getenv('REFUSE_STAGE'): sys.exit('stage not saved')
         stages = json.loads((root/'stages').read_text()) if (root/'stages').exists() else {}
         stages[args[1]] = args[2]
         (root/'stages').write_text(json.dumps(stages))
+        if args[2] == 'integrate' and os.getenv('INTERRUPT_APPROVED') == 'integrate':
+            import signal
+            os.kill(os.getppid(), signal.SIGKILL)  # Docket moved; the test's approved process cannot append its row.
     elif args[0] == 'show':
         if args[1] == 'x-404': sys.exit('ticket not found')
         if args[1].startswith('y-'):
@@ -240,6 +252,9 @@ elif tool == 'docket':
                           dict(id='x-1', parent=parent, status=(root/'status').read_text()),
                           dict(id='x-2', parent=parent, status=os.environ['SIBLING'])]))
     elif args[0] == 'close':
+        if os.getenv('RESEARCH'):
+            sys.exit('nothing saved. x-1 is research; it closes when the owner accepts its results in' + chr(10)
+                     + 'the window (Results to review). Report them with: docket review report x-1 --note <path>')
         (root/'status').write_text('closed')
         print('{"status":"closed"}')
     elif args[0] == 'update': (root/'status').write_text(args[-1])
@@ -404,6 +419,8 @@ class CloseoutTest(unittest.TestCase):
         tip = self.git(self.tree, 'rev-parse', 'HEAD')
         self.assertIn(URL, self.cli(*PUBLISH, '--gate', 'test -f code && test ! -e builds'))
         self.assertEqual(self.git(remote, 'rev-parse', 'feat/demo'), tip)
+        for checkout in (self.repo, code):
+            self.assertFalse((checkout/'.git/dispatch-git-holder').exists())
         self.assertFalse(self.git(self.remote, 'branch', '--list', 'feat/demo'))
         receipt = self.docs/'gates.json'
         self.assertEqual(json.loads(receipt.read_text())['tip'], tip)
@@ -538,10 +555,14 @@ class CloseoutTest(unittest.TestCase):
         base = self.work_branch()
         self.git(self.tree, 'merge', '--ff-only', base)
         _, head, body, _, _ = self.design_body(base)
-        self.body.write_text(body.replace(base, self.git(self.repo, 'rev-parse', 'HEAD~1')))
+        earlier = self.git(self.repo, 'rev-parse', 'HEAD~1')
+        other = self.git(self.repo, 'commit-tree', f'{earlier}^{{tree}}', '-p', earlier, '-m', 'other base')
+        self.body.write_text(body.replace(f'Captured: {base}', f'Captured: {other}'))
         self.assertIn(f'Captured: {base} {head}', self.publish(2))
-        self.body.write_text(body)
+        self.body.write_text(body.replace(f'Captured: {base}', f'Captured: {earlier}'))
         self.assertIn(URL, self.publish())
+        final = self.git(self.remote, 'rev-parse', 'feat/demo')
+        self.assertIn(f'Captured: {base} {final}', (self.root/'body').read_text())
 
     def design_body(self, base):
         proposal = 'e' * 64
@@ -662,6 +683,75 @@ class CloseoutTest(unittest.TestCase):
         self.assertEqual(self.body.read_text(), body)
         self.assertFalse((self.root/'checked').exists())
 
+    def test_design_publish_carries_capture_across_test_only_main_move(self):
+        base = self.git(self.repo, 'rev-parse', 'HEAD')
+        _, head, body, _, _ = self.design_body(base)
+        self.body.write_text(body)
+        files = ('test_code.py', 'code_test.rs', 'app/test/fixtures.bin', 'app/tests/fixtures.bin')
+        for name in files:
+            path = self.repo/name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text('changed on main\n')
+        self.git(self.repo, 'add', '--', *files)
+        self.git(self.repo, 'commit', '-qm', 'change tests')
+        target = self.git(self.repo, 'rev-parse', 'HEAD')
+        self.git(self.repo, 'push', '-q', 'origin', 'main')
+
+        self.assertIn(URL, self.publish())
+        final = self.git(self.remote, 'rev-parse', 'feat/demo')
+        self.assertNotEqual(final, head)
+        self.git(self.remote, 'merge-base', '--is-ancestor', target, final)
+        self.assertEqual((self.root/'body').read_text(), body.replace(f'Captured: {base} {head}',
+                                                                      f'Captured: {target} {final}'))
+        self.assertEqual(self.body.read_text(), body)
+
+    def test_design_publish_names_source_removed_by_main_rename_into_tests(self):
+        base = self.git(self.repo, 'rev-parse', 'HEAD')
+        _, head, body, _, _ = self.design_body(base)
+        self.body.write_text(body)
+        self.git(self.repo, 'mv', 'code', 'test_code.py')
+        self.git(self.repo, 'commit', '-qm', 'move source into tests')
+        target = self.git(self.repo, 'rev-parse', 'HEAD')
+        self.git(self.repo, 'push', '-q', 'origin', 'main')
+
+        failure = self.publish(1)
+        final = self.git(self.tree, 'rev-parse', 'HEAD')
+        self.assertIn(f'recapture the final comparison: code changed since {head[:12]}; '
+                      f'put "Captured: {target} {final}" in Evidence', failure)
+        self.assertFalse(self.git(self.remote, 'branch', '--list', 'feat/demo'))
+
+    def test_design_publish_compares_capture_with_the_merged_head(self):
+        base = self.git(self.repo, 'rev-parse', 'HEAD')
+        (self.tree/'code').write_text('new')
+        _, _, body, _, _ = self.design_body(base)
+        self.body.write_text(body)
+        (self.tree/'code').write_text('old')
+        self.git(self.tree, 'commit', '-qam', 'take code from main instead')
+        (self.repo/'code').write_text('new')
+        self.git(self.repo, 'commit', '-qam', 'change code on main')
+        self.git(self.repo, 'push', '-q', 'origin', 'main')
+
+        self.assertIn(URL, self.publish())
+        self.assertEqual(self.git(self.remote, 'show', 'feat/demo:code'), 'new')
+
+    def test_design_publish_carries_ancestor_capture_after_report_commit(self):
+        base = self.git(self.repo, 'rev-parse', 'HEAD')
+        _, head, body, _, _ = self.design_body(base)
+        self.body.write_text(body.replace(f'Captured: {base} {head}', f'Captured: {base} {base}'))
+
+        self.assertIn(URL, self.publish())
+        final = self.git(self.remote, 'rev-parse', 'feat/demo')
+        self.assertIn(f'Captured: {base} {final}', (self.root/'body').read_text())
+
+    def test_design_publish_refuses_unrelated_capture_head_with_same_tree(self):
+        base = self.git(self.repo, 'rev-parse', 'HEAD')
+        _, head, body, _, _ = self.design_body(base)
+        other = self.git(self.tree, 'commit-tree', f'{head}^{{tree}}', '-p', base, '-m', 'other head')
+        self.body.write_text(body.replace(f'Captured: {base} {head}', f'Captured: {base} {other}'))
+
+        self.assertIn(f'captured head {other[:12]} is not an ancestor', self.publish(2))
+        self.assertFalse(self.git(self.remote, 'branch', '--list', 'feat/demo'))
+
     def test_design_publish_asks_docket_to_check_the_posted_body(self):
         base = self.work_branch()
         _, head, body, _, _ = self.design_body(base)
@@ -705,18 +795,20 @@ class CloseoutTest(unittest.TestCase):
         failure = self.cli(*PUBLISH, '--gate', 'exit 9', code=1)
         final = self.git(self.tree, 'rev-parse', 'HEAD')
         self.assertIn(f'Captured: {base} {final}', failure)
-        self.assertIn('recapture', failure)
+        reason = f'recapture the final comparison: code changed since {head[:12]}; '
+        self.assertIn(reason, failure)
         self.assertEqual(self.git(self.remote, 'branch', '--list', 'feat/demo'), '')
-        self.assertIn(f'Captured: {base} {final}', self.publish(2))
+        self.assertIn(f'{reason}put "Captured: {base} {final}" in Evidence', self.publish(2))
         self.body.write_text(body.replace(head, final))
         self.assertIn(URL, self.publish())
 
     def test_design_publish(self):
         base = self.git(self.repo, 'rev-parse', 'HEAD')
         question, head, body, summary, table = self.design_body(base)
+        other = self.git(self.tree, 'commit-tree', f'{head}^{{tree}}', '-p', base, '-m', 'other head')
         for bad in [body.replace(field, '') for field in summary.splitlines()] + [
                 body.replace(table, '```\n' + table + '\n```'), body.replace(table, '<!--\n' + table + '\n-->'),
-                body.replace(table, '### Not verified\n' + table), body.replace(head, base),
+                body.replace(table, '### Not verified\n' + table), body.replace(head, other),
                 body.replace('Visual change:', '> Visual change:'), body.replace('Design:', 'Design:\nDesign:'),
                 body.replace('text/new.png', 'text/plan.png'), body.replace('![]', '[]', 1),
                 body.replace('test/demo', 'other/demo'), body.replace('Tickets:', 'Tickets: x-1\nTickets:'),
@@ -992,6 +1084,54 @@ class CloseoutTest(unittest.TestCase):
         self.assertIn('~/build', current.read_text())
         self.assertEqual(self.git(self.repo, 'diff', '--name-only'), '')
         self.cli(*RETIRE)
+
+    def test_publish_reports_graphql_rate_limit_without_retrying(self):
+        self.env['GH_ERROR'] = 'GraphQL: API rate limit already exceeded for user ID 1.'
+        command = shlex.join([sys.executable, str(SCRIPT), *PUBLISH,
+                              '--gate', 'test -f builds/x-1/report.md'])
+        output = self.publish(code=1)
+        self.assertEqual([line for line in output.splitlines() if 'rate limit' in line], [
+            'failed at pull_request feat/demo: GitHub GraphQL API rate limit exceeded; '
+            f'wait a few minutes; GitHub did not say when. Then rerun: {command}',
+        ])
+        self.assertEqual([line for line in self.calls.read_text().splitlines() if line.startswith('gh ')], [
+            'gh pr list --head feat/demo --state open --json url,baseRefName',
+        ])
+
+    def test_publish_reports_secondary_limit_delay_from_pr_creation(self):
+        self.env.update(GH_FAIL_COMMAND='pr create', GH_ERROR='HTTP 403: You have exceeded a secondary rate limit.',
+                        GH_ERROR_STDOUT='HTTP/2.0 403 Forbidden\nRetry-After: 90')
+        output = self.publish(code=1)
+        self.assertIn('GitHub secondary rate limit exceeded; wait at least 90 seconds. Then rerun:', output)
+        self.assertEqual(sum(line.startswith('gh pr create ') for line in self.calls.read_text().splitlines()), 1)
+
+    def test_approved_reports_primary_limit_reset_from_refusal(self):
+        self.approval_build()
+        self.env.update(GH_FAIL_COMMAND='pr view', GH_ERROR='GraphQL: API rate limit exceeded.',
+                        GH_ERROR_STDOUT='X-RateLimit-Remaining: 0\nX-RateLimit-Reset: 1797889560')
+        output = self.cli('approved', '--pull', PULL, code=2)
+        command = shlex.join([sys.executable, str(SCRIPT), 'approved', '--pull', PULL])
+        self.assertIn('GitHub GraphQL primary rate limit exceeded; wait until 2026-12-21 21:46:00 UTC. '
+                      f'Then rerun: {command}', output)
+        self.assertNotIn('gh pr merge', output)
+
+    def test_approved_uses_reset_in_refusal_text(self):
+        self.approval_build()
+        self.env.update(GH_FAIL_COMMAND='pr view', GH_ERROR='GraphQL: API rate limit already exceeded. '
+                        'The rate limit resets at 2026-12-21T22:30:00Z.')
+        output = self.cli('approved', '--pull', PULL, code=2)
+        self.assertIn('wait until 2026-12-21 22:30:00 UTC. Then rerun:', output)
+
+    def test_publish_preserves_other_github_errors(self):
+        self.env['GH_ERROR'] = 'HTTP 403: Resource not accessible by integration'
+        output = self.publish(code=1)
+        self.assertEqual(output.splitlines()[-4:], [
+            "failed at pull_request feat/demo: Command '('gh', 'pr', 'list', '--head', 'feat/demo', "
+            "'--state', 'open', '--json', 'url,baseRefName')' returned non-zero exit status 1.",
+            self.env['GH_ERROR'],
+            'completed: check_publish, merge, documents, gates, push',
+            'remaining: pull_request',
+        ])
 
     def test_publish(self):
         (self.tree/'.pi').mkdir()
@@ -3376,6 +3516,47 @@ fi
         self.assertNotIn('docket hold x-1', calls)
         self.assertIn('docket note x-1 needs review', calls)
 
+    def research_report(self):
+        self.env.update(NO_PR='1', RESEARCH='1', SAVE_NOTES='1', ANSWERS=json.dumps([
+            dict(id='x-q-results', ticket='x-1', status='open', kind='review',
+                 evidence=['notes/research/results.md']),
+        ]))
+        (self.root/'notes').write_text('Research sources and findings\n')
+
+    def test_retire_on_open_review_preserves_ticket_and_its_review(self):
+        self.build_without_pr()
+        self.research_report()
+        out = self.cli('retire', 'x-1', '--review')
+        self.assertIn('unchanged, waiting on research review (x-q-results)', out)
+        self.assert_retired_without_changes(out)
+        self.assertEqual(self.status.read_text(), 'in_progress')
+        self.assertEqual((self.root/'notes').read_text(), 'Research sources and findings\n')
+        self.assertIn('docket question ls --json', self.calls.read_text())
+        self.assertNotRegex(self.calls.read_text(), r'(?m)^docket (close|update|release|hold|note|question new|step create)\b')
+
+    def test_close_research_still_defers_to_docket(self):
+        self.build_without_pr()
+        self.research_report()
+        out = self.cli(*RETIRE, code=1)
+        self.assertIn('nothing saved. x-1 is research; it closes when the owner accepts its results', out)
+        self.assertTrue(self.tree.exists())
+        self.assertIn('feat/demo', self.git(self.repo, 'branch'))
+        self.assertEqual(json.loads(self.terms.read_text()), self.terminals)
+        self.assertEqual(self.status.read_text(), 'in_progress')
+
+    def test_retire_review_requires_an_open_review_of_this_ticket(self):
+        self.build_without_pr()
+        for ticket, kind, status in [('x-1', 'review', 'answered'), ('x-1', 'confirm', 'open'),
+                                     ('x-2', 'review', 'open')]:
+            with self.subTest(ticket=ticket, kind=kind, status=status):
+                self.env['ANSWERS'] = json.dumps([dict(id='x-q-results', ticket=ticket, kind=kind, status=status)])
+                out = self.cli('retire', 'x-1', '--review', code=2)
+                self.assertIn('x-1 needs exactly one open review question for --review', out)
+                self.assertNotIn('sync_main main: ok', out)
+                self.assertTrue(self.tree.exists())
+                self.assertIn('feat/demo', self.git(self.repo, 'branch'))
+                self.assertEqual(json.loads(self.terms.read_text()), self.terminals)
+
     def test_no_pr_refuses_even_empty_commit(self):
         self.build_without_pr()
         self.git(self.tree, 'commit', '-q', '--allow-empty', '-m', 'new commit')
@@ -3706,6 +3887,60 @@ fi
         self.assertTrue(body.rstrip().endswith(FOOTER))
         self.assertEqual(self.git(self.repo, 'worktree', 'list').count('\n'), 1)
 
+    def publish_under_git_lock(self, hold, *, code=0):
+        gate = self.root/'ready-for-holder'
+        gate.write_text(f'#!{sys.executable}\n' + '''
+from pathlib import Path
+import time
+Path.home().joinpath('gate-ready').touch()
+deadline = time.monotonic() + 10
+while not Path.home().joinpath('lock-ready').exists():
+    if time.monotonic() >= deadline:
+        raise SystemExit('holder did not acquire the checkout lock')
+    time.sleep(0.01)
+''')
+        gate.chmod(0o700)
+        holder_script = '''
+import sys, time
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+hold = float(sys.argv[2])
+sys.argv = ['launch.py', 'round', 'x-2']
+import ask
+
+deadline = time.monotonic() + 10
+while not Path.home().joinpath('gate-ready').exists():
+    if time.monotonic() >= deadline:
+        raise SystemExit('publish did not reach the gate')
+    time.sleep(0.01)
+with ask.git_lock():
+    Path.home().joinpath('lock-ready').touch()
+    time.sleep(hold)
+'''
+        with subprocess.Popen([sys.executable, '-c', holder_script, str(SCRIPT.parent), str(hold)],
+                              cwd=self.repo, env=self.env) as holder:
+            try:
+                out = self.cli(*PUBLISH, '--gate', '"$HOME/ready-for-holder"', code=code, timeout=20)
+            finally:
+                if holder.poll() is None:
+                    holder.terminate()
+        return out, holder.pid
+
+    def test_publish_push_waits_for_main_checkout_lock(self):
+        out, pid = self.publish_under_git_lock(2)
+        self.assertIn(URL, out)
+        self.assertEqual([line for line in out.splitlines() if 'waiting for main checkout lock' in line],
+                         [f'waiting for main checkout lock (held by launch.py round, pid {pid})'])
+        self.assertEqual(self.git(self.remote, 'rev-parse', 'feat/demo'), self.git(self.tree, 'rev-parse', 'HEAD'))
+
+    def test_publish_push_timeout_names_main_checkout_lock_holder(self):
+        self.env['DISPATCH_GIT_LOCK_TIMEOUT'] = '0.2'
+        out, pid = self.publish_under_git_lock(10, code=1)
+        self.assertIn('gates feat/demo: ok', out)
+        self.assertIn(f'failed at push feat/demo: main checkout lock busy after 0.2s '
+                      f'(held by launch.py round, pid {pid}); retry', out)
+        self.assertFalse(self.git(self.remote, 'branch', '--list', 'feat/demo'))
+
     def test_publish_uses_the_pull_request_as_the_ask_for_a_blocked_ticket(self):
         self.env['BLOCKERS'] = json.dumps({'x-1': {
             'blocked_by': ['y-1'],
@@ -3784,10 +4019,10 @@ class FactoryStageTest(CloseoutTest):
     def heads(self):
         return {(e['from'], e['to']): e.get('head') for e in self.stage_log() if e['kind'] == 'stage'}
 
-    def by_hand(self, *stages):
+    def by_hand(self, *stages, evidence='test'):
         for to in stages:
             subprocess.run([sys.executable, SCRIPT.with_name('loop_record.py'), 'stage', 'x-1', '--to', to,
-                            '--reason', 'test', '--evidence', 'test', '--foreman', 't9'],
+                            '--reason', 'test', '--evidence', evidence, '--foreman', 't9'],
                            cwd=self.repo, env=self.env, check=True, capture_output=True)
 
     def checks(self):
@@ -3833,6 +4068,49 @@ class FactoryStageTest(CloseoutTest):
                          [('build', 'review'), ('review', 'publish'), ('publish', 'merge-approval')])
         self.assertTrue(all(s[2] == 'allowed' for s in self.stages()))
         self.assertEqual(json.loads((self.root/'stages').read_text())['x-1'], 'merge-approval')
+
+    def test_publish_pins_the_pull_and_its_target_base_on_the_merge_approval_row(self):
+        self.prepare('--self')
+        base = self.work_branch()
+        self.cli(*PUBLISH, '--gate', 'true')
+        pushed = self.git(self.remote, 'rev-parse', 'feat/demo')
+        pinned = [entry for entry in self.stage_log() if 'pull_pin' in entry]
+        self.assertEqual(len(pinned), 1)
+        row = pinned[0]
+        self.assertEqual((row['from'], row['to']), ('publish', 'merge-approval'))
+        self.assertEqual(row['pull_pin'], dict(pull=URL, head=pushed, target='work', base=base))
+        self.assertEqual(row['evidence'], f'{URL} at {pushed}')
+        self.assertRegex(row['at'], r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$')
+
+    def test_failed_pull_publication_leaves_no_pin_even_after_push(self):
+        self.prepare('--self')
+        self.env['PRS'] = json.dumps([dict(url=URL, baseRefName='wrong-base')])
+        out = self.cli(*PUBLISH, '--gate', 'true', code=1)
+        self.assertIn('existing PR targets a different base', out)
+        self.assertTrue(self.git(self.remote, 'rev-parse', 'feat/demo'))
+        self.assertEqual(self.stages()[-1][:2], ('review', 'publish'))
+        self.assertFalse(any('pull_pin' in entry for entry in self.stage_log()))
+
+    def test_printed_publish_recovery_keeps_the_original_pin(self):
+        self.prepare('--self')
+        base = self.git(self.remote, 'rev-parse', 'main')
+        self.env['REFUSE_STAGE'] = 'merge-approval'
+        out = self.cli(*PUBLISH, '--gate', 'true')
+        head = self.git(self.remote, 'rev-parse', 'feat/demo')
+        self.assertEqual(self.stages()[-1][:2], ('review', 'publish'))
+        # Both remote refs advance before the coordinator can run the printed command.
+        self.git(self.remote, 'update-ref', 'refs/heads/main', head)
+        self.git(self.tree, 'commit', '-qm', 'later head', '--allow-empty')
+        self.git(self.tree, 'push', '-q', 'origin', 'feat/demo')
+        del self.env['REFUSE_STAGE']
+        prefix = 'python3 "$D/loop_record.py" '
+        [command] = [line[len(prefix):] for line in out.splitlines() if line.startswith(prefix)]
+        subprocess.run([sys.executable, SCRIPT.with_name('loop_record.py'), *shlex.split(command)],
+                       cwd=self.repo, env=self.env, check=True, capture_output=True)
+        row = self.stage_log()[-1]
+        self.assertEqual((row['from'], row['to']), ('publish', 'merge-approval'))
+        self.assertEqual(row.get('pull_pin'), dict(pull=URL, head=head, target='main', base=base))
+        self.assertEqual(row['evidence'], f'{URL} at {head}')
 
     def test_prototyping_publish_skips_review_with_gate_evidence_at_pushed_head(self):
         self.prepare('--self')
@@ -3974,6 +4252,8 @@ class FactoryStageTest(CloseoutTest):
         self.assertEqual([s[:2] for s in self.stages()[3:]],
                          [('build', 'review'), ('review', 'publish'), ('publish', 'merge-approval')])
         head = self.git(self.remote, 'rev-parse', 'feat/demo')
+        self.assertEqual(self.stage_log()[-1].get('pull_pin'),
+                         dict(pull=URL, head=head, target='main', base=second))
         before_merge = self.git(self.tree, 'rev-parse', 'HEAD^1^1')
         first_merge = self.git(self.tree, 'rev-parse', 'HEAD^1')
         checks = self.checks()
@@ -4011,6 +4291,55 @@ class FactoryStageTest(CloseoutTest):
         self.assertEqual(self.stages()[-1][:2], ('prepare', 'build'))  # A failed gate publishes nothing.
         self.cli(*PUBLISH, '--gate', 'true')
         self.assertEqual([s[1] for s in self.stages()[3:]], ['review', 'publish', 'merge-approval'])
+
+    def test_approved_stops_on_an_interrupted_attempt_without_an_integrate_row(self):
+        self.approval_build()
+        self.by_hand('review', 'publish', 'merge-approval')
+        child = subprocess.run([sys.executable, '-S', SCRIPT, 'approved', 'x-1'], cwd=self.repo,
+                               env=dict(self.env, INTERRUPT_APPROVED='integrate'), capture_output=True,
+                               text=True, timeout=15)
+        self.assertEqual(child.returncode, -9, child.stdout + child.stderr)
+        self.assertNotIn('gh pr merge', child.stdout)
+        self.assertEqual(self.stages()[-1][:2], ('publish', 'merge-approval'))
+        attempts = [json.loads(line.partition(': ')[2]) for line in (self.docs/'loop.md').read_text().splitlines()
+                    if line.startswith('- Approval attempt: ')]
+        self.assertEqual([(attempt['pull'], attempt['head']) for attempt in attempts], [(PULL, HEAD)])
+        for args in [('x-1',), ('--pull', PULL)]:
+            with self.subTest(args=args):
+                out = self.cli('approved', *args, code=2)
+                self.assertIn(f'interrupted approval attempt for {PULL} at {HEAD}', out)
+                self.assertNotIn('gh pr merge', out)
+                self.assertEqual(self.stages()[-1][:2], ('publish', 'merge-approval'))
+        self.by_hand('integrate', evidence=f'{PULL} at {HEAD}')
+        self.assertIn('gh pr merge', self.cli('approved', 'x-1'))
+        self.assertEqual(self.stages().count(('merge-approval', 'integrate', 'allowed')), 1)
+
+    def test_an_older_integrate_row_does_not_clear_an_interrupted_recheck(self):
+        self.approval_build()
+        self.by_hand('review', 'publish', 'merge-approval')
+        self.cli('approved', 'x-1')
+        child = subprocess.run([sys.executable, '-S', SCRIPT, 'approved', '--pull', PULL], cwd=self.repo,
+                               env=dict(self.env, INTERRUPT_APPROVED='lookup'), capture_output=True,
+                               text=True, timeout=15)
+        self.assertEqual(child.returncode, -9, child.stdout + child.stderr)
+        self.assertNotIn('gh pr merge', child.stdout)
+        out = self.cli('approved', 'x-1', code=2)
+        self.assertIn(f'interrupted approval attempt for {PULL} at {HEAD}', out)
+        self.assertNotIn('gh pr merge', out)
+        self.assertEqual(self.stages().count(('merge-approval', 'integrate', 'allowed')), 1)
+
+    def test_approved_can_retry_a_returned_refusal(self):
+        self.approval_build()
+        self.by_hand('review', 'publish', 'merge-approval')
+        record = self.env['RECORD']
+        self.env['RECORD'] = json.dumps(dict(json.loads(record), approved=False, reason='missing'))
+        out = self.cli('approved', 'x-1', code=2)
+        self.assertIn('owner must press Approve', out)
+        self.assertNotIn('gh pr merge', out)
+        self.assertEqual(self.stages()[-1][:2], ('publish', 'merge-approval'))
+        self.env['RECORD'] = record
+        self.assertIn('gh pr merge', self.cli('approved', '--pull', PULL))
+        self.assertEqual(self.stages()[-1], ('merge-approval', 'integrate', 'allowed'))
 
     def test_approved_merge_logs_integrate(self):
         self.approval_build()
@@ -4238,6 +4567,15 @@ class FactoryStageTest(CloseoutTest):
         self.assertIn('"from": "close-out"', loop)
         self.assertIn('"to": "end"', loop)
         self.assertIn('- Scores: {"first_pass_clean": true,', loop)
+
+    def test_retire_on_review_does_not_advance_the_factory_log(self):
+        self.prepare('--self')
+        self.research_report()
+        before = self.stages()
+        self.assertEqual(before[-1][:2], ('prepare', 'build'))
+        self.cli('retire', 'x-1', '--review')
+        self.assertEqual(self.stages(), before)
+        self.assertEqual(json.loads((self.root/'stages').read_text())['x-1'], 'build')
 
     def prepare_without_start(self):
         Path(self.prepare()).write_text(NONVISUAL)

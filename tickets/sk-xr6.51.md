@@ -2,7 +2,7 @@
 id: sk-xr6.51
 title: "Runner rows 22 and 31 start no writer, so a build waits in writing_pr or closing"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-21
-closed: null
-close_reason: null
-stage: "integrate"
+closed: 2026-12-21
+close_reason: "Merged in PR 298 at ed2f316: runner row 22 starts the PR writer; check_factory requires start_pr_writer on every row into writing_pr; seven gates passed at the published head."
+stage: "end"
 ---
 
 ## For you
@@ -39,3 +39,6 @@ No
 
 ## Notes
 - 2026-12-21 user: 2026-12-21 coordinator t5c8: hold released; foreman's report is in (~/dev/utils/foreman/builds/fm-0v5.10/report.md, 'Blocking contract gaps'). The brief quotes its item.
+- 2026-12-21 user: [instruction 29ccf4ce14cf] Owner sent PR 298 (sk-xr6.51, head 67ef0a0) back at 19:13Z for conflicts with main. The docket window recorded it as "no coordinator to tell" (sent-back record delivery: local), so no notice reached you. Your pub-51 shell (t5t3) is already merging main for sk-xr6.51; when the republished head is up, confirm the conflict is gone so the owner can approve the new head.
+- 2026-12-21 user: [instruction 29ccf4ce14cf acting] conflict already resolved in merge commit ca7cc65 (kept both tests; 40 table tests pass); republish repub-51 (t5t3) is gating that head
+- 2026-12-21 user: [instruction 29ccf4ce14cf done] PR 298 republished at ed2f316: GitHub reports MERGEABLE against main b2dfd46; gates.json exits all 0 at that head; docket shows the old approval stale, awaiting a new Approve

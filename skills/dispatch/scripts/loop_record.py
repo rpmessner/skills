@@ -471,7 +471,7 @@ def _set_docket_stage(ticket, before, target):
 
 
 @contextmanager
-def _locked_loop(ticket):
+def _locked_loop(ticket, *, legacy_ticket=False):
     loop = Path(_docket('doc', 'path', 'loop', ticket).strip())
     if not loop.exists():
         raise ValueError(f'no build recorded for {ticket}')
@@ -479,9 +479,72 @@ def _locked_loop(ticket):
         fcntl.flock(record, fcntl.LOCK_EX | fcntl.LOCK_NB)
         record.seek(0)
         text = record.read()
-        if os.fstat(record.fileno()).st_nlink != 1 or fields(text).get('Tickets', '').split()[:1] != [ticket]:
+        labels = fields(text)
+        tickets = labels.get('Tickets', labels.get('Ticket', '') if legacy_ticket else '')
+        if os.fstat(record.fileno()).st_nlink != 1 or tickets.split()[:1] != [ticket]:
             raise ValueError(f'inspect existing build: {loop}')
         yield record, text
+
+
+APPROVAL_ATTEMPT_PREFIX = '- Approval attempt: '
+
+
+def pending_approval(text):
+    """An integrate receipt only supersedes an earlier attempt at its exact pull and head."""
+    pending = None
+    for line in text.splitlines():
+        if line.startswith(APPROVAL_ATTEMPT_PREFIX):
+            entry = json.loads(line[len(APPROVAL_ATTEMPT_PREFIX):])
+            pin = {'pull': entry['pull'], 'head': entry['head']}
+            if entry['status'] == 'started':
+                pending = pin
+            elif entry['status'] == 'cleared' and pin == pending:
+                pending = None
+            else:
+                raise ValueError('invalid Approval attempt line in loop.md')
+        elif pending and line.startswith(STAGE_LOG_PREFIX):
+            entry = json.loads(line[len(STAGE_LOG_PREFIX):])
+            if ((entry.get('kind'), entry.get('from'), entry.get('to'), entry.get('graph'))
+                    == ('stage', 'merge-approval', 'integrate', 'allowed')
+                    and entry.get('evidence') == f"{pending['pull']} at {pending['head']}"):
+                pending = None
+    return pending
+
+
+def _append_approval(record, text, pin, status):
+    prefix = '\n' if text and not text.endswith('\n') else ''
+    record.write(prefix + APPROVAL_ATTEMPT_PREFIX + json.dumps(dict(pin, status=status)) + '\n')
+    record.flush()
+    os.fsync(record.fileno())
+
+
+def _interrupted_approval(record, pin):
+    return ValueError(f"interrupted approval attempt for {pin['pull']} at {pin['head']}; inspect {record.name}")
+
+
+def begin_approval(ticket, pull, head, *, already_merged):
+    _ticket(ticket)
+    with _locked_loop(ticket, legacy_ticket=True) as (record, text):
+        pending = pending_approval(text)
+        if pending:
+            raise _interrupted_approval(record, pending)
+        if already_merged:
+            return None
+        check_head(head)
+        stage = current_stage(parse_stage_log(text))
+        _append_approval(record, text, dict(pull=pull, head=head), 'started')
+        return stage
+
+
+def finish_approval(ticket, *, require_receipt=False):
+    with _locked_loop(ticket, legacy_ticket=True) as (record, text):
+        pending = pending_approval(text)
+        if pending is None:
+            os.fsync(record.fileno())  # The integrate row supersedes the marker; make it durable.
+        elif require_receipt:
+            raise _interrupted_approval(record, pending)
+        else:
+            _append_approval(record, text, pending, 'cleared')
 
 
 def _append_entry(ticket, make_entry, *, make_check=None, existing_event=None):
@@ -516,11 +579,27 @@ def _append_entry(ticket, make_entry, *, make_check=None, existing_event=None):
 # The moves that say "the gate passed" and "the review is clean" for the branch head they were made at
 # (docs/specs/merge-types.md, decision 10). Only these carry `head`; an entry without it still parses.
 HEAD_MOVES = frozenset({('build', 'review'), ('review', 'publish')})
+PULL_PIN_MOVE = ('publish', 'merge-approval')
 
 
-def record_stage(ticket, to, *, reason, evidence, foreman, head=None, review=None):
+def check_pull_pin(pin, evidence):
+    if (not isinstance(pin, dict) or pin.keys() != {'pull', 'head', 'target', 'base'}
+            or not all(isinstance(value, str) for value in pin.values())):
+        raise ValueError('pull pin needs pull, head, target and base strings')
+    if not re.fullmatch(r'https://github.com/[\w.-]+/[\w.-]+/pull/[1-9][0-9]*', pin['pull']):
+        raise ValueError('pull pin needs a GitHub pull URL')
+    if not all(re.fullmatch(r'[0-9a-f]{40}', pin[key]) for key in ('head', 'base')):
+        raise ValueError('pull pin needs full 40-character head and base SHAs')
+    if _note('pull pin target', pin['target']) != pin['target']:
+        raise ValueError('pull pin target must not have surrounding whitespace')
+    if evidence != f"{pin['pull']} at {pin['head']}":
+        raise ValueError('pull pin pull and head must match the evidence')
+
+
+def record_stage(ticket, to, *, reason, evidence, foreman, head=None, review=None, pull_pin=None):
     """Log a move and its optional review verdict. Refuse a second consecutive end.
-    `head` is the full branch SHA; only HEAD_MOVES put it on the move itself."""
+    `head` is the full branch SHA; only HEAD_MOVES put it on the move itself.
+    `pull_pin` captures the published pull and base on PULL_PIN_MOVE."""
     _ticket(ticket)
     if head is not None and not re.fullmatch(r'[0-9a-f]{40}', head):
         raise ValueError('head must be a full 40-character commit SHA')
@@ -528,6 +607,8 @@ def record_stage(ticket, to, *, reason, evidence, foreman, head=None, review=Non
     if to != 'end' and to not in graph.stages:
         raise ValueError(f'unknown stage {to!r}')
     reason, evidence = _note('reason', reason), _note('evidence', evidence)
+    if pull_pin is not None:
+        check_pull_pin(pull_pin, evidence)
     check_coordinator(foreman)
 
     def make(current):
@@ -541,6 +622,10 @@ def record_stage(ticket, to, *, reason, evidence, foreman, head=None, review=Non
             entry['gate'] = graph.design_gates[frm]
         if head is not None and (frm, to) in HEAD_MOVES:
             entry['head'] = head
+        if pull_pin is not None:
+            if (frm, to) != PULL_PIN_MOVE:
+                raise ValueError('pull pin belongs on publish -> merge-approval')
+            entry['pull_pin'] = pull_pin
         return entry
     make_check = None
     if review is not None:
@@ -983,6 +1068,7 @@ def main():
     stg.add_argument('--head', help='full SHA for a review check or a head-bound stage move')
     stg.add_argument('--review-result', choices=CHECK_RESULTS['review'])
     stg.add_argument('--review-evidence')
+    stg.add_argument('--pull-pin', type=json.loads, metavar='JSON', help='publication pin for recovery')
     evt = commands.add_parser('event', help='append a stage-log event')
     evt.add_argument('ticket')
     evt.add_argument('event', nargs='?', help='hold, hold-recovery, recovery, fallback or needs-coordinator')
@@ -1014,7 +1100,7 @@ def main():
                 raise ValueError('give --review-result and --review-evidence together')
             review = (args.review_result, args.review_evidence)
         entry = record_stage(args.ticket, args.to, reason=args.reason, evidence=args.evidence,
-                             foreman=args.foreman, head=args.head, review=review)
+                             foreman=args.foreman, head=args.head, review=review, pull_pin=args.pull_pin)
         print(f"{args.ticket}: {entry['from']} -> {entry['to']} ({entry['graph']})")
     elif args.command == 'event':
         if bool(args.event) == bool(args.legacy_event):

@@ -33,6 +33,7 @@ Hold for facts or tickets: `docket hold <id> --reason "<plain words>"`, never `d
 - Ryan will run the commands himself: give him one run sheet with `docket step create` on the ticket. Set `--machine` for another machine, `--report` for what to send back and `--note` for how to undo. Then repeat `--action '<what to do>' --run '<command to copy>' --expect '<expected result>'` once per command, in order.
 - Only a fact from Ryan, nothing for him to run and no open ask: `--waits-on owner`. The reason is Ryan’s action: write his instruction, not your note. For re-scope or other facts omit `--waits-on`.
 - Configured repo’s open ticket: `--waits-on <ticket-id>`. Check refusals; if closed, build. Settled closure ends waits. Two tickets, one build: label primary, hold other with `--waits-on <primary>`.
+- Waiting for a parked repo: use `--waits-on 'parked-repo:<absolute-main-checkout>'` with the exact path whose `source` is `parked` in `docket coordinator --json`. Record it once: no owner step, request to unpark or hourly re-record. When `go-state.py` lists the ticket with `parked_repo` under `ready_to_resume`, run `docket release <id>` and resume through the normal queue.
 - Waiting for a model usage limit to reset (after Ryan chooses to wait): run `python3 "$D/launch.py" hold-limit <id> <provider/model|agy:model> [--reason "<note>"] [--until <RFC3339>]` instead of `--waits-on owner` or a hand-written reason. While the model is marked in `limited.json`, `go-state.py` lists it under `limit_holds` (not stale or unreported). When the mark expires or clears via `launch.py reset-limit`, `go-state.py` lists it under `ready_to_resume` and `stale_holds`: run `docket release <id>` and resume.
 
 ### `needs_design` by `why`
@@ -43,7 +44,7 @@ Hold for facts or tickets: `docket hold <id> --reason "<plain words>"`, never `d
 
 ## Wake-ups
 
-- For each `unreported` report, follow `closeout.md`. A newer review for the same round or a pending `fix_round` in an already-read capacity snapshot keeps the report off this list.
+- For each `unreported` report, follow [Close out](closeout.md#close-out). A review saved in step 2 keeps the report off this list if it is newer than the report, regardless of round. So does a pending `fix_round` in an already-read capacity snapshot.
 - For each `needs_attention` or `skipped` entry **this turn**, `hc read <terminal>`; for `skipped` also check the PR yourself. Take the report, answer or raise the question, or handle the error per `models.md`. Never launch a second build.
 - For `needs_attention` with `kind: "gate_stalled"` (`closeout.py` gates time out after 30 minutes; this covers external or hung gates): read `holder.command` and `holder.worktree`. If the holder belongs to this coordinator (its own build's worktree or its own gate), inspect it and stop the hung gate process. Otherwise tell the owning coordinator with `hc send`, or raise it to Ryan. Never kill another repo's process without checking.
 - For each `finished_epics` entry follow `closeout.md` step 7 now.
