@@ -2,7 +2,7 @@
 id: sk-xr6.40
 title: "Gates outlive an outer cancel because they run in their own OS session"
 type: bug
-status: open
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-20
-closed: null
-close_reason: null
-stage: "publish"
+closed: 2026-12-21
+close_reason: "Merged in PR 301 at 66bbdb5: gate groups stop when their caller dies; gates passed at the published head."
+stage: "end"
 ---
 
 ## For you

@@ -764,6 +764,8 @@ def _stage_args(ticket, entry):
     if entry.get('review'):
         result, path = entry['review']
         args += ['--review-result', result, '--review-evidence', path]
+    if 'pull_pin' in entry:
+        args += ['--pull-pin', json.dumps(entry['pull_pin'])]
     return args
 
 
@@ -785,8 +787,8 @@ def _keep_unlogged(ticket, entries):
         _UNLOGGED.pop(ticket, None)
 
 
-def _entries(stages, reason, evidence, foreman, prev, head, review):
-    """Planned stage moves with their head and verdict when applicable, retained on retry."""
+def _entries(stages, reason, evidence, foreman, prev, head, review, pull_pin):
+    """Planned stage moves with their metadata when applicable, retained on retry."""
     entries = []
     for to in stages:
         entry = dict(to=to, reason=reason, evidence=evidence, foreman=foreman)
@@ -794,6 +796,8 @@ def _entries(stages, reason, evidence, foreman, prev, head, review):
             entry['review'] = (review[0], str(review[1]))
         if head and ((prev, to) in loop_record.HEAD_MOVES or 'review' in entry):
             entry['head'] = head
+        if pull_pin is not None and (prev, to) == loop_record.PULL_PIN_MOVE:
+            entry['pull_pin'] = pull_pin
         entries.append(entry)
         prev = to
     return entries
@@ -801,7 +805,8 @@ def _entries(stages, reason, evidence, foreman, prev, head, review):
 
 def _record_stage(ticket, entry):
     return loop_record.record_stage(ticket, entry['to'], reason=entry['reason'], evidence=entry['evidence'],
-                                    foreman=entry['foreman'], head=entry.get('head'), review=entry.get('review'))
+                                    foreman=entry['foreman'], head=entry.get('head'), review=entry.get('review'),
+                                    pull_pin=entry.get('pull_pin'))
 
 
 def _warn_unlogged(ticket, to, exc):
@@ -830,12 +835,14 @@ def _retry_unlogged(ticket, pending):
     return remaining
 
 
-def factory_step(ticket, procedure, *, reason, evidence, head=None, review=None, skip_review=False):
+def factory_step(ticket, procedure, *, reason, evidence, head=None, review=None, pull_pin=None,
+                 skip_review=False):
     """Log the stage changes a procedure made. Phase 1 refuses nothing: a failure only warns.
     A stage this process could not log is retried by the next factory_step in the same process; what is
     still unlogged when the process exits is printed as recovery commands.
     `head` is the full SHA of the build branch; the build -> review and review -> publish moves record it.
-    `review` is the (verdict, document path) to record when leaving review."""
+    `review` is the (verdict, document path) to record when leaving review.
+    `pull_pin` is the PR and base recorded on publish -> merge-approval."""
     foreman = os.environ.get('HC_TERMINAL_ID', '')
     try:
         current, recorded = logged_stage(ticket)
@@ -851,14 +858,14 @@ def factory_step(ticket, procedure, *, reason, evidence, head=None, review=None,
         if pending:
             # The log cannot take this procedure's steps yet: plan them behind the pending stages.
             stages = _steps_after(procedure, pending[-1]['to'], skip_review=skip_review)
-            entries = _entries(stages, reason, evidence, foreman, pending[-1]['to'], head, review)
+            entries = _entries(stages, reason, evidence, foreman, pending[-1]['to'], head, review, pull_pin)
             _keep_unlogged(ticket, pending + [dict(e, error='an earlier stage is still unlogged') for e in entries])
             return
         current, recorded = logged_stage(ticket)
     if current is None and procedure != 'prepare':
         return  # A build with an empty log is only ever extended by prepare.
     stages = _steps_after(procedure, current, skip_review=skip_review)
-    entries = _entries(stages, reason, evidence, foreman, current, head, review)
+    entries = _entries(stages, reason, evidence, foreman, current, head, review, pull_pin)
     prev = current
     for index, planned in enumerate(entries):
         to = planned['to']
