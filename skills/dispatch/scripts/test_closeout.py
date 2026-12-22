@@ -240,6 +240,9 @@ elif tool == 'docket':
                           dict(id='x-1', parent=parent, status=(root/'status').read_text()),
                           dict(id='x-2', parent=parent, status=os.environ['SIBLING'])]))
     elif args[0] == 'close':
+        if os.getenv('RESEARCH'):
+            sys.exit('nothing saved. x-1 is research; it closes when the owner accepts its results in' + chr(10)
+                     + 'the window (Results to review). Report them with: docket review report x-1 --note <path>')
         (root/'status').write_text('closed')
         print('{"status":"closed"}')
     elif args[0] == 'update': (root/'status').write_text(args[-1])
@@ -3361,6 +3364,47 @@ fi
         self.assertNotIn('docket hold x-1', calls)
         self.assertIn('docket note x-1 needs review', calls)
 
+    def research_report(self):
+        self.env.update(NO_PR='1', RESEARCH='1', SAVE_NOTES='1', ANSWERS=json.dumps([
+            dict(id='x-q-results', ticket='x-1', status='open', kind='review',
+                 evidence=['notes/research/results.md']),
+        ]))
+        (self.root/'notes').write_text('Research sources and findings\n')
+
+    def test_retire_on_open_review_preserves_ticket_and_its_review(self):
+        self.build_without_pr()
+        self.research_report()
+        out = self.cli('retire', 'x-1', '--review')
+        self.assertIn('unchanged, waiting on research review (x-q-results)', out)
+        self.assert_retired_without_changes(out)
+        self.assertEqual(self.status.read_text(), 'in_progress')
+        self.assertEqual((self.root/'notes').read_text(), 'Research sources and findings\n')
+        self.assertIn('docket question ls --json', self.calls.read_text())
+        self.assertNotRegex(self.calls.read_text(), r'(?m)^docket (close|update|release|hold|note|question new|step create)\b')
+
+    def test_close_research_still_defers_to_docket(self):
+        self.build_without_pr()
+        self.research_report()
+        out = self.cli(*RETIRE, code=1)
+        self.assertIn('nothing saved. x-1 is research; it closes when the owner accepts its results', out)
+        self.assertTrue(self.tree.exists())
+        self.assertIn('feat/demo', self.git(self.repo, 'branch'))
+        self.assertEqual(json.loads(self.terms.read_text()), self.terminals)
+        self.assertEqual(self.status.read_text(), 'in_progress')
+
+    def test_retire_review_requires_an_open_review_of_this_ticket(self):
+        self.build_without_pr()
+        for ticket, kind, status in [('x-1', 'review', 'answered'), ('x-1', 'confirm', 'open'),
+                                     ('x-2', 'review', 'open')]:
+            with self.subTest(ticket=ticket, kind=kind, status=status):
+                self.env['ANSWERS'] = json.dumps([dict(id='x-q-results', ticket=ticket, kind=kind, status=status)])
+                out = self.cli('retire', 'x-1', '--review', code=2)
+                self.assertIn('x-1 needs exactly one open review question for --review', out)
+                self.assertNotIn('sync_main main: ok', out)
+                self.assertTrue(self.tree.exists())
+                self.assertIn('feat/demo', self.git(self.repo, 'branch'))
+                self.assertEqual(json.loads(self.terms.read_text()), self.terminals)
+
     def test_no_pr_refuses_even_empty_commit(self):
         self.build_without_pr()
         self.git(self.tree, 'commit', '-q', '--allow-empty', '-m', 'new commit')
@@ -4195,6 +4239,15 @@ class FactoryStageTest(CloseoutTest):
         self.assertIn('"from": "close-out"', loop)
         self.assertIn('"to": "end"', loop)
         self.assertIn('- Scores: {"first_pass_clean": true,', loop)
+
+    def test_retire_on_review_does_not_advance_the_factory_log(self):
+        self.prepare('--self')
+        self.research_report()
+        before = self.stages()
+        self.assertEqual(before[-1][:2], ('prepare', 'build'))
+        self.cli('retire', 'x-1', '--review')
+        self.assertEqual(self.stages(), before)
+        self.assertEqual(json.loads((self.root/'stages').read_text())['x-1'], 'build')
 
     def prepare_without_start(self):
         Path(self.prepare()).write_text(NONVISUAL)

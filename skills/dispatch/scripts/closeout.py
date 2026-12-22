@@ -1555,7 +1555,14 @@ def check_retire(a):
     build(a)
     require(a.design_round == a.mockups and (not a.discard_design_branch or a.mockups),
             'use --design-round only and always for a design round')
-    require(a.mockups or (a.close or a.keep or '').strip(), 'supply a reason')
+    require(a.mockups or a.review or (a.close or a.keep or '').strip(), 'supply a reason')
+    if a.review:
+        questions = ask.rows(ask.docket('question', 'ls'))
+        a.ask_ids = []
+        for target in ([a.ticket] if a.only_primary else a.tickets):
+            reviews = [q for q in questions if q.get('kind') == 'review' and ask.open_for(q, target, 'status')]
+            require(len(reviews) == 1, f'{target} needs exactly one open review question for --review')
+            a.ask_ids.append(ask.record_id(reviews[0]))
     if a.abandon:
         require(json.loads(output('docket', 'show', a.ticket, '--json')).get('stage') == 'end',
                 '--abandon needs docket at end')
@@ -1791,6 +1798,9 @@ def owner_ask(a, target, *, preflight=False):
 
 
 def ticket(a):
+    if a.review:
+        run('docket', 'check')
+        return
     parents = set()
     targets = [a.ticket] if a.only_primary else a.tickets
     if not (a.abandon or a.mockups or a.unchanged):
@@ -1969,7 +1979,7 @@ def remove_branch(a):
                                    evidence='retire --design-round --discard-design-branch')
         return archive
     delete_branch(a)
-    if not a.abandon:
+    if not (a.abandon or a.review):
         LAUNCH['factory_step'](a.ticket, 'abandoned' if a.unchanged else 'retired',
                                reason='retired without a pull request' if a.unchanged else 'build retired',
                                evidence=f"retire --close {a.close}" if a.close else f'retire --keep {a.keep}')
@@ -2506,6 +2516,7 @@ def main():
     reason = retire.add_mutually_exclusive_group(required=True)
     reason.add_argument('--close')
     reason.add_argument('--design-round', action='store_true', help='keep tickets open after mockups')
+    reason.add_argument('--review', action='store_true', help='keep tickets on their existing research review')
     retire.add_argument('--discard-design-branch', action='store_true', help='archive mockups without question or image proof')
     forms = '--keep requires exactly one of --step, --question, --waits-on or --abandon'
     reason.add_argument('--keep', metavar='REASON', help=forms)
@@ -2593,6 +2604,8 @@ def execute(a):
                 result += ' removed ' + ' '.join(detail)
             if effect is ticket and (a.mockups or a.abandon):
                 result = 'kept open'
+            elif effect is ticket and a.review:
+                result = f"unchanged, waiting on research review ({', '.join(a.ask_ids)})"
             elif effect is ticket:
                 result = 'closed' if a.close else 'open on hold' if a.waits_on else f"open, waiting on the owner ({', '.join(a.ask_ids)})"
             if effect is remove_branch and a.mockups:
