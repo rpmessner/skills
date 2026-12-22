@@ -383,6 +383,7 @@ def read_build(a):
     require((a.terminal is None or re.fullmatch(r't[0-9a-z]+', a.terminal)) and re.fullmatch(r'[\w][\w.-]*', a.name),
             'invalid terminal or build name')
     a.tree = Path(fields['Worktree'])
+    a.moved_from = loop_record.moved_from(loop) if a.command == 'retire' else ()
     require(a.tree.is_absolute() and a.tree.resolve() == a.tree and a.tree != Path.cwd(),
             'invalid build worktree, not the default checkout')
     a.branch = fields['Branch']
@@ -1357,12 +1358,13 @@ def terminals(a):
     if parent:
         info = json.loads(output('hc', 'get', a.terminal))
         require(info['address'] == a.terminal and info.get('name') == a.name
-                and Path(info['cwd']).resolve() == a.tree and info.get('labels', {}).get('ticket') == a.ticket
+                and loop_record.terminal_cwd(info, a.tree, a.moved_from) and info.get('labels', {}).get('ticket') == a.ticket
                 and info['labels'].get('role') != 'issue-chat'
                 and info['state'] in ('live', 'finished'), f'cannot verify ownership of {a.terminal}')
         parent = info
     earlier = [row for row in rows
-               if row['address'] != a.terminal and LAUNCH['earlier_attempt'](row, a.name, a.ticket, a.tree)]
+               if row['address'] != a.terminal
+               and LAUNCH['earlier_attempt'](row, a.name, a.ticket, a.tree, previous_paths=a.moved_from)]
     owners = {row['address'] for row in earlier}
     if a.terminal:
         owners.add(a.terminal)

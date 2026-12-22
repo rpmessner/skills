@@ -2,7 +2,7 @@
 id: sk-xr6.71
 title: "Retire a discarded design round whose ticket was already closed"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-21
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-22
+close_reason: "Merged in PR 326: retire a discarded design round whose ticket was already closed"
+stage: "end"
 ---
 
 ## For you
