@@ -708,6 +708,7 @@ FACTORY_STEPS = {
     ('round sent back', 'publish'): ('review', 'build'),
     ('round sent back', 'integrate'): ('review', 'build'),
     ('publish', 'build', 'skip review'): ('publish',),
+    ('publish', 'publish', 'skip review'): (),
     ('publish', 'build'): ('review', 'publish'),
     ('publish', 'correct'): ('review', 'publish'),
     ('publish', 'review'): ('publish',),
@@ -886,8 +887,11 @@ def factory_step(ticket, procedure, *, reason, evidence, head=None, review=None,
 
 
 def _steps_after(procedure, current, *, skip_review=False):
-    if skip_review and (procedure, current, 'skip review') in FACTORY_STEPS:
-        return FACTORY_STEPS[procedure, current, 'skip review']
+    if skip_review:
+        row = (procedure, current, 'skip review')
+        if row not in FACTORY_STEPS:
+            raise ValueError(f'cannot skip review from {current}; run review before publishing')
+        return FACTORY_STEPS[row]
     return FACTORY_STEPS.get((procedure, current), FACTORY_STEPS.get((procedure, '*'), ()))
 
 
