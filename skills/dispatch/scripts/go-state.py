@@ -13,7 +13,7 @@ read (which can lift a project pause). stdout is JSON:
   send_back         research reports returned for revision (id, question), if any
   stale_holds       duplicate asks, owner holds beside a pull in review, closed targets, cleared limit holds, or rescope holds over an hour old
   limit_holds       holds waiting on an active provider usage limit in limited.json, if any
-  ready_to_resume   limit holds whose model mark has cleared or expired, if any
+  ready_to_resume   cleared limit holds or holds whose parked repo has returned, if any
   finished_epics    unclosed epics with at least one child and all descendants closed
   needs_design      Go tickets needing a proposal or revision (id, why), if any
   granted          live grant entries from `docket capacity --json`, if any
@@ -280,10 +280,10 @@ def has_newer_review_file(row):
             and review_stat.st_mtime_ns > report_stat.st_mtime_ns)
 
 
-def board_limit_holds(report):
+def board_limit_holds(report, parked):
     candidates = {}
     for row in report.get('tickets', ()):
-        if not isinstance(row, dict):
+        if not isinstance(row, dict) or row.get('id') in parked:
             continue
         state = row.get('accounted') or {}
         if state.get('kind') == 'held':
@@ -291,6 +291,8 @@ def board_limit_holds(report):
             if model:
                 candidates[row['id']] = (model, state['reason'])
     for row in report['stale_holds']:
+        if row['id'] in parked:
+            continue
         model = model_fallback.limit_hold_model(row.get('reason'))
         if model and row['id'] not in candidates:
             candidates[row['id']] = (model, row['reason'])
@@ -463,7 +465,15 @@ def main():
                     not isinstance(report[k], list) or any(not isinstance(row, dict) or not row.get('id')
                                                           for row in report[k]) for k in keys):
                 raise ValueError('invalid docket stalled board')
-            reports, stale, limit_holds, ready_to_resume = board_limit_holds(report)
+            # Docket owns parked hold accounting and confirms returns in this scoped board read.
+            parked = report.get('parked_holds', {})
+            if not isinstance(parked, dict) or any(
+                    not isinstance(row, dict) or not isinstance(row.get('parked_repo'), str)
+                    for row in parked.values()):
+                raise ValueError('invalid docket parked holds')
+            reports, stale, limit_holds, ready_to_resume = board_limit_holds(report, parked)
+            ready_to_resume.extend({'id': key, 'parked_repo': row['parked_repo']}
+                                   for key, row in parked.items() if row.get('ready_to_resume') is True)
             work = report['board'] == 'work' or bool(ready_to_resume)
             slot_waits = (row['id'] for row in report.get('tickets', ())
                           if (row.get('accounted') or {}).get('kind') == 'waiting_for_slot')
