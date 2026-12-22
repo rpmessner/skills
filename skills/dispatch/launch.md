@@ -2,7 +2,7 @@
 
 `launch.py` logs the factory stage changes and events it causes, including the real build's return from a design round (`SKILL.md` → **Factory**). The design → build entry carries `gate: design-question`, the gate whose approval kind is `design` (`factory/factory.yaml`, `x-approval`).
 
-The runner uses `launch.py worker NAME TICKET [--round N] [--packet FILE]` in the ticket repo's main checkout. The call starts a child in the caller's space and prints a JSON launch receipt; its initial message starts with the worker prompt and names the absolute packet path. Keep the packet file until the agent ends.
+The runner uses `launch.py worker NAME TICKET [--round N] [--packet FILE] [--scratch]` in the ticket repo's main checkout. The call starts a child in the caller's space and prints a JSON launch receipt; its initial message starts with the worker prompt and names the absolute packet path. Keep the packet file until the agent ends. Use `--scratch` for throwaway helpers so orient and the watcher exclude them from build counts.
 
 A `ticket=<id>` terminal with `role=issue-chat` is a conversation, not a build or evidence of a claim. Exclude it when checking pickup, ownership or recovery.
 

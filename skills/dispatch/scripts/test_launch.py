@@ -417,6 +417,12 @@ else:
         self.assertEqual(run[-1], f'{body}\n\nRead the runner packet at {json.dumps(str(packet))} and do what it says.')
         self.assertFalse(any(c[:2] == ['hc', 'send'] for c in self.calls))
 
+    def test_scratch_worker_adds_the_scratch_label(self):
+        self.cli('worker', 'reviewer', 'sk-x', '--scratch')
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        options = run[:run.index('--')]
+        self.assertIn(('--label', 'scratch=1'), list(zip(options, options[1:])))
+
     def test_worker_model_edit_changes_only_model_argv(self):
         self.cli('worker', 'reviewer', 'sk-x')
         first, = [c for c in self.calls if c[:2] == ['hc', 'run']]
