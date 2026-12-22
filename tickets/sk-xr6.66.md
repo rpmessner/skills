@@ -2,7 +2,7 @@
 id: sk-xr6.66
 title: "Publish says when GitHub's rate limit resets instead of failing raw at the pull request step"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: sk-xr6.55
 labels: []
 created: 2026-12-21
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-21
+close_reason: "Merged in PR 313: rate-limit refusals print the wait and the command to rerun"
+stage: "end"
 ---
 
 ## For you
