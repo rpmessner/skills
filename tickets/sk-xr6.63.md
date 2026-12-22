@@ -2,7 +2,7 @@
 id: sk-xr6.63
 title: "launch.py accepts a build name Herdr refuses, and the failed launch has no scripted way back"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-21
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-21
+close_reason: "Merged in PR 315: go and prepare refuse a build name Herdr cannot use"
+stage: "end"
 ---
 
 ## For you

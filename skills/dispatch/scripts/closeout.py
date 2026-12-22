@@ -30,6 +30,7 @@ import instruct
 import house_toml
 import loop_record
 import merge_queue
+import worktree_sweep
 from docket_query import config_path, query, unique_keys
 
 SCRIPTS = Path(__file__).resolve().parent
@@ -1669,6 +1670,7 @@ def check_retire(a):
         require(dependency['status'] != 'closed', f'{a.waits_on} is closed')
     a.unchanged = (bool(a.base_sha) and bool(git('.', 'branch', '--list', a.branch))
                    and git('.', 'rev-parse', 'refs/heads/' + a.branch) == a.base_sha)
+    a.abandoned_unmerged = False
     if a.mockups:
         require(not a.only_primary and a.branch != 'pr-assets', 'retire the entire prototype branch only')
         a.tip = git('.', 'rev-parse', 'refs/heads/' + a.branch)
@@ -1686,8 +1688,10 @@ def check_retire(a):
             require(not missing, 'missing open or answered design question; file the pictured questions per to-tickets: '
                     + '; '.join(f'docket question new --ticket {ticket} --kind design' for ticket in missing))
     elif not a.unchanged:
-        a.merged_pr = merged_pull(a)
-        a.merged_url = a.merged_pr['url']
+        a.abandoned_unmerged = a.abandon and check_unmerged_abandon(a)
+        if not a.abandoned_unmerged:
+            a.merged_pr = merged_pull(a)
+            a.merged_url = a.merged_pr['url']
     if a.spec_epic:
         require(not a.unchanged and a.tickets == [a.ticket], '--spec-epic needs a merged single-ticket build')
         epic = json.loads(output('docket', 'show', a.ticket, '--json'))
@@ -1699,6 +1703,35 @@ def check_retire(a):
         clean(a)
     if a.terminal or a.mockups:
         terminals(a)
+
+
+def check_unmerged_abandon(a):
+    limit = 1000
+    prs = json.loads(output('gh', 'pr', 'list', '--head', a.branch, '--state', 'all', '--limit', str(limit),
+                            '--json', 'state,headRefName'))
+    require(isinstance(prs, list) and len(prs) < limit, f'cannot verify pull requests for {a.branch}')
+    states = [pr['state'] for pr in prs if pr['headRefName'] == a.branch]
+    require('OPEN' not in states, f'OPEN pull request for {a.branch}; close it before abandoning')
+    require(all(state in ('CLOSED', 'MERGED') for state in states), f'unknown pull request state for {a.branch}')
+    # gh lists newest first; an older merge may be from a previous use of the branch name.
+    if states and states[0] == 'MERGED':
+        return False
+
+    ref = 'refs/heads/' + a.branch
+    a.abandoned_tip = None
+    if git('.', 'branch', '--list', a.branch):
+        a.abandoned_tip = git('.', 'rev-parse', ref + '^{commit}')
+        # Do not count stale tracking refs, tags or GitHub's pull request refs as backups.
+        heads = git('.', 'ls-remote', '--heads', 'origin').splitlines()
+        revisions = '\n'.join([a.abandoned_tip, *('^' + row.split()[0] for row in heads)])
+        result = subprocess.run(['git', '--no-replace-objects', 'rev-list', '--ignore-missing', '--stdin'],
+                                cwd=CODE, input=revisions, check=True, text=True, capture_output=True)
+        unpublished = result.stdout.splitlines()
+        context = '' if states else 'no pull requests found for branch; '
+        require(not unpublished, f'{context}commits not on origin: {", ".join(unpublished)}')
+    else:
+        require(not os.path.lexists(a.tree), 'cannot verify abandoned branch without its local ref')
+    return True
 
 
 def merged_pull(a):
@@ -2056,8 +2089,16 @@ def release_self_slot(a):
 
 def remove_tree(a):
     if os.path.lexists(a.tree):
+        if getattr(a, 'abandoned_unmerged', False):
+            require(git('.', 'rev-parse', 'refs/heads/' + a.branch) == a.abandoned_tip,
+                    'branch moved during retire')
         if getattr(a, 'mockups', False):
             terminals(a)
+        if a.command == 'retire':
+            issue = worktree_sweep.idle_issue(a.tree, worktree_sweep.terminal_snapshot())
+            require(not issue, f'keeping {a.tree}: {issue}')
+            row = next((row for row in worktree_sweep.worktrees(CODE or Path.cwd()) if row.path == a.tree), None)
+            require(row is not None and not row.locked and not row.prunable, 'cannot retire locked or invalid worktree')
         for runtime in clean(a):
             shutil.rmtree(runtime)
         if getattr(a, 'mockups', False) and not a.retiring_tip:
@@ -2106,10 +2147,13 @@ def archive_design_branch(a):
 def delete_branch(a):
     if git('.', 'branch', '--list', a.branch):
         local_tip = getattr(a, 'local_merge_tip', None)
-        if a.separate or local_tip:
-            # branch -d checks the default checkout or upstream, neither of which
-            # contains a local-only merge. Delete only the tip verified above.
-            if local_tip:
+        if a.separate or local_tip or a.abandoned_unmerged:
+            # branch -d may check a ref other than the one that protects this tip.
+            # Delete only the tip verified above.
+            if a.abandoned_unmerged:
+                tip = a.abandoned_tip
+                require(tip, 'branch reappeared during retire')
+            elif local_tip:
                 tip = local_tip
             else:
                 tip = a.base_sha if a.unchanged else verify_merged(a)
@@ -2694,7 +2738,7 @@ def execute(a):
                 print(*a.files, a.counts, sep='\n')
                 return 0
             if effect is check_retire:
-                if a.unchanged or a.mockups:
+                if a.unchanged or a.mockups or a.abandoned_unmerged:
                     plan = tuple(f for f in plan if f not in (verify_merged, typed_merge_notice))
                 if not a.close:
                     plan = tuple(f for f in plan if f is not remove_issue_chats)
