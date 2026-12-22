@@ -2,7 +2,7 @@
 id: sk-zss.6
 title: "Publish decides skip-review after gates, so a routing change can log a review nobody ran"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: sk-zss
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: sk-zss.4
 labels: []
 created: 2026-12-21
-closed: null
-close_reason: null
-stage: "integrate"
+closed: 2026-12-22
+close_reason: "Merged in PR 320: publish refuses instead of logging a review nobody ran"
+stage: "end"
 ---
 
 ## For you

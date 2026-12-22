@@ -43,3 +43,12 @@ Reported by the docket coordinator (t5cg) on 2026-12-21: docket-xg4.41's design 
 ## Visual change
 
 No
+
+## Notes
+- 2026-12-21 user: [instruction ccc0ca14e8bb stop round 1 terminal t6bt] Owner (2026-12-21 21:02 UTC, owner-chat): pause all build sessions, "Stop everything". Interrupt this build where it stands; do not continue, send back, relaunch or launch anything new in this repo until the owner says to resume. Desktop load average is 48 and the Omarchy menus have stopped responding.
+- 2026-12-21 user: [instruction ccc0ca14e8bb acting] checking t6bt
+- 2026-12-21 user: [instruction ccc0ca14e8bb paused] t6bt state=live status=None held: stop not confirmed
+- 2026-12-21 user: [instruction ccc0ca14e8bb done] lookup 2026-12-21: t6bt is a bare shell prompt (pi session no longer running; earlier 'fork failed: resource temporarily unavailable' on some), no child gate terminals, no skills gate processes; ticket held on instruction:ccc0ca14e8bb
+- 2026-12-22 user: [instruction 97adf3319734] Owner (2026-12-22, owner-chat): "resume". Lift the hold placed for the 2026-12-21 21:02 "Stop everything" pause and carry on with this build from where it stopped (resume, or relaunch if its session is gone), within the normal build limit and slot order. The owner did not lower the limit. Watch desktop load: the pause was for load 48 and fork failures.
+- 2026-12-22 user: [instruction 97adf3319734 acting] resuming: releasing stop hold, continuing within slot order
+- 2026-12-22 user: [instruction 97adf3319734 done] stop hold released; first publish (merge 441ffa1) queued after sk-xr6.35
