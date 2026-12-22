@@ -49,6 +49,7 @@ from launch import coordinator_scope, owned_ids, scope_flags
 # Legacy docket: stalled returned only tickets and skipped notes.
 STOPPED = {'turn_ended', 'build_blocked', 'build_error'}
 REPORT_NAME = re.compile(r'report(-r(?:[2-9]|[1-9][0-9]+))?\.md')
+REVIEW_NAME = re.compile(r'review(-r(?:[2-9]|[1-9][0-9]+))?\.md')
 # in_review: an open pull request with no build terminal; the pull request is the ask.
 # granted: docket-nwi.13 holds a slot for this job; launch.py starts or sends it now.
 PICKUPS = {'unclaimed', 'building', 'held', 'waiting_on_you', 'waiting_for_slot', 'granted', 'needs_design',
@@ -268,16 +269,24 @@ def has_newer_review_file(row):
         return False
     folder = Path.cwd() / 'builds' / row['id']
     report = Path(report_path)
-    round_name = REPORT_NAME.fullmatch(report.name)
-    if report.parent != folder or not round_name or folder.resolve() != folder:
+    if report.parent != folder or not REPORT_NAME.fullmatch(report.name) or folder.resolve() != folder:
         return False
-    review = report.with_name(f'review{round_name[1] or ""}.md')
     try:
-        review_stat, report_stat = review.lstat(), report.lstat()
+        report_stat = report.lstat()
+        if not S_ISREG(report_stat.st_mode):
+            return False
+        for review in folder.iterdir():
+            if not REVIEW_NAME.fullmatch(review.name):
+                continue
+            try:
+                review_stat = review.lstat()
+            except OSError:
+                continue
+            if S_ISREG(review_stat.st_mode) and review_stat.st_mtime_ns > report_stat.st_mtime_ns:
+                return True
     except OSError:
         return False
-    return (S_ISREG(review_stat.st_mode) and S_ISREG(report_stat.st_mode)
-            and review_stat.st_mtime_ns > report_stat.st_mtime_ns)
+    return False
 
 
 def board_limit_holds(report, parked):

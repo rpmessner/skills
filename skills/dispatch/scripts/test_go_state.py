@@ -496,7 +496,20 @@ else: sys.exit(2)
                 self.assertEqual(result.returncode, 4, result.stderr)
                 self.assertEqual([row['id'] for row in out['unreported']], ['a-2', 'a-3'])
 
-    def test_only_newer_same_round_review_files_cover_the_current_report(self):
+    def test_newer_review_covers_round_three_even_without_a_round_three_review(self):
+        keys = ('a-1', 'a-2')
+        report_name = 'report-r3.md'
+        result, out = self.run_script(
+            [ticket(key, 'in_progress') for key in keys],
+            builds=[(key, 'done', True) for key in keys],
+            board=lambda root: board_with_reports(root, keys, report_name),
+            report_name=report_name, report_time=100,
+            review_files=[('a-1', 'review.md', 101, '## Findings\n'),
+                          ('a-2', 'review.md', 99, '## Findings\n')])
+        self.assertEqual(result.returncode, 4, result.stderr)
+        self.assertEqual([row['id'] for row in out['unreported']], ['a-2'])
+
+    def test_only_newer_review_files_cover_the_current_report(self):
         keys = ('a-1', 'a-2', 'a-3', 'a-4', 'a-5')
         findings = '## Findings\nSend a fix round.\n'
         for report_name, review_name, other_review in (
@@ -513,7 +526,7 @@ else: sys.exit(2)
                         stalled=[dict(id='a-5', accounted=dict(kind='waiting_for_slot', why='in_line'))],
                         queued=['a-5'], pickup={'a-5': 'waiting_for_slot'})
                     self.assertEqual(result.returncode, 4, result.stderr)
-                    self.assertEqual([row['id'] for row in out['unreported']], ['a-2', 'a-3', 'a-4', 'a-5'])
+                    self.assertEqual([row['id'] for row in out['unreported']], ['a-2', 'a-4', 'a-5'])
                     self.assertEqual(out['waiting_for_slot'], [dict(id='a-5', prepared=False)])
 
     def test_passing_review_without_a_fix_round_is_not_unreported_while_publish_waits(self):
