@@ -284,11 +284,16 @@ def stopped_outside_stalled(tickets, accounted):
     rows = listing['terminals']
     if not isinstance(rows, list):
         raise ValueError('invalid hc terminal list')
+    recorded_addresses = {fields['Terminal'] for _, _, fields in candidates}
     statuses = {}
     for row in rows:
-        address, state, status = row['address'], row['state'], row.get('status')
-        if (not isinstance(address, str) or not address or address in statuses
-                or state != 'live' or status not in (None, 'working', *NATIVE_STOP)):
+        address, state = row['address'], row['state']
+        if not isinstance(address, str) or not address or not isinstance(state, str) or not state:
+            raise ValueError('incomplete hc terminal list')
+        if address not in recorded_addresses:
+            continue
+        status = row.get('status')
+        if address in statuses or state != 'live' or status not in (None, 'working', *NATIVE_STOP):
             raise ValueError('incomplete hc terminal list')
         statuses[address] = status
 

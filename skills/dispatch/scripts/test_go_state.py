@@ -120,6 +120,9 @@ else:
     if {hc_failure!r} == 'ls': sys.exit(2)
     rows = {terminals!r}
     if {hc_failure!r} == 'missing state': del rows[0]['state']
+    if {hc_failure!r} == 'unrelated missing state': del rows[1]['state']
+    if {hc_failure!r} == 'duplicate candidate': rows.append(rows[0])
+    if {hc_failure!r} == 'duplicate unrelated': rows.append(rows[1])
     print(json.dumps(dict(terminals=rows)))
 ''')
             hc.chmod(0o755)
@@ -946,6 +949,39 @@ else:
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertIsNone(out)
                 self.assertIn('go-state:', result.stderr)
+
+    def test_unknown_native_status_only_matters_for_a_recorded_terminal(self):
+        for status, unrelated, expected in (('done', 'waiting', 0), ('waiting', 'done', 1)):
+            with self.subTest(candidate=status):
+                result, out = self.run_script(
+                    [ticket('x-2', 'in_progress')], board=lambda root: board_with_reports(root, []),
+                    live_builds=[('x-2', status, {}), ('elsewhere-1', unrelated, {})])
+                self.assertEqual(result.returncode, expected, result.stderr)
+                if expected == 1:
+                    self.assertIsNone(out)
+                    self.assertIn('incomplete hc terminal list', result.stderr)
+                else:
+                    self.assertEqual(out['needs_attention'], [dict(id='x-2', kind='turn_ended', terminal='t0')])
+
+    def test_only_duplicate_candidate_addresses_are_unknown(self):
+        for duplicate, expected in (('duplicate unrelated', 0), ('duplicate candidate', 1)):
+            with self.subTest(duplicate=duplicate):
+                result, out = self.run_script(
+                    [ticket('x-2', 'in_progress')], board=lambda root: board_with_reports(root, []),
+                    live_builds=[('x-2', 'done', {}), ('elsewhere-1', 'done', {})], hc_failure=duplicate)
+                self.assertEqual(result.returncode, expected, result.stderr)
+                if expected == 1:
+                    self.assertIsNone(out)
+                else:
+                    self.assertEqual(out['needs_attention'], [dict(id='x-2', kind='turn_ended', terminal='t0')])
+
+    def test_unrelated_row_without_state_still_makes_listing_unknown(self):
+        result, out = self.run_script(
+            [ticket('x-2', 'in_progress')], board=lambda root: board_with_reports(root, []),
+            live_builds=[('x-2', 'done', {}), ('elsewhere-1', 'done', {})],
+            hc_failure='unrelated missing state')
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIsNone(out)
 
     def test_disconnected_machine_cannot_rule_out_its_recorded_build(self):
         result, out = self.run_script(
