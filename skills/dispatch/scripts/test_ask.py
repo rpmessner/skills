@@ -208,6 +208,45 @@ class AskTest(unittest.TestCase):
             self.assertIn('owner ask lock busy after 0.2s; retry', err)
         self.assertFalse(self.writes.exists())
 
+    def test_git_lock_ignores_unavailable_holder_details(self):
+        script = '''
+import sys
+sys.path.insert(0, sys.argv[1])
+import ask
+try:
+    with ask.git_lock(0.02):
+        print('acquired')
+except TimeoutError as exc:
+    sys.exit(str(exc))
+'''
+        sidecar = self.root/'.git/dispatch-git-holder'
+        for state in ('missing', 'stale', 'unreadable'):
+            with self.subTest(state=state):
+                if state == 'stale':
+                    sidecar.write_text(json.dumps(dict(command='launch.py round', pid=os.getpid())))
+                if state == 'unreadable':
+                    sidecar.mkdir()  # A directory cannot be read or replaced as a holder record.
+                cmd = [sys.executable, '-I', '-c', script, str(SCRIPT.parent)]
+                fd = os.open(self.root/'.git/objects', os.O_RDONLY)
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX)
+                    refused = subprocess.run(cmd, cwd=self.root, env=self.env, text=True,
+                                             capture_output=True, timeout=5)
+                    self.assertEqual(refused.returncode, 1)
+                    self.assertEqual(refused.stderr.splitlines(), ['waiting for main checkout lock',
+                                                                    'main checkout lock busy after 0.02s; retry'])
+                finally:
+                    os.close(fd)
+                result = subprocess.run(cmd, cwd=self.root, env=self.env, check=True, text=True,
+                                        capture_output=True, timeout=5)
+                self.assertEqual(result.stdout.strip(), 'acquired')
+                self.assertEqual(result.stderr, '')
+                if state == 'stale':
+                    self.assertFalse(sidecar.exists())
+                if state == 'unreadable':
+                    self.assertTrue(sidecar.is_dir())
+                self.assertFalse(list(sidecar.parent.glob('dispatch-git-holder.*')))
+
     def test_default_ask_lock_waits_60s_and_fails_with_retry_message(self):
         from contextlib import redirect_stderr
         import io

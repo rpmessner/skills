@@ -5,6 +5,8 @@ import tempfile
 import textwrap
 import unittest
 
+from check_factory import parse_yaml_mapping
+
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "check_factory.py"
 
@@ -107,6 +109,42 @@ class CheckFactoryCliTest(unittest.TestCase):
                 self.assertIn("edge 'review' -> 'close-out' requires x-house.ticketLabel: wayfinder:research",
                               result.stdout)
 
+    def test_every_row_entering_writing_pr_starts_the_pr_writer(self):
+        manifest = parse_yaml_mapping((ROOT / "factory" / "factory.yaml").read_text(encoding="utf-8"))
+        entries = [row for row in manifest["x-runner"]["rows"] if row["to"] == "writing_pr"]
+        self.assertTrue(entries, "no rows enter writing_pr")
+        for row in entries:
+            with self.subTest(source=row["from"], event=row["event"]):
+                self.assertIn("start_pr_writer", row["effects"])
+
+    def test_design_review_files_an_open_question_before_retiring(self):
+        manifest = parse_yaml_mapping((ROOT / 'factory' / 'factory.yaml').read_text(encoding='utf-8'))
+        rows = manifest['x-runner']['rows']
+        state = "design_review"
+        for event, effects in (
+            ("verdict_pass", ["start_design_question_writer"]),
+            ("design_question_written", ["file_design_question"]),
+            ("design_question_open", ["retire_design_round"]),
+        ):
+            row, = (r for r in rows if r["from"] == state and r["event"] == event)
+            self.assertEqual(row["effects"], effects, event)
+            state = row["to"]
+        self.assertEqual(state, "design_pick")
+
+    def test_held_owner_stop_has_a_guarded_resume_row(self):
+        manifest = parse_yaml_mapping((ROOT / 'factory' / 'factory.yaml').read_text(encoding='utf-8'))
+        rows = manifest['x-runner']['rows']
+        self.assertEqual([row for row in rows if row['event'] == 'owner_resume'], [
+            {'from': 'held', 'event': 'owner_resume', 'source': 'owner', 'guard': 'matching_owner_stop',
+             'to': 'return_to', 'effects': ['instruct_resume', 'log_recovery']},
+        ])
+        self.assertEqual([row for row in rows if row['event'] == 'owner_hold'][0]['effects'],
+                         ['log_hold', 'instruct_stop'])
+        held_events = {event for row in rows
+                       if row['from'] in ('held', '*') or isinstance(row['from'], list) and 'held' in row['from']
+                       for event in (row['event'] if isinstance(row['event'], list) else [row['event']])}
+        self.assertTrue({'ordinary', 'stop'}.isdisjoint(held_events))
+
     def test_runner_worker_requires_explicit_launch_fields(self):
         manifest = VALID_FACTORY + self.MERGE_TYPES + '  runnerWorkers:\n    - reviewer\n'
         for field, lines in (
@@ -154,6 +192,12 @@ class CheckFactoryCliTest(unittest.TestCase):
 
     def runner_result(self, runner, manifest=VALID_FACTORY):
         return self.run_cli(str(self.make_factory(manifest=manifest + runner)))
+
+    def test_runner_rejects_pr_writing_without_starting_the_writer(self):
+        runner = self.RUNNER.replace("building", "writing_pr")
+        result = self.runner_result(runner)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("row 1 (go_ready): entering 'writing_pr' requires 'start_pr_writer'", result.stdout)
 
     def test_runner_row_names_state_with_no_stage(self):
         result = self.runner_result(self.RUNNER.replace("- building", "- other"))
@@ -218,6 +262,21 @@ class CheckFactoryCliTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("blueprint edge 'build' -> 'end' has no runner row", result.stdout)
         self.assertEqual(self.runner_result(runner, VALID_FACTORY).returncode, 1)
+
+    def test_recovery_resume_requires_return_to(self):
+        resume = textwrap.indent(textwrap.dedent("""\
+            - from: held
+              event: recovery_resume
+              source: agent
+              guard: return_to_or_edge
+              to: target
+              effects: []
+        """), "    ")
+        for destination in ("target", "building", "held"):
+            with self.subTest(destination=destination):
+                result = self.runner_result(self.RUNNER + resume.replace("to: target", f"to: {destination}"))
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("(recovery_resume): destination must be 'return_to'", result.stdout)
 
     def test_runner_names_row_missing_clear_guard(self):
         result = self.runner_result(self.RUNNER.replace("\n      guard: clear", ""))

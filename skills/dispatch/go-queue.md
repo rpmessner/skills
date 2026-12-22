@@ -14,16 +14,15 @@ For `docket ready` and `docket stalled` throughout dispatch, use `--scope <epic>
 
 ## Build
 
-Build without asking again. Run `docket capacity --json` in-repo before and after each launch. Start only with an unexpired `granted` entry for the ticket and job; see [Launch → Checks and recovery](launch.md#checks-and-recovery). Null `running`: Herdr unreadable, retry. Never set Go or limits.
+Build without asking again. Use [Slots](#slots) to start the jobs docket grants this coordinator. Never set Go or limits.
 
 - `map` pickups (Go'd `wayfinder:*` tickets and their map epics) are worked by the map session: don't launch, hold or count them. Until docket-pvj ships, hold one with `--waits-on <map id>`, never `--waits-on owner`, which files a meaningless owner step.
 
 ### Slots
 
-1. **Start granted builds first.** On `[docket] Slot granted: <ticket>`, or when `docket capacity --json` lists a matching `granted` entry, run only `python3 "$D/launch.py" start <ticket>` for the prepared build. Start even if `[docket] ready:` names another ticket or `ready --go` still says `waiting_for_slot`. A place in `next` is not a grant. Check the existing `loop.md` for the filled brief and worktree if the pickup has changed to `unclaimed`.
-2. **Prepare while waiting.** For each new delegated Go build with `waiting_for_slot` and no grant or preparation yet, write and review the fills and run the normal [`launch.py go … --from <fills file>`](launch.md#launch-a-build-or-fix-round) this wake. If `go` stops because there is no grant yet, confirm `prepared: true` under `waiting_for_slot` in `go-state.py`. Leave the brief and worktree in place for the grant. If a slot opens during preparation and `go` launches, verify the terminal instead.
-
-Capacity waits need no hold or owner step. This includes design rounds and finishing jobs (even sends to a live build); follow [Launch → Checks and recovery](launch.md#checks-and-recovery) for their job names and retry commands. `global limit unset`: tell Ryan once in one line nothing can launch until he sets a build limit.
+1. **Start granted jobs first.** On `[docket] Slot granted` or your own read, use `docket capacity --json` in the main checkout before and after each launch (`go-state.py --grants` also lists the entries in your scope). Start or send only the job named by an unexpired grant for its ticket, even if `ready --go` still says `waiting_for_slot`. Use [Launch → Checks and recovery](launch.md#checks-and-recovery) to choose the command. Null `running`: Herdr unreadable, retry the read.
+2. **If the grant lapses, read again.** After 10 minutes unused, docket's next read records the lapse: it frees the slot, returns the job to the queue, and pauses new grants to the project. Running builds continue. Once the lapse is recorded, run `docket capacity --json` from the project's main checkout to clear the pause. Launch only on a fresh matching grant.
+3. **Prepare while waiting.** For a delegated new build or mockup round without a prepared brief, write and review the fills and run [`launch.py go … --from <fills file>`](launch.md#launch-a-build-or-fix-round). If it stops waiting for a grant, confirm `prepared: true` under `waiting_for_slot` in `go-state.py` and keep the brief and worktree. If it starts, verify the terminal. Docket records slot waits for new builds, mockups and finishing jobs, including sends to live builds. Leave these as slot waits, without a hold or owner step. `global limit unset`: tell Ryan once that nothing can launch until he sets a build limit.
 
 ### Hold
 
@@ -34,17 +33,18 @@ Hold for facts or tickets: `docket hold <id> --reason "<plain words>"`, never `d
 - Ryan will run the commands himself: give him one run sheet with `docket step create` on the ticket. Set `--machine` for another machine, `--report` for what to send back and `--note` for how to undo. Then repeat `--action '<what to do>' --run '<command to copy>' --expect '<expected result>'` once per command, in order.
 - Only a fact from Ryan, nothing for him to run and no open ask: `--waits-on owner`. The reason is Ryan’s action: write his instruction, not your note. For re-scope or other facts omit `--waits-on`.
 - Configured repo’s open ticket: `--waits-on <ticket-id>`. Check refusals; if closed, build. Settled closure ends waits. Two tickets, one build: label primary, hold other with `--waits-on <primary>`.
+- Waiting for a parked repo: use `--waits-on 'parked-repo:<absolute-main-checkout>'` with the exact path whose `source` is `parked` in `docket coordinator --json`. Record it once: no owner step, request to unpark or hourly re-record. When `go-state.py` lists the ticket with `parked_repo` under `ready_to_resume`, run `docket release <id>` and resume through the normal queue.
 - Waiting for a model usage limit to reset (after Ryan chooses to wait): run `python3 "$D/launch.py" hold-limit <id> <provider/model|agy:model> [--reason "<note>"] [--until <RFC3339>]` instead of `--waits-on owner` or a hand-written reason. While the model is marked in `limited.json`, `go-state.py` lists it under `limit_holds` (not stale or unreported). When the mark expires or clears via `launch.py reset-limit`, `go-state.py` lists it under `ready_to_resume` and `stale_holds`: run `docket release <id>` and resume.
 
 ### `needs_design` by `why`
 
-- `missing` or `incomplete`: keep the `design` label and launch a design round first per `launch.md` (`Design round: mockups only`). On `[<ticket> images]` follow `closeout.md`. After retirement file the `--kind design` question with its images per `to-tickets`. Wait for Ryan’s pick before the real build.
+- `missing` or `incomplete`: keep the `design` label and prepare a design round per `launch.md` (`Design round: mockups only`). Start it on its `design_round` grant. On `[<ticket> images]` follow `closeout.md`. After retirement file the `--kind design` question with its images per `to-tickets`. Wait for Ryan’s pick before the real build.
 - `not_approved`: read Ryan’s answer, revise and re-propose with `--supersedes`.
 - `pending`: wait. The question is the ask; no hold or step.
 
 ## Wake-ups
 
-- Each `unreported` is a report. Follow `closeout.md`.
+- For each `unreported` report, follow [Close out](closeout.md#close-out). A review saved in step 2 keeps the report off this list if it is newer than the report, regardless of round. So does a pending `fix_round` in an already-read capacity snapshot.
 - For each `needs_attention` or `skipped` entry **this turn**, `hc read <terminal>`; for `skipped` also check the PR yourself. Take the report, answer or raise the question, or handle the error per `models.md`. Never launch a second build.
 - For `needs_attention` with `kind: "gate_stalled"` (`closeout.py` gates time out after 30 minutes; this covers external or hung gates): read `holder.command` and `holder.worktree`. If the holder belongs to this coordinator (its own build's worktree or its own gate), inspect it and stop the hung gate process. Otherwise tell the owning coordinator with `hc send`, or raise it to Ryan. Never kill another repo's process without checking.
 - For each `finished_epics` entry follow `closeout.md` step 7 now.
