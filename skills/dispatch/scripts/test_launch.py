@@ -490,6 +490,7 @@ else:
             ('sk-xr6.32', 'sk-xr6.32-hc-contract'),
             ('docket-xg4.29', 'docket-xg4.29-footer'),
             ('sk-dlo', 'sk-dlo-build-names'),
+            ('sk-xr6.63', 'sk-xr6.63-abcdefghijklmnopqrstuv'),  # 32 characters
         ):
             with self.subTest(ticket=ticket):
                 branch = f'feat/{name}'
@@ -498,6 +499,31 @@ else:
                 self.assertEqual(self.git('rev-parse', '--show-toplevel', cwd=tree), str(tree))
                 self.assertEqual(self.git('branch', '--show-current', cwd=tree), branch)
                 self.assertIn(f'- Build name: {name}\n', brief.with_name('loop.md').read_text())
+
+    def test_new_build_refuses_name_over_32_characters_before_preparing(self):
+        self.env['SLOT'] = '1'
+        source = self.brief_source()
+        name = 'sk-xr6.32-abcdefghijklmnopqrstuvw'
+        branch = 'feat/too-long'
+        for command, options in (('prepare', ()), ('go', ('--from', source)),
+                                 ('go', ('--self', '--design', 'none'))):
+            with self.subTest(command=command, options=options):
+                self.log.write_text('')
+                error = self.cli(command, 'sk-xr6.32', '--name', name, '--branch', branch, *options, code=2)
+                self.assertIn('32 characters', error)
+                self.assertIn('got 33', error)
+                self.assertFalse((self.root / name).exists())
+                self.assertEqual(self.git('branch', '--list', branch), '')
+                self.assertFalse((self.repo / 'builds' / 'sk-xr6.32' / 'loop.md').exists())
+                self.assertFalse(any(c[:2] in (['docket', 'slot'], ['hc', 'run']) for c in self.calls))
+
+    def test_prepare_refuses_non_herdr_characters_in_ticket_prefix(self):
+        for ticket in ('Demo-1', 'démø-2'):
+            with self.subTest(ticket=ticket):
+                error = self.cli('prepare', ticket, '--name', f'{ticket}-build',
+                                 '--branch', f'feat/{ticket}', code=2)
+                self.assertIn('a-z, 0-9, -, _, and .', error)
+                self.assertFalse((self.root / f'{ticket}-build').exists())
 
     def fill(self, design=NONE):
         text = self.brief.read_text().replace('<<FILL: Design>>', design)
