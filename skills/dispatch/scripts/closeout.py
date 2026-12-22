@@ -9,6 +9,7 @@ from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 import fcntl
 from fnmatch import fnmatchcase
+from itertools import chain
 import json
 import math
 import os
@@ -500,31 +501,52 @@ def capture_sections(lines):
     return sections['Summary'], sections['Evidence'], rows
 
 
-def check_owner_names(paths):
+def capture_file_lines(path):
+    data = path.read_bytes()
+    if b'\0' in data:
+        return
+    try:
+        text = data.decode('utf-8')
+    except UnicodeDecodeError:
+        return
+    for number, line in enumerate(text.splitlines(), 1):
+        yield path, number, line
+
+
+def check_owner_names(paths, *, source_lines=()):
     names = [name.strip() for name in os.getenv('DISPATCH_OWNER_NAMES', '').split(',') if name.strip()]
     require(names, 'owner names not configured; set DISPATCH_OWNER_NAMES to a comma-separated list '
             'in your local environment')
     pattern = re.compile(r'(?<!\w)(?:' + '|'.join(map(re.escape, names)) + r')(?!\w)', re.IGNORECASE)
-    for path in paths:
-        data = path.read_bytes()
-        if b'\0' in data:
-            continue
-        try:
-            text = data.decode('utf-8')
-        except UnicodeDecodeError:
-            continue
-        for number, line in enumerate(text.splitlines(), 1):
-            require(not pattern.search(line), f'{path}:{number}: owner name found; use a placeholder name')
+    for path, number, line in chain(chain.from_iterable(map(capture_file_lines, paths)), source_lines):
+        require(not pattern.search(line), f'{path}:{number}: owner name found; use a placeholder name')
 
 
-def capture_sources(tree, base):
-    paths = git(tree, 'diff', '--name-only', '--no-renames', '--diff-filter=AMT', '-z', base, '--').split('\0')
-    paths.extend(git(tree, 'ls-files', '--others', '--exclude-standard', '-z').split('\0'))
-    paths.extend(git(tree, 'ls-files', '--others', '-z', '--', '.pi').split('\0'))
-    for name in sorted(set(paths) - {''}):
+def added_capture_lines(tree, base, name, path):
+    patch = git(tree, '--literal-pathspecs', 'diff', '-U0', '--inter-hunk-context=0', '--no-renames',
+                '--no-color', '--no-ext-diff', '--no-textconv', base, '--', name)
+    number = None
+    for line in patch.split('\n'):
+        hunk = re.match(r'^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@', line)
+        if hunk:
+            number = int(hunk[1])
+        elif number is not None and line.startswith('+'):
+            yield path, number, line[1:]
+            number += 1
+
+
+def capture_source_lines(tree, base):
+    changed = set(git(tree, 'diff', '--name-only', '--no-renames', '--diff-filter=AMT', '-z', base, '--').split('\0'))
+    untracked = set(git(tree, 'ls-files', '--others', '--exclude-standard', '-z').split('\0'))
+    untracked.update(git(tree, 'ls-files', '--others', '-z', '--', '.pi').split('\0'))
+    for name in sorted((changed | untracked) - {''}):
         path = safe_path(tree, name)
-        if path.is_file():
-            yield path
+        if not path.is_file():
+            continue
+        if name in untracked or '.pi' in Path(name).parts[:-1]:
+            yield from capture_file_lines(path)
+        else:
+            yield from added_capture_lines(tree, base, name, path)
 
 
 def prepare_pictures(a):
@@ -535,7 +557,7 @@ def prepare_pictures(a):
         return None
     require(manifest.resolve() == manifest and manifest.is_file(), 'unsafe evidence manifest')
     base = git(a.tree, 'merge-base', a.target, a.head)
-    check_owner_names([Path.cwd()/getattr(a, 'report', a.pr), *capture_sources(a.tree, base)])
+    check_owner_names([Path.cwd()/getattr(a, 'report', a.pr)], source_lines=capture_source_lines(a.tree, base))
     rows = json.loads(manifest.read_text(), object_pairs_hook=unique_keys)
     require(isinstance(rows, list) and rows, 'expected a list of evidence rows')
     files, changes = {}, a.manifest_changes
@@ -600,7 +622,7 @@ def check_design_images(a):
     require(report.is_file(), f'write the draft design report before publishing: {report}')
     pack = safe_path(Path.cwd(), a.report.parent/'evidence/design-pack.md')
     reports = [report, pack] if pack.is_file() else [report]
-    check_owner_names([*reports, *capture_sources(a.tree, a.base_sha)])
+    check_owner_names(reports, source_lines=capture_source_lines(a.tree, a.base_sha))
 
     a.reviewed_pngs = {}
     for name in a.png:

@@ -612,6 +612,29 @@ class CloseoutTest(unittest.TestCase):
         manifest.write_text(json.dumps(rows))
         return manifest, rows
 
+    def base_with_existing_owner_mention(self):
+        base = self.repo/'guide.txt'
+        base.write_text('Raised by Alex in owner chat\nTitle\nOverview\n', encoding='utf-8')
+        self.git(self.repo, 'add', 'guide.txt')
+        self.git(self.repo, 'commit', '-qm', 'base with existing mention')
+        self.git(self.repo, 'push', '-q', 'origin', 'main')
+        self.git(self.tree, 'merge', '--ff-only', 'main')
+        return self.tree/base.name
+
+    def test_picture_publish_ignores_base_mention_but_refuses_new_line(self):
+        guide = self.base_with_existing_owner_mention()
+        self.pictures()
+        guide.write_text('Raised by Alex in owner chat\nNew title\nOverview\n', encoding='utf-8')
+        self.git(self.tree, 'commit', '-qam', 'edit the title only')
+        self.publish()
+        pin = self.git(self.remote, 'rev-parse', 'pr-assets')
+        published = self.git(self.remote, 'rev-parse', 'feat/demo')
+        guide.write_text(guide.read_text(encoding='utf-8') + '++ Another request by Alex\n', encoding='utf-8')
+        self.git(self.tree, 'commit', '-qam', 'add a new mention')
+        self.assertIn('guide.txt:4:', self.publish(2))
+        self.assertEqual(self.git(self.remote, 'rev-parse', 'pr-assets'), pin)
+        self.assertEqual(self.git(self.remote, 'rev-parse', 'feat/demo'), published)
+
     def test_picture_publish_refuses_owner_name_in_render_fixture(self):
         self.pictures()
         fixture = self.tree/'fixture.txt'
@@ -1399,6 +1422,20 @@ class CloseoutTest(unittest.TestCase):
         (folder/'unreviewed.png').write_bytes(b'\x89PNG\r\n\x1a\nother')
         self.env['DISPATCH_OWNER_NAMES'] = 'Alex'
         return 'design-images', 'x-1', '--png', name
+
+    def test_design_images_ignores_base_mention_but_refuses_new_line(self):
+        guide = self.base_with_existing_owner_mention()
+        self.mockups()
+        self.report.write_text('Draft report\n')
+        args = self.design_image_args()
+        guide.write_text('Raised by Alex in owner chat\nNew title\nOverview\n', encoding='utf-8')
+        self.git(self.tree, 'commit', '-qam', 'edit the title only')
+        self.cli(*args)
+        pin = self.git(self.remote, 'rev-parse', 'pr-assets')
+        guide.write_text(guide.read_text(encoding='utf-8') + 'Another request by Alex', encoding='utf-8')
+        self.git(self.tree, 'commit', '-qam', 'add a new mention')
+        self.assertIn('guide.txt:4:', self.cli(*args, code=2))
+        self.assertEqual(self.git(self.remote, 'rev-parse', 'pr-assets'), pin)
 
     def test_design_images_refuses_owner_name_in_round_fixture(self):
         self.mockups()
