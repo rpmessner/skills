@@ -64,7 +64,11 @@ blueprint:
       inputs: Build brief, approved design pick if any, and isolated worktree at base.
       outputs: Verified commits on the feature branch, recorded gate receipt, and build report.
       prompt: Implement the briefed slice using tdd, verify-before-claiming, and code-review, record the required gates, and send the report to the coordinator.
-      to: review
+      to:
+        - stage: publish
+          when: Docket review routing returns needs_review false for a non-visible build and the publish gates pass.
+        - stage: review
+          when: Review is required, routing is unknown, the change is visible, or findings send the build back.
 
     review:
       worker: coordinator
@@ -162,6 +166,8 @@ x-runner:
     design:
       - designing
       - design_review
+      - writing_design_question
+      - filing_design_question
       - design_pick
       - rebriefing
       - relaunching
@@ -239,10 +245,22 @@ x-runner:
     - from: design_review
       event: verdict_pass
       source: agent
+      to: writing_design_question
+      effects:
+        - start_design_question_writer
+    - from: writing_design_question
+      event: design_question_written
+      source: agent
+      to: filing_design_question
+      effects:
+        - file_design_question
+    - from: filing_design_question
+      event: design_question_open
+      source: runner
+      guard: clear
       to: design_pick
       effects:
         - retire_design_round
-        - start_design_question_writer
     - from: design_review
       event: verdict_findings
       source: agent
@@ -279,11 +297,19 @@ x-runner:
     - from: building
       event: reported # build message and report file
       source: world
+      guard: review_required_or_visible
       to: reviewing
       effects:
         - log_review
         - start_reviewer
-    # 14-16: a question and its answers stay in the interrupted stage.
+    - from: building
+      event: reported
+      source: world
+      guard: review_not_required_and_non_visible
+      to: writing_pr
+      effects:
+        - start_pr_writer # publish logs the stage only after gates pass.
+    # A question and its answers stay in the interrupted stage.
     - from:
         - designing
         - building
@@ -346,6 +372,7 @@ x-runner:
       to: writing_pr
       effects:
         - log_publish
+        - start_pr_writer
     - from: trying
       event: try_failed
       source: agent
@@ -375,6 +402,7 @@ x-runner:
       effects:
         - log_review
         - start_reviewer_with_log
+    # 27: an unresolved loop.md approval attempt is result_unknown (row 35), not a merge command.
     - from: awaiting_approve
       event: approved
       source: owner
@@ -392,22 +420,23 @@ x-runner:
       effects:
         - log_review
         - start_reviewer
+    # 29-30: run closeout.py regate once per merge_failed event, before choosing a row.
+    # On an interrupted approval retry in row 29, use result_unknown (row 35).
     - from: merging
       event: merge_failed
       source: runner
       guard:
         - clear
-        - regate_passes
+        - regate_passes # uses the shared closeout.py regate result
       to: merging
       effects:
-        - regate
         - approved
     - from: merging
       event: merge_failed
       source: runner
       guard:
         - clear
-        - regate_fails
+        - regate_fails # uses the shared closeout.py regate result
       to: reviewing
       effects:
         - log_review
@@ -419,7 +448,7 @@ x-runner:
       to: closing
       effects:
         - sync_main
-        - install
+        - install # The runner starts the close-out evidence writer after closeout.py install succeeds.
     - from: closing
       event: evidence_written
       source: agent
@@ -434,14 +463,14 @@ x-runner:
       guard: clear
       to: done
       effects: []
-    # 34-36: '*' includes interrupts but excludes the initial and end states.
+    # '*' includes interrupts but excludes the initial and end states.
     - from: "*"
       event: abandoned
       source: owner
       to: abandoned
       effects:
         - log_end
-        - retire_keep
+        - retire_keep # closeout.py retire T --keep REASON --abandon; REASON is the owner abandonment reason.
     - from: "*"
       # Fault observations can hold the build even when runner effects are not clear to run.
       event:
@@ -462,28 +491,38 @@ x-runner:
       event: owner_hold
       source: owner
       to: held
-      effects: []
+      effects:
+        - log_hold
+        - instruct_stop # Only for a stop instruction; it writes the instruction-linked Docket hold.
     - from: held
       event: recovery_resume
       source: agent
-      guard: return_to_or_edge # target is return_to or on an edge from its stage.
-      to: target
+      guard: return_to_only # resume_at must match the interrupted state; normal rows use the records at the next read.
+      to: return_to
       effects:
         - docket_release
         - log_recovery
     - from: held
-      event: recovery_owner # filed a question or step
+      event: recovery_owner # The validated result's waits_on names the Docket question or step on this ticket.
       source: agent
       to: held
       effects:
         - wait
     - from: held
       event:
-        - owner_released
-        - owner_answered
+        - owner_released # Observe an explicit owner release, not a request to release.
+        - owner_answered # Use the recovery result's waits_on, or the hold's linked ask if no recovery owner result.
       source: owner
       to: return_to
       effects:
+        - log_recovery # Verify no active hold remains; for owner_answered the exact question is answered or step done.
+    - from: held
+      event: owner_resume # A pending instruction of kind resume, not an observed release.
+      source: owner
+      guard: matching_owner_stop # The current hold is linked to this build's completed stop; the resume follows it.
+      to: return_to
+      effects:
+        - instruct_resume # Record the outcome with instruct.py and verify the hold cleared before advancing.
         - log_recovery
 
 x-house:
@@ -555,6 +594,7 @@ x-house:
     - recovery
     - hold
     - needs-coordinator
+    - hold-recovery
   abandon:
     from: "*"
     to: end
