@@ -16,7 +16,7 @@ CONSTANTS MaxBuilds,  \* builds prepared on the one ticket
 VARIABLES
   stage,     \* last stage in the log: loop_record.current_stage ("none" = empty log)
   pos,       \* where the build really is, from what the procedures did
-  kind,      \* "build" | "self" (--self) | "round" (design round) | "selfround"
+  kind,      \* "build" | "self" (--self) | "round" (design round) | "selfround" | "research"
   tree,      \* the worktree and branch exist (prepared, not retired)
   launched,  \* a build launch was confirmed, or the --self coordinator began
   commits,   \* the branch has moved off Base SHA
@@ -42,6 +42,7 @@ From(s) == IF s \in {"none", "end"} THEN "start" ELSE s
 
 \* loop_record.classify
 Allowed(f, t) == <<f, t>> \in Edges \/ (f # "start" /\ t \in Wildcard)
+                \/ (kind = "research" /\ <<f, t>> \in ResearchEdges)
 
 \* launch.py _steps_after: the guarded row wins if review can be skipped.
 \* factory_step only extends a build with an empty log at prepare.
@@ -128,7 +129,8 @@ Init ==
 \* After a design round the build stays at design, waiting for the pick.
 Prepare(k, v) ==
   /\ Idle /\ ~tree /\ builds < MaxBuilds
-  /\ k \in Rounds => ~v
+  /\ ~(kind = "research" /\ pos \in {"building", "fixing", "reviewing"})
+  /\ k \in (Rounds \cup {"research"}) => ~v
   /\ kind' = k /\ visible' = v
   /\ tree' = TRUE /\ launched' = FALSE /\ commits' = FALSE
   /\ pr' = "none" /\ approval' = FALSE
@@ -152,8 +154,8 @@ SelfStart ==
 Launch ==
   /\ Idle /\ tree /\ kind \notin Self /\ ~launched /\ pos \notin Failed
   /\ launched' = TRUE
-  /\ pos' = IF kind = "build" THEN "building" ELSE "design"
-  /\ Log(IF kind = "build" THEN "launch" ELSE "launch design round")
+  /\ pos' = IF kind \in Rounds THEN "design" ELSE "building"
+  /\ Log(IF kind \in Rounds THEN "launch design round" ELSE "launch")
   /\ UNCHANGED <<kind, tree, commits, visible, pr, approval, builds>>
 
 \* launch.py start, a terminal was recorded but confirm() failed. start does not
@@ -169,8 +171,8 @@ StartupFailed ==
 StartupFallback ==
   /\ Idle /\ tree /\ pos \in Failed
   /\ launched' = TRUE
-  /\ pos' = IF kind = "build" THEN "building" ELSE "design"
-  /\ Log(IF kind = "build" THEN "startup fallback" ELSE "startup design fallback")
+  /\ pos' = IF kind \in Rounds THEN "design" ELSE "building"
+  /\ Log(IF kind \in Rounds THEN "startup design fallback" ELSE "startup fallback")
   /\ UNCHANGED <<kind, tree, commits, visible, pr, approval, builds>>
 
 \* launch.py restart: the recorded terminal is gone and HEAD descends from Base
@@ -182,13 +184,13 @@ Restart ==
   /\ Idle /\ tree /\ kind \notin Self
   /\ pos \in Failed \/ (launched /\ pos \in {"building", "fixing", "design"})
   /\ launched' = TRUE
-  /\ pos' = IF pos \notin Failed THEN pos ELSE IF kind = "build" THEN "building" ELSE "design"
-  /\ Log(IF kind = "build" THEN "launch" ELSE "launch design round")
+  /\ pos' = IF pos \notin Failed THEN pos ELSE IF kind \in Rounds THEN "design" ELSE "building"
+  /\ Log(IF kind \in Rounds THEN "launch design round" ELSE "launch")
   /\ UNCHANGED <<kind, tree, commits, visible, pr, approval, builds>>
 
 \* The builder or the --self coordinator commits.
 Work ==
-  /\ tree /\ launched /\ ~commits
+  /\ tree /\ launched /\ ~commits /\ kind # "research"
   /\ commits' = TRUE
   /\ NoLog
   /\ UNCHANGED <<pos, kind, tree, launched, visible, pr, approval, builds>>
@@ -208,7 +210,7 @@ ReviewStart ==
 \* Findings lead to correct; --sent-back or a try-it problem returns to build
 \* (factory.yaml, closeout.md Try it), independent of the logging table.
 Round(sentBack) ==
-  /\ Idle /\ tree /\ launched /\ kind = "build" /\ pr # "merged"
+  /\ Idle /\ tree /\ launched /\ kind \in {"build", "research"} /\ pr # "merged"
   /\ pos # "picked-live"
   /\ pos' = IF sentBack \/ pos = "try-it" THEN "building" ELSE "fixing"
   /\ Log(IF sentBack THEN "round sent back" ELSE "round")
@@ -237,7 +239,7 @@ EnterTryIt ==
 \* With no review evidence only an explicit waiver can publish, from the skip
 \* path at build or on a retry already in publish. Other attempts log no move.
 PublishGates(reviewRecorded, waived) ==
-  /\ Idle /\ tree /\ launched /\ kind \notin Rounds /\ pr # "merged"
+  /\ Idle /\ tree /\ launched /\ kind \notin (Rounds \cup {"research"}) /\ pr # "merged"
   /\ pos # "picked-live"
   /\ LET skipReview == ~reviewRecorded /\ waived /\ ~visible /\ stage \in {"build", "publish"} IN
      /\ reviewRecorded \/ skipReview
@@ -348,6 +350,23 @@ RetireDesign ==
         /\ NoLog
   /\ UNCHANGED <<kind, commits, visible, pr, approval, builds>>
 
+\* closeout.py retire --review before Accept: cleanup leaves the review log alone.
+\* An older build may not have explicitly logged review-start yet.
+RetireResearchWaiting ==
+  /\ Idle /\ tree /\ launched /\ kind = "research"
+  /\ pos \in {"building", "fixing", "reviewing"}
+  /\ tree' = FALSE /\ launched' = FALSE
+  /\ NoLog
+  /\ UNCHANGED <<pos, kind, commits, visible, pr, approval, builds>>
+
+\* closeout.py retire --review after verified Accept: the worktree may already be gone.
+RetireResearchAccepted ==
+  /\ Idle /\ kind = "research" /\ pos \in {"building", "fixing", "reviewing"}
+  /\ tree' = FALSE /\ launched' = FALSE
+  /\ pos' = "research-ended"
+  /\ Log("research accepted")
+  /\ UNCHANGED <<kind, commits, visible, pr, approval, builds>>
+
 \* The coordinator runs the printed loop_record.py stage command.
 RunPrintedCommand ==
   /\ repair # <<>> /\ ~SelfPending
@@ -359,13 +378,14 @@ RunPrintedCommand ==
 Finished == ~tree /\ builds = MaxBuilds /\ Idle /\ UNCHANGED vars
 
 RegularNext ==
-  \/ \E k \in {"build", "self", "round", "selfround"}, v \in BOOLEAN : Prepare(k, v)
+  \/ \E k \in {"build", "self", "round", "selfround", "research"}, v \in BOOLEAN : Prepare(k, v)
   \/ SelfStart \/ Launch \/ StartupFailed \/ StartupFallback \/ Restart \/ Work \/ ReviewStart \/ EnterTryIt
   \/ AfterPickRound
   \/ \E sentBack \in BOOLEAN : Round(sentBack)
   \/ \E reviewRecorded, waived \in BOOLEAN : PublishGates(reviewRecorded, waived)
   \/ PublishPost \/ OwnerApproves \/ Approved \/ Merge
   \/ RetireTicket \/ RetireBranch \/ RetireUnchanged \/ RetireDesign
+  \/ RetireResearchWaiting \/ RetireResearchAccepted
   \/ Exit \/ RunPrintedCommand \/ Finished
   \/ LogAbandon
 
@@ -397,7 +417,9 @@ PublishTracked  == At("publishing", {"publish"})
 AwaitingTracked == At("awaiting", {"merge-approval"})
 ApprovedTracked == At("approved", {"integrate"})
 MergedTracked   == At("merged", {"close-out"})
-EndTracked      == At("ended", {"end"})
+EndTracked      == /\ At("ended", {"end"}) /\ At("research-ended", {"end"})
+                   /\ (pos = "research-ended" =>
+                         \A i \in 1..Len(logged) : logged[i][2] = "end" => logged[i][1] = "close-out")
 
 \* Prepare -> Launch -> Work reaches a committed build that still owes its
 \* report. Require Restart in that state under its terminal-gone and

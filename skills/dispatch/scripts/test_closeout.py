@@ -242,11 +242,12 @@ elif tool == 'docket':
         status = (root/'status').read_text() if args[1]=='x-1' else 'in_progress'
         if args[1] == 'x-3': status = 'closed'
         labels = ['design'] if os.getenv('DESIGN') else []
+        if args[1] == 'x-1' and os.getenv('RESEARCH'): labels.append('wayfinder:research')
         specified = args[1] in os.getenv('SPECIFIED', '').split()
         blockers = json.loads(os.getenv('BLOCKERS', '{}')).get(args[1], {'blocked_by': []})
         print(json.dumps(dict(id=args[1], labels=labels, status=status, parent=os.getenv('EPIC'),
                               **blockers,
-                              visual='specified' if specified else 'yes' if labels else 'no',
+                              visual='specified' if specified else 'yes' if 'design' in labels else 'no',
                               visual_quote='Align left.\\nKeep it blue.' if specified else None,
                               body=(root/'notes').read_text() if (root/'notes').exists() else '',
                               **({'stage': json.loads((root/'stages').read_text()).get(args[1])}
@@ -3663,7 +3664,7 @@ fi
 
     def research_report(self):
         self.env.update(NO_PR='1', RESEARCH='1', SAVE_NOTES='1', ANSWERS=json.dumps([
-            dict(id='x-q-results', ticket='x-1', status='open', kind='review',
+            dict(id='x-q-results', ticket='x-1', status='open', kind='review', created='2026-12-19T10:00:00Z',
                  evidence=['notes/research/results.md']),
         ]))
         (self.root/'notes').write_text('Research sources and findings\n')
@@ -3689,18 +3690,37 @@ fi
         self.assertEqual(json.loads(self.terms.read_text()), self.terminals)
         self.assertEqual(self.status.read_text(), 'in_progress')
 
-    def test_retire_review_requires_an_open_review_of_this_ticket(self):
+    def test_retire_review_requires_an_open_review_or_accept_of_this_ticket(self):
         self.build_without_pr()
+        self.research_report()
         for ticket, kind, status in [('x-1', 'review', 'answered'), ('x-1', 'confirm', 'open'),
                                      ('x-2', 'review', 'open')]:
             with self.subTest(ticket=ticket, kind=kind, status=status):
-                self.env['ANSWERS'] = json.dumps([dict(id='x-q-results', ticket=ticket, kind=kind, status=status)])
+                self.env['ANSWERS'] = json.dumps([dict(id='x-q-results', ticket=ticket, kind=kind, status=status,
+                                                       created='2026-12-19T10:00:00Z')])
                 out = self.cli('retire', 'x-1', '--review', code=2)
-                self.assertIn('x-1 needs exactly one open review question for --review', out)
+                self.assertIn('x-1 needs exactly one open review question or a verified Accept for --review', out)
                 self.assertNotIn('sync_main main: ok', out)
                 self.assertTrue(self.tree.exists())
                 self.assertIn('feat/demo', self.git(self.repo, 'branch'))
                 self.assertEqual(json.loads(self.terms.read_text()), self.terminals)
+
+    def test_retire_review_rejects_an_old_accept_after_a_later_send_back(self):
+        self.build_without_pr()
+        self.research_report()
+        current, = json.loads(self.env['ANSWERS'])
+        old = dict(current, status='answered', answer={'review': {'decision': 'accept', 'comments': []}})
+        sent_back = dict(current, id='x-q-revision', created='2026-12-19T11:00:00Z', status='answered',
+                         answer={'review': {'decision': 'send_back', 'comments': [
+                             {'note': 'notes/research/results.md', 'section': '', 'text': 'Add a source.'}]}})
+        self.env['ANSWERS'] = json.dumps([sent_back, old])
+        self.status.write_text('closed')
+        result = subprocess.run([sys.executable, '-S', SCRIPT, 'retire', 'x-1', '--review'],
+                                cwd=self.repo, env=self.env, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn('needs exactly one open review question or a verified Accept', result.stderr)
+        self.assertTrue(self.tree.exists())
+        self.assertIn('feat/demo', self.git(self.repo, 'branch'))
 
     def test_no_pr_refuses_even_empty_commit(self):
         self.build_without_pr()
@@ -4768,6 +4788,36 @@ class FactoryStageTest(CloseoutTest):
         self.assertIn('"to": "end"', loop)
         self.assertIn('- Scores: {"first_pass_clean": true,', loop)
 
+    def test_code_ticket_logs_research_close_out_edge_off_graph(self):
+        self.prepare('--self')
+        self.by_hand('review', 'close-out')
+        self.assertEqual(self.stages()[-1], ('review', 'close-out', 'off-graph'))
+
+    def accept_research_results(self):
+        question, = json.loads(self.env['ANSWERS'])
+        question.update(status='answered', answer={'review': {'decision': 'accept', 'comments': []}})
+        self.env['ANSWERS'] = json.dumps([question])
+        self.status.write_text('closed')
+
+    def assert_research_log_ended(self):
+        self.assertEqual(self.stages()[-3:], [('build', 'review', 'allowed'),
+                                              ('review', 'close-out', 'allowed'),
+                                              ('close-out', 'end', 'allowed')])
+        self.assertTrue(all(flag == 'allowed' for _, _, flag in self.stages()))
+        self.assertEqual([e['evidence'] for e in self.stage_log()[-2:]], ['x-q-results'] * 2)
+        self.assertEqual(json.loads((self.root/'stages').read_text())['x-1'], 'end')
+        self.assertEqual(self.status.read_text(), 'closed')
+        self.assertEqual((self.root/'notes').read_text(), 'Research sources and findings\n')
+        self.assertNotRegex(self.calls.read_text(), r'(?m)^docket (close|update|release|hold|note|question new)\b')
+
+    def test_retire_research_after_accept_cleans_up_and_ends_on_graph(self):
+        self.prepare('--self')
+        self.research_report()
+        self.accept_research_results()
+        out = self.cli('retire', 'x-1', '--review')
+        self.assert_retired_without_changes(out, build_name='x-1-build')
+        self.assert_research_log_ended()
+
     def test_retire_on_review_does_not_advance_the_factory_log(self):
         self.prepare('--self')
         self.research_report()
@@ -4776,6 +4826,28 @@ class FactoryStageTest(CloseoutTest):
         self.cli('retire', 'x-1', '--review')
         self.assertEqual(self.stages(), before)
         self.assertEqual(json.loads((self.root/'stages').read_text())['x-1'], 'build')
+
+    def test_retire_on_open_review_leaves_the_factory_log_at_review(self):
+        self.prepare('--self')
+        self.by_hand('review')
+        self.research_report()
+        before = self.stages()
+        self.cli('retire', 'x-1', '--review')
+        self.assertEqual(self.stages(), before)
+        self.assertEqual(json.loads((self.root/'stages').read_text())['x-1'], 'review')
+
+    def test_retire_research_after_open_review_cleanup_ends_log_once(self):
+        self.prepare('--self')
+        self.by_hand('review')
+        self.research_report()
+        self.cli('retire', 'x-1', '--review')
+        self.accept_research_results()
+        self.cli('retire', 'x-1', '--review')
+        self.assert_research_log_ended()
+        loop = self.docs/'loop.md'
+        before = loop.read_bytes()
+        self.cli('retire', 'x-1', '--review')
+        self.assertEqual(loop.read_bytes(), before)
 
     def prepare_without_start(self):
         Path(self.prepare()).write_text(NONVISUAL)
