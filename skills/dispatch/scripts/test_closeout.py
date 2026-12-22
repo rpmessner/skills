@@ -4091,6 +4091,7 @@ class FactoryStageTest(CloseoutTest):
 
     def test_publish_pins_the_pull_and_its_target_base_on_the_merge_approval_row(self):
         self.prepare('--self')
+        self.launch('review-start', 'x-1')
         base = self.work_branch()
         self.cli(*PUBLISH, '--gate', 'true')
         pushed = self.git(self.remote, 'rev-parse', 'feat/demo')
@@ -4104,6 +4105,7 @@ class FactoryStageTest(CloseoutTest):
 
     def test_failed_pull_publication_leaves_no_pin_even_after_push(self):
         self.prepare('--self')
+        self.launch('review-start', 'x-1')
         self.env['PRS'] = json.dumps([dict(url=URL, baseRefName='wrong-base')])
         out = self.cli(*PUBLISH, '--gate', 'true', code=1)
         self.assertIn('existing PR targets a different base', out)
@@ -4113,6 +4115,7 @@ class FactoryStageTest(CloseoutTest):
 
     def test_printed_publish_recovery_keeps_the_original_pin(self):
         self.prepare('--self')
+        self.launch('review-start', 'x-1')
         base = self.git(self.remote, 'rev-parse', 'main')
         self.env['REFUSE_STAGE'] = 'merge-approval'
         out = self.cli(*PUBLISH, '--gate', 'true')
