@@ -3,11 +3,14 @@
 import argparse
 from collections import Counter
 from contextlib import ExitStack
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from functools import lru_cache
 import json
 import os
 from pathlib import Path
+import re
 import runpy
+import stat
 import subprocess
 import sys
 
@@ -202,7 +205,80 @@ def untracked_group(entry):
     return parts[0] + ('/' if len(parts) > 1 or entry.endswith('/') else '')
 
 
-def inspect(repo, tree, terminals, branches, records, migrate, *, inventory=False):
+# Full matches against worktree-relative Git paths. Root-specific rules take precedence.
+DISPOSABLE = (
+    (re.compile(r'\.pi/.+', re.DOTALL), '.pi', 'Pi build runtime'),
+    (re.compile(r'target/.+', re.DOTALL), 'target', 'docket Cargo build output'),
+    (re.compile(r'(?:[^/]+/)*__pycache__/(?:[^/]+/)*[^/]+\.pyc'), None, 'regenerable Python bytecode'),
+)
+
+
+def docket_origin(repo):
+    origin = git(repo, 'config', '--local', '--default', '', '--get', 'remote.origin.url')
+    return bool(re.fullmatch(r'(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)'
+                             r'rpmessner/docket(?:\.git)?/?', origin, re.IGNORECASE))
+
+
+def untracked_entries(path, *options):
+    return [entry for entry in git(path, 'ls-files', '-z', '--others', *options).split('\0') if entry]
+
+
+def disposable_entries(path, entries, is_docket):
+    @lru_cache(maxsize=None)
+    def real_directory(parts):
+        if not parts:
+            return True
+        directory = path.joinpath(*parts)
+        return (real_directory(parts[:-1]) and stat.S_ISDIR(directory.lstat().st_mode)
+                and not os.path.lexists(directory / '.git'))
+
+    @lru_cache(maxsize=None)
+    def disposable_root(root):
+        if root == 'target':
+            manifest = path / 'Cargo.toml'
+            if not is_docket or not manifest.is_file() or manifest.is_symlink():
+                return False
+            ignored = subprocess.run(['git', '-C', path, 'check-ignore', '-q', 'target/'],
+                                     capture_output=True)
+            if ignored.returncode == 1:
+                return False
+            ignored.check_returncode()
+        return not git(path, '--literal-pathspecs', 'ls-files', '-z', '--', root)
+
+    for entry in entries:
+        if entry.endswith('/'):
+            return False  # Git lists an embedded repository as one opaque directory entry.
+        for pattern, root, _ in DISPOSABLE:
+            if pattern.fullmatch(entry):
+                break
+        else:
+            return False
+        parts = tuple(entry.split('/'))
+        if (root and not disposable_root(root)) or (root is None and '.pi' in parts[:-1]):
+            return False
+        if not real_directory(parts[:-1]) or not stat.S_ISREG(path.joinpath(*parts).lstat().st_mode):
+            return False
+    return True
+
+
+def discard_unignored_files(path, entries):
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    with ExitStack() as tree:
+        root = os.open(path, flags)
+        tree.callback(os.close, root)
+        for entry in entries:
+            *parents, filename = entry.split('/')
+            with ExitStack() as opened:
+                parent = root
+                for part in parents:
+                    parent = os.open(part, flags, dir_fd=parent)
+                    opened.callback(os.close, parent)
+                if not stat.S_ISREG(os.stat(filename, dir_fd=parent, follow_symlinks=False).st_mode):
+                    raise ValueError(f'disposable entry changed: {entry!a}')
+                os.unlink(filename, dir_fd=parent)
+
+
+def inspect(repo, tree, terminals, branches, records, migrate, *, inventory=False, is_docket=False):
     path = tree.path
     facts = set()
     if path == repo:
@@ -244,17 +320,14 @@ def inspect(repo, tree, terminals, branches, records, migrate, *, inventory=Fals
     status = git(path, '--no-optional-locks', 'status', '--porcelain=v1', '-z', '-uno', '--ignore-submodules=none')
     if status:
         return decide({'changes'})
-    if git(path, 'ls-files', '-z', '--others', '--directory', '--no-empty-directory'):
-        decision = decide({'untracked'})
-        if not inventory:
-            return decision
-        entries = git(path, 'ls-files', '-z', '--others').split('\0')
-        groups = Counter(untracked_group(entry) for entry in entries if entry)
-        return Decision(decision.action, decision.reason, tuple(sorted(groups.items())))
+    entries = untracked_entries(path)
+    groups = tuple(sorted(Counter(map(untracked_group, entries)).items())) if inventory else ()
+    if not disposable_entries(path, entries, is_docket):
+        return replace(decide({'untracked'}), untracked_groups=groups)
     if records.get(path):
-        return decide({'open record'})
+        return replace(decide({'open record'}), untracked_groups=groups)
     if base and ancestor(repo, tree.tip, base[1]):
-        return decide({'merged'})
+        return replace(decide({'merged'}), untracked_groups=groups)
     if not on_remote(repo, tree.tip):
         facts.add('unpublished')
     if not base:
@@ -267,7 +340,7 @@ def inspect(repo, tree, terminals, branches, records, migrate, *, inventory=Fals
     if target.parent.is_symlink() or (target.parent.exists() and not target.parent.is_dir()) or os.path.lexists(target):
         facts.add('destination')
     facts.add('migration' if migrate else 'no migration')
-    return decide(facts)
+    return replace(decide(facts), untracked_groups=groups)
 
 
 def delete_merged(repo, branch, tip, base):
@@ -296,10 +369,12 @@ def sweep(repo, names, *, records_repo=None, apply=False, move=False):
     records_root = records_repo or repo
     records = recorded_paths(repo, records_root)
     terminals = terminal_snapshot()
+    is_docket = docket_origin(repo)
 
     def check(tree, snapshot, base_refs, paths):
         try:
-            return inspect(repo, tree, snapshot, base_refs, paths, migrating, inventory=not apply)
+            return inspect(repo, tree, snapshot, base_refs, paths, migrating,
+                           inventory=not apply, is_docket=is_docket)
         except ERRORS as exc:
             return Decision('keep', f'cannot verify worktree: {error_text(exc)}')
 
@@ -329,6 +404,7 @@ def sweep(repo, names, *, records_repo=None, apply=False, move=False):
         target = destination(repo, tree)
         if apply and action in ('remove', 'move'):
             branches = refs(repo, names)
+            is_docket = docket_origin(repo)
             fresh = next((row for row in worktrees(repo) if row.path == tree.path), None)
             records = recorded_paths(repo, records_root)
             if fresh != tree or check(tree, terminal_snapshot(), branches, records) != decision:
@@ -337,8 +413,22 @@ def sweep(repo, names, *, records_repo=None, apply=False, move=False):
                 target.parent.mkdir(exist_ok=True)
                 git(repo, 'worktree', 'move', tree.path, target)
             else:
-                git(repo, 'worktree', 'remove', tree.path)
-                delete_merged(repo, tree.branch, tree.tip, branches[1])
+                try:
+                    # Clear only approved non-ignored files; leave Git's non-forced removal checks in place.
+                    unignored = untracked_entries(tree.path, '--exclude-standard')
+                    if unignored:
+                        if not disposable_entries(tree.path, unignored, is_docket):
+                            raise ValueError('untracked files changed during sweep')
+                        if any(row.startswith('160000 ') for row in git(tree.path, 'ls-files', '--stage', '-z').split('\0')):
+                            raise ValueError('worktree contains a submodule')
+                        discard_unignored_files(tree.path, unignored)
+                        if check(tree, terminal_snapshot(), refs(repo, names), recorded_paths(repo, records_root)) != decision:
+                            raise ValueError('worktree safety checks changed during sweep')
+                    git(repo, 'worktree', 'remove', tree.path)
+                except (OSError, ValueError) as exc:
+                    action, reason = 'keep', f'cannot remove worktree: {error_text(exc)}'
+                else:
+                    delete_merged(repo, tree.branch, tree.tip, branches[1])
         action = 'remove' if action == 'prune' else action
         counts[action] += 1
         verb = 'kept' if action == 'keep' else f'{action}d' if apply else f'would {action}'

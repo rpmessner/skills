@@ -45,7 +45,9 @@ After launching a recovery agent for a logged hold, run `loop_record.py event <t
 
 ## Sweep old worktrees
 
-Run `python3 "$D/worktree_sweep.py" <main-checkout>` to preview cleanup and the one-time move. It lists removals, moves and keeps, with a reason for each. For keeps due to untracked or ignored files, it counts Git entries by cache or runtime path pattern, or by top-level path for everything else. The groups are for inspection; none make a worktree eligible for removal. Pass the ticket checkout for a repo with a separate code checkout.
+Run `python3 "$D/worktree_sweep.py" <main-checkout>` to preview cleanup and the one-time move. It lists removals, moves and keeps, with a reason for each. When the sweep checks untracked or ignored files, the preview counts Git entries by cache or runtime pattern, or by top-level path for everything else. Pass the ticket checkout for a repo with a separate code checkout.
+
+A worktree can pass the untracked-files check with only these leftovers: ordinary `.pyc` files under `__pycache__/`, files in a wholly untracked root `.pi/`, and files in a wholly untracked, ignored root `target/` in the docket GitHub repo with a root `Cargo.toml`. Symlinks and embedded repositories are not disposable. Retire also treats wholly untracked `.pi/` directories at deeper paths as runtime; the sweep allows only the root one. `--apply` discards these files only when removing the worktree. A move leaves them in place inside the moved worktree.
 
 For a real run, wait for all coordinators to be idle, fetch the remote and review a fresh preview. `--apply` removes eligible worktrees; add `--move` to also migrate eligible siblings. `--move` alone does not change files. The sweep uses local remote-tracking refs: the docket work branch is the base when configured, otherwise `origin/HEAD` names the default. A branch is deleted only if its tip is on that base. The sweep prunes missing registrations only when Git can prune all of them safely; it leaves their branches alone.
 
