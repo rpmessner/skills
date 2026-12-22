@@ -275,8 +275,12 @@ elif tool == 'docket':
                 del holds[args[1]]
             else:
                 if os.getenv('HOLD_ERROR'): sys.exit(os.environ['HOLD_ERROR'])
-                holds[args[1]] = dict(reason=args[3], waits_on=args[5])
-            path.write_text(json.dumps(holds))
+                holds[args[1]] = dict(reason=args[3], waits_on=args[5] if '--waits-on' in args else 'rescope')
+                if args[3].startswith(('Publish queued behind ', 'Publishing in Herdr terminal ')):
+                    holds[args[1]].update(by=os.environ['HC_TERMINAL_ID'], at='2026-12-17T00:00:00Z')
+            pending_holds = path.with_suffix(f'.{os.getpid()}.tmp')
+            pending_holds.write_text(json.dumps(holds))
+            pending_holds.replace(path)
     elif args[0] == 'note' and os.getenv('SAVE_NOTES'):
         with (root/'notes').open('a') as notes:
             print('- 2026-12-17 docket:', args[2], file=notes)
@@ -1044,6 +1048,89 @@ class CloseoutTest(unittest.TestCase):
         self.assertFalse(self.git(self.remote, 'ls-tree', 'feat/other', '--', 'tickets/x-3.md'))
         self.assertEqual((self.root/'at-push').read_text(), 'x-3\nx-1\n')
         self.assertEqual(pending.read_text(), 'x-1\n')
+
+    def assert_serial_publish(self, first_exit, *, cancel=False):
+        second_tree = self.root/'second'
+        self.git(self.repo, 'worktree', 'add', '-qb', 'feat/second', second_tree)
+        second_docs = self.repo/'builds/x-2'
+        second_docs.mkdir()
+        for file in self.docs.iterdir():
+            text = file.read_text().replace('x-1', 'x-2').replace('feat/demo', 'feat/second')
+            (second_docs/file.name).write_text(text.replace(str(self.tree), str(second_tree)))
+        second_head = self.git(second_tree, 'rev-parse', 'HEAD')
+        self.terminals[1].update(state='live', labels={'publish': 'x-2'})
+        self.terminals.append(dict(address='t3', state='live', labels={'publish': 'x-1'}))
+        self.terms.write_text(json.dumps(self.terminals))
+        holds = self.root/'holds'
+        entered = self.root/'entered'
+        second_gate = self.root/'second-gate'
+        first = [sys.executable, '-S', SCRIPT, *PUBLISH, '--serial', '--gate',
+                 f'touch "$HOME/entered"; read go; exit {first_exit}']
+        second = [sys.executable, '-S', SCRIPT, 'publish', 'x-2', '--title', 'Second',
+                  '--after', 'x-1', '--gate', 'touch "$HOME/second-gate"; read go']
+
+        def holds_now():
+            return json.loads(holds.read_text())
+
+        def wait_for(predicate, process):
+            deadline = time.monotonic() + 10
+            while not predicate():
+                if process.poll() is not None:
+                    self.fail(process.communicate()[0])
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(.02)
+
+        with subprocess.Popen(first, cwd=self.repo, env=dict(self.env, HC_TERMINAL_ID='t3'), stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as ahead:
+            try:
+                wait_for(entered.exists, ahead)
+                self.assertEqual(holds_now()['x-1']['reason'], 'Publishing in Herdr terminal t3')
+                self.assertEqual(holds_now()['x-1']['waits_on'], 'rescope')
+                with subprocess.Popen(second, cwd=self.repo, env=dict(self.env, HC_TERMINAL_ID='t2'),
+                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                      stderr=subprocess.STDOUT, text=True) as queued:
+                    try:
+                        wait_for(lambda: 'x-2' in holds_now(), queued)
+                        self.assertEqual(holds_now()['x-2']['waits_on'], 'x-1')
+                        self.assertFalse(second_gate.exists())
+                        self.assertEqual(self.git(second_tree, 'rev-parse', 'HEAD'), second_head)
+                        if cancel:
+                            queued.terminate()
+                            second_out = queued.communicate(timeout=10)[0]
+                            self.assertEqual(queued.returncode, 143, second_out)
+                            self.assertNotIn('x-2', json.loads(holds.read_text()))
+                            self.assertFalse(second_gate.exists())
+                            return
+                        first_out = ahead.communicate('go\n', timeout=10)[0]
+                        self.assertEqual(ahead.returncode, 1 if first_exit else 0, first_out)
+                        wait_for(second_gate.exists, queued)
+                        remaining = holds_now()
+                        if first_exit:
+                            self.assertNotIn('x-1', remaining)
+                        else:
+                            self.assertEqual(remaining['x-1']['waits_on'], URL)
+                        self.assertEqual(remaining['x-2']['reason'], 'Publishing in Herdr terminal t2')
+                        self.assertEqual(remaining['x-2']['waits_on'], 'rescope')
+                        second_out = queued.communicate('go\n', timeout=10)[0]
+                        self.assertEqual(queued.returncode, 0, second_out)
+                        self.assertEqual(holds_now()['x-2']['waits_on'], URL)
+                        self.assertNotIn('ticket', json.loads(self.terms.read_text())[1]['labels'])
+                    finally:
+                        if queued.poll() is None:
+                            queued.terminate()
+                            queued.communicate(timeout=10)
+            finally:
+                if ahead.poll() is None:
+                    ahead.communicate('go\n', timeout=10)
+
+    def test_serial_publish_waits_for_success(self):
+        self.assert_serial_publish(0)
+
+    def test_serial_publish_starts_after_failure(self):
+        self.assert_serial_publish(7)
+
+    def test_cancelled_serial_publish_releases_its_hold(self):
+        self.assert_serial_publish(0, cancel=True)
 
     def test_publish_carries_pending_once(self):
         self.work_branch()
