@@ -123,6 +123,36 @@ else:
         self.assertEqual(self.git('rev-parse', 'refs/heads/unpublished'), self.git('rev-parse', 'HEAD', cwd=unpublished))
         self.assertIn('Summary: remove=0 move=0 keep=9', result)
 
+    def test_preview_groups_entries_behind_untracked_keep(self):
+        tree = self.tree('leftovers')
+        (self.repo / '.git/info/exclude').write_text('__pycache__/\nnode_modules/\n')
+        for name in ('src/__pycache__/a.pyc', 'lib/__pycache__/b.pyc', '.pi/session.json',
+                     'node_modules/pkg/index.js', 'scratch/notes.txt', 'scratch/data.txt', 'draft\nname'):
+            path = tree / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+
+        self.assertIn(
+            f'kept {tree}: untracked or ignored files\n'
+            "  '**/__pycache__/': 2\n"
+            "  '.pi/': 1\n"
+            "  'draft\\nname': 1\n"
+            "  'node_modules/': 1\n"
+            "  'scratch/': 2\n",
+            self.sweep(),
+        )
+        self.assertTrue(tree.is_dir())
+
+    def test_apply_still_keeps_worktrees_with_only_runtime_files(self):
+        tree = self.tree('runtime only')
+        (tree / '.pi').mkdir()
+        (tree / '.pi/session.json').touch()
+
+        result = self.sweep('--apply')
+        self.assertIn(f'kept {tree}: untracked or ignored files', result)
+        self.assertNotIn("'.pi/':", result)
+        self.assertTrue((tree / '.pi/session.json').exists())
+
     def test_move_requires_apply_and_only_moves_unrecorded_siblings(self):
         legacy = self.tree('legacy build', legacy=True)
         recorded = self.tree('recorded', legacy=True)

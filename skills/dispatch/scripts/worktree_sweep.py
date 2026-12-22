@@ -28,6 +28,7 @@ class Tree:
 class Decision:
     action: str
     reason: str
+    untracked_groups: tuple[tuple[str, int], ...] = ()
 
 
 # Ordered guards for an inspected worktree. Only the adapter executes actions.
@@ -191,7 +192,17 @@ def destination(repo, tree):
     return repo.with_name(repo.name + '-worktrees') / tree.path.name
 
 
-def inspect(repo, tree, terminals, branches, records, migrate):
+def untracked_group(entry):
+    parts = entry.rstrip('/').split('/')
+    for depth, part in enumerate(parts[:-1]):
+        if part == '__pycache__':
+            return '**/__pycache__/'
+        if part in ('.pi', 'node_modules'):
+            return ('**/' if depth else '') + part + '/'
+    return parts[0] + ('/' if len(parts) > 1 or entry.endswith('/') else '')
+
+
+def inspect(repo, tree, terminals, branches, records, migrate, *, inventory=False):
     path = tree.path
     facts = set()
     if path == repo:
@@ -234,7 +245,12 @@ def inspect(repo, tree, terminals, branches, records, migrate):
     if status:
         return decide({'changes'})
     if git(path, 'ls-files', '-z', '--others', '--directory', '--no-empty-directory'):
-        return decide({'untracked'})
+        decision = decide({'untracked'})
+        if not inventory:
+            return decision
+        entries = git(path, 'ls-files', '-z', '--others').split('\0')
+        groups = Counter(untracked_group(entry) for entry in entries if entry)
+        return Decision(decision.action, decision.reason, tuple(sorted(groups.items())))
     if records.get(path):
         return decide({'open record'})
     if base and ancestor(repo, tree.tip, base[1]):
@@ -283,7 +299,7 @@ def sweep(repo, names, *, records_repo=None, apply=False, move=False):
 
     def check(tree, snapshot, base_refs, paths):
         try:
-            return inspect(repo, tree, snapshot, base_refs, paths, migrating)
+            return inspect(repo, tree, snapshot, base_refs, paths, migrating, inventory=not apply)
         except ERRORS as exc:
             return Decision('keep', f'cannot verify worktree: {error_text(exc)}')
 
@@ -328,6 +344,8 @@ def sweep(repo, names, *, records_repo=None, apply=False, move=False):
         verb = 'kept' if action == 'keep' else f'{action}d' if apply else f'would {action}'
         suffix = f' -> {target}' if action == 'move' else ''
         print(f'{verb} {tree.path}{suffix}: {reason}')
+        for group, count in decision.untracked_groups:
+            print(f'  {group!a}: {count}')
     print(f'Summary: remove={counts["remove"]} move={counts["move"]} keep={counts["keep"]}')
     return counts
 
