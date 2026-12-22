@@ -2,7 +2,7 @@
 id: sk-xr6.23
 title: "Lesson: parallel PRs on the same dispatch scripts conflict again after every merge"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-22
+close_reason: "Merged in PR 327: regate a stale solo build before merge; publishing stays parallel"
+stage: "end"
 ---
 
 ## For you

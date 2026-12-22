@@ -2575,11 +2575,63 @@ No'''
         self.assertIn('before', log)
         self.assertIn(command, log)
 
+    @unittest.skipUnless(sys.platform == 'linux', 'Linux child subreaper')
+    def test_gate_reaps_adopted_zombies_while_running(self):
+        command = shlex.join((sys.executable, '-c', '''
+import os, time
+from pathlib import Path
+
+spawner = os.fork()
+if spawner == 0:
+    children = []
+    for _ in range(250):
+        child = os.fork()
+        if child == 0:
+            os._exit(0)
+        children.append(child)
+    Path('orphan-pids').write_text(' '.join(map(str, children)))
+    os._exit(0)
+os.waitpid(spawner, 0)
+Path('orphans-ready').touch()
+while not Path('finish-gate').exists():
+    time.sleep(.01)
+raise SystemExit(37)
+'''))
+        with subprocess.Popen([sys.executable, '-S', SCRIPT, '_supervise_gate', str(os.getpid()), command],
+                              cwd=self.root) as supervisor:
+            try:
+                deadline = time.monotonic() + 10
+                while not (self.root/'orphans-ready').exists():
+                    self.assertIsNone(supervisor.poll(), 'supervisor exited before the fork burst')
+                    self.assertLess(time.monotonic(), deadline, 'fork burst did not finish')
+                    time.sleep(.01)
+                children = list(map(int, (self.root/'orphan-pids').read_text().split()))
+                self.assertEqual(len(children), 250)
+                deadline = time.monotonic() + 2
+                while True:
+                    zombies = 0
+                    for pid in children:
+                        try:
+                            state, parent, *_ = Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()
+                        except (FileNotFoundError, ProcessLookupError):
+                            continue
+                        zombies += state == 'Z' and int(parent) == supervisor.pid
+                    if zombies <= 5 or time.monotonic() >= deadline:
+                        break
+                    time.sleep(.025)
+                print(f'Adopted zombies during gate: {zombies} of {len(children)}', flush=True)
+                self.assertIsNone(supervisor.poll())
+                self.assertLessEqual(zombies, 5)
+            finally:
+                (self.root/'finish-gate').touch()
+                self.assertEqual(supervisor.wait(timeout=10), 37)
+        self.assertFalse([pid for pid in children if Path(f'/proc/{pid}').exists()])
+
     @staticmethod
     def process_running(pid):
         try:
             state = Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[0]
-        except FileNotFoundError:
+        except (FileNotFoundError, ProcessLookupError):
             return False
         return state != 'Z'
 
@@ -2707,6 +2759,55 @@ No'''
         pid = int((self.root/'stubborn.pid').read_text().strip())
         with self.assertRaises(ProcessLookupError):
             os.kill(pid, 0)
+
+    @unittest.skipUnless(sys.platform == 'linux', 'Linux child subreaper')
+    def test_gate_cancel_kills_detached_descendants(self):
+        detached = shlex.join((sys.executable, '-c', '''
+import os, time
+from pathlib import Path
+
+os.setsid()
+child = os.fork()
+if child == 0:
+    os.setsid()
+    Path('detached-child').write_text(str(os.getpid()))
+else:
+    Path('detached-parent').write_text(str(os.getpid()))
+time.sleep(15)
+'''))
+        for term in ('exit 23', ''):
+            with self.subTest(term=term):
+                command = f'trap {shlex.quote(term)} TERM; {detached} </dev/null >/dev/null 2>&1 & wait'
+                pids = []
+                paths = [self.root/name for name in ('detached-parent', 'detached-child')]
+                with subprocess.Popen([sys.executable, '-S', SCRIPT, '_supervise_gate', str(os.getpid()), command],
+                                      cwd=self.root) as supervisor:
+                    try:
+                        deadline = time.monotonic() + 10
+                        for path in paths:
+                            while not (path.exists() and path.read_text().strip()):
+                                self.assertIsNone(supervisor.poll(), 'supervisor exited before the detached child started')
+                                self.assertLess(time.monotonic(), deadline, 'detached child did not start')
+                                time.sleep(.01)
+                            pid = int(path.read_text())
+                            self.assertEqual(os.getsid(pid), pid)
+                            pids.append(pid)
+                        supervisor.terminate()
+                        self.assertEqual(supervisor.wait(timeout=8), 23 if term else 137)
+                        self.assertEqual([pid for pid in pids if Path(f'/proc/{pid}').exists()], [],
+                                         'detached descendants must be killed and reaped')
+                    finally:
+                        if supervisor.poll() is None:
+                            supervisor.terminate()
+                            supervisor.wait(timeout=8)
+                        for pid in pids:
+                            if self.process_running(pid):
+                                try:
+                                    os.kill(pid, signal.SIGKILL)
+                                except ProcessLookupError:
+                                    pass
+                        for path in paths:
+                            path.unlink(missing_ok=True)
 
     def approval_build(self):
         self.use_real_documents()
