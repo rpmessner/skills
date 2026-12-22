@@ -394,6 +394,7 @@ class CloseoutTest(unittest.TestCase):
 
     def cli(self, *args, code=0, timeout=None):
         # Dispatch must work on hosts with no third-party Python packages.
+        prior_status = self.status.read_text()
         p = subprocess.run([sys.executable, '-S', SCRIPT, *args], cwd=self.repo, env=self.env,
                            text=True, capture_output=True, timeout=timeout)
         output = p.stdout + p.stderr
@@ -401,7 +402,7 @@ class CloseoutTest(unittest.TestCase):
         if code == 2:
             self.assertIn('refused', output.lower())
             self.assertNotIn('hc kill', [line[:7] for line in self.calls.read_text().splitlines()])
-            self.assertEqual(self.status.read_text(), 'in_progress')
+            self.assertEqual(self.status.read_text(), prior_status)
         return output
 
     def publish(self, code=0):
@@ -1382,6 +1383,25 @@ class CloseoutTest(unittest.TestCase):
         self.env.update(ANSWERS=json.dumps([question]), DESIGN=json.dumps(dict(
             question, proposal=proposal, design_approved=True, approved_option='Keep colour')))
         return f'x-1 x-q-1 {proposal} Keep colour'
+
+    def test_closed_ticket_requires_discard_before_retiring_a_design_round(self):
+        self.answered_round()
+        self.status.write_text('closed')
+        self.calls.write_text('')
+        tip = self.git(self.tree, 'rev-parse', 'HEAD')
+        terms = self.terms.read_text()
+        loop = self.docs/'loop.md'
+        previous = loop.read_text()
+
+        out = self.cli('retire', 'x-1', '--design-round', code=2)
+
+        self.assertIn('refused at check_retire x-1: x-1 is closed; use --discard-design-branch', out)
+        self.assertIn('completed: none', out)
+        self.assertEqual(self.git(self.tree, 'rev-parse', 'HEAD'), tip)
+        self.assertEqual(self.git(self.repo, 'rev-parse', 'refs/heads/feat/demo'), tip)
+        self.assertFalse(self.git(self.repo, 'branch', '--list', 'archive/feat/demo'))
+        self.assertEqual(self.terms.read_text(), terms)
+        self.assertEqual(loop.read_text(), previous)
 
     def test_design_discard_refuses_unrelated_live_terminal_in_worktree(self):
         self.mockups()
@@ -5002,6 +5022,25 @@ class FactoryStageTest(CloseoutTest):
 
         self.assertEqual(self.stages()[2:], [('prepare', 'end', 'allowed'), ('start', 'select', 'allowed'),
                                             ('select', 'prepare', 'allowed')])
+
+    def test_discard_design_round_for_a_closed_ticket(self):
+        self.mockups()
+        self.status.write_text('closed')
+        self.calls.write_text('')
+        tip = self.git(self.tree, 'rev-parse', 'HEAD')
+        stages = self.stages()
+        self.assertEqual(stages[-1], ('prepare', 'design', 'allowed'))
+
+        out = self.cli('retire', 'x-1', '--design-round', '--discard-design-branch')
+
+        self.assertIn('ticket x-1: kept closed', out)
+        self.assertFalse(self.tree.exists())
+        self.assertFalse(self.git(self.repo, 'branch', '--list', 'feat/demo'))
+        self.assertEqual(self.git(self.repo, 'rev-parse', 'refs/heads/archive/feat/demo'), tip)
+        self.assertEqual(self.status.read_text(), 'closed')
+        self.assertNotIn('docket update ', self.calls.read_text())
+        self.assertNotIn('docket note ', self.calls.read_text())
+        self.assertEqual(self.stages(), stages)
 
     def test_design_round_retire_leaves_the_stage_at_design(self):
         self.mockups()

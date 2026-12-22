@@ -1731,6 +1731,12 @@ def check_retire(a):
     a.abandoned_unmerged = False
     if a.mockups:
         require(not a.only_primary and a.branch != 'pr-assets', 'retire the entire prototype branch only')
+        for target in a.tickets:
+            status = json.loads(output('docket', 'show', target, '--json'))['status']
+            if status == 'closed':
+                require(a.discard_design_branch, f'{target} is closed; use --discard-design-branch')
+            else:
+                require(status in ('in_progress', 'open'), f'unexpected status for {target}: {status}')
         a.tip = git('.', 'rev-parse', 'refs/heads/' + a.branch)
         if a.retiring_tip:
             require(a.tip == a.retiring_tip, 'design branch changed since retirement began')
@@ -1988,6 +1994,7 @@ def ticket(a):
         run('docket', 'check')
         return
     parents = set()
+    closed_design_tickets = []
     targets = [a.ticket] if a.only_primary else a.tickets
     if not (a.abandon or a.mockups or a.unchanged):
         LAUNCH['factory_step'](a.ticket, 'merged', reason='merge verified on the base branch',
@@ -2010,7 +2017,9 @@ def ticket(a):
         current = json.loads(output('docket', 'show', target, '--json'))
         status = current['status']
         if a.mockups:
-            require(status in ('in_progress', 'open'), f'unexpected status for {target}: {status}')
+            if status == 'closed':
+                closed_design_tickets.append(target)
+                continue
             if status == 'in_progress':
                 run('docket', 'update', target, '--status', 'open')
             if target != a.ticket:
@@ -2051,6 +2060,7 @@ def ticket(a):
                 run('docket', 'check', '--clean-closed', target)
             except (OSError, subprocess.SubprocessError) as error:
                 print(f'could not clear the Go mark of {target}: {error}', file=sys.stderr)
+    return closed_design_tickets
 
 
 def build_previews(a):
@@ -2805,7 +2815,9 @@ def execute(a):
             result = 'ok'
             if effect in (remove_issue_chats, remove_terminals, remove_scratch) and detail:
                 result += ' removed ' + ' '.join(detail)
-            if effect is ticket and (a.mockups or a.abandon):
+            if effect is ticket and a.mockups and detail:
+                result = 'kept closed' if len(detail) == len(a.tickets) else 'kept closed: ' + ', '.join(detail)
+            elif effect is ticket and (a.mockups or a.abandon):
                 result = 'kept open'
             elif effect is ticket and a.spec_epic:
                 result = 'open for its children'
