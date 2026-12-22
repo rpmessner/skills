@@ -390,6 +390,7 @@ class CloseoutTest(unittest.TestCase):
 
     def cli(self, *args, code=0, timeout=None):
         # Dispatch must work on hosts with no third-party Python packages.
+        prior_status = self.status.read_text()
         p = subprocess.run([sys.executable, '-S', SCRIPT, *args], cwd=self.repo, env=self.env,
                            text=True, capture_output=True, timeout=timeout)
         output = p.stdout + p.stderr
@@ -397,7 +398,7 @@ class CloseoutTest(unittest.TestCase):
         if code == 2:
             self.assertIn('refused', output.lower())
             self.assertNotIn('hc kill', [line[:7] for line in self.calls.read_text().splitlines()])
-            self.assertEqual(self.status.read_text(), 'in_progress')
+            self.assertEqual(self.status.read_text(), prior_status)
         return output
 
     def publish(self, code=0):
@@ -1378,6 +1379,25 @@ class CloseoutTest(unittest.TestCase):
         self.env.update(ANSWERS=json.dumps([question]), DESIGN=json.dumps(dict(
             question, proposal=proposal, design_approved=True, approved_option='Keep colour')))
         return f'x-1 x-q-1 {proposal} Keep colour'
+
+    def test_closed_ticket_requires_discard_before_retiring_a_design_round(self):
+        self.answered_round()
+        self.status.write_text('closed')
+        self.calls.write_text('')
+        tip = self.git(self.tree, 'rev-parse', 'HEAD')
+        terms = self.terms.read_text()
+        loop = self.docs/'loop.md'
+        previous = loop.read_text()
+
+        out = self.cli('retire', 'x-1', '--design-round', code=2)
+
+        self.assertIn('refused at check_retire x-1: x-1 is closed; use --discard-design-branch', out)
+        self.assertIn('completed: none', out)
+        self.assertEqual(self.git(self.tree, 'rev-parse', 'HEAD'), tip)
+        self.assertEqual(self.git(self.repo, 'rev-parse', 'refs/heads/feat/demo'), tip)
+        self.assertFalse(self.git(self.repo, 'branch', '--list', 'archive/feat/demo'))
+        self.assertEqual(self.terms.read_text(), terms)
+        self.assertEqual(loop.read_text(), previous)
 
     def test_design_discard_refuses_unrelated_live_terminal_in_worktree(self):
         self.mockups()
@@ -2554,11 +2574,63 @@ No'''
         self.assertIn('before', log)
         self.assertIn(command, log)
 
+    @unittest.skipUnless(sys.platform == 'linux', 'Linux child subreaper')
+    def test_gate_reaps_adopted_zombies_while_running(self):
+        command = shlex.join((sys.executable, '-c', '''
+import os, time
+from pathlib import Path
+
+spawner = os.fork()
+if spawner == 0:
+    children = []
+    for _ in range(250):
+        child = os.fork()
+        if child == 0:
+            os._exit(0)
+        children.append(child)
+    Path('orphan-pids').write_text(' '.join(map(str, children)))
+    os._exit(0)
+os.waitpid(spawner, 0)
+Path('orphans-ready').touch()
+while not Path('finish-gate').exists():
+    time.sleep(.01)
+raise SystemExit(37)
+'''))
+        with subprocess.Popen([sys.executable, '-S', SCRIPT, '_supervise_gate', str(os.getpid()), command],
+                              cwd=self.root) as supervisor:
+            try:
+                deadline = time.monotonic() + 10
+                while not (self.root/'orphans-ready').exists():
+                    self.assertIsNone(supervisor.poll(), 'supervisor exited before the fork burst')
+                    self.assertLess(time.monotonic(), deadline, 'fork burst did not finish')
+                    time.sleep(.01)
+                children = list(map(int, (self.root/'orphan-pids').read_text().split()))
+                self.assertEqual(len(children), 250)
+                deadline = time.monotonic() + 2
+                while True:
+                    zombies = 0
+                    for pid in children:
+                        try:
+                            state, parent, *_ = Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()
+                        except (FileNotFoundError, ProcessLookupError):
+                            continue
+                        zombies += state == 'Z' and int(parent) == supervisor.pid
+                    if zombies <= 5 or time.monotonic() >= deadline:
+                        break
+                    time.sleep(.025)
+                print(f'Adopted zombies during gate: {zombies} of {len(children)}', flush=True)
+                self.assertIsNone(supervisor.poll())
+                self.assertLessEqual(zombies, 5)
+            finally:
+                (self.root/'finish-gate').touch()
+                self.assertEqual(supervisor.wait(timeout=10), 37)
+        self.assertFalse([pid for pid in children if Path(f'/proc/{pid}').exists()])
+
     @staticmethod
     def process_running(pid):
         try:
             state = Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[0]
-        except FileNotFoundError:
+        except (FileNotFoundError, ProcessLookupError):
             return False
         return state != 'Z'
 
@@ -2686,6 +2758,55 @@ No'''
         pid = int((self.root/'stubborn.pid').read_text().strip())
         with self.assertRaises(ProcessLookupError):
             os.kill(pid, 0)
+
+    @unittest.skipUnless(sys.platform == 'linux', 'Linux child subreaper')
+    def test_gate_cancel_kills_detached_descendants(self):
+        detached = shlex.join((sys.executable, '-c', '''
+import os, time
+from pathlib import Path
+
+os.setsid()
+child = os.fork()
+if child == 0:
+    os.setsid()
+    Path('detached-child').write_text(str(os.getpid()))
+else:
+    Path('detached-parent').write_text(str(os.getpid()))
+time.sleep(15)
+'''))
+        for term in ('exit 23', ''):
+            with self.subTest(term=term):
+                command = f'trap {shlex.quote(term)} TERM; {detached} </dev/null >/dev/null 2>&1 & wait'
+                pids = []
+                paths = [self.root/name for name in ('detached-parent', 'detached-child')]
+                with subprocess.Popen([sys.executable, '-S', SCRIPT, '_supervise_gate', str(os.getpid()), command],
+                                      cwd=self.root) as supervisor:
+                    try:
+                        deadline = time.monotonic() + 10
+                        for path in paths:
+                            while not (path.exists() and path.read_text().strip()):
+                                self.assertIsNone(supervisor.poll(), 'supervisor exited before the detached child started')
+                                self.assertLess(time.monotonic(), deadline, 'detached child did not start')
+                                time.sleep(.01)
+                            pid = int(path.read_text())
+                            self.assertEqual(os.getsid(pid), pid)
+                            pids.append(pid)
+                        supervisor.terminate()
+                        self.assertEqual(supervisor.wait(timeout=8), 23 if term else 137)
+                        self.assertEqual([pid for pid in pids if Path(f'/proc/{pid}').exists()], [],
+                                         'detached descendants must be killed and reaped')
+                    finally:
+                        if supervisor.poll() is None:
+                            supervisor.terminate()
+                            supervisor.wait(timeout=8)
+                        for pid in pids:
+                            if self.process_running(pid):
+                                try:
+                                    os.kill(pid, signal.SIGKILL)
+                                except ProcessLookupError:
+                                    pass
+                        for path in paths:
+                            path.unlink(missing_ok=True)
 
     def approval_build(self):
         self.use_real_documents()
@@ -4921,6 +5042,25 @@ class FactoryStageTest(CloseoutTest):
 
         self.assertEqual(self.stages()[2:], [('prepare', 'end', 'allowed'), ('start', 'select', 'allowed'),
                                             ('select', 'prepare', 'allowed')])
+
+    def test_discard_design_round_for_a_closed_ticket(self):
+        self.mockups()
+        self.status.write_text('closed')
+        self.calls.write_text('')
+        tip = self.git(self.tree, 'rev-parse', 'HEAD')
+        stages = self.stages()
+        self.assertEqual(stages[-1], ('prepare', 'design', 'allowed'))
+
+        out = self.cli('retire', 'x-1', '--design-round', '--discard-design-branch')
+
+        self.assertIn('ticket x-1: kept closed', out)
+        self.assertFalse(self.tree.exists())
+        self.assertFalse(self.git(self.repo, 'branch', '--list', 'feat/demo'))
+        self.assertEqual(self.git(self.repo, 'rev-parse', 'refs/heads/archive/feat/demo'), tip)
+        self.assertEqual(self.status.read_text(), 'closed')
+        self.assertNotIn('docket update ', self.calls.read_text())
+        self.assertNotIn('docket note ', self.calls.read_text())
+        self.assertEqual(self.stages(), stages)
 
     def test_design_round_retire_leaves_the_stage_at_design(self):
         self.mockups()

@@ -67,6 +67,9 @@ GATE_TRANSITIONS = {
     ('running', 'exited'): ('done', None),
     ('draining', 'exited'): ('done', None),
     ('killing', 'exited'): ('done', None),
+    ('running', 'cancelled exit'): ('done', 'sweep'),
+    ('draining', 'cancelled exit'): ('done', 'sweep'),
+    ('killing', 'cancelled exit'): ('done', 'sweep'),
 }
 
 
@@ -90,16 +93,32 @@ def gate_group(pgid, signum):
     return True
 
 
-def gate_running(gate, *, reap):
-    if gate.poll() is None:
-        return True
-    if reap:
+def reap_gate_children(gate):
+    """Reap exited children and return whether any children remain."""
+    while True:
         try:
-            while os.waitpid(-gate.pid, os.WNOHANG)[0]:
-                pass
+            pid, status = os.waitpid(-1, os.WNOHANG)
         except ChildProcessError:
-            pass
-    return gate_group(gate.pid, 0)
+            return False
+        if pid == 0:
+            return True
+        if pid == gate.pid:
+            # This supervisor is the sole waiter. Preserve the status for Popen.
+            gate.returncode = os.waitstatus_to_exitcode(status)
+
+
+def kill_gate_children(gate):
+    # As each direct child dies, the subreaper adopts its surviving children,
+    # including those in other sessions. Only signal PIDs we own and keep going
+    # until waitpid (not the racy procfs listing) says no children remain.
+    children = Path(f'/proc/self/task/{os.getpid()}/children')
+    while reap_gate_children(gate):
+        for pid in children.read_text().split():
+            try:
+                os.kill(int(pid), signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        time.sleep(.025)
 
 
 def supervise_gate(parent, command, locks):
@@ -133,8 +152,12 @@ def supervise_gate(parent, command, locks):
         with subprocess.Popen(('sh', '-ec', command), start_new_session=True) as gate:
             state, deadline = 'running', None
             while state != 'done':
-                if not gate_running(gate, reap=linux):
-                    event = 'exited'
+                if linux:
+                    reap_gate_children(gate)
+                else:
+                    gate.poll()
+                if gate.returncode is not None and not gate_group(gate.pid, 0):
+                    event = 'cancelled exit' if linux and cancelled else 'exited'
                 elif deadline is not None and time.monotonic() >= deadline:
                     event = 'grace expired'
                 elif cancelled:
@@ -147,6 +170,10 @@ def supervise_gate(parent, command, locks):
                     deadline = time.monotonic() + GATE_KILL_GRACE
                 elif effect == 'kill':
                     gate_group(gate.pid, signal.SIGKILL)
+                    if linux:
+                        kill_gate_children(gate)
+                elif effect == 'sweep':
+                    kill_gate_children(gate)
                 if state != 'done':
                     time.sleep(.025)
         return gate.returncode if gate.returncode >= 0 else 128 - gate.returncode
@@ -383,6 +410,7 @@ def read_build(a):
     require((a.terminal is None or re.fullmatch(r't[0-9a-z]+', a.terminal)) and re.fullmatch(r'[\w][\w.-]*', a.name),
             'invalid terminal or build name')
     a.tree = Path(fields['Worktree'])
+    a.moved_from = loop_record.moved_from(loop) if a.command == 'retire' else ()
     require(a.tree.is_absolute() and a.tree.resolve() == a.tree and a.tree != Path.cwd(),
             'invalid build worktree, not the default checkout')
     a.branch = fields['Branch']
@@ -1357,12 +1385,13 @@ def terminals(a):
     if parent:
         info = json.loads(output('hc', 'get', a.terminal))
         require(info['address'] == a.terminal and info.get('name') == a.name
-                and Path(info['cwd']).resolve() == a.tree and info.get('labels', {}).get('ticket') == a.ticket
+                and loop_record.terminal_cwd(info, a.tree, a.moved_from) and info.get('labels', {}).get('ticket') == a.ticket
                 and info['labels'].get('role') != 'issue-chat'
                 and info['state'] in ('live', 'finished'), f'cannot verify ownership of {a.terminal}')
         parent = info
     earlier = [row for row in rows
-               if row['address'] != a.terminal and LAUNCH['earlier_attempt'](row, a.name, a.ticket, a.tree)]
+               if row['address'] != a.terminal
+               and LAUNCH['earlier_attempt'](row, a.name, a.ticket, a.tree, previous_paths=a.moved_from)]
     owners = {row['address'] for row in earlier}
     if a.terminal:
         owners.add(a.terminal)
@@ -1731,6 +1760,12 @@ def check_retire(a):
     a.abandoned_unmerged = False
     if a.mockups:
         require(not a.only_primary and a.branch != 'pr-assets', 'retire the entire prototype branch only')
+        for target in a.tickets:
+            status = json.loads(output('docket', 'show', target, '--json'))['status']
+            if status == 'closed':
+                require(a.discard_design_branch, f'{target} is closed; use --discard-design-branch')
+            else:
+                require(status in ('in_progress', 'open'), f'unexpected status for {target}: {status}')
         a.tip = git('.', 'rev-parse', 'refs/heads/' + a.branch)
         if a.retiring_tip:
             require(a.tip == a.retiring_tip, 'design branch changed since retirement began')
@@ -1981,6 +2016,7 @@ def ticket(a):
         run('docket', 'check')
         return
     parents = set()
+    closed_design_tickets = []
     targets = [a.ticket] if a.only_primary else a.tickets
     if not (a.abandon or a.mockups or a.unchanged):
         LAUNCH['factory_step'](a.ticket, 'merged', reason='merge verified on the base branch',
@@ -2000,7 +2036,9 @@ def ticket(a):
         current = json.loads(output('docket', 'show', target, '--json'))
         status = current['status']
         if a.mockups:
-            require(status in ('in_progress', 'open'), f'unexpected status for {target}: {status}')
+            if status == 'closed':
+                closed_design_tickets.append(target)
+                continue
             if status == 'in_progress':
                 run('docket', 'update', target, '--status', 'open')
             if target != a.ticket:
@@ -2041,6 +2079,7 @@ def ticket(a):
                 run('docket', 'check', '--clean-closed', target)
             except (OSError, subprocess.SubprocessError) as error:
                 print(f'could not clear the Go mark of {target}: {error}', file=sys.stderr)
+    return closed_design_tickets
 
 
 def build_previews(a):
@@ -2792,7 +2831,9 @@ def execute(a):
             result = 'ok'
             if effect in (remove_issue_chats, remove_terminals, remove_scratch) and detail:
                 result += ' removed ' + ' '.join(detail)
-            if effect is ticket and (a.mockups or a.abandon):
+            if effect is ticket and a.mockups and detail:
+                result = 'kept closed' if len(detail) == len(a.tickets) else 'kept closed: ' + ', '.join(detail)
+            elif effect is ticket and (a.mockups or a.abandon):
                 result = 'kept open'
             elif effect is ticket and a.review:
                 result = f"unchanged, waiting on research review ({', '.join(a.ask_ids)})"
