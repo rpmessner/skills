@@ -28,7 +28,7 @@ If the base changes after launch, send the build “tip moved” or a merge roun
 
 Name a new build `<ticket id>-<slug>`, for example `docket-xg4.29-footer` or `sk-xr6.22-reuse-receipt`. Use the primary ticket ID exactly, including any dot, and add a lowercase kebab-case slug. Keep the full name at most 32 characters, including the ticket ID and separator.
 
-The full name becomes the default sibling worktree folder, terminal name and `herdr.space` label. `--worktree <path>` keeps the supplied path and still uses the full name for the terminal and space label. Confirm sole ownership of that worktree and supply its actual branch, even if it is in another repo. Existing builds keep their names.
+For a checkout named `repo`, the default worktree path is `repo-worktrees/<build name>` beside the checkout. The full build name is still the terminal name and `herdr.space` label. `--worktree <path>` keeps the supplied path and still uses the full name for the terminal and space label. Confirm sole ownership of that worktree and supply its actual branch, even if it is in another repo. Existing builds keep their names.
 
 Omit `--model` to use the factory's builder model (`python3 "$D/launch.py" model show`, from `factory/workers/builder/worker.md`), or the first unlimited entry of the factory's fallback list if marked limited, per [Billing and fallback](models.md#billing-and-fallback) (`provider/model` for Pi, `agy:<model>` for interactive `agy`; `loop.md` records both `Harness` and `Model`). Use `--also` for tickets carried by this build.
 

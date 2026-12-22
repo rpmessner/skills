@@ -30,6 +30,7 @@ import instruct
 import house_toml
 import loop_record
 import merge_queue
+import worktree_sweep
 from docket_query import config_path, query, unique_keys
 
 SCRIPTS = Path(__file__).resolve().parent
@@ -2083,6 +2084,11 @@ def remove_tree(a):
                     'branch moved during retire')
         if getattr(a, 'mockups', False):
             terminals(a)
+        if a.command == 'retire':
+            issue = worktree_sweep.idle_issue(a.tree, worktree_sweep.terminal_snapshot())
+            require(not issue, f'keeping {a.tree}: {issue}')
+            row = next((row for row in worktree_sweep.worktrees(CODE or Path.cwd()) if row.path == a.tree), None)
+            require(row is not None and not row.locked and not row.prunable, 'cannot retire locked or invalid worktree')
         for runtime in clean(a):
             shutil.rmtree(runtime)
         if getattr(a, 'mockups', False) and not a.retiring_tip:
