@@ -2,7 +2,7 @@
 id: sk-xr6.64
 title: "A recovery result cannot resume at the two new design-question states"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: sk-xr6.50
 labels: []
 created: 2026-12-21
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-21
+close_reason: "Merged in PR 316: recovery results resume at the design-question states"
+stage: "end"
 ---
 
 ## For you

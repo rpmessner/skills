@@ -2,7 +2,7 @@
 id: sk-1fi
 title: "retire keeps a research build's ticket open on its review question"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: sk-a8h
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-21
+close_reason: "Merged in PR 263: retire --review cleans up a research build awaiting review"
+stage: "end"
 ---
 
 ## For you

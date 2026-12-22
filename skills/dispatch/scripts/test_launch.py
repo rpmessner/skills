@@ -72,7 +72,7 @@ class LaunchTest(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name).resolve()
         self.repo = self.root / 'ticket repo'
-        self.tree = self.root / 'demo-1-build'
+        self.tree = self.root / 'ticket repo-worktrees' / 'demo-1-build'
         self.docs = self.repo / 'builds/demo-1'
         self.brief = self.docs / 'brief.md'
         self.loop = self.docs / 'loop.md'
@@ -501,7 +501,7 @@ else:
             with self.subTest(ticket=ticket):
                 branch = f'feat/{name}'
                 brief = Path(self.cli('prepare', ticket, '--name', name, '--branch', branch))
-                tree = self.root / name
+                tree = self.tree.parent / name
                 self.assertEqual(self.git('rev-parse', '--show-toplevel', cwd=tree), str(tree))
                 self.assertEqual(self.git('branch', '--show-current', cwd=tree), branch)
                 self.assertIn(f'- Build name: {name}\n', brief.with_name('loop.md').read_text())
@@ -1420,7 +1420,7 @@ else:
                         CAPACITY='{"running":0,"next":["docket-xg4.29"]}')
         self.assertEqual(self.cli('go', 'docket-xg4.29', '--name', name, '--branch', 'feat/footer',
                                   '--from', self.brief_source()).splitlines()[-1], 't9')
-        tree = self.root / name
+        tree = self.tree.parent / name
         self.assertEqual(self.git('rev-parse', '--show-toplevel', cwd=tree), str(tree))
         run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
         self.assertEqual(run[run.index('--cwd') + 1], str(tree))
@@ -1433,7 +1433,7 @@ else:
         self.git('worktree', 'add', '-q', '-b', branch, str(tree))
         self.assertEqual(self.cli('go', 'demo-1', '--name', 'demo-1-hc-contract', '--branch', branch,
                                   '--worktree', tree, '--from', self.brief_source()).splitlines()[-1], 't9')
-        self.assertFalse((self.root / 'demo-1-hc-contract').exists())
+        self.assertFalse((self.tree.parent / 'demo-1-hc-contract').exists())
         run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
         self.assertEqual(run[run.index('--cwd') + 1], str(tree))
         self.assertEqual(run[run.index('--name') + 1], 'demo-1-hc-contract')
@@ -1453,7 +1453,7 @@ else:
                                      *options, code=2)
                     self.assertIn('<ticket id>-<slug>', error)
                     self.assertIn('sk-xr6.32-build', error)
-                    self.assertFalse((self.root / name).exists())
+                    self.assertFalse((self.tree.parent / name).exists())
                     self.assertFalse((self.repo / 'builds').exists())
                     self.assertFalse(any(c[:2] in (['docket', 'slot'], ['hc', 'run']) for c in self.calls))
 
@@ -2455,7 +2455,7 @@ else:
         original = self.loop.read_bytes()
         self.cli('prepare', 'demo-1', '--name', 'demo-1-second', '--branch', 'feat/second', code=2)
         self.assertEqual(self.loop.read_bytes(), original)
-        self.assertFalse((self.root/'demo-1-second').exists())
+        self.assertFalse((self.tree.parent/'demo-1-second').exists())
 
     def test_retirement_stopped_before_branch_removal(self):
         self.prepare('--self', '--design', 'none')
@@ -2727,6 +2727,8 @@ else:
         self.enforced_grant()
         self.env.update(TRACK_REDEEM='1', KILL_AT='run')
         self.cli('start', 'demo-1', code=-9)
+        receipt = json.loads((self.repo / '.git/dispatch-launch-demo-1.json').read_text())
+        self.assertEqual(receipt['cwd'], str(self.tree))
         self.env.pop('KILL_AT')
         result = self.cli('start', 'demo-1', code=2)
         self.assertIn('docket launch 42 already started at t9', result)
@@ -3440,6 +3442,7 @@ else:
         self.git('-c', 'user.name=Test', '-c', 'user.email=test@example.org',
                  'commit', '-qm', 'unrelated', '--allow-empty', cwd=code)
         self.env['BRANCHES'] = json.dumps(dict(code_repo=str(code), work_branch='main', default_branch='main'))
+        self.tree = self.root / 'code-worktrees' / 'demo-1-build'
         self.prepare()
         self.assertEqual(self.git('rev-parse', 'HEAD', cwd=self.tree), self.git('rev-parse', 'main', cwd=code))
         self.fill()
@@ -3452,7 +3455,7 @@ else:
         self.git('update-ref', 'refs/remotes/origin/work', 'HEAD', cwd=code)
         self.env.update(OTHER=str(code), BRANCHES=json.dumps(dict(
             code_repo=str(code), work_branch='work', default_branch='main')))
-        self.tree = code.parent/'demo-1-build'
+        self.tree = code.parent/'code-worktrees'/'demo-1-build'
         self.assertEqual(self.prepare(), str(self.brief))
         self.assertIn(str(self.tree), self.loop.read_text())
         self.assertIn(str(self.repo), self.brief.read_text())
@@ -4009,7 +4012,7 @@ else:
         self.assertEqual(self.cli('start', 'demo-2'), 't10')
         agy_run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
         self.assertIn('herdr.space=demo-2-agy-build', self.run_labels(agy_run))
-        self.assertEqual(agy_run[agy_run.index('--cwd') + 1], str(self.root / 'demo-2-agy-build'))
+        self.assertEqual(agy_run[agy_run.index('--cwd') + 1], str(self.tree.parent / 'demo-2-agy-build'))
 
     def test_restart_preserves_a_legacy_build_name(self):
         self.failed_start()
@@ -4020,6 +4023,14 @@ else:
         self.assertEqual(run[run.index('--name') + 1], 'demo-build')
         self.assertIn('herdr.space=demo-build', self.run_labels(run))
         self.assertEqual(run[run.index('--cwd') + 1], str(self.tree))
+
+    def test_restart_uses_recorded_legacy_sibling(self):
+        self.tree = self.root / 'demo-build'
+        self.failed_start(('--model', 'first/model', '--worktree', self.tree))
+        self.assertEqual(self.cli('restart', 'demo-1', '--model', 'second/model'), 't10')
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertEqual(run[run.index('--cwd') + 1], str(self.tree))
+        self.assertIn('herdr.space=demo-1-build', run)
 
     def test_restart_sets_herdr_space_label_for_agy(self):
         self.failed_start()
@@ -4113,6 +4124,19 @@ else:
         loop = self.loop.read_text()
         self.assertIn('- Previous terminal: t9\n- Terminal: t10\n', loop)
         self.assertEqual(sum(1 for line in loop.splitlines() if line.startswith('- Terminal: ')), 1)
+
+    def test_resume_uses_recorded_legacy_sibling(self):
+        self.tree = self.root / 'demo-build'
+        self.prepare('--model', 'openai-codex/gpt-6.3-astra', '--worktree', self.tree)
+        self.fill()
+        self.cli('start', 'demo-1')
+        self.env.update(ADDRESS='t10', READ_SCREEN='pi --session legacy-session',
+                        GET='{"state":"live","status":{"app":"pi","state":"idle"},"turn":0}')
+        self.log.write_text('')
+        self.assertEqual(self.cli('resume', 'demo-1'), 't10')
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertEqual(run[run.index('--cwd') + 1], str(self.tree))
+        self.assertIn('legacy-session', run)
 
     def test_resume_skips_limited_model_and_logs_fallback(self):
         old = 'anthropic/claude-opus-5-5'
