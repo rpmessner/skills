@@ -73,6 +73,8 @@ MUTANTS = (
      set_row(('review-start', 'build'), ('publish',))),
     ('StartTracked', "FACTORY_STEPS loses ('round sent back', 'review')", drop_row(('round sent back', 'review'))),
     ('FixRoundTracked', "FACTORY_STEPS loses ('round', 'review')", drop_row(('round', 'review'))),
+    ('StartTracked', "FACTORY_STEPS loses ('after-pick round', 'design')",
+     drop_row(('after-pick round', 'design'))),
     ('StartTracked', "FACTORY_STEPS loses ('round', 'try-it')", drop_row(('round', 'try-it'))),
     ('StartTracked', "FACTORY_STEPS loses ('round sent back', 'try-it')", drop_row(('round sent back', 'try-it'))),
     ('PublishTracked', "FACTORY_STEPS loses ('publish', 'build')", drop_row(('publish', 'build'))),
