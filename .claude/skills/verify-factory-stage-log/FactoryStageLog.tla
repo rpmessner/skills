@@ -48,8 +48,9 @@ Allowed(f, t) == <<f, t>> \in Edges \/ (f # "start" /\ t \in Wildcard)
 \* factory_step only extends a build with an empty log at prepare.
 Steps(proc, s, skipReview) ==
   IF s = "none" /\ proc # "prepare" THEN <<>>
-  ELSE IF skipReview /\ <<proc, s, "skip review">> \in DOMAIN StepRows THEN
-    StepRows[<<proc, s, "skip review">>]
+  ELSE IF skipReview THEN
+    IF <<proc, s, "skip review">> \in DOMAIN StepRows THEN StepRows[<<proc, s, "skip review">>]
+    ELSE <<>>
   ELSE IF <<proc, s>> \in DOMAIN StepRows THEN StepRows[<<proc, s>>]
   ELSE IF <<proc, "*">> \in DOMAIN StepRows THEN StepRows[<<proc, "*">>]
   ELSE <<>>
@@ -234,21 +235,24 @@ EnterTryIt ==
   /\ UNCHANGED <<kind, tree, launched, commits, visible, pr, approval, builds, faults, unlogged, repair>>
 
 \* closeout.py publish through its gates step; read_build refuses design rounds.
-\* Whether a known non-visible build gets a literal false from docket is external
-\* to this model. All other routes (including unknown) keep review.
-PublishGates(skipReview) ==
+\* The CLI tests check review evidence at the starting head and the routing read.
+\* With no review evidence only an explicit waiver can publish, from the skip
+\* path at build or on a retry already in publish. Other attempts log no move.
+PublishGates(reviewRecorded, waived) ==
   /\ Idle /\ tree /\ launched /\ kind \notin (Rounds \cup {"research"}) /\ pr # "merged"
   /\ pos # "picked-live"
-  /\ skipReview => ~visible
+  /\ LET skipReview == ~reviewRecorded /\ waived /\ ~visible /\ stage \in {"build", "publish"} IN
+     /\ reviewRecorded \/ skipReview
+     /\ LogWithRoute(IF visible THEN "publish visible" ELSE "publish", skipReview)
   /\ commits' = TRUE
   /\ pos' = "publishing"
-  /\ LogWithRoute(IF visible THEN "publish visible" ELSE "publish", skipReview)
   /\ UNCHANGED <<kind, tree, launched, visible, pr, approval, builds>>
 
 \* closeout.py publish, push and pull_request. Not taking this step is a
 \* publish that failed after its gates passed. A base that moved during the
 \* gates is merged and the gates rerun inside this step; the rerun logs
-\* nothing (gates skips factory_step once a.moved is set).
+\* nothing (gates skips factory_step after a base move). A withdrawn waiver
+\* can stop publication there too, represented by not taking this step.
 PublishPost ==
   /\ Idle /\ tree /\ pos = "publishing"
   /\ pr' = "open" /\ approval' = FALSE
@@ -378,7 +382,7 @@ RegularNext ==
   \/ SelfStart \/ Launch \/ StartupFailed \/ StartupFallback \/ Restart \/ Work \/ ReviewStart \/ EnterTryIt
   \/ AfterPickRound
   \/ \E sentBack \in BOOLEAN : Round(sentBack)
-  \/ \E skipReview \in BOOLEAN : PublishGates(skipReview)
+  \/ \E reviewRecorded, waived \in BOOLEAN : PublishGates(reviewRecorded, waived)
   \/ PublishPost \/ OwnerApproves \/ Approved \/ Merge
   \/ RetireTicket \/ RetireBranch \/ RetireUnchanged \/ RetireDesign
   \/ RetireResearchWaiting \/ RetireResearchAccepted

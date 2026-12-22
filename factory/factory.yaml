@@ -396,6 +396,14 @@ x-runner:
       to: publishing
       effects:
         - publish_with_brief_gates
+    - from: writing_pr
+      event: routing_requires_review # The skip is unavailable on recheck, or publish refused for missing review.
+      source: runner
+      guard: clear
+      to: reviewing
+      effects:
+        - log_review
+        - start_reviewer
     - from: publishing
       event: published # exit 0 and PR at head
       source: runner

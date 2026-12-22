@@ -2,7 +2,7 @@
 id: sk-xr6.54
 title: "A runner crash during approved leaves no record that the approval was attempted"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-21
-closed: null
-close_reason: null
-stage: "publish"
+closed: 2026-12-21
+close_reason: "Merged in PR 321: approved marks its attempt before checking"
+stage: "end"
 ---
 
 ## For you
