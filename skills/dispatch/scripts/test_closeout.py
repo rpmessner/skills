@@ -614,7 +614,6 @@ class CloseoutTest(unittest.TestCase):
 
     def test_picture_publish_refuses_owner_name_in_render_fixture(self):
         self.pictures()
-        self.env['DISPATCH_OWNER_NAMES'] = 'Alex'
         fixture = self.tree/'fixture.txt'
         fixture.write_text('Mockup\nRaised by Alex in owner chat\n')
         self.git(self.tree, 'add', 'fixture.txt')
@@ -624,6 +623,17 @@ class CloseoutTest(unittest.TestCase):
         self.assertIn('use a placeholder name', out)
         self.assertFalse(self.git(self.remote, 'branch', '--list', 'pr-assets'))
         self.assertFalse(self.git(self.remote, 'branch', '--list', 'feat/demo'))
+
+    def test_picture_publish_checks_ignored_runtime_fixture(self):
+        self.pictures()
+        (self.tree/'.gitignore').write_text('.pi/\n')
+        self.git(self.tree, 'add', '.gitignore')
+        self.git(self.tree, 'commit', '-qm', 'ignore capture runtime')
+        (self.tree/'.pi').mkdir()
+        (self.tree/'.pi/fixture.txt').write_text('Raised by Alex in owner chat\n')
+        out = self.publish(2)
+        self.assertIn('.pi/fixture.txt:1:', out)
+        self.assertFalse(self.git(self.remote, 'branch', '--list', 'pr-assets'))
 
     def test_picture_publish(self):
         manifest, rows = self.pictures()

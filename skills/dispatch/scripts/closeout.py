@@ -517,11 +517,10 @@ def check_owner_names(paths):
             require(not pattern.search(line), f'{path}:{number}: owner name found; use a placeholder name')
 
 
-def capture_sources(tree, base, *, prototype=False):
+def capture_sources(tree, base):
     paths = git(tree, 'diff', '--name-only', '--no-renames', '--diff-filter=AMT', '-z', base, '--').split('\0')
-    if prototype:
-        paths.extend(git(tree, 'ls-files', '--others', '--exclude-standard', '-z').split('\0'))
-        paths.extend(git(tree, 'ls-files', '--others', '-z', '--', '.pi').split('\0'))
+    paths.extend(git(tree, 'ls-files', '--others', '--exclude-standard', '-z').split('\0'))
+    paths.extend(git(tree, 'ls-files', '--others', '-z', '--', '.pi').split('\0'))
     for name in sorted(set(paths) - {''}):
         path = safe_path(tree, name)
         if path.is_file():
@@ -601,7 +600,7 @@ def check_design_images(a):
     require(report.is_file(), f'write the draft design report before publishing: {report}')
     pack = safe_path(Path.cwd(), a.report.parent/'evidence/design-pack.md')
     reports = [report, pack] if pack.is_file() else [report]
-    check_owner_names([*reports, *capture_sources(a.tree, a.base_sha, prototype=True)])
+    check_owner_names([*reports, *capture_sources(a.tree, a.base_sha)])
 
     a.reviewed_pngs = {}
     for name in a.png:
