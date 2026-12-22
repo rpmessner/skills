@@ -2,7 +2,7 @@
 id: sk-xr6.53
 title: "A fix round on a design round is refused as an invalid pick"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-21
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-21
+close_reason: "Merged in PR 303 at 92955f9: launch.py round accepts a fix round for a design round in the same terminal states as a product round; five gates passed at the published head."
+stage: "end"
 ---
 
 ## For you

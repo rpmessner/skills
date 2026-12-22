@@ -2,7 +2,7 @@
 id: sk-xr6.60
 title: "Stage-log model: no mutant proves the old no-commits Restart guard would be caught"
 type: chore
-status: in_progress
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: ["sk-xr6.49"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: sk-xr6.49
 labels: []
 created: 2026-12-21
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-21
+close_reason: "Merged in PR 306 at 20a070d: RestartAfterWork rule and a mutant restoring ~commits on Restart, caught; five gates passed at the published head."
+stage: "end"
 ---
 
 ## For you

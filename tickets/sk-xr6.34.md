@@ -2,7 +2,7 @@
 id: sk-xr6.34
 title: "Start dispatch work only after redeeming its grant"
 type: task
-status: in_progress
+status: closed
 priority: 1
 parent: sk-xr6
 blocked_by: ["docket-p9m.19.2"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-20
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-21
+close_reason: "Merged in PR 308 at b0a42d6: launch.py redeems an enforced docket grant once before every start, reconciles an interrupted launch by identity, adds repin; record-only flow unchanged; seven gates passed at the published head. To confirm when docket turns enforcement on: docket ends an unused launching entry by itself (builds/sk-xr6.34/review-r2.md)."
+stage: "end"
 ---
 
 ## For you

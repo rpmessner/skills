@@ -234,6 +234,8 @@ class World:
 
     def call(self, args):
         args = list(args)
+        if args == ['docket', 'doc', 'path', 'loop', TICKET]:
+            return str(self.folder / 'builds' / TICKET / 'loop.md').encode()
         if args[:3] == ['docket', 'pull', 'checkout']:
             return json.dumps(dict(checkout=str(self.folder), reason='tracked')).encode()
         if args[:3] == ['docket', 'pull', 'show'] and args[3:] == [URL, '--json']:

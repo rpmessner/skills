@@ -31,6 +31,7 @@ import repo_factory
 SYNC = runpy.run_path(str(Path(__file__).resolve().with_name('sync-main.py')))
 TEMPLATE = Path(__file__).resolve().parents[1] / 'brief-template.md'
 AGY_HOOK = Path(__file__).resolve().parents[3] / 'pi' / 'house-guard' / 'agy-hook.py'
+BUILD_NAME_LIMIT = 32
 
 
 def output(*args, **kwargs):
@@ -604,7 +605,7 @@ def available_model(ticket, requested, *, prefer=None, harness=None, retry_build
     return fallback.choose(ticket, fallback.catalog(harnesses), marks, requested, harness=harness, prefer=prefer)
 
 
-def launch_worker(name, ticket, round_number, packet):
+def launch_worker(name, ticket, round_number, packet, *, scratch):
     if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9.-]*', ticket) or round_number < 1:
         raise ValueError('worker requires a valid ticket and positive round')
     parent = os.environ.get('HC_TERMINAL_ID')
@@ -665,7 +666,9 @@ def launch_worker(name, ticket, round_number, packet):
         run = ['pi', '--model', model, '--thinking', effort, '-e', str(guard), prompt]
     result = json.loads(output('hc', 'run', '--bg', '--json', '--parent', parent, '--cwd', tree,
                                '--label', f'ticket={ticket}', '--label', f'runner.worker={name}',
-                               '--label', f'runner.round={round_number}', '--', 'env', *run, timeout=60))
+                               '--label', f'runner.round={round_number}',
+                               *(['--label', 'scratch=1'] if scratch else []),
+                               '--', 'env', *run, timeout=60))
     address = result['address']
     if not isinstance(address, str) or not address.strip():
         raise ValueError('missing hc run address')
@@ -691,6 +694,7 @@ FACTORY_STEPS = {
     ('review-start', 'publish'): ('review',),
     ('review-start', 'merge-approval'): ('review',),
     ('review-start', 'integrate'): ('review',),
+    ('after-pick round', 'design'): ('build',),
     # The coordinator reviews a report before it sends findings, so a round closes that review.
     ('round', 'build'): ('review', 'correct'),
     ('round', 'correct'): ('review', 'correct'),
@@ -764,6 +768,8 @@ def _stage_args(ticket, entry):
     if entry.get('review'):
         result, path = entry['review']
         args += ['--review-result', result, '--review-evidence', path]
+    if 'pull_pin' in entry:
+        args += ['--pull-pin', json.dumps(entry['pull_pin'])]
     return args
 
 
@@ -785,8 +791,8 @@ def _keep_unlogged(ticket, entries):
         _UNLOGGED.pop(ticket, None)
 
 
-def _entries(stages, reason, evidence, foreman, prev, head, review):
-    """Planned stage moves with their head and verdict when applicable, retained on retry."""
+def _entries(stages, reason, evidence, foreman, prev, head, review, pull_pin):
+    """Planned stage moves with their metadata when applicable, retained on retry."""
     entries = []
     for to in stages:
         entry = dict(to=to, reason=reason, evidence=evidence, foreman=foreman)
@@ -794,6 +800,8 @@ def _entries(stages, reason, evidence, foreman, prev, head, review):
             entry['review'] = (review[0], str(review[1]))
         if head and ((prev, to) in loop_record.HEAD_MOVES or 'review' in entry):
             entry['head'] = head
+        if pull_pin is not None and (prev, to) == loop_record.PULL_PIN_MOVE:
+            entry['pull_pin'] = pull_pin
         entries.append(entry)
         prev = to
     return entries
@@ -801,7 +809,8 @@ def _entries(stages, reason, evidence, foreman, prev, head, review):
 
 def _record_stage(ticket, entry):
     return loop_record.record_stage(ticket, entry['to'], reason=entry['reason'], evidence=entry['evidence'],
-                                    foreman=entry['foreman'], head=entry.get('head'), review=entry.get('review'))
+                                    foreman=entry['foreman'], head=entry.get('head'), review=entry.get('review'),
+                                    pull_pin=entry.get('pull_pin'))
 
 
 def _warn_unlogged(ticket, to, exc):
@@ -830,12 +839,14 @@ def _retry_unlogged(ticket, pending):
     return remaining
 
 
-def factory_step(ticket, procedure, *, reason, evidence, head=None, review=None, skip_review=False):
+def factory_step(ticket, procedure, *, reason, evidence, head=None, review=None, pull_pin=None,
+                 skip_review=False):
     """Log the stage changes a procedure made. Phase 1 refuses nothing: a failure only warns.
     A stage this process could not log is retried by the next factory_step in the same process; what is
     still unlogged when the process exits is printed as recovery commands.
     `head` is the full SHA of the build branch; the build -> review and review -> publish moves record it.
-    `review` is the (verdict, document path) to record when leaving review."""
+    `review` is the (verdict, document path) to record when leaving review.
+    `pull_pin` is the PR and base recorded on publish -> merge-approval."""
     foreman = os.environ.get('HC_TERMINAL_ID', '')
     try:
         current, recorded = logged_stage(ticket)
@@ -851,14 +862,14 @@ def factory_step(ticket, procedure, *, reason, evidence, head=None, review=None,
         if pending:
             # The log cannot take this procedure's steps yet: plan them behind the pending stages.
             stages = _steps_after(procedure, pending[-1]['to'], skip_review=skip_review)
-            entries = _entries(stages, reason, evidence, foreman, pending[-1]['to'], head, review)
+            entries = _entries(stages, reason, evidence, foreman, pending[-1]['to'], head, review, pull_pin)
             _keep_unlogged(ticket, pending + [dict(e, error='an earlier stage is still unlogged') for e in entries])
             return
         current, recorded = logged_stage(ticket)
     if current is None and procedure != 'prepare':
         return  # A build with an empty log is only ever extended by prepare.
     stages = _steps_after(procedure, current, skip_review=skip_review)
-    entries = _entries(stages, reason, evidence, foreman, current, head, review)
+    entries = _entries(stages, reason, evidence, foreman, current, head, review, pull_pin)
     prev = current
     for index, planned in enumerate(entries):
         to = planned['to']
@@ -2020,6 +2031,10 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
             run_cmd = ['pi', '--model', model_name, prompt]
         approved = check_approval(design, tickets, launching=not resuming or fields['Design'] == [DESIGN_ROUND],
                                   records=False)
+        # Approval maps pictured picks to records (or None), and specified looks to quotes.
+        picked_live_round = (effect == 'send' and design == fields['Design']
+                             and any(not isinstance(value, str) for value in approved.values())
+                             and after_pick(ticket, loop_text))
         live_model = None
         if effect == 'send' and moving:
             if recorded_harness != 'pi' or harness != 'pi':
@@ -2029,7 +2044,9 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
             live_model = fallback.screen(live, fallback.catalog())[0]
         instruct.check_stops(tickets)  # Do not change Design on a refused start.
         if ranked_slots or permit.pin is not None:
-            if resuming:
+            if picked_live_round:
+                job = 'after_pick'
+            elif resuming:
                 job = 'step_up' if moving else 'fix_round'
             elif restart or adopted:
                 job = 'resume'
@@ -2084,7 +2101,7 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
         if permit.pin is not None and git(tree, 'rev-parse', 'HEAD') != head:
             raise ValueError('worktree HEAD changed during redemption')
         if round_guard is not None:
-            round_guard['committed'] = True  # From here a refusal must persist for the retry.
+            round_guard.update(committed=True, picked_live_round=picked_live_round)  # Later refusals persist.
             print(round_guard['brief'], flush=True)  # Announce the brief only once it is committed.
         if effect == 'send':
             if moving and live_model != selected:
@@ -2129,6 +2146,10 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
             print(address, flush=True)
             confirm(address, record, deadline, baseline, ticket=ticket, model=None if live else selected)
             if live:
+                if picked_live_round:
+                    build.close()  # The stage log takes the loop lock itself.
+                    factory_step(ticket, 'after-pick round', reason='picked design sent to the running build',
+                                 evidence=f'terminal {address}')
                 return  # The first launch already held sibling tickets.
             claim_failed = False
             if not resuming:
@@ -2756,6 +2777,7 @@ def main():
     worker.add_argument('ticket')
     worker.add_argument('--round', type=int, default=1)
     worker.add_argument('--packet', type=Path, help='file for the worker to read in its first turn')
+    worker.add_argument('--scratch', action='store_true', help='mark the worker terminal as scratch')
     model = commands.add_parser('model', help='manage the host default for new builds')
     actions = model.add_subparsers(dest='action')
     actions.add_parser('show', help='show default and live build launch models')
@@ -2763,7 +2785,9 @@ def main():
     actions.add_parser('set', help=argparse.SUPPRESS).add_argument('model', nargs='?')
     prep = argparse.ArgumentParser(add_help=False)
     prep.add_argument('ticket')
-    prep.add_argument('--name', required=True, help='build name: <ticket id>-<slug> (lowercase kebab-case slug)')
+    prep.add_argument('--name', required=True,
+                      help=f'build name: <ticket id>-<slug> (lowercase kebab-case slug, '
+                           f'max {BUILD_NAME_LIMIT} characters total)')
     prep.add_argument('--branch', required=True)
     prep.add_argument('--also', nargs='+', action='extend', default=[])
     prep.add_argument('--worktree', type=Path)
@@ -2804,7 +2828,7 @@ def main():
         command.add_argument('ticket')
     args = parser.parse_args()
     if args.command == 'worker':
-        return launch_worker(args.worker, args.ticket, args.round, args.packet)
+        return launch_worker(args.worker, args.ticket, args.round, args.packet, scratch=args.scratch)
     if args.command == 'model':
         if args.action == 'set':
             raise ValueError('model set is gone: change harness.model in factory/workers/builder/worker.md; '
@@ -2824,6 +2848,12 @@ def main():
         if not re.fullmatch(re.escape(args.ticket) + r'-[a-z0-9]+(?:-[a-z0-9]+)*', args.name):
             raise ValueError(f'expected build name <ticket id>-<slug> with a lowercase kebab-case slug, '
                              f'for example {args.ticket}-build')
+        if len(args.name) > BUILD_NAME_LIMIT:
+            raise ValueError(f'Herdr build names are limited to {BUILD_NAME_LIMIT} characters (got {len(args.name)})')
+        # The ticket and slug checks already meet Herdr's alphanumeric start and non-ID shape rules.
+        if not re.fullmatch(r'[a-z0-9._-]+', args.name):
+            raise ValueError(f'Herdr cannot use build name {args.name!r}: '
+                             'allowed characters are a-z, 0-9, -, _, and .')
         ranked_slots = (args.self or args.source is not None) and slots_supported()
         return prepare_or_go(args, ranked_slots)
     elif args.command == 'brief':
@@ -2853,7 +2883,11 @@ def main():
             reconcile_pending(args.ticket)
             original, brief = prepare_round(args.ticket, args.source)
 
+        guard = {'committed': False, 'brief': brief, 'picked_live_round': False}
+
         def log_round():
+            if guard['picked_live_round']:
+                return  # start logs the confirmed after-pick send, not a review correction.
             # The build -> review move of a round was made at the head the round starts from.
             try:
                 head = loop_record.read(args.ticket, document(args.ticket, 'loop').read_text()).get('Round HEAD')
@@ -2872,7 +2906,6 @@ def main():
             return None
         # Log only once the round is committed. A refusal before that restores loop.md
         # byte for byte, which would drop the entry after the docket stage had moved.
-        guard = {'committed': False, 'brief': brief}
         try:
             code = start(args.ticket, round_guard=guard)
         except BaseException as exc:

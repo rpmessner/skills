@@ -2,7 +2,7 @@
 id: sk-xr6.57
 title: "Retiring a design round whose startup never confirmed, then preparing again, logs off-graph"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: ["sk-xr6.49"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: sk-xr6.49
 labels: []
 created: 2026-12-21
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-21
+close_reason: "Merged in PR 305 at 44f309a: retire --design-round --discard-design-branch logs prepare -> end for a round still at prepare; finding E removed from known-findings; 18 mutants caught; seven gates passed at the published head."
+stage: "end"
 ---
 
 ## For you

@@ -218,6 +218,24 @@ class FactoryStepHeadTest(FactoryStepFailureTest):
         self.assertIn(f'--head {SHA}', err)
         self.assertEqual(self.printed_stages(err), ['publish'])
 
+    def test_retry_keeps_the_pull_pin_queued_behind_an_unlogged_publish(self):
+        self.step('prepare')
+        self.step('launch')
+        self.fail_write(2)  # review is logged; publish fails
+        self.fail_write(3)  # publish still fails when 'published' retries it
+        pull = 'https://github.com/test/demo/pull/1'
+        pin = dict(pull=pull, head=SHA, target='main', base='b' * 40)
+        with contextlib.redirect_stderr(io.StringIO()):
+            launch.factory_step(TICKET, 'publish', reason='r', evidence='e', head=SHA)
+            launch.factory_step(TICKET, 'published', reason='r', evidence=f'{pull} at {SHA}', pull_pin=pin)
+        self.assertEqual(self.stage(), 'review')
+        self.step('approved')  # retries both pending moves before logging integrate
+        self.assertEqual(self.stage(), 'integrate')
+        pinned = [e for e in self.entries() if 'pull_pin' in e]
+        self.assertEqual(len(pinned), 1)
+        self.assertEqual((pinned[0]['from'], pinned[0]['to'], pinned[0]['pull_pin']),
+                         ('publish', 'merge-approval', pin))
+
     def test_a_retry_in_the_same_process_logs_the_head(self):
         self.step('prepare')
         self.step('launch')
