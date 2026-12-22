@@ -19,3 +19,7 @@ No findings.
 Declined to judge: macOS runtime behaviour (inspection only, as the report says).
 
 Findings: Standards 0/0/0, Spec 0/0/0, Risk 0/0/1. Verdict: publish.
+
+## Round 2 (head f6d2725, coordinator t5c8, 2026-12-22)
+
+The publish gate on Python 3.9 failed in the new zombie test: `/proc/<pid>/stat` raised `ProcessLookupError` when the supervisor reaped the child mid-read. Round 2 catches `ProcessLookupError` beside `FileNotFoundError` at both `/proc` read sites in the two new tests; `closeout.py` is unchanged. The race reproduced on attempt 13 before the fix; 20 runs passed on each Python after it. Findings: 0. Verdict: publish.
