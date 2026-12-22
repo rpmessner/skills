@@ -115,10 +115,13 @@ Exit ==
 Idle == repair = <<>> /\ unlogged = <<>>
 
 Init ==
-  /\ stage = "none" /\ pos = "none" /\ kind = "build"
-  /\ tree = FALSE /\ launched = FALSE /\ commits = FALSE /\ visible = FALSE
-  /\ pr = "none" /\ approval = FALSE
-  /\ logged = <<>> /\ builds = 0 /\ faults = 0 /\ unlogged = <<>> /\ repair = <<>>
+  /\ kind = "build" /\ commits = FALSE /\ pr = "none" /\ approval = FALSE
+  /\ logged = <<>> /\ faults = 0 /\ unlogged = <<>> /\ repair = <<>>
+  /\ \/ /\ stage = "none" /\ pos = "none"
+        /\ tree = FALSE /\ launched = FALSE /\ visible = FALSE /\ builds = 0
+     \* A live non-prototype build at design, after launch.py design recorded the pick.
+     \/ /\ stage = "design" /\ pos = "picked-live"
+        /\ tree = TRUE /\ launched = TRUE /\ visible = TRUE /\ builds = 1
 
 \* launch.py prepare / go. check_retired: the ticket's earlier build is gone.
 \* After a design round the build stays at design, waiting for the pick.
@@ -205,8 +208,16 @@ ReviewStart ==
 \* (factory.yaml, closeout.md Try it), independent of the logging table.
 Round(sentBack) ==
   /\ Idle /\ tree /\ launched /\ kind = "build" /\ pr # "merged"
+  /\ pos # "picked-live"
   /\ pos' = IF sentBack \/ pos = "try-it" THEN "building" ELSE "fixing"
   /\ Log(IF sentBack THEN "round sent back" ELSE "round")
+  /\ UNCHANGED <<kind, tree, launched, commits, visible, pr, approval, builds>>
+
+\* launch.py round/start: the after_pick grant matched and the live send was confirmed.
+AfterPickRound ==
+  /\ Idle /\ pos = "picked-live"
+  /\ pos' = "building"
+  /\ Log("after-pick round")
   /\ UNCHANGED <<kind, tree, launched, commits, visible, pr, approval, builds>>
 
 \* closeout.md Try it before publish; dispatch/SKILL.md lets the coordinator
@@ -225,6 +236,7 @@ EnterTryIt ==
 \* to this model. All other routes (including unknown) keep review.
 PublishGates(skipReview) ==
   /\ Idle /\ tree /\ launched /\ kind \notin Rounds /\ pr # "merged"
+  /\ pos # "picked-live"
   /\ skipReview => ~visible
   /\ commits' = TRUE
   /\ pos' = "publishing"
@@ -345,6 +357,7 @@ Finished == ~tree /\ builds = MaxBuilds /\ Idle /\ UNCHANGED vars
 RegularNext ==
   \/ \E k \in {"build", "self", "round", "selfround"}, v \in BOOLEAN : Prepare(k, v)
   \/ SelfStart \/ Launch \/ StartupFailed \/ StartupFallback \/ Restart \/ Work \/ ReviewStart \/ EnterTryIt
+  \/ AfterPickRound
   \/ \E sentBack \in BOOLEAN : Round(sentBack)
   \/ \E skipReview \in BOOLEAN : PublishGates(skipReview)
   \/ PublishPost \/ OwnerApproves \/ Approved \/ Merge
@@ -371,6 +384,7 @@ At(p, stages) == (Settled /\ pos = p) => stage \in stages
 
 StartTracked    == /\ At("none", {"none"}) /\ At("prepared", {"prepare"}) /\ At("startup-failed", {"prepare"})
                    /\ At("design", {"design"}) /\ At("startup-failed after design", {"design"})
+                   /\ At("picked-live", {"design"})
                    /\ At("building", {"build"})
 ReviewTracked   == At("reviewing", {"review"})
 FixRoundTracked == At("fixing", {"correct"})
