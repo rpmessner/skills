@@ -8,6 +8,7 @@ import subprocess
 import sys
 
 import ask
+from closeout import check_owner_names
 from docket_query import unique_keys
 
 IMAGE = re.compile(r'https://github\.com/[\w.-]+/[\w.-]+/blob/[0-9a-f]{40}/'
@@ -65,6 +66,7 @@ def load_proposal(a):
 
 
 def file_question(a):
+    check_owner_names([a.report])
     proposal = load_proposal(a)
 
     def matches(record):

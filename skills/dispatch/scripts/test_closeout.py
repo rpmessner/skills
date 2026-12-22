@@ -601,6 +601,7 @@ class CloseoutTest(unittest.TestCase):
         return question, head, body, summary, table
 
     def pictures(self):
+        self.env['DISPATCH_OWNER_NAMES'] = 'Alex'
         evidence = self.docs/'evidence'
         evidence.mkdir()
         for name in ('before', 'after', 'detail'):
@@ -610,6 +611,19 @@ class CloseoutTest(unittest.TestCase):
         manifest = evidence/'manifest.json'
         manifest.write_text(json.dumps(rows))
         return manifest, rows
+
+    def test_picture_publish_refuses_owner_name_in_render_fixture(self):
+        self.pictures()
+        self.env['DISPATCH_OWNER_NAMES'] = 'Alex'
+        fixture = self.tree/'fixture.txt'
+        fixture.write_text('Mockup\nRaised by Alex in owner chat\n')
+        self.git(self.tree, 'add', 'fixture.txt')
+        self.git(self.tree, 'commit', '-qm', 'render fixture')
+        out = self.publish(2)
+        self.assertIn('fixture.txt:2:', out)
+        self.assertIn('use a placeholder name', out)
+        self.assertFalse(self.git(self.remote, 'branch', '--list', 'pr-assets'))
+        self.assertFalse(self.git(self.remote, 'branch', '--list', 'feat/demo'))
 
     def test_picture_publish(self):
         manifest, rows = self.pictures()
@@ -1366,6 +1380,68 @@ class CloseoutTest(unittest.TestCase):
         self.git(asset, 'commit', '-qm', 'mockups')
         pin = self.git(asset, 'rev-parse', 'HEAD')
         return asset, f'https://github.com/test/demo/blob/{pin}/x-1/badge/plan.png?raw=true'
+
+    def design_image_args(self):
+        name = 'x-1/badge/plan.png'
+        folder = self.tree/'.pi/design/x-1/badge'
+        folder.mkdir(parents=True)
+        (folder/'plan.png').write_bytes(b'\x89PNG\r\n\x1a\nplan')
+        (folder/'unreviewed.png').write_bytes(b'\x89PNG\r\n\x1a\nother')
+        self.env['DISPATCH_OWNER_NAMES'] = 'Alex'
+        return 'design-images', 'x-1', '--png', name
+
+    def test_design_images_refuses_owner_name_in_round_fixture(self):
+        self.mockups()
+        self.report.write_text('Draft report\n')
+        args = self.design_image_args()
+        fixture = self.tree/'.pi/prototype.txt'
+        fixture.write_text('Mockup\nRaised by Alex in owner chat\n')
+        self.git(self.tree, 'add', '-f', '.pi/prototype.txt')
+        self.git(self.tree, 'commit', '-qm', 'render fixture')
+        out = self.cli(*args, code=2)
+        self.assertIn('.pi/prototype.txt:2:', out)
+        self.assertIn('use a placeholder name', out)
+        self.assertFalse(self.git(self.remote, 'branch', '--list', 'pr-assets'))
+
+    def test_design_images_refuses_owner_name_in_draft_report(self):
+        self.mockups()
+        self.report.write_text('Draft report\nRaised by aLEX in owner chat\n')
+        args = self.design_image_args()
+        self.env['DISPATCH_OWNER_NAMES'] = ' , Taylor , Alex '
+        out = self.cli(*args, code=2)
+        self.assertIn('report.md:2:', out)
+        self.assertNotIn('aLEX', out)
+        self.assertFalse(self.git(self.remote, 'branch', '--list', 'pr-assets'))
+
+    def test_design_images_refuses_unconfigured_names(self):
+        self.mockups()
+        self.report.write_text('Draft report\n')
+        args = self.design_image_args()
+        self.env.pop('DISPATCH_OWNER_NAMES')
+        out = self.cli(*args, code=2)
+        self.assertIn('owner names not configured; set DISPATCH_OWNER_NAMES', out)
+        self.assertFalse(self.git(self.remote, 'branch', '--list', 'pr-assets'))
+
+    def test_design_images_pushes_only_reviewed_pngs_for_clean_text(self):
+        self.mockups()
+        self.report.write_text('Raised by Sam in owner chat\n')
+        (self.tree/'code').write_text('Raised by Sam in owner chat; Alexandria is a city.\n')
+        (self.tree/'sample.bin').write_bytes(b'\0Raised by Alex in owner chat\0')
+        self.git(self.tree, 'add', 'code', 'sample.bin')
+        self.git(self.tree, 'commit', '-qm', 'capture fixtures')
+        out = self.cli(*self.design_image_args())
+        pin = self.git(self.remote, 'rev-parse', 'pr-assets')
+        self.assertIn(f'Image: https://github.com/test/demo/blob/{pin}/x-1/badge/plan.png?raw=true', out)
+        self.assertEqual(self.git(self.remote, 'ls-tree', '-r', '--name-only', pin), 'x-1/badge/plan.png')
+        self.assertFalse(self.git(self.remote, 'branch', '--list', 'feat/demo'))
+
+    def test_design_images_refuses_the_build_terminal(self):
+        self.mockups()
+        self.report.write_text('Draft report\n')
+        self.env['HC_TERMINAL_ID'] = 't1'
+        out = self.cli(*self.design_image_args(), code=2)
+        self.assertIn('run from the recorded coordinator terminal', out)
+        self.assertFalse(self.git(self.remote, 'branch', '--list', 'pr-assets'))
 
     def answered_round(self):
         self.mockups()
