@@ -28,7 +28,7 @@ Edges == {
   <<"try-it", "publish">>
 }
 
-ResearchEdges == {<<"review", "close-out">>}
+ResearchEdges == {<<"review", "close-out">>, <<"review", "prepare">>}
 
 Wildcard == {"end"}
 
@@ -47,6 +47,7 @@ StepRows ==
   (<<"merged", "merge-approval">> :> <<"integrate", "close-out">>) @@
   (<<"prepare", "*">> :> <<"select", "prepare">>) @@
   (<<"prepare", "design">> :> <<>>) @@
+  (<<"prepare research revision", "review">> :> <<"prepare">>) @@
   (<<"publish", "build">> :> <<"review", "publish">>) @@
   (<<"publish", "build", "skip review">> :> <<"publish">>) @@
   (<<"publish", "correct">> :> <<"review", "publish">>) @@

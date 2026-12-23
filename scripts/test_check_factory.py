@@ -1,4 +1,5 @@
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -94,20 +95,24 @@ class CheckFactoryCliTest(unittest.TestCase):
         self.assertIn("11 stages", result.stdout)
         self.assertIn("9 workers", result.stdout)
 
-    def test_research_close_out_edge_requires_exact_ticket_label(self):
+    def test_research_edges_require_exact_ticket_label(self):
         manifest = (ROOT / 'factory' / 'factory.yaml').read_text(encoding='utf-8')
-        guarded = '          x-house:\n            ticketLabel: wayfinder:research\n'
         workers = {p.parent.name: p.read_text(encoding='utf-8')
                    for p in (ROOT / 'factory' / 'workers').glob('*/worker.md')}
-        for condition in ('', '          x-house: wayfinder:research\n',
-                          '          x-house:\n            ticketLabel: code\n'):
-            with self.subTest(condition=condition):
-                broken = manifest.replace(guarded, condition)
-                self.assertNotEqual(broken, manifest)
-                result = self.run_cli(str(self.make_factory(broken, workers)))
-                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-                self.assertIn("edge 'review' -> 'close-out' requires x-house.ticketLabel: wayfinder:research",
-                              result.stdout)
+        for target in ('close-out', 'prepare'):
+            match = re.search(rf'(?m)^(        - stage: {target}\n          when: [^\n]+\n)'
+                              r'          x-house:\n            ticketLabel: wayfinder:research\n', manifest)
+            self.assertIsNotNone(match, target)
+            guarded, header = match[0], match[1]
+            for condition in ('', '          x-house: wayfinder:research\n',
+                              '          x-house:\n            ticketLabel: code\n'):
+                with self.subTest(target=target, condition=condition):
+                    broken = manifest.replace(guarded, header + condition)
+                    self.assertNotEqual(broken, manifest)
+                    result = self.run_cli(str(self.make_factory(broken, workers)))
+                    self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                    self.assertIn(f"edge 'review' -> '{target}' requires x-house.ticketLabel: wayfinder:research",
+                                  result.stdout)
 
     def test_every_row_entering_writing_pr_starts_the_pr_writer(self):
         manifest = parse_yaml_mapping((ROOT / "factory" / "factory.yaml").read_text(encoding="utf-8"))

@@ -138,6 +138,18 @@ Prepare(k, v) ==
   /\ pos' = IF pos \in {"design", "startup-failed after design"} THEN "design" ELSE "prepared"
   /\ Log("prepare")
 
+\* launch.py prepare / go after the owner sends back the latest research review.
+\* check_retired proved the old resources are gone; research_send_back checks the
+\* ticket label, review stage, and the docket decision before recording preparation.
+PrepareResearchRevision ==
+  /\ Idle /\ ~tree /\ builds < MaxBuilds
+  /\ kind = "research" /\ pos = "reviewing" /\ stage = "review"
+  /\ tree' = TRUE /\ launched' = FALSE /\ commits' = FALSE
+  /\ pr' = "none" /\ approval' = FALSE
+  /\ builds' = builds + 1 /\ pos' = "prepared"
+  /\ UNCHANGED <<kind, visible>>
+  /\ Log("prepare research revision")
+
 \* launch.py main, --self: the second factory_step of the same run. It retries
 \* what the prepare step left unlogged, when RETRY_UNLOGGED is on.
 SelfStart ==
@@ -379,6 +391,7 @@ Finished == ~tree /\ builds = MaxBuilds /\ Idle /\ UNCHANGED vars
 
 RegularNext ==
   \/ \E k \in {"build", "self", "round", "selfround", "research"}, v \in BOOLEAN : Prepare(k, v)
+  \/ PrepareResearchRevision
   \/ SelfStart \/ Launch \/ StartupFailed \/ StartupFallback \/ Restart \/ Work \/ ReviewStart \/ EnterTryIt
   \/ AfterPickRound
   \/ \E sentBack \in BOOLEAN : Round(sentBack)
@@ -410,6 +423,9 @@ StartTracked    == /\ At("none", {"none"}) /\ At("prepared", {"prepare"}) /\ At(
                    /\ At("design", {"design"}) /\ At("startup-failed after design", {"design"})
                    /\ At("picked-live", {"design"})
                    /\ At("building", {"build"})
+\* The fresh preparation edge is not available to an ordinary code build in review.
+ResearchPrepareGuarded == (kind = "build" /\ stage = "review") => ~Allowed("review", "prepare")
+
 ReviewTracked   == At("reviewing", {"review"})
 FixRoundTracked == At("fixing", {"correct"})
 TryItTracked    == At("try-it", {"try-it"})
