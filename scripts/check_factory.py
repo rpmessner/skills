@@ -25,7 +25,7 @@ STAGE_KEYS = frozenset({
     "to", "start", "stages",
 })
 EDGE_KEYS = frozenset({"stage", "when"})
-RESEARCH_CLOSE_OUT_EDGE = ("review", "close-out")
+RESEARCH_EDGES = (("review", "close-out"), ("review", "prepare"))
 RESEARCH_LABEL = "wayfinder:research"
 GATE_KEYS = frozenset({"when", "prompt", "outputs"})
 PROMPT_FILE_KEYS = frozenset({"file"})
@@ -447,11 +447,12 @@ def _check_blueprint_graph(blueprint, errors):
                             errors.append(f"factory: stage '{name}'.gates.{gname}: missing '{req}'")
         to = stage.get("to")
         targets = _extract_edges(to, f"stage '{name}'.to", errors)
-        if name == RESEARCH_CLOSE_OUT_EDGE[0] and RESEARCH_CLOSE_OUT_EDGE[1] in targets:
-            conditions = [edge.get("x-house") for edge in to
-                          if isinstance(edge, dict) and edge.get("stage") == RESEARCH_CLOSE_OUT_EDGE[1]]
-            if conditions != [{"ticketLabel": RESEARCH_LABEL}]:
-                errors.append(f"factory: edge 'review' -> 'close-out' requires x-house.ticketLabel: {RESEARCH_LABEL}")
+        for frm, target in RESEARCH_EDGES:
+            if name == frm and target in targets:
+                conditions = [edge.get("x-house") for edge in to
+                              if isinstance(edge, dict) and edge.get("stage") == target]
+                if conditions != [{"ticketLabel": RESEARCH_LABEL}]:
+                    errors.append(f"factory: edge '{frm}' -> '{target}' requires x-house.ticketLabel: {RESEARCH_LABEL}")
         valid_targets = []
         for target in targets:
             if target != "end" and target not in stage_set:

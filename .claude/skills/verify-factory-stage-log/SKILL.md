@@ -12,7 +12,7 @@ A TLA+ model of one ticket's builds moving through the dispatch procedures, chec
 1. **On graph.** Every stage change a dispatch procedure logs is a step `factory/factory.yaml` allows. Harm when it breaks: the build is counted off-graph in `loop_record.py tally`, and phase 1 of the factory (docs/specs/factory.md, decision 6) cannot finish.
 2. **Tracked.** When a procedure finishes, the last logged stage is the stage that procedure put the build in. Harm when it breaks: docket shows the wrong stage for the build, the log leaves out real steps, and the tally counts the build as clean.
 
-Rule 1 is the invariant `OnGraph`. Rule 2 is one invariant per place a build can be:
+Rule 1 is the invariant `OnGraph`. `ResearchPrepareGuarded` also checks that `review → prepare` is unavailable to code builds. Rule 2 is one invariant per place a build can be:
 
 | Invariant | The build is | The log must say |
 |---|---|---|
@@ -36,7 +36,7 @@ Yes if it changes any row here. The first two rows are generated from the code o
 | `StepRows` (generated) | `FACTORY_STEPS` in `skills/dispatch/scripts/launch.py` |
 | `Steps`, `Log`, `RetryLog`, `Exit` | `factory_step`, `_retry_unlogged`, `_warn_unlogged`, `report_unlogged` in `launch.py` (`RETRY_UNLOGGED` generated as `RetryUnlogged`) |
 | `From`, `Allowed` | `record_stage` (its `make`), `classify` in `skills/dispatch/scripts/loop_record.py` |
-| `Prepare`, `SelfStart` | `launch.py` `main` (`prepare`/`go` branch), `prepare`, `check_retired` |
+| `Prepare`, `PrepareResearchRevision`, `SelfStart` | `launch.py` `main` (`prepare`/`go` branch), `prepare`, `check_retired`, `research_send_back` |
 | `Launch`, `Restart` | `launch.py` `start` (its `factory_step` call, the ancestry and report checks of a restart), `prepared`, `LIFECYCLE` |
 | `StartupFailed`, `StartupFallback` | `launch.py` `start` (`confirm` fails after the Terminal is recorded), `switch` (its `factory_step` call) |
 | `ReviewStart` | `launch.py` `review_start` (refuses a stage with no `review-start` row) |
@@ -136,5 +136,5 @@ Not covered:
 - Review verdicts and heads on the stage moves (`review=`, `head=`, `HEAD_MOVES`, `REVIEW_EXITS`, check entries), and `record_stage` refusing a second `end`.
 - `closeout.py` `tip-merge`, `regate`, `queue` and `hand-over`: they change the pull request head or merge it and log no stage.
 - The other state tables: `LIFECYCLE` and `STARTUP` in `launch.py`, `QUEUE` in `merge_queue.py`, `PLANS` in `closeout.py`.
-- Whether an approval is real: `require_approval` and the pinned merge command, or `research_reviews` and docket's Accept. The research model covers retirement with resources present or already removed. It does not cover a fresh build after research is sent back and the original resources were already removed.
+- Whether an approval is real: `require_approval` and the pinned merge command, or `research_reviews` and docket's Accept. The research model covers retirement with resources present or already removed, and a fresh build after a logged review is sent back after cleanup. The CLI tests cover the docket decision used by `research_send_back`.
 - Builds prepared before the factory (no stage log), and the `--also` tickets of a build.
