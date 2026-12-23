@@ -246,6 +246,7 @@ elif tool == 'docket':
         specified = args[1] in os.getenv('SPECIFIED', '').split()
         blockers = json.loads(os.getenv('BLOCKERS', '{}')).get(args[1], {'blocked_by': []})
         print(json.dumps(dict(id=args[1], labels=labels, status=status, parent=os.getenv('EPIC'),
+                              type=os.getenv('PRIMARY_TYPE', 'task') if args[1] == 'x-1' else 'task',
                               **blockers,
                               visual='specified' if specified else 'yes' if 'design' in labels else 'no',
                               visual_quote='Align left.\\nKeep it blue.' if specified else None,
@@ -253,6 +254,7 @@ elif tool == 'docket':
                               **({'stage': json.loads((root/'stages').read_text()).get(args[1])}
                                  if (root/'stages').exists() else {}))))
     elif args == ['ls', '--json'] and os.getenv('BOARD_TEST'): print('[]')
+    elif args == ['ls', '--json'] and 'TICKET_ROWS' in os.environ: print(os.environ['TICKET_ROWS'])
     elif args == ['ls', '--json']:
         if os.getenv('FAIL_LS'): sys.exit(96)
         parent = os.environ['EPIC']
@@ -275,6 +277,8 @@ elif tool == 'docket':
             if args[0] == 'release':
                 del holds[args[1]]
             else:
+                if args[1] == 'x-1' and os.getenv('PRIMARY_TYPE') == 'epic':
+                    sys.exit('hold requires a ready approved ticket')
                 if os.getenv('HOLD_ERROR'): sys.exit(os.environ['HOLD_ERROR'])
                 holds[args[1]] = dict(reason=args[3], waits_on=args[5])
             path.write_text(json.dumps(holds))
@@ -2860,8 +2864,22 @@ fi
         self.env['VIEW'] = json.dumps(dict(json.loads(self.env['VIEW']), mergeStateStatus=state,
                                            statusCheckRollup=list(checks)))
 
+    def commit_msg_hook(self, body):
+        hook = self.repo/'.git/hooks/commit-msg'
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text('#!/bin/sh\n' + body)
+        hook.chmod(0o755)
+
+    def require_conventional_subject(self):
+        self.commit_msg_hook('''if ! head -n 1 "$1" | grep -Eq '^[a-z]+\\([^)]+\\): '; then
+    echo 'expected a conventional commit subject' >&2
+    exit 1
+fi
+''')
+
     def test_tip_merge_pushes_one_merge_after_gating_its_head(self):
         self.advance_base()
+        self.require_conventional_subject()
         self.tip_merge_view('DIRTY')  # GitHub's conflict snapshot can lag the fetched base.
         receipt = json.loads(self.receipt.read_text())
         receipt['gates'].append(dict(command='test -f other && git rev-parse HEAD > "$HOME/tested-tip"',
@@ -2871,11 +2889,24 @@ fi
         head = self.git(self.remote, 'rev-parse', 'feat/demo')
         self.assertEqual(head, self.git(self.tree, 'rev-parse', 'HEAD'))
         self.assertEqual(f'{self.tip} {self.base}', self.git(self.repo, 'show', '-s', '--format=%P', head))
+        self.assertEqual('chore(x-1): merge main into feat/demo', self.git(self.repo, 'show', '-s', '--format=%s', head))
         self.assertEqual('other', self.git(self.repo, 'diff', '--name-only', self.tip, head))
         self.assertEqual(head, (self.root/'tested-tip').read_text().strip())
         self.assertEqual(head, json.loads(self.receipt.read_text())['tip'])
         self.assertEqual(self.worktrees, self.git(self.repo, 'worktree', 'list', '--porcelain')
                          .replace(f'HEAD {head}', f'HEAD {self.tip}'))
+
+    def test_tip_merged_head_can_publish_without_another_review(self):
+        self.prepare_tip_merge_round(conflict=False)
+        self.tip_merge_view('DIRTY')
+        self.require_conventional_subject()
+        self.cli('tip-merge', 'x-1')
+        merged = self.git(self.tree, 'rev-parse', 'HEAD')
+        pr = dict(json.loads(self.env['VIEW']), headRefOid=merged, baseRefOid=self.base, mergeStateStatus='CLEAN')
+        self.env.update(PRS=json.dumps([pr]), VIEW=json.dumps(pr))
+        self.assertIn(PULL, self.cli(*PUBLISH, '--gate', 'test "$(cat code)" = feature',
+                                     '--gate', 'pwd > "$HOME/gated"'))
+        self.assertEqual(merged, self.git(self.remote, 'rev-parse', 'feat/demo'))
 
     def test_tip_merge_refuses_only_behind(self):
         self.advance_base()
@@ -2937,6 +2968,23 @@ fi
         out = self.cli('tip-merge', 'x-1', code=1)
         self.assertIn('CONFLICT (content): Merge conflict in code', self.assert_tip_merge_sent_round_without_pushing(out))
 
+    def test_tip_merge_hook_refusal_does_not_send_a_fix_round(self):
+        self.prepare_tip_merge_round(conflict=False)
+        self.tip_merge_view('DIRTY')
+        self.commit_msg_hook('echo "commit-msg rejected the merge" >&2\nexit 1\n')
+        before = self.receipt.read_bytes()
+        slot_calls = self.root/'slot-calls'
+        before_calls = slot_calls.read_bytes()
+        out = self.cli('tip-merge', 'x-1', code=1)
+        self.assertIn('merge commit refused by a hook', out)
+        self.assertIn('commit-msg rejected the merge', out)
+        self.assertEqual(before_calls, slot_calls.read_bytes())
+        self.assertFalse((self.docs/'brief-r2.md').exists())
+        self.assertEqual(before, self.receipt.read_bytes())
+        self.assertEqual(self.tip, self.git(self.tree, 'rev-parse', 'HEAD'))
+        self.assertEqual(self.tip, self.git(self.remote, 'rev-parse', 'feat/demo'))
+        self.assertEqual(self.worktrees, self.git(self.repo, 'worktree', 'list', '--porcelain'))
+
     def test_tip_merge_failing_gate_aborts_and_sends_the_log(self):
         self.prepare_tip_merge_round(conflict=False)
         self.tip_merge_view('BEHIND', [dict(status='COMPLETED', conclusion='FAILURE')])
@@ -2980,6 +3028,12 @@ fi
         self.assertEqual(self.worktrees, self.git(self.repo, 'worktree', 'list', '--porcelain'))
         self.assertEqual(self.tip, self.git(self.remote, 'rev-parse', 'feat/demo'))
         self.assertIn(f'--match-head-commit {self.tip}', self.cli('approved', 'x-1'))
+
+    def test_regate_uses_a_conventional_merge_subject(self):
+        self.advance_base()
+        self.require_conventional_subject()
+        self.cli('regate', 'x-1', '--gate', 'git show -s --format=%s HEAD > "$HOME/trial-subject"')
+        self.assertEqual('chore(x-1): merge main into feat/demo', (self.root/'trial-subject').read_text().strip())
 
     def test_regate_legacy(self):
         self.advance_base()
@@ -3212,6 +3266,19 @@ fi
             for n, pr in [(2, two), (1, one), (3, own)]])
         self.assertNotIn('gh pr merge', self.calls.read_text())
         self.assertEqual(self.git(self.repo, 'worktree', 'list', '--porcelain'), before)
+
+    def test_queue_gates_with_a_conventional_trial_merge_subject(self):
+        _, _, own = self.queue_builds()
+        receipt = self.docs.parent/'x-3'/'gates.json'
+        record = json.loads(receipt.read_text())
+        record['gates'][0]['command'] = 'git show -s --format=%s HEAD > "$HOME/trial-subject"'
+        receipt.write_text(json.dumps(record))
+        self.require_conventional_subject()
+        output = self.cli('queue', '--gate')
+        self.assertIn(f"x-3 {own['url']} {own['headRefOid']} ready to merge", output)
+        short = self.git(self.repo, 'rev-parse', '--short', own['headRefOid'])
+        self.assertEqual(f'chore(x-3): trial merge {short} into main',
+                         (self.root/'trial-subject').read_text().strip())
 
     def test_queue_combined_failure(self):
         one, two, own = self.queue_builds(breaks=True)
@@ -3777,7 +3844,7 @@ fi
         self.terms.write_text('[]')
         preview = subprocess.check_output([sys.executable, SCRIPT.with_name('worktree_sweep.py'), self.repo],
                                           env=self.env, cwd=self.repo, text=True)
-        self.assertIn(f'kept {self.tree}: untracked or ignored files', preview)
+        self.assertIn(f"kept {self.tree}: named by an open loop record\n  '.pi/': 1", preview)
         self.terms.write_text(json.dumps(self.terminals))
         local = self.tree / 'notes'
         local.write_text('untracked notes')
@@ -4727,6 +4794,83 @@ class FactoryStageTest(CloseoutTest):
                          [('merge-approval', 'integrate'), ('integrate', 'close-out'), ('close-out', 'end')])
         self.assertTrue(all(s[2] == 'allowed' for s in self.stages()))
         self.assertEqual(json.loads((self.root/'stages').read_text())['x-1'], 'end')
+
+    def merge_started_build(self):
+        Path(self.prepare()).write_text(NONVISUAL)
+        self.launch('start', 'x-1')
+        self.report.write_text('tested')
+        self.launch('review-start', 'x-1')
+        self.cli(*PUBLISH, '--gate', 'true')
+        self.git(self.remote, 'update-ref', 'refs/heads/main', 'feat/demo')
+        self.git(self.tree, 'branch', '--unset-upstream')
+
+    def test_retire_merged_spec_epic_keeps_the_epic_open(self):
+        self.merge_started_build()
+        self.status.write_text('open')
+        self.env.update(PRIMARY_TYPE='epic', TICKET_ROWS=json.dumps([
+            dict(id='x-2', parent='x-1', type='task', status='open'),
+        ]))
+        self.assertEqual(json.loads((self.root/'holds').read_text())['x-1']['waits_on'], URL)
+        self.calls.write_text('')
+
+        self.assertIn('ticket x-1: open for its children', self.cli('retire', 'x-1', '--spec-epic'))
+
+        self.assertEqual(self.status.read_text(), 'open')
+        self.assertEqual(json.loads((self.root/'holds').read_text()), {})
+        self.assertNotIn('docket hold x-1 ', self.calls.read_text())
+        self.assertFalse(self.tree.exists())
+        self.assertFalse(self.git(self.repo, 'branch', '--list', 'feat/demo'))
+        self.assertEqual(json.loads(self.terms.read_text()), [])
+        self.assertEqual([s[:2] for s in self.stages()[-3:]],
+                         [('merge-approval', 'integrate'), ('integrate', 'close-out'), ('close-out', 'end')])
+        self.assertTrue(all(s[2] == 'allowed' for s in self.stages()))
+        self.assertEqual(self.stage_log()[-1]['evidence'], 'retire --spec-epic')
+
+    def test_retire_does_not_infer_spec_provenance_from_epic_children(self):
+        self.merge_started_build()
+        self.status.write_text('open')
+        self.env.update(PRIMARY_TYPE='epic', TICKET_ROWS=json.dumps([
+            dict(id='x-2', parent='x-1', type='task', status='open'),
+        ]))
+
+        out = self.cli(*KEEP, '--waits-on', 'x-2', code=1)
+
+        self.assertIn('hold requires a ready approved ticket', out)
+        self.assertTrue(self.tree.exists())
+        self.assertEqual(self.status.read_text(), 'open')
+        self.assertNotEqual(self.stages()[-1][1], 'end')
+
+    def test_spec_epic_refuses_a_build_without_a_pull_request(self):
+        self.prepare_without_start()
+        self.env.update(PRIMARY_TYPE='epic', TICKET_ROWS=json.dumps([
+            dict(id='x-2', parent='x-1', type='task', status='open'),
+        ]))
+
+        self.assertIn('--spec-epic needs a merged single-ticket build',
+                      self.cli('retire', 'x-1', '--spec-epic', code=2))
+
+        self.assertTrue(self.tree.exists())
+
+    def test_spec_epic_refuses_a_code_ticket(self):
+        self.merge_started_build()
+        self.calls.write_text('')
+
+        self.assertIn('--spec-epic needs an open epic', self.cli('retire', 'x-1', '--spec-epic', code=2))
+
+        self.assertTrue(self.tree.exists())
+        self.assertNotEqual(self.stages()[-1][1], 'end')
+
+    def test_spec_epic_refuses_when_only_unrelated_children_are_open(self):
+        self.merge_started_build()
+        self.calls.write_text('')
+        self.env.update(PRIMARY_TYPE='epic', TICKET_ROWS=json.dumps([
+            dict(id='x-2', parent='x-1', type='task', status='closed'),
+            dict(id='x-3', parent='x-9', type='task', status='open'),
+        ]))
+
+        self.assertIn('--spec-epic needs an unfinished child', self.cli('retire', 'x-1', '--spec-epic', code=2))
+
+        self.assertTrue(self.tree.exists())
 
     def test_retire_records_declared_scores_from_the_first_publish(self):
         self.prepare('--self')

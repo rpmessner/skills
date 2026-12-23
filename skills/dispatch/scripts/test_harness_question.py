@@ -136,6 +136,8 @@ if args == ['get', os.environ['HC_TERMINAL_ID'], '--json']:
     print(json.dumps({'labels': {'role': 'coordinator'}}))
 elif args[:2] == ['ls', '--label'] and args[-1] == '--json':
     print(json.dumps({'terminals': []}))
+elif args == ['ls', '--json']:
+    print(json.dumps({'terminals': [{'address': 't99', 'state': 'live', 'status': 'working'}]}))
 elif args == ['ls', '--all', '--json']:
     print(json.dumps({'terminals': []}))
 elif args[:2] == ['ls', '--all'] and '--label' in args:
@@ -202,6 +204,7 @@ print('openai-codex gpt-6.2-sol 272K')
         )
         self.assertEqual(res_answered.returncode, 0, res_answered.stderr)
         state_answered = json.loads(res_answered.stdout)
+        self.assertEqual(state_answered['needs_attention'], [])
         self.assertEqual(len(state_answered['stale_holds']), 1)
         self.assertEqual(state_answered['stale_holds'][0]['id'], 'demo-1')
         self.assertEqual(state_answered['stale_holds'][0]['reason'], 'Waiting on harness choice')

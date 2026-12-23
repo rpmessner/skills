@@ -779,8 +779,13 @@ def check_publish(a):
                 LAUNCH['note'](record, 'Reviewed', f'{report} at {stamp}')
 
 
+def merge_subject(ticket, source, destination, *, trial=False):
+    action = 'trial merge' if trial else 'merge'
+    return f'chore({ticket}): {action} {source} into {destination}'
+
+
 def merge(a):
-    subject = f'chore({a.ticket}): merge {a.base} into {a.branch}'
+    subject = merge_subject(a.ticket, a.base, a.branch)
     # Invalidate before attempting the merge, including on interruption.
     safe_path(Path.cwd(), a.pr.parent/'gates.json').unlink(missing_ok=True)
     run('git', 'merge', '--no-ff', '-m', subject, a.target, cwd=a.tree)
@@ -813,7 +818,7 @@ def publish_base_refusal(a, reason, *, detail=''):
 def merge_moved_base(a):
     # A fresh gate run is required at the merged head; a reused or carried pass covered the old base.
     a.receipt = None
-    subject = f'chore({a.ticket}): merge {a.base} into {a.branch}'
+    subject = merge_subject(a.ticket, a.base, a.branch)
     merging = subprocess.run(['git', 'merge', '--no-ff', '-m', subject, a.next_base], cwd=a.tree, capture_output=True)
     if merging.returncode:
         # Leave the tree, and its gate pass, where the gates left them: the coordinator syncs and reruns.
@@ -1753,7 +1758,7 @@ def check_retire(a):
     build(a)
     require(a.design_round == a.mockups and (not a.discard_design_branch or a.mockups),
             'use --design-round only and always for a design round')
-    require(a.mockups or a.review or (a.close or a.keep or '').strip(), 'supply a reason')
+    require(a.mockups or a.review or a.spec_epic or (a.close or a.keep or '').strip(), 'supply a reason')
     if a.review:
         a.ask_ids, a.accepted_reviews = research_reviews(a)
     if a.abandon:
@@ -1805,6 +1810,13 @@ def check_retire(a):
         if not a.abandoned_unmerged:
             a.merged_pr = merged_pull(a)
             a.merged_url = a.merged_pr['url']
+    if a.spec_epic:
+        require(not a.unchanged and a.tickets == [a.ticket], '--spec-epic needs a merged single-ticket build')
+        epic = json.loads(output('docket', 'show', a.ticket, '--json'))
+        require(epic.get('type') == 'epic' and epic['status'] != 'closed', '--spec-epic needs an open epic')
+        tickets = json.loads(output('docket', 'ls', '--json'))
+        require(any(row.get('parent') == a.ticket and row['status'] != 'closed' for row in tickets),
+                '--spec-epic needs an unfinished child')
     if os.path.lexists(a.tree):
         clean(a)
     if a.terminal or a.mockups:
@@ -2047,6 +2059,9 @@ def ticket(a):
                 holds = json.loads(output('docket', 'hold', '--list', '--json'))
                 if holds.get(target, {}).get('waits_on') == a.merged_url:
                     run('docket', 'release', target)
+    if a.spec_epic:
+        run('docket', 'check')
+        return
     if a.step or a.question:
         # Check every target before changing any ticket.
         for target in targets:
@@ -2229,9 +2244,11 @@ def remove_branch(a):
         LAUNCH['factory_step'](a.ticket, 'research accepted', reason='owner accepted the research results',
                                evidence=', '.join(a.accepted_reviews), head=a.base_sha if a.unchanged else None)
     if not (a.abandon or a.review):
+        evidence = 'retire --spec-epic' if a.spec_epic else (
+            f'retire --close {a.close}' if a.close else f'retire --keep {a.keep}')
         LAUNCH['factory_step'](a.ticket, 'abandoned' if a.unchanged else 'retired',
                                reason='retired without a pull request' if a.unchanged else 'build retired',
-                               evidence=f"retire --close {a.close}" if a.close else f'retire --keep {a.keep}')
+                               evidence=evidence)
     try:
         loop_record.append_scores(document(a.ticket, 'loop'), a.ticket, a.branch)
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
@@ -2534,11 +2551,16 @@ def gate_tip_merge(a):
     try:
         with trial_tree(a, a.head) as tree:
             try:
-                run('git', 'merge', '--no-ff', '--no-edit', a.target, cwd=tree)
+                subject = merge_subject(a.ticket, a.base, a.branch)
+                run('git', 'merge', '--no-ff', '-m', subject, a.target, cwd=tree)
             except subprocess.CalledProcessError as exc:
+                # Git can leave MERGE_HEAD after commit-msg refuses a clean merge.
+                conflicts = git(tree, 'ls-files', '--unmerged')
                 if Path(git(tree, 'rev-parse', '--absolute-git-dir'), 'MERGE_HEAD').exists():
                     run('git', 'merge', '--abort', cwd=tree)
                 detail = os.fsdecode((exc.stdout or b'') + (exc.stderr or b'')).strip()
+                if not conflicts:
+                    raise ValueError(f'merge commit refused by a hook; nothing was pushed:\n{detail}') from exc
                 raise TipMergeFailure(f'git merge failed:\n{detail}') from exc
             a.merged = git(tree, 'rev-parse', 'HEAD')
             require(git(tree, 'show', '-s', '--format=%P', a.merged) == f'{a.head} {a.target}',
@@ -2584,7 +2606,8 @@ def regate(a):
     path = safe_path(Path.cwd(), a.pr.parent/'gates.json')
     path.unlink(missing_ok=True)  # Even a same-base rerun can fail.
     with trial_tree(a, a.head) as tree:
-        run('git', 'merge', '--no-ff', '--no-edit', a.target, cwd=tree)
+        subject = merge_subject(a.ticket, a.base, a.branch)
+        run('git', 'merge', '--no-ff', '-m', subject, a.target, cwd=tree)
         commit = git(tree, 'rev-parse', 'HEAD')
         tree_id = git(tree, 'rev-parse', 'HEAD^{tree}')
         results = run_gates(a, tree, '', commit)
@@ -2640,8 +2663,10 @@ def candidates(a):
 
 def trial_merge(item, base, commands):
     with trial_tree(item, base) as tree:
+        short = git(tree, 'rev-parse', '--short', item.head)
+        subject = merge_subject(item.ticket, short, item.base, trial=True)
         try:
-            run('git', 'merge', '--no-ff', '--no-edit', item.head, cwd=tree)
+            run('git', 'merge', '--no-ff', '-m', subject, item.head, cwd=tree)
         except subprocess.CalledProcessError as error:
             path = gate_log(item, f'git merge {item.head} into {base}', error)
             raise GateFailure(path, error, 'trial merge failed') from error
@@ -2767,6 +2792,7 @@ def main():
     tip_target.add_argument('--pull', metavar='URL', help='select an open PR with a build loop')
     reason = retire.add_mutually_exclusive_group(required=True)
     reason.add_argument('--close')
+    reason.add_argument('--spec-epic', action='store_true', help='retire a merged spec build whose ticket became the epic')
     reason.add_argument('--design-round', action='store_true', help='keep tickets open after mockups')
     reason.add_argument('--review', action='store_true', help='retire a research build and finish its log after Accept')
     retire.add_argument('--discard-design-branch', action='store_true', help='archive mockups without question or image proof')
@@ -2858,6 +2884,8 @@ def execute(a):
                 result = 'kept closed' if len(detail) == len(a.tickets) else 'kept closed: ' + ', '.join(detail)
             elif effect is ticket and (a.mockups or a.abandon):
                 result = 'kept open'
+            elif effect is ticket and a.spec_epic:
+                result = 'open for its children'
             elif effect is ticket and a.review:
                 if a.ask_ids:
                     result = f"unchanged, waiting on research review ({', '.join(a.ask_ids)})"

@@ -31,7 +31,8 @@ class GoStateTest(unittest.TestCase):
                    published=(), holds=None, other=(), stalled=(), skipped=(), questions=(), steps=(),
                    why=None, board=None, labels=None, peer=None, scope=None, chats=(),
                    reviewed=(), limits=None, preparations=(), capacity=None, read_grants=False,
-                   report_time=None, report_name='report-r2.md', review_files=()):
+                   report_time=None, report_name='report-r2.md', review_files=(),
+                   live_builds=(), live_report_times=None, loop_addresses=None, hc_failure=None):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         subprocess.run(['git', 'init', '-q', temp.name], check=True)
@@ -72,31 +73,60 @@ class GoStateTest(unittest.TestCase):
             review = root / 'builds' / key / name
             review.write_text(text)
             os.utime(review, (modified, modified))
-        if labels is not None:
+        build_labels = {}
+        for key, status, metadata in live_builds:
+            folder = root / 'builds' / key
+            folder.mkdir(parents=True)
+            address = f't{len(terminals)}'
+            terminals.append({'address': address, 'state': 'live', 'status': status})
+            build_labels[address] = {'ticket': key, **metadata}
+            brief = folder / 'brief.md'
+            brief.touch()
+            os.utime(brief, (100, 100))
+            report = folder / report_name
+            modified = (live_report_times or {}).get(key)
+            if modified is not None:
+                report.touch()
+                os.utime(report, (modified, modified))
+            recorded = (loop_addresses or {}).get(key, address)
+            (folder / 'loop.md').write_text(
+                f'- Branch: fix/{key}\n- Terminal: {recorded}\n- Brief: {brief}\n- Report: {report}\n')
+        if labels is not None or builds or live_builds:
             hc = root / 'hc'
             hc.write_text(f'''#!{sys.executable}
 import json,sys,os
 from pathlib import Path
 args = sys.argv[1:]
-if args == ['get','t1','--json']:
+if args == ['get','t91','--json']:
     Path('own').touch(exist_ok=False)
     print(json.dumps(dict(labels={labels!r})))
 elif args == ['ls','--label','role=coordinator','--json']:
-    print(json.dumps(dict(terminals=[dict(address='t2',state='live',cwd=os.getcwd())] if {peer!r} else [])))
-elif args == ['get','t2','--json']:
+    print(json.dumps(dict(terminals=[dict(address='t92',state='live',cwd=os.getcwd())] if {peer!r} else [])))
+elif args == ['get','t92','--json']:
     print(json.dumps(dict(labels=dict(role='coordinator',scope={peer!r}))))
-else: sys.exit(2)
+elif args == ['ls', '--all', '--label', 'role=issue-chat', '--json']:
+    print(json.dumps(dict(terminals=[dict(address=t) for t in {chats!r}])))
+elif args[0] == 'get':
+    if {hc_failure!r} == 'get': sys.exit(2)
+    address = args[1]
+    status = next(row['status'] for row in {terminals!r} if row['address'] == address)
+    row = dict(address=address, state='live', labels={build_labels!r}.get(address, {{}}),
+               status=dict(state='working' if {hc_failure!r} == 'resumed' else status))
+    if {hc_failure!r} == 'missing labels': del row['labels']
+    if {hc_failure!r} == 'missing status': del row['status']
+    print(json.dumps(row))
+else:
+    assert args in (['ls', '--all', '--json'], ['ls', '--json'])
+    if {hc_failure!r} == 'ls': sys.exit(2)
+    rows = {terminals!r}
+    if {hc_failure!r} == 'missing state': del rows[0]['state']
+    if {hc_failure!r} == 'unrelated missing state': del rows[1]['state']
+    if {hc_failure!r} == 'duplicate candidate': rows.append(rows[0])
+    if {hc_failure!r} == 'duplicate unrelated': rows.append(rows[1])
+    print(json.dumps(dict(terminals=rows)))
 ''')
             hc.chmod(0o755)
-        if builds:
-            hc = root / 'hc'
-            hc.write_text(
-                f'#!{sys.executable}\nimport json,sys\n'
-                'if sys.argv[1:] == ["ls", "--all", "--label", "role=issue-chat", "--json"]:\n'
-                f'    print(json.dumps(dict(terminals=[dict(address=t) for t in {chats!r}]))); sys.exit()\n'
-                'assert sys.argv[1:] == ["ls", "--all", "--json"]\n'
-                f'print(json.dumps({{"terminals": {terminals!r}}}))\n')
-            hc.chmod(0o755)
+        if builds or live_builds:
             gh = root / 'gh'
             gh.write_text(
                 f'#!{sys.executable}\nimport json,sys\n'
@@ -157,7 +187,7 @@ else: sys.exit(2)
         env = os.environ.copy()
         env.pop('HC_TERMINAL_ID', None)
         if labels is not None:
-            env['HC_TERMINAL_ID'] = 't1'
+            env['HC_TERMINAL_ID'] = 't91'
         self.root = root
         state = root / 'state' / 'dispatch'
         if limits is not None:
@@ -852,6 +882,121 @@ else: sys.exit(2)
         self.assertEqual(result.returncode, 4, result.stderr)
         self.assertEqual(out, {'pending_instructions': [], 'go_outside_queue': [], 'board': 'empty', 'unreported': [],
                                'stale_holds': [], 'needs_attention': [], 'finished_epics': []})
+
+    def test_stopped_live_build_without_go_wakes_the_coordinator(self):
+        for board in (None, lambda root: board_with_reports(root, [])):
+            with self.subTest(modern=board is not None):
+                result, out = self.run_script([ticket('x-2', 'in_progress')], board=board,
+                                              live_builds=[('x-2', 'done', {})])
+                self.assertEqual(out['needs_attention'], [dict(id='x-2', kind='turn_ended', terminal='t0')])
+                self.assertEqual(out['board'], 'work')
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_only_reports_newer_than_current_brief_suppress_attention(self):
+        ids = ['x-1', 'x-2', 'x-3']
+        for board in (None, lambda root: board_with_reports(root, ['x-3'])):
+            with self.subTest(modern=board is not None):
+                result, out = self.run_script(
+                    [ticket(key, 'in_progress') for key in ids], board=board,
+                    live_builds=[(key, 'idle', {}) for key in ids],
+                    live_report_times={'x-1': 99, 'x-2': 100, 'x-3': 101})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(out['needs_attention'], [dict(id='x-1', kind='turn_ended', terminal='t0'),
+                                                          dict(id='x-2', kind='turn_ended', terminal='t1')])
+                self.assertEqual([row['id'] for row in out['unreported']], ['x-3'])
+
+    def test_only_a_live_matching_build_can_need_attention(self):
+        builds = [('x-1', 'done', {'role': 'issue-chat'}), ('x-2', 'idle', {'scratch': '1'}),
+                  ('x-3', 'done', {'ticket': 'elsewhere-3'}), ('x-4', 'working', {}),
+                  ('x-5', 'done', {}), ('elsewhere-1', 'done', {})]
+        result, out = self.run_script(
+            [ticket(key, 'in_progress') for key, _, _ in builds[:-1]],
+            board=lambda root: board_with_reports(root, []), live_builds=builds,
+            loop_addresses={'x-5': 't99'})
+        self.assertEqual(result.returncode, 4, result.stderr)
+        self.assertEqual(out['needs_attention'], [])
+
+    def test_native_status_and_stalled_rows_account_for_each_build_once(self):
+        builds = [('x-1', 'done', {}), ('x-2', 'blocked', {}), ('x-3', 'error', {}), ('x-4', 'idle', {})]
+        first = dict(id='x-1', kind='turn_ended', terminal='t0')
+        stalled = [dict(id='x-1', accounted=dict(kind='turn_ended', terminal='t0')),
+                   dict(id='x-4', accounted=dict(kind='held'))]
+        for board in (None, lambda root: dict(board_with_reports(root, []), needs_attention=[first])):
+            with self.subTest(modern=board is not None):
+                result, out = self.run_script(
+                    [ticket(key, 'in_progress', GO if key in ('x-1', 'x-4') else None)
+                     for key, _, _ in builds], live_builds=builds, stalled=stalled, board=board)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(out['needs_attention'], [first, dict(id='x-2', kind='build_blocked', terminal='t1'),
+                                                          dict(id='x-3', kind='build_error', terminal='t2')])
+
+    def test_stopped_builds_are_scoped_to_the_coordinator(self):
+        rows = [dict(ticket('x-1', 'open', kind='epic'), parent=None),
+                dict(ticket('x-1.1', 'in_progress'), parent='x-1'),
+                dict(ticket('x-2', 'in_progress'), parent=None)]
+        result, out = self.run_script(rows, board=lambda root: board_with_reports(root, []),
+                                      labels={'role': 'coordinator', 'scope': 'x-1'}, scope='x-1',
+                                      live_builds=[('x-1.1', 'done', {}), ('x-2', 'done', {})])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(out['needs_attention'], [dict(id='x-1.1', kind='turn_ended', terminal='t0')])
+
+    def test_unreadable_or_incomplete_herdr_is_unknown(self):
+        for failure in ('ls', 'missing state', 'get', 'missing labels', 'missing status'):
+            with self.subTest(failure=failure):
+                result, out = self.run_script(
+                    [ticket('x-2', 'in_progress')], board=lambda root: board_with_reports(root, []),
+                    live_builds=[('x-2', 'done', {})], hc_failure=failure)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIsNone(out)
+                self.assertIn('go-state:', result.stderr)
+
+    def test_unknown_native_status_only_matters_for_a_recorded_terminal(self):
+        for status, unrelated, expected in (('done', 'waiting', 0), ('waiting', 'done', 1)):
+            with self.subTest(candidate=status):
+                result, out = self.run_script(
+                    [ticket('x-2', 'in_progress')], board=lambda root: board_with_reports(root, []),
+                    live_builds=[('x-2', status, {}), ('elsewhere-1', unrelated, {})])
+                self.assertEqual(result.returncode, expected, result.stderr)
+                if expected == 1:
+                    self.assertIsNone(out)
+                    self.assertIn('incomplete hc terminal list', result.stderr)
+                else:
+                    self.assertEqual(out['needs_attention'], [dict(id='x-2', kind='turn_ended', terminal='t0')])
+
+    def test_only_duplicate_candidate_addresses_are_unknown(self):
+        for duplicate, expected in (('duplicate unrelated', 0), ('duplicate candidate', 1)):
+            with self.subTest(duplicate=duplicate):
+                result, out = self.run_script(
+                    [ticket('x-2', 'in_progress')], board=lambda root: board_with_reports(root, []),
+                    live_builds=[('x-2', 'done', {}), ('elsewhere-1', 'done', {})], hc_failure=duplicate)
+                self.assertEqual(result.returncode, expected, result.stderr)
+                if expected == 1:
+                    self.assertIsNone(out)
+                else:
+                    self.assertEqual(out['needs_attention'], [dict(id='x-2', kind='turn_ended', terminal='t0')])
+
+    def test_unrelated_row_without_state_still_makes_listing_unknown(self):
+        result, out = self.run_script(
+            [ticket('x-2', 'in_progress')], board=lambda root: board_with_reports(root, []),
+            live_builds=[('x-2', 'done', {}), ('elsewhere-1', 'done', {})],
+            hc_failure='unrelated missing state')
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIsNone(out)
+
+    def test_disconnected_machine_cannot_rule_out_its_recorded_build(self):
+        result, out = self.run_script(
+            [ticket('x-2', 'in_progress')], board=lambda root: board_with_reports(root, []),
+            live_builds=[('x-2', 'done', {})], loop_addresses={'x-2': 'remote/t0'})
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIsNone(out)
+        self.assertIn('incomplete hc terminal list for remote', result.stderr)
+
+    def test_build_that_resumes_during_the_read_does_not_wake_coordinator(self):
+        result, out = self.run_script(
+            [ticket('x-2', 'in_progress')], board=lambda root: board_with_reports(root, []),
+            live_builds=[('x-2', 'done', {})], hc_failure='resumed')
+        self.assertEqual(result.returncode, 4, result.stderr)
+        self.assertEqual(out['needs_attention'], [])
 
     def test_stopped_build_needs_attention_even_outside_ready(self):
         for kind in ('turn_ended', 'build_blocked', 'build_error'):

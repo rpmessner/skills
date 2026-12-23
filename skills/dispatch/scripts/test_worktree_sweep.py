@@ -118,8 +118,12 @@ else:
         (ignored / 'ignored-file').touch()
         unpublished = self.tree('unpublished', legacy=True)
         self.git('commit', '-qm', 'local work', '--allow-empty', cwd=unpublished)
+        (unpublished / '.pi').mkdir()
+        (unpublished / '.pi/session.json').touch()
         live = self.tree('live')
         (live / 'sub').mkdir()
+        (live / '.pi').mkdir()
+        (live / '.pi/session.json').touch()
         self.env['HC_LIST'] = json.dumps([
             dict(address='t2', state='live', cwd=str(self.repo), foreground={'cwd': str(live / 'sub')}),
         ])
@@ -142,6 +146,144 @@ else:
                 self.assertTrue(path.exists())
         self.assertEqual(self.git('rev-parse', 'refs/heads/unpublished'), self.git('rev-parse', 'HEAD', cwd=unpublished))
         self.assertIn('Summary: remove=0 move=0 keep=9', result)
+
+    def test_preview_groups_entries_behind_untracked_keep(self):
+        tree = self.tree('leftovers')
+        (self.repo / '.git/info/exclude').write_text('__pycache__/\nnode_modules/\n')
+        for name in ('src/__pycache__/a.pyc', 'lib/__pycache__/b.pyc', '.pi/session.json',
+                     'node_modules/pkg/index.js', 'scratch/notes.txt', 'scratch/data.txt', 'draft\nname'):
+            path = tree / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+
+        self.assertIn(
+            f'kept {tree}: untracked or ignored files\n'
+            "  '**/__pycache__/': 2\n"
+            "  '.pi/': 1\n"
+            "  'draft\\nname': 1\n"
+            "  'node_modules/': 1\n"
+            "  'scratch/': 2\n",
+            self.sweep(),
+        )
+        self.assertTrue(tree.is_dir())
+
+    def test_disposable_entries_do_not_keep_merged_worktrees(self):
+        self.git('remote', 'add', 'origin', 'git@github.com:rpmessner/docket.git')
+        (self.repo / 'Cargo.toml').touch()
+        self.git('add', 'Cargo.toml')
+        self.git('commit', '-qm', 'Cargo manifest')
+        self.git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+        (self.repo / '.git/info/exclude').write_text('/target/\n__pycache__/\n')
+        cases = (('python', 'src/__pycache__/a.pyc', '**/__pycache__/'),
+                 ('runtime', '.pi/session.json', '.pi/'),
+                 ('cargo', 'target/debug/output', 'target/'))
+        trees = []
+        for name, entry, group in cases:
+            tree = self.tree(name)
+            path = tree / entry
+            path.parent.mkdir(parents=True)
+            path.touch()
+            trees.append((tree, path, group))
+
+        preview = self.sweep()
+        for tree, path, group in trees:
+            with self.subTest(tree=tree.name, mode='preview'):
+                self.assertIn(f'would remove {tree}: merged into the remote base\n  {group!r}: 1', preview)
+                self.assertTrue(path.exists())
+        result = self.sweep('--apply')
+        for tree, _, _ in trees:
+            with self.subTest(tree=tree.name, mode='apply'):
+                self.assertIn(f'removed {tree}: merged into the remote base', result)
+                self.assertFalse(tree.exists())
+
+    def test_unexpected_entries_still_keep_worktrees(self):
+        (self.repo / '.git/info/exclude').write_text('__pycache__/\n')
+        external = self.root / 'external'
+        external.mkdir()
+        sentinel = external / 'saved.pyc'
+        sentinel.write_text('keep me')
+        entries = {}
+        for name, entry in (('mixed', 'draft'), ('nested-pi', 'src/.pi/session.json'),
+                            ('cache-draft', '__pycache__/notes.txt')):
+            path = self.tree(name) / entry
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+            entries[name] = path
+        draft = entries['mixed']
+        (draft.parent / '.pi').mkdir()
+        (draft.parent / '.pi/session.json').touch()
+
+        linked_pi = self.tree('symlink-pi') / '.pi'
+        linked_pi.symlink_to(external, target_is_directory=True)
+        entries['symlink-pi'] = linked_pi
+        linked_bytecode = self.tree('symlink-bytecode') / '__pycache__/link.pyc'
+        linked_bytecode.parent.mkdir()
+        linked_bytecode.symlink_to(sentinel)
+        entries['symlink-bytecode'] = linked_bytecode
+        nested = self.tree('nested-repo') / '__pycache__/embedded'
+        nested.mkdir(parents=True)
+        self.git('init', '-qb', 'main', cwd=nested)
+        (nested / 'draft.pyc').touch()
+        entries['nested-repo'] = nested / 'draft.pyc'
+
+        tracked = self.tree('tracked-pi')
+        (tracked / '.pi').mkdir()
+        (tracked / '.pi/saved.txt').touch()
+        self.git('add', '.pi/saved.txt', cwd=tracked)
+        self.git('commit', '-qm', 'keep Pi file in Git', cwd=tracked)
+        self.git('update-ref', 'refs/remotes/origin/main', self.git('rev-parse', 'HEAD', cwd=tracked))
+        (tracked / '.pi/session.json').touch()
+        entries['tracked-pi'] = tracked / '.pi/session.json'
+
+        result = self.sweep('--apply')
+        for name, path in entries.items():
+            with self.subTest(tree=name):
+                self.assertIn(f'kept {self.container / name}: untracked or ignored files', result)
+                self.assertTrue(path.exists())
+        self.assertTrue((draft.parent / '.pi/session.json').exists())
+        self.assertEqual(sentinel.read_text(), 'keep me')
+
+    def test_target_requires_ignored_root_cargo_output_from_docket(self):
+        self.git('remote', 'add', 'origin', 'https://github.com/rpmessner/docket')
+        exclude = self.repo / '.git/info/exclude'
+        exclude.write_text('/target/\n')
+        no_manifest = self.tree('no-manifest')
+        (no_manifest / 'target').mkdir()
+        (no_manifest / 'target/output').touch()
+        self.assertIn(f'kept {no_manifest}: untracked or ignored files', self.sweep('--apply'))
+        self.assertTrue((no_manifest / 'target/output').exists())
+
+        (self.repo / 'Cargo.toml').touch()
+        self.git('add', 'Cargo.toml')
+        self.git('commit', '-qm', 'Cargo manifest')
+        self.git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+        cargo = self.tree('cargo')
+        (cargo / 'target').mkdir()
+        (cargo / 'target/output').touch()
+        exclude.write_text('')
+        self.assertIn(f'kept {cargo}: untracked or ignored files', self.sweep('--apply'))
+        self.assertTrue((cargo / 'target/output').exists())
+
+        exclude.write_text('target/\n')
+        nested = self.tree('nested-target')
+        (nested / 'src/target').mkdir(parents=True)
+        (nested / 'src/target/output').touch()
+        self.assertIn(f'kept {nested}: untracked or ignored files', self.sweep())
+        self.assertTrue((nested / 'src/target/output').exists())
+
+        self.git('remote', 'set-url', 'origin', 'https://github.com/other/docket.git')
+        self.assertIn(f'kept {cargo}: untracked or ignored files', self.sweep('--apply'))
+        self.assertTrue((cargo / 'target/output').exists())
+
+    def test_migration_preserves_disposable_files(self):
+        tree = self.tree('legacy-with-runtime', legacy=True)
+        self.git('commit', '-qm', 'published work', '--allow-empty', cwd=tree)
+        self.git('update-ref', 'refs/remotes/origin/legacy-with-runtime', self.git('rev-parse', 'HEAD', cwd=tree))
+        (tree / '.pi').mkdir()
+        (tree / '.pi/session.json').write_text('runtime')
+        target = self.container / tree.name
+        self.assertIn(f'moved {tree} -> {target}', self.sweep('--apply', '--move'))
+        self.assertEqual((target / '.pi/session.json').read_text(), 'runtime')
 
     def test_move_requires_apply_and_rewrites_the_recorded_sibling(self):
         legacy = self.tree('legacy build', legacy=True)
