@@ -2,7 +2,7 @@
 id: sk-xr6.76
 title: "A resume recorded done before its hold release cannot be replayed"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-22
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-22
+close_reason: "Merged in PR 331: replaying a done resume finishes its hold release"
+stage: "end"
 ---
 
 ## For you
