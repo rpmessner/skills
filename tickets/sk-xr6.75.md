@@ -2,7 +2,7 @@
 id: sk-xr6.75
 title: "tip-merge commits Git's default merge message, which commit-msg hooks reject"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-22
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-22
+close_reason: "Merged in PR 334: tip-merge commits a conventional merge subject that commit-msg hooks accept"
+stage: "end"
 ---
 
 ## For you
