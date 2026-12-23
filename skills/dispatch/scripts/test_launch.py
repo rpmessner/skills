@@ -1647,6 +1647,54 @@ else:
         self.assertIn('docket.launch=42', run)
         self.assertEqual(run[run.index('--model') + 1], 'openai-codex/gpt-6.2-sol')
 
+    def stopped_step_up_after_confirmed_startup(self):
+        self.park()
+        self.env['MODELS'] = FABLE_LISTING + '\n' + GPT_LISTING
+        self.set_fix_rounds(3)
+        self.slots()
+        self.grants(('demo-1', 'step_up', '2099-01-01T00:00:00Z'))
+        source = self.root/'findings.md'
+        source.write_text('## This round\nFix again.')
+        self.env['GET'] = '{"state":"live","status":{"app":"pi","state":"working"},"turn":0}'
+        self.assertEqual(self.cli('round', 'demo-1', '--from', source).splitlines()[-1], 't10')
+        loop = self.loop.read_text()
+        self.assertIn('- Startup: state=live status=working turn=0\n', loop)
+        self.assertNotIn('- Check launch:', loop)
+        self.assertFalse((self.docs/'report-r2.md').exists())
+        # Keep a different base pin so recovery must honor the round's switch.
+        self.loop.write_text(loop.replace('- Model: anthropic/claude-fable-5-2\n',
+                                          '- Model: openai-codex/gpt-6.2-sol\n', 1))
+        self.log.write_text('')
+        self.env.update(ADDRESS='t11', GET='{"state":"live","status":{"state":"working"},"turn":1}',
+                        READY='[{"id":"demo-1","pickup":"granted"}]')
+        self.enforced_grant('step_up')
+
+    def test_step_up_recovery_uses_credit_mark_after_confirmed_startup(self):
+        self.stopped_step_up_after_confirmed_startup()
+        state = self.root/'state'/'dispatch'
+        state.mkdir(parents=True)
+        (state/'limited.json').write_text(json.dumps({
+            model: {'reason': CREDIT_ERROR, 'until': None} for model in (
+                'anthropic/claude-fable-5-2', 'anthropic/claude-haiku-5-5',
+                'anthropic/claude-sonnet-5-5', 'anthropic/claude-opus-5-5')}))
+        self.assertEqual(self.cli('restart', 'demo-1'), 't11')
+        self.assertIn(['redeem', 'demo-1', 'step_up', '42', '--json'], self.slot_calls())
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertEqual(run[run.index('--model') + 1], 'openai-codex/gpt-6.2-sol')
+        recovery, = [row for row in self.logged() if row.get('event') == 'recovery']
+        self.assertEqual(recovery['outcome'], 'resume')
+        self.assertIn('t10 -> t11', recovery['evidence'])
+
+    def test_step_up_recovery_refuses_unmarked_model_after_confirmed_startup(self):
+        self.stopped_step_up_after_confirmed_startup()
+        before = self.loop.read_bytes()
+        error = self.cli('restart', 'demo-1', code=2)
+        self.assertIn('slot granted to step_up, not resume', error)
+        self.assertEqual(self.loop.read_bytes(), before)
+        self.assertEqual(self.slot_calls(), [])
+        self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
+        self.assertFalse(any(row.get('event') == 'recovery' for row in self.logged()))
+
     def test_failed_step_up_recovery_does_not_retry_on_the_same_brief(self):
         self.stopped_step_up()
         self.env['GET'] = '{"state":"finished","turn":0}'

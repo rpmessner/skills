@@ -1889,11 +1889,14 @@ def stopped_step_up_grant(ticket, fields, raw_fields, head, capacity):
     previous = fields['Terminal'].split()[0]
     if raw_fields.get('Step up recovery') == fields['Brief']:
         raise ValueError(f'{ticket}: step-up recovery already attempted; inspect stopped build: hc get {previous}')
-    # A closed terminal and a missing report do not by themselves prove startup failed.
+    if fields.get('Harness', 'pi') != 'pi' or fields.get('Round HEAD') != head:
+        return None
+    # Pi can report working before the provider refuses its first call.
+    model = fields['Model']
     error = raw_fields.get('Check launch', '')
-    limit_prefix = f'usage limit on {fields["Model"]} at startup ({previous}): '
-    if (fields.get('Harness', 'pi') != 'pi' or fields.get('Round HEAD') != head
-            or not error.startswith((limit_prefix, f'startup unconfirmed for {previous}: '))):
+    startup_failed = error.startswith((f'usage limit on {model} at startup ({previous}): ',
+                                       f'startup unconfirmed for {previous}: '))
+    if not startup_failed and model not in fallback.limits():
         return None
     require_grant(ticket, 'step_up', grant)
     return grant
@@ -2225,7 +2228,7 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
             design_round = design == [DESIGN_ROUND]
             if restart:
                 destination = {} if recovery_grant else {'resume_at': 'design' if design_round else 'build'}
-                reason = ('step-up startup failed; reused its outstanding grant' if recovery_grant
+                reason = ('stopped step-up; reused its outstanding grant' if recovery_grant
                           else 'terminal gone; restarted in the existing worktree')
                 factory_event(ticket, 'recovery', outcome='resume', reason=reason,
                               evidence=f'launch.py restart: {previous} -> {address}', **destination)
