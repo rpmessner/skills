@@ -2,7 +2,7 @@
 id: sk-xr6.77
 title: "go-state misses a stopped build whose ticket has no Go"
 type: bug
-status: in_progress
+status: closed
 priority: 1
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-22
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-22
+close_reason: "Merged in PR 332: go-state raises stopped builds whose ticket has no Go"
+stage: "end"
 ---
 
 ## For you
