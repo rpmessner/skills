@@ -716,14 +716,12 @@ def check_design_image_label(ticket):
     require('design' in record['labels'], f'{ticket} needs the design label to publish images from a live build')
 
 
-def committed_design_image(tree, head, path):
-    entry = git(tree, 'ls-tree', head, '--', path).partition('\t')[0]
-    require(entry, f'missing reviewed PNG at committed HEAD: {path}')
-    mode, kind, blob = entry.split()
-    require(kind == 'blob' and mode in ('100644', '100755'), f'not a regular PNG at committed HEAD: {path}')
-    data = subprocess.check_output(['git', 'cat-file', 'blob', blob], cwd=tree)
-    require(data.startswith(b'\x89PNG\r\n\x1a\n'), f'not a PNG: {path}')
-    return blob.encode('ascii')
+def check_untracked_design_image(tree, path):
+    result = subprocess.run(['git', 'ls-files', '--with-tree=HEAD', '--error-unmatch', '--', path],
+                            cwd=tree, capture_output=True)
+    require(result.returncode != 0, f'{path} is tracked; keep mockups out of the build branch')
+    if result.returncode != 1:
+        result.check_returncode()
 
 
 def check_design_images(a):
@@ -731,9 +729,8 @@ def check_design_images(a):
     require(a.mockups or a.terminal, 'design-images needs a mockups-only design round or a live build')
     require(a.coordinator and a.coordinator == os.getenv('HC_TERMINAL_ID'), 'run from the recorded coordinator terminal')
     check_worktree(a.tree, a.branch)
-    head = git(a.tree, 'rev-parse', 'HEAD')
     require(a.base_sha and re.fullmatch(r'[0-9a-f]{40}', a.base_sha)
-            and git(a.tree, 'merge-base', a.base_sha, head) == a.base_sha, 'invalid prototype base SHA')
+            and git(a.tree, 'merge-base', a.base_sha, 'HEAD') == a.base_sha, 'invalid prototype base SHA')
     report = safe_path(Path.cwd(), a.report)
     require(report.is_file(), f'write the draft design report before publishing: {report}')
     pack = safe_path(Path.cwd(), a.report.parent/'evidence/design-pack.md')
@@ -748,19 +745,17 @@ def check_design_images(a):
                 f'invalid or duplicate reviewed PNG: {name}')
         relative = Path('.pi/design')/name
         path = safe_path(a.tree, relative)
-        if a.mockups:
-            require(path.is_file(), f'missing reviewed PNG: {path}')
-            a.reviewed_pngs[name] = path
-        else:
+        if not a.mockups:
             if match[1] not in checked_labels:
                 check_design_image_label(match[1])
                 checked_labels.add(match[1])
-            a.reviewed_pngs[name] = committed_design_image(a.tree, head, relative.as_posix())
+            check_untracked_design_image(a.tree, relative.as_posix())
+        require(path.is_file(), f'missing reviewed PNG: {path}')
+        a.reviewed_pngs[name] = path
 
 
 def publish_design_images(a):
-    files = ({name: picture_blob(path) for name, path in a.reviewed_pngs.items()}
-             if a.mockups else a.reviewed_pngs)
+    files = {name: picture_blob(path) for name, path in a.reviewed_pngs.items()}
     pin = picture_commit(a.ticket, files)
     repo = output('gh', 'repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner')
     push_pictures(a, pin, files)
