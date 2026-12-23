@@ -4341,6 +4341,8 @@ else:
         self.assertNotIn('bypassPermissions', claude)
         self.assertEqual(claude[5], '--session-id')
         self.assertRegex(claude[6], r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
+        config = json.loads((Path(self.env['HOME']) / '.claude.json').read_text())
+        self.assertEqual(config['projects'][str(self.tree.resolve())], {'hasTrustDialogAccepted': True})
         loop_text = self.loop.read_text()
         self.assertIn('- Restart harness: claude\n', loop_text)
         self.assertIn('- Restart model: claude-haiku-5-5\n', loop_text)

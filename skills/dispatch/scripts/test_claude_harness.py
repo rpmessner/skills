@@ -1,7 +1,9 @@
 """Claude Code builds: the session lookup a resume needs, and how messages reach a live session."""
 import json
 from pathlib import Path
+import subprocess
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -42,6 +44,51 @@ class ClaudeSessionTest(unittest.TestCase):
             raise launch.subprocess.CalledProcessError(3, 'hc')
         with mock.patch.object(launch, 'output', output):
             self.assertIsNone(launch.terminal_session_id('claude', 't9'))
+
+
+class ClaudeTrustTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.main = self.root / 'repo'
+        subprocess.run(['git', 'init', '-q', '-b', 'main', str(self.main)], check=True)
+        subprocess.run(['git', '-C', str(self.main), '-c', 'user.name=T', '-c', 'user.email=t@example.org',
+                        'commit', '-qm', 'base', '--allow-empty'], check=True)
+        self.tree = self.root / 'repo-worktrees' / 'demo-1-build'
+        subprocess.run(['git', '-C', str(self.main), 'worktree', 'add', '-q', '-b', 'b', str(self.tree)], check=True)
+        self.config = self.root / 'config' / '.claude.json'
+        self.config.parent.mkdir()
+        patcher = mock.patch.dict(launch.os.environ, {'CLAUDE_CONFIG_DIR': str(self.config.parent)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_records_only_this_worktree_and_keeps_other_settings(self):
+        other = {'numStartups': 7, 'projects': {'/elsewhere': {'hasTrustDialogAccepted': False, 'x': 1}}}
+        self.config.write_text(json.dumps(other))
+        self.config.chmod(0o600)
+        launch.trust_claude_worktree(self.tree)
+        data = json.loads(self.config.read_text())
+        self.assertEqual(data['numStartups'], 7)
+        self.assertEqual(data['projects']['/elsewhere'], {'hasTrustDialogAccepted': False, 'x': 1})
+        self.assertEqual(data['projects'][str(self.tree)], {'hasTrustDialogAccepted': True})
+        self.assertEqual(self.config.stat().st_mode & 0o777, 0o600)
+
+    def test_creates_config_when_missing_and_is_idempotent(self):
+        launch.trust_claude_worktree(self.tree)
+        before = self.config.read_text()
+        launch.trust_claude_worktree(self.tree)
+        self.assertEqual(self.config.read_text(), before)
+        self.assertEqual(json.loads(before), {'projects': {str(self.tree): {'hasTrustDialogAccepted': True}}})
+
+    def test_refuses_main_checkout_and_odd_config(self):
+        with self.assertRaisesRegex(ValueError, 'main checkout'):
+            launch.trust_claude_worktree(self.main)
+        self.assertFalse(self.config.exists())
+        self.config.write_text('[]')
+        with self.assertRaisesRegex(ValueError, 'unexpected shape'):
+            launch.trust_claude_worktree(self.tree)
+        self.assertEqual(self.config.read_text(), '[]')
 
 
 class ClaudeSendTest(unittest.TestCase):

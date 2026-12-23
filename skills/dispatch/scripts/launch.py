@@ -2099,6 +2099,7 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
             run_cmd = ['agy', '--settings', settings, '--model', model_name,
                        '--dangerously-skip-permissions', '-i', prompt]
         elif harness == 'claude':
+            trust_claude_worktree(tree)
             run_cmd = claude_command(model_name, '--session-id', str(uuid.uuid4()), prompt)
         else:
             run_cmd = ['pi', '--model', model_name, prompt]
@@ -2305,6 +2306,35 @@ def switch_live_model(address, target):
         settled(lambda current, tokens: current == target and 'Bifrost · pinned' in tokens)
 
 
+def claude_config():
+    base = os.environ.get('CLAUDE_CONFIG_DIR')
+    return Path(base) / '.claude.json' if base else Path.home() / '.claude.json'
+
+
+def trust_claude_worktree(tree):
+    """Record Claude Code's folder trust for a build worktree dispatch created (Ryan, 2026-12-23), so the build
+    does not stop on "Trust this folder?". Only this folder's key changes; a main checkout is refused."""
+    tree = Path(tree).resolve()
+    if tree == main_checkout(tree):
+        raise ValueError(f'refusing to record Claude Code trust for a main checkout: {tree}')
+    config = claude_config()
+    try:
+        data = json.loads(config.read_text()) if config.exists() else {}
+    except (OSError, ValueError) as exc:
+        raise ValueError(f'cannot read {config}: {exc}') from exc
+    projects = data.setdefault('projects', {}) if isinstance(data, dict) else None
+    if not isinstance(projects, dict) or not isinstance(projects.setdefault(str(tree), {}), dict):
+        raise ValueError(f'unexpected shape in {config}; not recording trust')
+    if projects[str(tree)].get('hasTrustDialogAccepted') is True:
+        return
+    projects[str(tree)]['hasTrustDialogAccepted'] = True
+    with tempfile.NamedTemporaryFile('w', dir=config.parent, prefix='.claude.json.', delete=False) as staged:
+        json.dump(data, staged, indent=2)
+    if config.exists():
+        os.chmod(staged.name, config.stat().st_mode & 0o777)
+    os.replace(staged.name, config)
+
+
 def claude_command(model, *args):
     # Auto mode (Ryan, 2026-12-23): Claude Code's classifier reviews each action, and the house hooks
     # in the user's settings still run. A blocked action stops the build like any other question.
@@ -2466,6 +2496,7 @@ def resume_session(record, fields, text, scope, model_name, registration, permit
         run_cmd = ['agy', '--settings', settings, '--model', model_name,
                    '--conversation', session_id, '--dangerously-skip-permissions']
     elif harness == 'claude':
+        trust_claude_worktree(tree)
         run_cmd = claude_command(model_name, '--resume', session_id,
                                  *([continuation] if continuation is not None else []))
     else:
