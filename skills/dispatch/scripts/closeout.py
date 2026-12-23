@@ -867,10 +867,15 @@ def lock_build(a):
     lock_build_tickets(a)
 
 
+def publish_lock_path(ticket):
+    require(re.fullmatch(r'[a-zA-Z0-9][\w.-]*', ticket), 'invalid publish ticket')
+    return safe_path(Path.cwd(), Path('.git') / f'dispatch-publish-{ticket}.lock')
+
+
 def lock_build_tickets(a):
     a.gate_locks = []
     for ticket_id in sorted(set(a.tickets)):
-        path = safe_path(Path.cwd(), Path('.git') / f'dispatch-publish-{ticket_id}.lock')
+        path = publish_lock_path(ticket_id)
         lock = a.locks.enter_context(path.open('a+b'))
         fd = lock.fileno()
         require(os.fstat(fd).st_nlink == 1, f'unsafe path: {path}')
@@ -888,8 +893,98 @@ def lock_build_tickets(a):
         a.gate_locks.append(fd)
 
 
+def publish_identity(a):
+    return tuple(a.tickets), a.tree, a.branch
+
+
+def publish_holds():
+    holds = json.loads(output('docket', 'hold', '--list', '--json'))
+    require(isinstance(holds, dict), 'invalid docket hold list')
+    return holds
+
+
+def serial_hold_reason(a, after):
+    return f'Publish queued behind {after}' if after else f'Publishing in Herdr terminal {a.publish_terminal}'
+
+
+def owned_serial_hold(a, hold, after):
+    return (hold.get('reason'), hold.get('waits_on'), hold.get('by')) == (
+        serial_hold_reason(a, after), after or 'rescope', a.publish_terminal)
+
+
+def replace_serial_holds(a, after, *, replacing=None):
+    with ask.checkout_lock():
+        instruct.check_stops(a.tickets)
+        holds = publish_holds()
+        for key in a.tickets:
+            require(key not in holds or (replacing and owned_serial_hold(a, holds[key], replacing)),
+                    f'{key}: resolve the existing hold before serial publishing')
+        # Arm cleanup before writing the first hold, including a partial batch.
+        a.locks.callback(clean_serial_holds, a, after)
+        for key in a.tickets:
+            flags = ('--waits-on', after) if after else ()
+            run('docket', 'hold', key, '--reason', serial_hold_reason(a, after), *flags)
+
+
+def release_serial_holds(a, holds, after):
+    for key in a.queued_build[0]:
+        if owned_serial_hold(a, holds.get(key, {}), after):
+            run('docket', 'release', key)
+            del holds[key]
+
+
+def clean_serial_holds(a, after):
+    with ask.checkout_lock():
+        release_serial_holds(a, publish_holds(), after)
+
+
+def serial_publish(a):
+    terminal = os.environ.get('HC_TERMINAL_ID', '')
+    require(re.fullmatch(r't[0-9a-z]+', terminal), 'serial publish needs a dedicated Herdr terminal')
+    current = json.loads(output('hc', 'get', terminal, '--json'))
+    labels = current.get('labels', {})
+    require(labels.get('publish') == a.ticket and 'ticket' not in labels,
+            f'serial publish needs a dedicated Herdr terminal labelled publish={a.ticket} (no ticket label)')
+    a.publish_terminal = terminal
+
+    with ExitStack() as predecessor:
+        ahead = None
+        if a.after is not None:
+            path = publish_lock_path(a.after)
+            require(path.is_file(), f'{a.after}: no publish lock yet; start the predecessor first')
+            ahead = predecessor.enter_context(path.open('rb'))
+            require(os.fstat(ahead.fileno()).st_nlink == 1, f'unsafe path: {path}')
+        # Admission is serialized; a waiter can only point at an existing
+        # reservation and keeps its own until its publish ends.
+        with git_phase(a):
+            build(a)
+            require(a.after not in a.tickets, 'cannot queue a publish behind its own ticket')
+            waiting = False
+            if ahead is not None:
+                try:
+                    fcntl.flock(ahead, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    waiting = True
+            lock_build_tickets(a)
+            a.queued_build = publish_identity(a)
+        if waiting:
+            replace_serial_holds(a, a.after)
+            print(f'{a.ticket}: waiting to publish after {a.after}', flush=True)
+            fcntl.flock(ahead, fcntl.LOCK_SH)
+        replace_serial_holds(a, None, replacing=a.after if waiting else None)
+
+
+def cancel_serial_publish(signum, _frame):
+    raise SystemExit(128 + signum)
+
+
 def check_gate(a):
-    lock_build(a)
+    reservation = getattr(a, 'queued_build', None)
+    if reservation:
+        build(a)
+        require(publish_identity(a) == reservation, 'build changed while queued; retry publish')
+    else:
+        lock_build(a)
     instruct.check_stops(a.tickets)
     require(a.gate and all(g.strip() for g in a.gate), 'provide at least one --gate')
     clean(a)
@@ -1529,6 +1624,8 @@ def post_pull_request(a):
         require(re.fullmatch(r'https://github.com/[\w.-]+/[\w.-]+/pull/[1-9][0-9]*', url), 'invalid pull URL')
         with ask.checkout_lock():
             holds = json.loads(output('docket', 'hold', '--list', '--json'))
+            if hasattr(a, 'publish_terminal'):
+                release_serial_holds(a, holds, None)
             for target in a.tickets:
                 if target in holds:
                     continue
@@ -2933,6 +3030,9 @@ def main():
     publish = commands.add_parser('publish')
     publish.add_argument('ticket')
     publish.add_argument('--title', required=True)
+    serial = publish.add_mutually_exclusive_group()
+    serial.add_argument('--serial', action='store_true', help='start a recorded publish chain')
+    serial.add_argument('--after', metavar='TICKET', help='record a wait for this publish before starting')
     publish.add_argument('--gate', action='append')
     publish.add_argument('--max-base-moves', type=int, default=DEFAULT_MAX_BASE_MOVES, metavar='N',
                          help='maximum base moves to merge and retest before stopping (default: %(default)s)')
@@ -3022,19 +3122,29 @@ def main():
                 a.details = step_details(a)
             except ValueError as exc:
                 parser.exit(2, f'refused: {exc}\n')
-    with ExitStack() as a.locks:
-        return execute(a)
+    a.serial_publish = a.command == 'publish' and (a.serial or a.after is not None)
+    if not a.serial_publish:
+        with ExitStack() as a.locks:
+            return execute(a)
+    try:
+        with gate_signals(cancel_serial_publish), ExitStack() as a.locks:
+            return execute(a)
+    except (ValueError, OSError, subprocess.SubprocessError) as exc:
+        print(f'failed to clean up serial publish holds: {exc}', file=sys.stderr)
+        return 1
 
 
 def execute(a):
     plan = PLANS[a.command]
+    if a.serial_publish:
+        plan = (serial_publish, *plan)
     index, effect = step(plan, -1, True)
     checkout_phase = None
     while effect:
         try:
             # Keep a consistent checkout across adjacent Git steps. Sync takes
             # its own lock; gates and waits must not retain the checkout.
-            if effect in (queue, hand_over, documents, gates, gate_tip_merge, regate, install, sync_main, ticket,
+            if effect in (serial_publish, queue, hand_over, documents, gates, gate_tip_merge, regate, install, sync_main, ticket,
                           build_previews, try_it_previews, remove_issue_chats, remove_terminals, remove_scratch,
                           pull_request):
                 if checkout_phase:
