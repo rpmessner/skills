@@ -85,6 +85,10 @@ blueprint:
           when: Review passes and the ticket has a user-visible change.
         - stage: publish
           when: Review passes and the ticket has no user-visible change.
+        - stage: prepare
+          when: The owner sends back the research results after the earlier build's resources were retired.
+          x-house:
+            ticketLabel: wayfinder:research
         - stage: close-out
           when: The owner accepts the research results.
           x-house:
@@ -351,6 +355,16 @@ x-runner:
       effects:
         - log_publish
         - start_pr_writer
+    - from: reviewing
+      event: research_sent_back
+      source: owner
+      guard:
+        - research_ticket
+        - research_resources_retired
+      to: briefing
+      effects:
+        - launch_prepare
+        - start_briefer
     - from: reviewing
       event: research_accepted
       source: owner

@@ -4793,6 +4793,11 @@ class FactoryStageTest(CloseoutTest):
         self.by_hand('review', 'close-out')
         self.assertEqual(self.stages()[-1], ('review', 'close-out', 'off-graph'))
 
+    def test_code_ticket_logs_research_prepare_edge_off_graph(self):
+        self.prepare('--self')
+        self.by_hand('review', 'prepare')
+        self.assertEqual(self.stages()[-1], ('review', 'prepare', 'off-graph'))
+
     def accept_research_results(self):
         question, = json.loads(self.env['ANSWERS'])
         question.update(status='answered', answer={'review': {'decision': 'accept', 'comments': []}})
@@ -4848,6 +4853,38 @@ class FactoryStageTest(CloseoutTest):
         before = loop.read_bytes()
         self.cli('retire', 'x-1', '--review')
         self.assertEqual(loop.read_bytes(), before)
+
+    def test_research_sent_back_after_retire_rebuilds_on_graph(self):
+        Path(self.prepare()).write_text(NONVISUAL)
+        self.launch('start', 'x-1')
+        self.report.write_text('Research report for the first build.\n')
+        self.finish_mockup_terminal()
+        self.launch('review-start', 'x-1')
+        self.research_report()
+        self.cli('retire', 'x-1', '--review')
+        self.assertFalse(self.tree.exists())
+        before = self.stages()
+        self.assertEqual(before[-1], ('build', 'review', 'allowed'))
+
+        question, = json.loads(self.env['ANSWERS'])
+        question.update(status='answered', answer={'review': {'decision': 'send_back', 'comments': [
+            {'note': 'notes/research/results.md', 'section': '', 'text': 'Add a source.'},
+        ]}})
+        self.env.update(ANSWERS=json.dumps([question]), SLOT='1')
+        fills = self.root/'fills.md'
+        template = (SCRIPT.parents[1]/'brief-template.md').read_text()
+        fills.write_text(''.join(f'## {heading}\n'
+                                 f'{NONVISUAL.splitlines()[1] if heading == "Design" else heading}\n'
+                                 for heading in re.findall(r'<<FILL: (.*?)>>', template)))
+        go = ('go', 'x-1', '--name', 'x-1-build', '--branch', 'feat/demo', '--worktree', self.tree, '--from', fills)
+        self.assertEqual(self.launch(*go).splitlines()[-1], 't1')
+
+        self.assertEqual(self.stages(), before + [('review', 'prepare', 'allowed'),
+                                                 ('prepare', 'build', 'allowed')])
+        self.assertTrue(all(flag == 'allowed' for _, _, flag in self.stages()))
+        self.assertIn('x-q-results', self.stage_log()[-2]['evidence'])
+        self.assertTrue((self.docs/'brief-r2.md').exists())
+        self.assertEqual(self.report.read_text(), 'Research report for the first build.\n')
 
     def prepare_without_start(self):
         Path(self.prepare()).write_text(NONVISUAL)
