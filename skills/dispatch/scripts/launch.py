@@ -1943,7 +1943,7 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
             if report != document(ticket, 'report'):
                 raise ValueError(f'unexpected report path: {report}')
             if model is not None and not fallback.valid(model):
-                raise ValueError('expected --model provider/model or agy:model')
+                raise ValueError('expected --model provider/model, agy:model or claude:model')
         else:
             registration.enter_context(instruct.checkout_lock())
             if head != (fields.get('Round HEAD') or adopted or fields['Base SHA']):
