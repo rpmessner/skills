@@ -743,8 +743,8 @@ def _existing_hold_recovery(entries, entry):
     return receipts.get(entry['hold_index'])
 
 
-def record_event(ticket, event, *, foreman, reason=None, evidence=None, legacy=False, **details):
-    """Append one event without moving the docket stage. Legacy --event rows lack decision-22 fields."""
+def record_event(ticket, event, *, foreman, reason=None, evidence=None, **details):
+    """Append one event without moving the docket stage."""
     _ticket(ticket)
     graph = stage_graph()
     if event not in graph.events:
@@ -754,12 +754,12 @@ def record_event(ticket, event, *, foreman, reason=None, evidence=None, legacy=F
         raise ValueError(f'unexpected fields for {event}: {", ".join(sorted(unexpected))}')
     fields = {key: _note(key, value) for key, value in details.items()}
     required = ['reason', 'evidence']
-    if event == 'hold' and not legacy:
+    if event == 'hold':
         cause = fields.get('cause')
         if cause is not None and cause not in HOLD_CAUSES:
             raise ValueError(f'unknown hold cause {cause!r}; expected one of {", ".join(HOLD_CAUSES)}')
         required = ['cause', 'state', 'fact']
-    if event == 'recovery' and not legacy:
+    if event == 'recovery':
         outcome = fields.get('outcome')
         if outcome is not None and outcome not in RECOVERY_OUTCOMES:
             raise ValueError(f'unknown recovery outcome {outcome!r}; expected one of {", ".join(RECOVERY_OUTCOMES)}')
@@ -1132,7 +1132,7 @@ def main():
     evt = commands.add_parser('event', help='append a stage-log event')
     evt.add_argument('ticket')
     evt.add_argument('event', nargs='?', help='hold, hold-recovery, recovery, fallback or needs-coordinator')
-    evt.add_argument('--event', dest='legacy_event', help='legacy event syntax')
+    evt.add_argument('--event', dest='legacy_event', help=argparse.SUPPRESS)
     evt.add_argument('--reason')
     evt.add_argument('--evidence')
     evt.add_argument('--foreman', default=os.environ.get('HC_TERMINAL_ID', ''),
@@ -1164,12 +1164,14 @@ def main():
         print(f"{args.ticket}: {entry['from']} -> {entry['to']} ({entry['graph']})")
     elif args.command == 'event':
         if bool(args.event) == bool(args.legacy_event):
-            evt.error('specify an event name, either positional or with --event')
+            evt.error('specify one positional event name')
+        if args.legacy_event in ('hold', 'recovery'):
+            evt.error(f'--event {args.legacy_event} is no longer accepted; use '
+                      f'loop_record.py event {args.ticket} {args.legacy_event}')
         details = {key: getattr(args, key) for keys in EVENT_DETAILS.values() for key in keys
                    if getattr(args, key) is not None}
         entry = record_event(args.ticket, args.event or args.legacy_event, reason=args.reason,
-                             evidence=args.evidence, foreman=args.foreman,
-                             legacy=bool(args.legacy_event) and not details, **details)
+                             evidence=args.evidence, foreman=args.foreman, **details)
         print(f"{args.ticket}: {entry['event']} at {entry['stage']}")
     elif args.command == 'runner':
         entry = record_runner(args.ticket, args.kind, args.fields)
