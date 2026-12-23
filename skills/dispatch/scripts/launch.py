@@ -316,8 +316,7 @@ def send_to_build(address, message, *, harness=None, before_send=None):
         check_agy_editor(address)
     if before_send is not None:
         before_send()
-        args = ['--', message] if message.startswith('-') else [message]
-        return output('hc', 'send', address, *args, timeout=60)
+        return output('hc', 'send', address, message, timeout=60)
     return output('hc', 'send', address, message)
 
 
@@ -2435,6 +2434,8 @@ def resume_send(ticket, source):
     message = source.read_text()
     if not message.strip() or '\0' in message or message.lstrip().startswith('/'):
         raise ValueError('expected a nonempty message, not a slash command')
+    if message.startswith('-'):
+        message = '\n' + message  # Keep a Markdown list from being parsed as hc send options.
     with ask.git_lock(), instruct.checkout_lock(), LaunchPermit(ticket) as permit:
         reconcile_pending(ticket)
         with prepared(ticket, 'send') as (record, fields, _, text, _):

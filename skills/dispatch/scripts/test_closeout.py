@@ -42,7 +42,16 @@ if tool == 'docket' and args[:1] == ['slot']:
         sys.exit(0)
     if args[1] == 'release':
         sys.exit(int(os.getenv('SLOT_RELEASE_EXIT', '0')))
-    sys.exit(0 if os.getenv('SLOT') and args == ['slot', 'self', 'x-1', '--json'] else 2)
+    job = os.getenv('SLOT_JOB', 'new')
+    if os.getenv('SLOT') and args[:5] == ['slot', 'redeem', 'x-1', job, '42']:
+        if args[5:] == ['--self', '--json']:
+            print(json.dumps(dict(ticket='x-1', job='self', id=42, state='running')))
+            sys.exit(0)
+        if args[5:] == ['--json']:
+            print(json.dumps(dict(ticket='x-1', job=job, state='launching',
+                                  launch=dict(ticket='x-1', job=job, id=42))))
+            sys.exit(0)
+    sys.exit(2)
 if tool == 'docket' and args == ['branch', '--json']:
     assert Path.cwd() == root/'demo'
     if os.getenv('PAUSE_BRANCH'):
@@ -193,7 +202,7 @@ elif tool == 'docket':
         asked = calls.exists() and f'slot ask x-1 {job} --json' in calls.read_text().splitlines()
         # A finishing job is granted only after its ask, and only when docket answered granted.
         if os.getenv('SLOT') and (job == 'new' or (asked and '"granted"' in os.getenv('SLOT_REPLY', ''))):
-            capacity['granted'] = [dict(ticket='x-1', job=job, expires='2099-01-01T00:00:00Z')]
+            capacity['granted'] = [dict(ticket='x-1', job=job, id=42, expires='2099-01-01T00:00:00Z')]
         print(json.dumps(capacity))
     elif args == ['message', 'ls', '--json']:
         path = root/'messages'

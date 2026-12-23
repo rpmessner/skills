@@ -2915,13 +2915,13 @@ else:
         self.slots()
         self.grants(('demo-1', 'resume', '2099-01-01T00:00:00Z'))
         source = self.root / 'review follow-up.md'
-        source.write_text('Please check the gate output.\nKeep the existing brief.\n')
+        source.write_text('- Check the gate output.\n- Keep the existing brief.\n')
         self.assertEqual(self.cli('send', 'demo-1', '--from', source), 't9')
         self.assertEqual([c for c in self.calls if c[:3] == ['docket', 'slot', 'redeem']
                           or c[:2] in (['hc', 'label'], ['hc', 'send'], ['hc', 'run'])], [
             ['docket', 'slot', 'redeem', 'demo-1', 'resume', '42', '--json'],
             ['hc', 'label', 't9', 'docket.launch=42'],
-            ['hc', 'send', 't9', 'Please check the gate output.\nKeep the existing brief.\n'],
+            ['hc', 'send', 't9', '\n- Check the gate output.\n- Keep the existing brief.\n'],
         ])
 
     def test_resume_send_label_failure_returns_unused_launch(self):
