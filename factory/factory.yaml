@@ -485,7 +485,8 @@ x-runner:
     # '*' includes interrupts but excludes the initial and end states.
     - from: "*"
       event: abandoned
-      source: owner
+      source: owner # Accepted typed record from `docket instruction list --json`.
+      guard: pending_abandon_for_current_build # Same ticket and current brief/terminal; not already handled.
       to: abandoned
       effects:
         - log_end

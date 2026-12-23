@@ -9,6 +9,8 @@ import unittest
 
 SCRIPT = Path(__file__).resolve().with_name('go-state.py')
 GO = {'by': 'owner', 'at': '2026-12-13T21:47:13Z'}
+ABANDON = dict(id='a-q-0123456789abcdef', kind='abandon', ticket='a-1',
+               reason='Scope changed', acceptance='2026-12-21T12:00:00Z#1', state='pending')
 SEND_BACK = dict(id='a-q-28a5193e18c43196', ticket='a-1', kind='review', status='answered',
                  created='2026-12-20T00:01:06.688957219Z', answered='2026-12-20T01:00:00.123456789Z',
                  answer={'review': {'decision': 'send_back', 'comments': [
@@ -32,11 +34,12 @@ class GoStateTest(unittest.TestCase):
                    why=None, board=None, labels=None, peer=None, scope=None, chats=(),
                    reviewed=(), limits=None, preparations=(), capacity=None, read_grants=False,
                    report_time=None, report_name='report-r2.md', review_files=(),
-                   live_builds=(), live_report_times=None, loop_addresses=None, hc_failure=None):
+                   live_builds=(), live_report_times=None, loop_addresses=None, hc_failure=None,
+                   instructions=()):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         subprocess.run(['git', 'init', '-q', temp.name], check=True)
-        root = Path(temp.name)
+        root = Path(temp.name).resolve()
         if other:
             (root / 'other').mkdir()
             (root / 'config/docket').mkdir(parents=True)
@@ -137,6 +140,8 @@ else:
             gh.chmod(0o755)
         if callable(board):
             board = board(root)
+        if callable(instructions):
+            instructions = instructions(root)
         docket = root / 'docket'
         docket.write_text(
             f'#!{sys.executable}\nimport json,sys\n'
@@ -150,6 +155,12 @@ else:
             'if sys.argv[1:]==["ls","--json"]: print(json.dumps([dict({"body":""}, **t) for t in tickets]))\n'
             'elif sys.argv[1:]==["stalled","--json"]:\n'
             f'    print(json.dumps({{"tickets": {stalled!r}, "skipped": {skipped!r}, **{board or {}!r}}}))\n'
+            'elif sys.argv[1:]==["instruction","list","--json"]:\n'
+            f'    rows = {instructions!r}\n'
+            '    if rows == "legacy": print("error: unknown command \'instruction\'.", file=sys.stderr); sys.exit(2)\n'
+            '    if rows == "failed": print("error: cannot read instructions", file=sys.stderr); sys.exit(2)\n'
+            '    if rows == "unreadable": print("{not json"); sys.exit(0)\n'
+            '    print(json.dumps(rows))\n'
             'elif sys.argv[1:] in (["question","ls","--json"], ["step","list","--json"]):\n'
             '    Path(sys.argv[1]).touch(exist_ok=False)\n'
             f'    rows = {questions!r} if sys.argv[1] == "question" else {steps!r}\n'
@@ -230,6 +241,78 @@ else:
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(out['go_outside_queue'], [])
         self.assertTrue((self.root/'ready').exists())
+
+    def test_pending_abandon_of_current_build_makes_board_work(self):
+        def instructions(root):
+            return [dict(ABANDON, build=dict(brief=str(root/'builds/a-1/brief.md'), terminal='t0'))]
+
+        result, out = self.run_script([], preparations=[('a-1', 'launched')],
+                                      board=board_with_reports(Path.cwd(), []), read_grants=True,
+                                      instructions=instructions)
+        self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
+        self.assertEqual(out['board'], 'work')
+        self.assertEqual(out['pending_abandons'], instructions(self.root))
+        self.assertEqual(out['pending_instructions'], [])
+
+    def test_abandon_only_lists_for_current_pending_typed_record(self):
+        def instructions(root):
+            brief = root/'builds/a-1/brief.md'
+            row = dict(ABANDON, build=dict(brief=str(brief), terminal='t0'))
+            return [dict(row, id='a-q-old-brief', build=dict(brief=str(brief.with_name('brief-r2.md')), terminal='t0')),
+                    dict(row, id='a-q-old-terminal', build=dict(row['build'], terminal='t2')),
+                    dict(row, id='a-q-stale', state='stale'), dict(row, id='a-q-handled', state='handled')]
+
+        ordinary = dict(ticket('a-1', 'open'), body='- 2026-01-01 user: [instruction ordinary] abandon a-1')
+        question = dict(id='a-q-ordinary', ticket='a-1', kind='confirm', status='answered',
+                        ask='Abandon this build?', answer={'text': 'yes'})
+        result, out = self.run_script([ordinary], preparations=[('a-1', 'launched')],
+                                      stalled=[dict(id='a-1', accounted=dict(kind='building'))],
+                                      questions=[question], read_grants=True, instructions=instructions)
+        self.assertEqual(result.returncode, 4, result.stderr)
+        self.assertFalse(out.get('pending_abandons'))
+        self.assertEqual(out['pending_instructions'], [dict(id='ordinary', kind='ordinary', ticket='a-1')])
+
+    def test_abandon_matches_the_effective_restart_terminal(self):
+        def instructions(root):
+            folder = root/'builds/a-1'
+            with (folder/'loop.md').open('a') as loop:
+                loop.write('- Restart: 2026-12-21T11:00:00Z\n- Restart terminal: t5\n')
+            return [dict(ABANDON, id=f'a-q-{terminal}',
+                         build=dict(brief=str(folder/'brief.md'), terminal=terminal))
+                    for terminal in ('t0', 't5')]
+
+        result, out = self.run_script([], preparations=[('a-1', 'launched')],
+                                      read_grants=True, instructions=instructions)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([row['id'] for row in out['pending_abandons']], ['a-q-t5'])
+
+    def test_abandon_list_failure_is_unknown(self):
+        for listing in ('failed', 'unreadable', None, {}, [ABANDON]):
+            with self.subTest(listing=listing):
+                result, out = self.run_script([], read_grants=True, instructions=listing)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIsNone(out)
+                self.assertTrue(result.stderr.startswith('go-state:'), result.stderr)
+
+    def test_old_docket_without_instruction_command_keeps_empty_board(self):
+        result, out = self.run_script([], read_grants=True, instructions='legacy')
+        self.assertEqual(result.returncode, 4, result.stderr)
+        self.assertFalse(out.get('pending_abandons'))
+
+    def test_scoped_coordinator_only_sees_its_own_pending_abandons(self):
+        def instructions(root):
+            return [dict(ABANDON, id=f'a-q-{key}', ticket=key,
+                         build=dict(brief=str(root/'builds'/key/'brief.md'), terminal='t0'))
+                    for key in ('a-1.1', 'a-2.1')]
+
+        rows = [dict(ticket(key, 'open', kind='epic'), parent=None) for key in ('a-1', 'a-2')]
+        rows += [dict(ticket(key, 'in_progress'), parent=key[:3]) for key in ('a-1.1', 'a-2.1')]
+        result, out = self.run_script(rows, board=board_with_reports(Path.cwd(), []),
+                                      labels=dict(role='coordinator', scope='a-1'), scope='a-1',
+                                      preparations=[('a-1.1', 'launched'), ('a-2.1', 'launched')],
+                                      instructions=instructions, read_grants=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([row['ticket'] for row in out['pending_abandons']], ['a-1.1'])
 
     def test_pending_instruction_kinds_on_empty_board(self):
         row = dict(ticket('a-1', 'in_progress'), body=(
@@ -603,6 +686,7 @@ else:
             f'tickets={tickets!r}\n'
             'if sys.argv[1:]==["ls","--json"]: print(json.dumps([dict({"body":""}, **t) for t in tickets]))\n'
             'elif sys.argv[1:]==["stalled","--json"]: print(json.dumps({"tickets":[],"skipped":[]}))\n'
+            'elif sys.argv[1:]==["instruction","list","--json"]: print("[]")\n'
             'elif sys.argv[1:] in (["question","ls","--json"],["step","list","--json"],["ready","--go","--json"],["ready","--json"]):\n'
             '    print("[]")\n'
             'elif sys.argv[1:]==["hold","--list","--json"]: print("{}")\n'
