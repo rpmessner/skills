@@ -70,7 +70,7 @@ This is the coordinator's state machine. `closed` includes cleanup, not just a p
 - An open pull request, question or step is already the ask; to add a different ask, withdraw the open question or step and file one ask covering both. Never add a second ask or an owner hold beside it. A model or harness question holds only the ticket(s) it decides (`docket hold <id> --reason "<plain words>" --waits-on <question id>`); never hold unrelated Go tickets.
 - Never set Go, change build limits or answer for Ryan.
 
-Raise **needs coordinator** to Ryan in the same turn per **Owner asks**; the app's badge alone is insufficient. Forward his answer with `hc send <address> "<answer>"`. Use that same channel for review findings and new instructions. Do not force a send through a permission dialog: read it and obtain the decision first.
+Raise **needs coordinator** to Ryan in the same turn per **Owner asks**; the app's badge alone is insufficient. For a reply that continues a live build on a `resume` grant, put the message in a file and use `launch.py send <ticket> --from <message file>` per [Slots](go-queue.md#slots). Use `hc send <address> "<answer>"` for ordinary replies that do not start a granted turn. Do not force a send through a permission dialog: read it and obtain the decision first.
 
 ## Go queue and wake-ups
 

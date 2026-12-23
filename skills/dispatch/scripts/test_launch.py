@@ -229,36 +229,44 @@ elif name == 'docket' and args[:2] == ['slot', 'redeem']:
         print(os.environ['REDEEM_ERROR'], file=sys.stderr)
         sys.exit(2)
     _, _, ticket, job, identity, *options = args
-    grant, = [g for g in json.loads(os.environ['CAPACITY'])['granted'] if g['ticket'] == ticket]
-    assert job == grant['job'] and identity == str(grant['admission']['id'])
-    pin = dict(grant['admission'])
+    path = Path('granted-capacity')
+    capacity = json.loads(path.read_text() if path.exists() else os.environ['CAPACITY'])
+    grant, = [g for g in capacity['granted'] if g['ticket'] == ticket]
+    assert job == grant['job'] and identity == str(grant['id'])
+    pin = dict(grant.get('admission', {}))
+    if '--self' in options and os.getenv('FAIL_RELEASE_PROBE'):
+        Path('self-slot-taken').touch()
     if os.getenv('EDIT_DESIGN_ON_REDEEM'):
         fills = Path(os.environ['EDIT_DESIGN_ON_REDEEM'])
         fills.write_text(fills.read_text().replace('None: nothing a user sees changes.', 'Design round: mockups only'))
     if os.getenv('REFRESHED_TIP'):
         pin['tip'] = os.environ['REFRESHED_TIP']
-    launch = dict(ticket=ticket, project='demo', job=job, admission=pin)
-    if os.getenv('TRACK_REDEEM'):
-        try:
-            with Path('checked-launch').open('x') as lock:
-                json.dump(dict(launch=launch, self='--self' in options), lock)
-        except FileExistsError:
-            print('grant already consumed', file=sys.stderr)
-            sys.exit(2)
-        if os.getenv('KILL_AT') == 'redeem':
-            os.kill(os.getppid(), signal.SIGKILL)
-    if '--self' in options:
-        print(json.dumps(dict(ticket=ticket, job='self', state='running', admission=pin)))
+    launch = dict(ticket=ticket, project='demo', job=job, id=grant['id'])
+    if pin:
+        launch['admission'] = pin
+    try:
+        with Path('checked-launch').open('x') as lock:
+            json.dump(dict(launch=launch, self='--self' in options), lock)
+    except FileExistsError:
+        print('grant already consumed', file=sys.stderr)
+        sys.exit(2)
+    if os.getenv('KILL_AT') == 'redeem':
+        os.kill(os.getppid(), signal.SIGKILL)
+    if 'REDEEM_REPLY' in os.environ:
+        print(os.environ['REDEEM_REPLY'])
+    elif '--self' in options:
+        print(json.dumps(dict(launch, job='self', state='running')))
     else:
         print(json.dumps(dict(ticket=ticket, job=job, state='launching', launch=launch)))
 elif name == 'docket' and args[:1] == ['slot']:
-    if args[1:2] == ['self'] and os.getenv('FAIL_RELEASE_PROBE'):
-        Path('self-slot-taken').touch()
     print(os.getenv('SLOT_REPLY', '{"state":"granted"}'))
     print(os.getenv('SLOT_ERR', ''), end='', file=sys.stderr)
     if args[1:2] == ['ask'] and 'GRANT_AFTER_ASK' in os.environ:
         Path('granted-capacity').write_text(os.environ['GRANT_AFTER_ASK'])
-    sys.exit(int(os.getenv('SLOT_EXIT', '0')))
+    code = int(os.getenv('SLOT_EXIT', '0'))
+    if not code and args[1] in ('launch-failed', 'release'):
+        Path('checked-launch').unlink(missing_ok=True)
+    sys.exit(code)
 elif name == 'docket' and args == ['capacity', '--json']:
     path = Path('granted-capacity')
     capacity = json.loads(path.read_text() if path.exists() else os.getenv('CAPACITY', '{"running":0,"next":["demo-1"]}'))
@@ -330,6 +338,8 @@ elif name == 'hc' and args[0] == 'keys':
             sys.exit(6)
     Path('typed').write_text(buf)
 elif name == 'hc' and args[0] == 'label':
+    if os.getenv('LABEL_ERROR'):
+        sys.exit(3)
     Path('launch-label').write_text(args[2].split('=')[1])
 elif name == 'hc' and args[0] == 'send':
     if os.getenv('SEND_ERROR'):
@@ -340,6 +350,8 @@ elif name == 'hc' and args[0] == 'send':
         row.update(labels={'ticket':'demo-1','docket.launch': Path('launch-label').read_text()}, turn=5)
         Path('observed-launch').write_text(json.dumps(row))
         os.kill(os.getppid(), signal.SIGKILL)
+    if not os.getenv('TRACK_REDEEM'):
+        Path('checked-launch').unlink(missing_ok=True)
 elif name == 'hc' and args[0] == 'wait' and os.getenv('LIVE'):
     Path('waited').touch()
 elif name == 'hc' and args[0] == 'run':
@@ -350,6 +362,8 @@ elif name == 'hc' and args[0] == 'run':
                                                                 if a.startswith('docket.launch='))})
         Path('observed-launch').write_text(json.dumps(row))
         os.kill(os.getppid(), signal.SIGKILL)
+    if not os.getenv('TRACK_REDEEM'):
+        Path('checked-launch').unlink(missing_ok=True)
     print(json.dumps({'address':os.getenv('ADDRESS','t9')}))
 elif name == 'gh' and args[:2] == ['repo','view']:
     print('trunk')
@@ -1085,8 +1099,8 @@ else:
                    argv=['env', 'DEVSERVE_OWNER=demo-1-build', 'pi', '--model', 'anthropic/claude-opus-5-5'],
                    labels={'ticket': 'demo-1'}, turn=4, status=None)
         self.env.update(ADDRESS='t10', TERMINALS=json.dumps([old]), SLOT='1',
-                        DETAILS=json.dumps({'t9': old, 't10': dict(state='live', turn=0,
-                                                                  status=dict(app='pi', state='idle'))}),
+                        DETAILS=json.dumps({'t9': old, 't10': dict(state='live', turn=1,
+                                                                  status=dict(app='pi', state='working'))}),
                         READ_SCREEN='To resume this session: pi --session saved-pi-session')
         self.grants(('demo-1', 'resume', '2099-01-01T00:00:00Z'))
         encoded = '--' + str(self.tree).lstrip('/').replace('/', '-') + '--'
@@ -1114,11 +1128,12 @@ else:
         run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
         self.assertEqual(run[run.index('--cwd') + 1], str(self.tree))
         self.assertEqual(run[run.index('pi'):],
-                         ['pi', '--model', 'openai-codex/gpt-6.2-sol', '--session', 'saved-pi-session'])
+                         ['pi', '--model', 'openai-codex/gpt-6.2-sol', '--session', 'saved-pi-session',
+                          'Continue the interrupted build from where you stopped. Follow the same brief.'])
+        self.assertIn('docket.launch=42', run)
         self.assert_no_github_credentials(run, 'pi')
         self.assertEqual(self.typed_commands(), [])
-        self.assertEqual([c[2:] for c in self.calls if c[:2] == ['hc', 'send']],
-                         [['t10', 'Continue the interrupted build from where you stopped. Follow the same brief.']])
+        self.assertFalse(any(c[:2] == ['hc', 'send'] for c in self.calls))
         self.assertLess(self.calls.index(['docket', 'slot', 'ask', 'demo-1', 'resume', '--json']), self.calls.index(run))
         self.assertEqual(self.git('rev-parse', 'HEAD', cwd=self.tree), head)
         self.assertEqual(self.git('branch', '--show-current', cwd=self.tree), branch)
@@ -1139,12 +1154,15 @@ else:
         self.assertEqual(self.stages().count(('prepare', 'build', 'allowed')), 1)
         self.assertEqual(self.docket_stage(), 'build')
 
-    def test_fallback_logs_reopened_pi_switch_even_if_continuation_is_refused(self):
+    def test_fallback_keeps_reopened_terminal_even_if_first_turn_errors(self):
         self.finished_pi_build_with_saved_error(CREDIT_ERROR)
-        self.env['SEND_ERROR'] = '1'
-        self.assertIn('returned non-zero exit status 9', self.cli('fallback', 'demo-1', code=2))
+        details = json.loads(self.env['DETAILS'])
+        details['t10']['status']['state'] = 'error'
+        self.env['DETAILS'] = json.dumps(details)
+        self.assertIn('fallback restart unconfirmed', self.cli('fallback', 'demo-1', code=2))
         self.assertEqual(self.events(), [('fallback', 'build')])
         self.assertIn('- Previous terminal: t9\n- Terminal: t10\n', self.loop.read_text())
+        self.assertNotIn(['launch-failed', 'demo-1', '42', '--json'], self.slot_calls())
 
     def test_fallback_refuses_finished_pi_build_with_unrelated_error(self):
         self.finished_pi_build_with_saved_error('401 authentication failure')
@@ -2510,7 +2528,8 @@ else:
     def grants(self, *rows, **capacity):
         self.env['CAPACITY'] = json.dumps({
             'running': 0, 'next': [], **capacity,
-            'granted': [dict(ticket=ticket, job=job, expires=expires) for ticket, job, expires in rows],
+            'granted': [dict(ticket=ticket, job=job, expires=expires, id=identity)
+                        for identity, (ticket, job, expires) in enumerate(rows, 42)],
         })
 
     def enforced_grant(self, job='new', *, tip=None, expires='2099-01-01T00:00:00Z'):
@@ -2536,6 +2555,42 @@ else:
                 self.assertEqual(self.slot_calls(), [['redeem', 'demo-1', 'new', '42', '--json']])
                 self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
                 self.assertNotIn('- Launch:', self.loop.read_text())
+
+    def test_plain_new_start_redeems_before_running_with_launch_label(self):
+        self.prepare()
+        self.fill()
+        self.slots()
+        self.grants(('demo-1', 'new', '2099-01-01T00:00:00Z'))
+        self.assertEqual(self.cli('start', 'demo-1'), 't9')
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        redeem = ['docket', 'slot', 'redeem', 'demo-1', 'new', '42', '--json']
+        self.assertIn(redeem, [c[:8] for c in self.calls])
+        self.assertLess(self.calls.index(redeem), self.calls.index(run))
+        self.assertIn('docket.launch=42', run)
+
+    def test_plain_redeem_refusal_starts_nothing(self):
+        self.prepare()
+        self.fill()
+        self.slots()
+        self.grants(('demo-1', 'new', '2099-01-01T00:00:00Z'))
+        self.env['REDEEM_ERROR'] = 'grant already consumed'
+        self.assertIn('grant already consumed', self.cli('start', 'demo-1', code=2))
+        self.assertEqual(self.slot_calls(), [['redeem', 'demo-1', 'new', '42', '--json']])
+        self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
+
+    def test_plain_redemption_with_wrong_reply_identity_reconciles_on_retry(self):
+        self.prepare()
+        self.fill()
+        self.slots()
+        self.grants(('demo-1', 'new', '2099-01-01T00:00:00Z'))
+        self.env.update(TRACK_REDEEM='1', REDEEM_REPLY=json.dumps(dict(
+            state='launching', launch=dict(ticket='demo-1', job='new', id=43))))
+        self.assertIn('unreadable docket redemption receipt for 42', self.cli('start', 'demo-1', code=2))
+        self.assertIn('docket launch 42 is unresolved', self.cli('start', 'demo-1', code=2))
+        self.assertIn(['hc', 'ls', '--all', '--label', 'docket.launch=42', '--label', 'ticket=demo-1', '--json'],
+                      self.calls)
+        self.assertEqual(self.slot_calls(), [['redeem', 'demo-1', 'new', '42', '--json']])
+        self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
 
     def test_enforced_new_start_carries_redeemed_identity(self):
         self.prepare()
@@ -2613,6 +2668,14 @@ else:
         self.go('--self', '--design', 'none', code=2)
         self.assertEqual(self.slot_calls(), [['redeem', 'demo-1', 'new', '42', '--self', '--json']])
         self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
+
+    def test_plain_self_refuses_wrong_running_identity(self):
+        self.slots()
+        self.grants(('demo-1', 'new', '2099-01-01T00:00:00Z'))
+        self.env['REDEEM_REPLY'] = json.dumps(dict(state='running', ticket='demo-1', job='self', id=43))
+        self.assertIn('unreadable docket redemption receipt for 42', self.go('--self', '--design', 'none', code=2))
+        self.assertEqual(self.slot_calls(), [['redeem', 'demo-1', 'new', '42', '--self', '--json']])
+        self.assertFalse(self.tree.exists())
 
     def test_interrupted_checked_self_reconciles_the_running_redemption(self):
         self.enforced_grant()
@@ -2721,10 +2784,11 @@ else:
         self.assertEqual(self.slot_calls(), [['redeem', 'demo-1', 'new', '42', '--json']])
         self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
 
-    def test_interruption_after_run_reconciles_even_after_docket_consumes_launching(self):
+    def test_interruption_after_plain_run_reconciles_even_after_docket_consumes_launching(self):
         self.prepare()
         self.fill()
-        self.enforced_grant()
+        self.slots()
+        self.grants(('demo-1', 'new', '2099-01-01T00:00:00Z'))
         self.env.update(TRACK_REDEEM='1', KILL_AT='run')
         self.cli('start', 'demo-1', code=-9)
         receipt = json.loads((self.repo / '.git/dispatch-launch-demo-1.json').read_text())
@@ -2845,6 +2909,45 @@ else:
         source.write_text('## This round\nBuild the picked design.')
         return source
 
+    def test_resume_send_redeems_and_labels_before_delivering_file(self):
+        self.live_build('idle')
+        self.env['HC_TERMINAL_ID'] = 't75'  # the build's recorded coordinator
+        self.slots()
+        self.grants(('demo-1', 'resume', '2099-01-01T00:00:00Z'))
+        source = self.root / 'review follow-up.md'
+        source.write_text('Please check the gate output.\nKeep the existing brief.\n')
+        self.assertEqual(self.cli('send', 'demo-1', '--from', source), 't9')
+        self.assertEqual([c for c in self.calls if c[:3] == ['docket', 'slot', 'redeem']
+                          or c[:2] in (['hc', 'label'], ['hc', 'send'], ['hc', 'run'])], [
+            ['docket', 'slot', 'redeem', 'demo-1', 'resume', '42', '--json'],
+            ['hc', 'label', 't9', 'docket.launch=42'],
+            ['hc', 'send', 't9', 'Please check the gate output.\nKeep the existing brief.\n'],
+        ])
+
+    def test_resume_send_label_failure_returns_unused_launch(self):
+        self.live_build('idle')
+        self.env.update(HC_TERMINAL_ID='t75', LABEL_ERROR='1')
+        self.slots()
+        self.grants(('demo-1', 'resume', '2099-01-01T00:00:00Z'))
+        source = self.root / 'message.md'
+        source.write_text('Please continue.')
+        self.cli('send', 'demo-1', '--from', source, code=2)
+        self.assertEqual(self.slot_calls(), [['redeem', 'demo-1', 'resume', '42', '--json'],
+                                             ['launch-failed', 'demo-1', '42', '--json']])
+        self.assertFalse(any(c[:2] == ['hc', 'send'] for c in self.calls))
+
+    def test_resume_send_failure_keeps_uncertain_launch(self):
+        self.live_build('idle')
+        self.env.update(HC_TERMINAL_ID='t75', SEND_ERROR='1', TRACK_REDEEM='1')
+        self.slots()
+        self.grants(('demo-1', 'resume', '2099-01-01T00:00:00Z'))
+        source = self.root / 'message.md'
+        source.write_text('Please continue.')
+        self.cli('send', 'demo-1', '--from', source, code=2)
+        self.assertIn('docket launch 42 is unresolved', self.cli('send', 'demo-1', '--from', source, code=2))
+        self.assertEqual(self.slot_calls(), [['redeem', 'demo-1', 'resume', '42', '--json']])
+        self.assertEqual(sum(c[:2] == ['hc', 'send'] for c in self.calls), 1)
+
     def test_live_after_pick_round_sends_on_existing_grant(self):
         source = self.picked_live_design()
         self.slots()
@@ -2853,7 +2956,7 @@ else:
                         STALLED='{"tickets":[{"id":"demo-1","accounted":{"kind":"waiting_for_slot"}}]}')
 
         self.assertEqual(self.cli('round', 'demo-1', '--from', source).splitlines()[-1], 't9')
-        self.assertEqual(self.slot_calls(), [])
+        self.assertEqual(self.slot_calls(), [['redeem', 'demo-1', 'after_pick', '42', '--json']])
         self.assertEqual([c for c in self.calls if c[:2] in (['hc', 'run'], ['hc', 'send'])],
                          [['hc', 'send', 't9', self.prompt(self.docs/'brief-r2.md')]])
         self.assertEqual(self.stages()[-1], ('design', 'build', 'allowed'))
@@ -2877,9 +2980,10 @@ else:
         source = self.picked_live_design()
         self.slots()
         self.env['GRANT_AFTER_ASK'] = json.dumps(dict(running=1, next=[], granted=[
-            dict(ticket='demo-1', job='after_pick', expires='2099-01-01T00:00:00Z')]))
+            dict(ticket='demo-1', job='after_pick', expires='2099-01-01T00:00:00Z', id=42)]))
         self.assertEqual(self.cli('round', 'demo-1', '--from', source).splitlines()[-1], 't9')
-        self.assertEqual(self.slot_calls(), [['ask', 'demo-1', 'after_pick', '--json']])
+        self.assertEqual(self.slot_calls(), [['ask', 'demo-1', 'after_pick', '--json'],
+                                             ['redeem', 'demo-1', 'after_pick', '42', '--json']])
 
     def test_live_after_pick_round_redeems_after_pick(self):
         source = self.picked_live_design()
@@ -2903,11 +3007,12 @@ else:
         self.live_build('idle')
         self.slots()
         self.env['GRANT_AFTER_ASK'] = ('{"running":0,"granted":[{"ticket":"demo-1","job":"fix_round",'
-                                       '"expires":"2099-01-01T00:00:00Z"}]}')
+                                       '"expires":"2099-01-01T00:00:00Z","id":42}]}')
         source = self.root/'findings.md'
         source.write_text('## This round\nFix the gate.')
         self.assertEqual(self.cli('round', 'demo-1', '--from', source).splitlines()[-1], 't9')
-        self.assertEqual(self.slot_calls(), [['ask', 'demo-1', 'fix_round', '--json']])
+        self.assertEqual(self.slot_calls(), [['ask', 'demo-1', 'fix_round', '--json'],
+                                             ['redeem', 'demo-1', 'fix_round', '42', '--json']])
         self.assertTrue(any(c[:2] == ['hc', 'send'] for c in self.calls))
 
     def test_round_ask_reply_without_capacity_grant_sends_nothing(self):
@@ -2959,7 +3064,7 @@ else:
         source = self.root/'findings.md'
         source.write_text('## This round\nFix the gate.')
         self.assertEqual(self.cli('round', 'demo-1', '--from', source).splitlines()[-1], 't9')
-        self.assertEqual(self.slot_calls(), [])
+        self.assertEqual(self.slot_calls(), [['redeem', 'demo-1', 'fix_round', '42', '--json']])
         self.assertEqual(self.stages()[-2:], [('build', 'review', 'allowed'), ('review', 'correct', 'allowed')])
         self.assertEqual(self.docket_stage(), 'correct')
 
@@ -3066,14 +3171,15 @@ else:
         self.slots()
         self.grants(('demo-1', 'new', '2099-01-01T00:00:00Z'))
         self.go('--self', '--design', 'none')
-        self.assertEqual(self.slot_calls(), [['self', 'demo-1', '--json']])
+        self.assertEqual(self.slot_calls(), [['redeem', 'demo-1', 'new', '42', '--self', '--json']])
 
     def test_self_build_releases_slot_on_failed_claim(self):
         self.slots()
         self.grants(('demo-1', 'new', '2099-01-01T00:00:00Z'))
         self.env.update(TICKET_STATUSES='{"demo-1":"open"}', FAIL_CLAIM='demo-1')
         self.go('--self', '--design', 'none', code=2)
-        self.assertEqual(self.slot_calls(), [['self', 'demo-1', '--json'], ['release', 'demo-1', '--json']])
+        self.assertEqual(self.slot_calls(), [['redeem', 'demo-1', 'new', '42', '--self', '--json'],
+                                             ['release', 'demo-1', '--json']])
 
     def test_self_build_release_probe_failure_does_not_mask_failed_claim(self):
         self.slots()
@@ -4794,14 +4900,14 @@ else:
         self.log.write_text('')
         self.slots()
         self.env['GRANT_AFTER_ASK'] = json.dumps(dict(running=0, next=[], granted=[
-            dict(ticket='demo-1', job='after_pick', expires='2099-01-01T00:00:00Z')]))
+            dict(ticket='demo-1', job='after_pick', expires='2099-01-01T00:00:00Z', id=42)]))
         self.prepare('--from', source)
         self.assertEqual(self.slot_calls(), [ask])
         self.assertIn('<<FILL: Design>>', self.brief.read_text())
         self.assertFalse(any(call[:2] == ['hc', 'run'] for call in self.calls))
         self.cli('fill', 'demo-1', '--from', source)
         self.assertEqual(self.cli('start', 'demo-1'), 't9')
-        self.assertEqual(self.slot_calls(), [ask])
+        self.assertEqual(self.slot_calls(), [ask, ['redeem', 'demo-1', 'after_pick', '42', '--json']])
         self.assertEqual(self.stages()[-1], ('design', 'build', 'allowed'))
 
     def test_split_enforced_after_pick_redeems_at_start_not_prepare(self):
@@ -4829,7 +4935,7 @@ else:
         self.prepare('--from', source)
         self.cli('fill', 'demo-1', '--from', source)
         self.assertEqual(self.cli('start', 'demo-1'), 't9')
-        self.assertEqual(self.slot_calls(), [])
+        self.assertEqual(self.slot_calls(), [['redeem', 'demo-1', 'design_round', '42', '--json']])
 
     def test_real_build_after_a_design_round_logs_design_to_build(self):
         self.retired_loop(('start', 'select'), ('select', 'prepare'), ('prepare', 'design'))
