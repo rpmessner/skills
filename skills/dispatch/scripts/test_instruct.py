@@ -143,9 +143,12 @@ class Instructions(unittest.TestCase):
             '- 2026-12-22 user: [instruction stop-1 seen] Acknowledged.\n'
         )
         self.assertEqual(json.loads(self.cli('status', 'x-1', '--json')), [
-            dict(id='stop-1', kind='stop', status='seen', round='2', terminal='t2', order=3, binding=True),
-            dict(id='resume-1', kind='ordinary', status='recorded', round=None, terminal=None, order=1, binding=None),
-            dict(id='change-1', kind='ordinary', status='recorded', round=None, terminal=None, order=2, binding=None),
+            dict(id='stop-1', kind='stop', status='seen', round='2', terminal='t2',
+                 order=3, created_order=0, binding=True),
+            dict(id='resume-1', kind='ordinary', status='recorded', round=None, terminal=None,
+                 order=1, created_order=1, binding=None),
+            dict(id='change-1', kind='ordinary', status='recorded', round=None, terminal=None,
+                 order=2, created_order=2, binding=None),
         ])
         self.assertEqual(self.calls.read_text().splitlines(), ['docket show x-1 --json'])
 
@@ -165,9 +168,30 @@ class Instructions(unittest.TestCase):
         with self.notes.open('a') as notes:
             notes.write('- 2026-12-22 user: [instruction resume-1 done] Confirmed.\n')
         self.assertEqual(json.loads(self.cli('status', 'x-1', '--json')), [
-            dict(id='stop-1', kind='stop', status='done', round='1', terminal='t2', order=1, binding=False),
-            dict(id='resume-1', kind='resume', status='done', round=None, terminal=None, order=4, binding=None),
+            dict(id='stop-1', kind='stop', status='done', round='1', terminal='t2',
+                 order=1, created_order=0, binding=False),
+            dict(id='resume-1', kind='resume', status='done', round=None, terminal=None,
+                 order=4, created_order=2, binding=None),
         ])
+
+    def test_ticket_status_json_distinguishes_resume_created_before_stop_done(self):
+        stop = '- 2026-12-21 user: [instruction stop-1 stop round 1 terminal t2] Stop.\n'
+        stop_seen = '- 2026-12-21 user: [instruction stop-1 seen] Acknowledged.\n'
+        resume_seen = '- 2026-12-21 user: [instruction resume-1 seen] Acknowledged.\n'
+        done = '- 2026-12-21 user: [instruction stop-1 done] Held.\n'
+        resume = '- 2026-12-21 user: [instruction resume-1] resume x-1\n'
+        acting = '- 2026-12-21 user: [instruction resume-1 acting] Resuming.\n'
+
+        self.notes.write_text('## Notes\n' + stop + stop_seen + done + resume + acting)
+        after_output = self.cli('status', 'x-1', '--json')
+        self.notes.write_text('## Notes\n' + stop + resume + done + resume_seen + acting)
+        before_output = self.cli('status', 'x-1', '--json')
+
+        self.assertNotEqual(after_output, before_output)
+        stop_after, resume_after = json.loads(after_output)
+        stop_before, resume_before = json.loads(before_output)
+        self.assertGreater(resume_after['created_order'], stop_after['order'])
+        self.assertLess(resume_before['created_order'], stop_before['order'])
 
     def test_instruction_status_text_keeps_evidence(self):
         self.notes.write_text(
