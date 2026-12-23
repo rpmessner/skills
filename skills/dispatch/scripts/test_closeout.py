@@ -42,7 +42,16 @@ if tool == 'docket' and args[:1] == ['slot']:
         sys.exit(0)
     if args[1] == 'release':
         sys.exit(int(os.getenv('SLOT_RELEASE_EXIT', '0')))
-    sys.exit(0 if os.getenv('SLOT') and args == ['slot', 'self', 'x-1', '--json'] else 2)
+    job = os.getenv('SLOT_JOB', 'new')
+    if os.getenv('SLOT') and args[:5] == ['slot', 'redeem', 'x-1', job, '42']:
+        if args[5:] == ['--self', '--json']:
+            print(json.dumps(dict(ticket='x-1', job='self', id=42, state='running')))
+            sys.exit(0)
+        if args[5:] == ['--json']:
+            print(json.dumps(dict(ticket='x-1', job=job, state='launching',
+                                  launch=dict(ticket='x-1', job=job, id=42))))
+            sys.exit(0)
+    sys.exit(2)
 if tool == 'docket' and args == ['branch', '--json']:
     assert Path.cwd() == root/'demo'
     if os.getenv('PAUSE_BRANCH'):
@@ -193,7 +202,7 @@ elif tool == 'docket':
         asked = calls.exists() and f'slot ask x-1 {job} --json' in calls.read_text().splitlines()
         # A finishing job is granted only after its ask, and only when docket answered granted.
         if os.getenv('SLOT') and (job == 'new' or (asked and '"granted"' in os.getenv('SLOT_REPLY', ''))):
-            capacity['granted'] = [dict(ticket='x-1', job=job, expires='2099-01-01T00:00:00Z')]
+            capacity['granted'] = [dict(ticket='x-1', job=job, id=42, expires='2099-01-01T00:00:00Z')]
         print(json.dumps(capacity))
     elif args == ['message', 'ls', '--json']:
         path = root/'messages'
@@ -2683,6 +2692,87 @@ No'''
         self.assertFalse((self.docs/'gates.json').exists())
         self.publish()
 
+    def slot_wrapper(self, wait, check):
+        wrapper = self.root/'slot-wrapper.py'
+        wrapper.write_text('''import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+fd = os.environ.pop('HOUSE_GATE_ADMISSION_FD', None)
+if fd is not None:
+    fd = int(fd)
+    os.write(fd, b'waiting\\nprogress gate: position 2\\n')
+if sys.argv[1] == 'hold':
+    while not (Path.home()/'slot-release').exists():
+        time.sleep(.02)
+else:
+    time.sleep(float(sys.argv[1]))
+if fd is not None:
+    os.write(fd, b'acquired\\n')
+    os.close(fd)
+raise SystemExit(subprocess.call(('sh', '-ec', sys.argv[2])))
+''')
+        return shlex.join((sys.executable, str(wrapper), str(wait), check))
+
+    def test_gate_wait_does_not_spend_execution_timeout(self):
+        out = self.cli('gate', 'x-1', '--gate-timeout', '0.8', '--gate',
+                       self.slot_wrapper(1.2, 'true'), timeout=10)
+        self.assertIn('gates feat/demo: ok', out)
+
+    def test_gate_times_out_during_check_after_acquisition(self):
+        check = shlex.join((sys.executable, '-c', '''import sys, time
+print('check stdout\\n' * 12000, flush=True)
+print('check stderr\\n' * 12000, file=sys.stderr, flush=True)
+time.sleep(60)
+'''))
+        out = self.cli('gate', 'x-1', '--gate-timeout', '0.8', '--admission-timeout', '1.2', '--gate',
+                       self.slot_wrapper(.4, check), code=1, timeout=10)
+        self.assertIn('timed out after 0.8 seconds', out)
+        self.assertFalse((self.docs/'gates.json').exists())
+        log = (self.docs/'gate-fail-1.log').read_text()
+        self.assertEqual(log.count('check stdout\n'), 12000)
+        self.assertEqual(log.count('check stderr\n'), 12000)
+
+    def test_gate_admission_timeout_reports_no_slot(self):
+        out = self.cli('gate', 'x-1', '--gate-timeout', '3', '--admission-timeout', '0.8', '--gate',
+                       self.slot_wrapper(1.4, 'true'), code=1, timeout=10)
+        self.assertIn('gate never got a slot within 0.8s', out)
+        self.assertIn('admission timeout', (self.docs/'gate-fail-1.log').read_text())
+        self.assertFalse((self.docs/'gates.json').exists())
+
+    def test_gate_queue_progress_is_live(self):
+        command = self.slot_wrapper('hold', 'echo check-stdout; echo check-stderr >&2')
+        console = self.root/'console'
+        with console.open('wb') as sink, subprocess.Popen(
+                [sys.executable, '-S', SCRIPT, 'gate', 'x-1', '--gate', command],
+                cwd=self.repo, env=self.env, stdout=sink, stderr=sink) as caller:
+            try:
+                deadline = time.monotonic() + 5
+                while 'gate: position 2' not in console.read_text():
+                    self.assertIsNone(caller.poll(), console.read_text())
+                    self.assertLess(time.monotonic(), deadline, 'queue position not printed while waiting')
+                    time.sleep(.01)
+                self.assertIsNone(caller.poll())
+                (self.root/'slot-release').touch()
+                self.assertEqual(caller.wait(timeout=10), 0, console.read_text())
+            finally:
+                if caller.poll() is None:
+                    caller.terminate()
+                    caller.wait(timeout=10)
+        self.assertNotIn('check-stdout', console.read_text())
+        self.assertNotIn('check-stderr', console.read_text())
+
+    def test_gate_closed_admission_pipe_keeps_launch_timeout(self):
+        command = 'exec ' + shlex.join((sys.executable, '-c', '''import os, sys, time
+os.close(int(os.environ['HOUSE_GATE_ADMISSION_FD']))
+print('waiting', file=sys.stderr, flush=True)
+time.sleep(60)
+'''))
+        out = self.cli('gate', 'x-1', '--gate-timeout', '0.8', '--gate', command, code=1, timeout=10)
+        self.assertIn('timed out after 0.8 seconds', out)
+
     def test_gate_timeout_kills_process_group(self):
         command = 'sleep 60 & echo $! > "$HOME/child.pid"; echo before; wait'
         started = time.monotonic()
@@ -2701,6 +2791,19 @@ No'''
         self.assertIn('0.5', log)
         self.assertIn('before', log)
         self.assertIn(command, log)
+
+    def test_legacy_gate_supervisor_argv_preserves_publish_lock(self):
+        command = 'test -z "${HOUSE_GATE_ADMISSION_FD+x}"; echo checked'
+        env = dict(self.env, HOUSE_GATE_ADMISSION_FD='stale')
+        with (self.root/'publish.lock').open('a+b') as lock:
+            args = (sys.executable, '-I', '-S', SCRIPT, '_supervise_gate', str(os.getpid()),
+                    command, str(lock.fileno()))
+            with subprocess.Popen(args, cwd=self.repo, env=env, stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE, pass_fds=(lock.fileno(),)) as supervisor:
+                stdout, stderr = supervisor.communicate(timeout=10)
+            self.assertEqual(os.pread(lock.fileno(), 64, 0), f'{supervisor.pid}\n'.encode('ascii'))
+        self.assertEqual(supervisor.returncode, 0, stderr)
+        self.assertEqual(stdout, b'checked\n')
 
     @unittest.skipUnless(sys.platform == 'linux', 'Linux child subreaper')
     def test_gate_reaps_adopted_zombies_while_running(self):
@@ -2763,11 +2866,12 @@ raise SystemExit(37)
         return state != 'Z'
 
     @contextmanager
-    def running_gate(self):
+    def running_gate(self, *, queued=False):
         # The child ignores TERM and closes its output. Waiting only for the gate
         # shell or its output pipes would miss it.
+        waiting = ('os.write(int(os.environ["HOUSE_GATE_ADMISSION_FD"]), b"waiting\\n"); ' if queued else '')
         child_code = ('import os, signal, time; from pathlib import Path; '
-                      'signal.signal(signal.SIGTERM, signal.SIG_IGN); '
+                      'signal.signal(signal.SIGTERM, signal.SIG_IGN); ' + waiting +
                       '(Path.home()/"pids").write_text(f"{os.getppid()} {os.getpid()}"); time.sleep(60)')
         command = (f'{shlex.quote(sys.executable)} -c {shlex.quote(child_code)} '
                    '</dev/null >/dev/null 2>&1 & wait')
@@ -2813,9 +2917,18 @@ raise SystemExit(37)
         self.assertFalse((self.docs/'gates.json').exists())
         self.cli('gate', 'x-1', '--gate', 'true')
 
+    @unittest.skipUnless(sys.platform == 'linux', 'Linux process lifetime')
+    def test_gate_sigterm_while_queued_reaps_children(self):
+        with self.running_gate(queued=True) as (caller, gate, child):
+            caller.terminate()
+            self.assertEqual(caller.wait(timeout=10), 143)
+            self.wait_for_gate_exit(gate, child)
+        self.assertFalse((self.docs/'gates.json').exists())
+        self.cli('gate', 'x-1', '--gate', 'true')
+
     @unittest.skipUnless(sys.platform == 'linux', 'Linux parent-death signal')
     def test_gate_reports_the_previous_supervisor_after_caller_sigkill(self):
-        with self.running_gate() as (caller, gate, child):
+        with self.running_gate(queued=True) as (caller, gate, child):
             status = Path(f'/proc/{gate}/stat').read_text().rsplit(')', 1)[1].split()
             supervisor = int(status[1])
             caller.kill()
@@ -2872,9 +2985,10 @@ raise SystemExit(37)
         self.assertFalse((self.docs/'gates.json').exists())
 
     def test_gate_timeout_rejects_non_positive(self):
-        for bad in ('0', '-5', 'nan', 'inf', 'abc'):
-            self.assertIn('positive', self.cli('gate', 'x-1', '--gate-timeout', bad, '--gate', 'true', code=2))
-            self.assertIn('positive', self.cli(*PUBLISH, '--gate-timeout', bad, '--gate', 'true', code=2))
+        for flag in ('--gate-timeout', '--admission-timeout'):
+            for bad in ('0', '-5', 'nan', 'inf', 'abc'):
+                self.assertIn(f'{flag} must be a positive', self.cli('gate', 'x-1', flag, bad, '--gate', 'true', code=2))
+                self.assertIn(f'{flag} must be a positive', self.cli(*PUBLISH, flag, bad, '--gate', 'true', code=2))
 
     def test_gate_timeout_sigkills_stubborn_group(self):
         command = 'trap "" TERM; sleep 60 & echo $! > "$HOME/stubborn.pid"; wait'
@@ -5060,6 +5174,11 @@ class FactoryStageTest(CloseoutTest):
         self.by_hand('review', 'close-out')
         self.assertEqual(self.stages()[-1], ('review', 'close-out', 'off-graph'))
 
+    def test_code_ticket_logs_research_prepare_edge_off_graph(self):
+        self.prepare('--self')
+        self.by_hand('review', 'prepare')
+        self.assertEqual(self.stages()[-1], ('review', 'prepare', 'off-graph'))
+
     def accept_research_results(self):
         question, = json.loads(self.env['ANSWERS'])
         question.update(status='answered', answer={'review': {'decision': 'accept', 'comments': []}})
@@ -5115,6 +5234,38 @@ class FactoryStageTest(CloseoutTest):
         before = loop.read_bytes()
         self.cli('retire', 'x-1', '--review')
         self.assertEqual(loop.read_bytes(), before)
+
+    def test_research_sent_back_after_retire_rebuilds_on_graph(self):
+        Path(self.prepare()).write_text(NONVISUAL)
+        self.launch('start', 'x-1')
+        self.report.write_text('Research report for the first build.\n')
+        self.finish_mockup_terminal()
+        self.launch('review-start', 'x-1')
+        self.research_report()
+        self.cli('retire', 'x-1', '--review')
+        self.assertFalse(self.tree.exists())
+        before = self.stages()
+        self.assertEqual(before[-1], ('build', 'review', 'allowed'))
+
+        question, = json.loads(self.env['ANSWERS'])
+        question.update(status='answered', answer={'review': {'decision': 'send_back', 'comments': [
+            {'note': 'notes/research/results.md', 'section': '', 'text': 'Add a source.'},
+        ]}})
+        self.env.update(ANSWERS=json.dumps([question]), SLOT='1')
+        fills = self.root/'fills.md'
+        template = (SCRIPT.parents[1]/'brief-template.md').read_text()
+        fills.write_text(''.join(f'## {heading}\n'
+                                 f'{NONVISUAL.splitlines()[1] if heading == "Design" else heading}\n'
+                                 for heading in re.findall(r'<<FILL: (.*?)>>', template)))
+        go = ('go', 'x-1', '--name', 'x-1-build', '--branch', 'feat/demo', '--worktree', self.tree, '--from', fills)
+        self.assertEqual(self.launch(*go).splitlines()[-1], 't1')
+
+        self.assertEqual(self.stages(), before + [('review', 'prepare', 'allowed'),
+                                                 ('prepare', 'build', 'allowed')])
+        self.assertTrue(all(flag == 'allowed' for _, _, flag in self.stages()))
+        self.assertIn('x-q-results', self.stage_log()[-2]['evidence'])
+        self.assertTrue((self.docs/'brief-r2.md').exists())
+        self.assertEqual(self.report.read_text(), 'Research report for the first build.\n')
 
     def prepare_without_start(self):
         Path(self.prepare()).write_text(NONVISUAL)

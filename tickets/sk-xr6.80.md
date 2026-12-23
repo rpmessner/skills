@@ -2,7 +2,7 @@
 id: sk-xr6.80
 title: "instruct.py status --json so other tools stop copying the instruction note format"
 type: chore
-status: in_progress
+status: closed
 priority: 3
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-22
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-22
+close_reason: "Merged in PR 335: instruct.py status <ticket> --json lists a ticket's instructions"
+stage: "end"
 ---
 
 ## For you

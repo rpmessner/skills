@@ -46,6 +46,20 @@ def drop_edge(frm, to):
     return apply
 
 
+def drop_ticket_label(frm, to):
+    def apply():
+        real = loop_record.stage_graph
+
+        def broken(*args, **kwargs):
+            graph = real(*args, **kwargs)
+            labels = dict(graph.ticket_labels)
+            del labels[frm, to]
+            return graph._replace(ticket_labels=labels)
+        loop_record.stage_graph = broken
+        return lambda: setattr(loop_record, 'stage_graph', real)
+    return apply
+
+
 def drop_abandon_wildcard():
     real = loop_record.stage_graph
 
@@ -84,6 +98,10 @@ MUTANTS = (
     ('MergedTracked', "FACTORY_STEPS loses ('merged', 'integrate')", drop_row(('merged', 'integrate'))),
     ('EndTracked', "FACTORY_STEPS loses ('retired', 'close-out')", drop_row(('retired', 'close-out'))),
     ('OnGraph', 'factory.yaml loses the edge review -> close-out', drop_edge('review', 'close-out')),
+    ('OnGraph', 'factory.yaml loses the edge review -> prepare', drop_edge('review', 'prepare')),
+    ('ResearchPrepareGuarded', 'review -> prepare loses its research label guard', drop_ticket_label('review', 'prepare')),
+    ('StartTracked', 'research revision prepare no longer logs prepare',
+     drop_row(('prepare research revision', 'review'))),
     ('EndTracked', "FACTORY_STEPS loses ('research accepted', 'review')",
      drop_row(('research accepted', 'review'))),
     ('EndTracked', 'research Accept logs end without close-out', set_row(('research accepted', 'review'), ('end',))),

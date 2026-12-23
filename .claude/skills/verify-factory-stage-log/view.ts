@@ -23,6 +23,7 @@ export const state = (v: any) => `${where[v.pos]} | log: ${v.stage}`;
 
 const steps: Record<string, string> = {
   Prepare: "launch.py prepare",
+  PrepareResearchRevision: "launch.py prepare after the owner sends back cleaned-up research",
   SelfStart: "the --self coordinator starts",
   Launch: "launch.py start",
   StartupFailed: "launch.py start cannot confirm startup",

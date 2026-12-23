@@ -360,9 +360,9 @@ def stage_graph(factory_dir=FACTORY_DIR):
         edges[name] = frozenset(_targets(to))
         if isinstance(to, list):
             for edge in to:
-                move = (name, edge['stage'])
-                if move == check_factory.RESEARCH_CLOSE_OUT_EDGE:
-                    ticket_labels[move] = edge['x-house']['ticketLabel']
+                house_edge = edge.get('x-house')
+                if isinstance(house_edge, dict) and isinstance(house_edge.get('ticketLabel'), str):
+                    ticket_labels[name, edge['stage']] = house_edge['ticketLabel']
         for gname, gate in (stage.get('gates') or {}).items():
             if isinstance(gate, dict) and gate.get('x-approval') == 'design':
                 design_gates[name] = gname
