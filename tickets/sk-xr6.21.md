@@ -2,7 +2,7 @@
 id: sk-xr6.21
 title: "Factory edge review → close-out for research tickets"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-22
+close_reason: "Merged in PR 330: research builds get their own edge in the factory and retire"
+stage: "end"
 ---
 
 ## For you
