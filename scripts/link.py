@@ -17,16 +17,6 @@ def main():
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--replace-from", action="append", default=[])
     args = ap.parse_args()
-    if args.apply:
-        sys.path.insert(0, os.path.join(SKILLS, 'dispatch', 'scripts'))
-        import docket_contract
-
-        try:
-            version = docket_contract.check()
-        except docket_contract.ContractError as exc:
-            print(f'link: {exc}', file=sys.stderr)
-            return 1
-
     old_roots = [os.path.realpath(os.path.expanduser(p)) for p in args.replace_from]
     house = sorted(d for d in os.listdir(SKILLS) if os.path.isfile(os.path.join(SKILLS, d, "SKILL.md")))
     actions = []
@@ -65,10 +55,14 @@ def main():
                 os.symlink(src, link)
     print(f"{len(actions)} actions{'' if args.apply else ' (dry run; pass --apply)'}")
     if args.apply:
+        sys.path.insert(0, os.path.join(SKILLS, 'dispatch', 'scripts'))
+        import docket_contract
+
         try:
+            version = docket_contract.check()
             docket_contract.declare(version)
         except docket_contract.ContractError as exc:
-            print(f'link: {exc}', file=sys.stderr)
+            print(f'link: launcher not declared: {exc}', file=sys.stderr)
             return 1
     return 0
 

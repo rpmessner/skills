@@ -23,14 +23,19 @@ class LinkCLI(unittest.TestCase):
         return subprocess.run([sys.executable, ROOT / 'scripts/link.py', *args],
                               env=self.env, capture_output=True, text=True)
 
+    def assert_dispatch_linked(self):
+        for harness in ('.agents', '.claude'):
+            link = self.home / harness / 'skills/dispatch'
+            self.assertTrue(link.is_symlink(), f'missing skill link at {link}')
+            self.assertEqual(link.resolve(), ROOT / 'skills/dispatch')
+
     def test_apply_links_dispatch_and_declares_v1_without_touching_guard(self):
         self.folder.mkdir(parents=True)
         guard = self.folder / 'guard-hook.json'
         guard.write_text('{"version":99}\n')
         result = self.link('--apply')
         self.assertEqual(result.returncode, 0, result.stderr)
-        for harness in ('.agents', '.claude'):
-            self.assertEqual((self.home / harness / 'skills/dispatch').resolve(), ROOT / 'skills/dispatch')
+        self.assert_dispatch_linked()
         declaration = self.folder / 'launcher.json'
         self.assertTrue(declaration.is_file(), f'missing {declaration}')
         executable = (ROOT / 'skills/dispatch/scripts/coordinator-start').resolve(strict=True)
@@ -48,7 +53,7 @@ class LinkCLI(unittest.TestCase):
         self.assertFalse(self.home.exists())
         self.assertFalse((self.root / 'xdg').exists())
 
-    def test_incompatible_docket_does_not_change_installation(self):
+    def test_incompatible_docket_still_links_and_leaves_previous_declaration(self):
         self.folder.mkdir(parents=True)
         launcher = self.folder / 'launcher.json'
         launcher.write_text('{"version":99}\n')
@@ -57,10 +62,19 @@ class LinkCLI(unittest.TestCase):
         self.env['TEST_DOCKET_CONTRACT'] = json.dumps(contract)
         result = self.link('--apply')
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn('unexpected_pickup', result.stderr)
+        self.assert_dispatch_linked()
+        self.assertIn('link: launcher not declared: unknown pickup value(s): unexpected_pickup', result.stderr)
         self.assertEqual(launcher.read_text(), '{"version":99}\n')
-        self.assertFalse((self.home / '.agents').exists())
-        self.assertFalse((self.home / '.claude').exists())
+
+    def test_missing_docket_still_links_without_declaring(self):
+        empty_bin = self.root / 'empty-bin'
+        empty_bin.mkdir()
+        self.env['PATH'] = str(empty_bin)
+        result = self.link('--apply')
+        self.assertNotEqual(result.returncode, 0)
+        self.assert_dispatch_linked()
+        self.assertIn('link: launcher not declared: could not read docket contract --json', result.stderr)
+        self.assertFalse(self.folder.exists())
 
 
 if __name__ == '__main__':
