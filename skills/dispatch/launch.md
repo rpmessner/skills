@@ -17,6 +17,8 @@ python3 "$D/launch.py" go <ticket> --name <ticket-id>-<slug> --branch <branch> [
 python3 "$D/launch.py" round <ticket> --from <findings file>
 # Resume a finished build's own session in a new terminal
 python3 "$D/launch.py" resume <ticket>
+# Continue a live build on a resume grant; the file holds the message.
+python3 "$D/launch.py" send <ticket> --from <message file>
 ```
 
 For a new delegated build or mockup round waiting for a slot, use the same `go` command with reviewed fills now. If `go` stops waiting for a grant, it leaves the filled brief and worktree with no terminal. Keep both and follow [Go queue → Slots](go-queue.md#slots).
@@ -57,11 +59,13 @@ For a first launch, use `docket ready --go --json` to confirm pickup. It may sti
 On a grant notice or your own `docket capacity --json` read, match an unexpired `granted` entry to the primary ticket and job. Follow [Go queue → Slots](go-queue.md#slots) if the grant lapses.
 
 - `new` or `design_round`: docket queues these automatically. For a filled brief, run `python3 "$D/launch.py" start <ticket>`; otherwise run `go` with reviewed fills (or `go --self` for your own build).
-- `fix_round`, `step_up`, `resume` or `after_pick`: the launcher asks for the finishing job. If it waits for a slot, keep the original command and arguments and rerun them on the matching grant: `round` for a fix or step-up, `resume` (or the original `restart` or delegated handoff `start`) to continue a build, or `round` for a live build after a pick (`go` for a new build after a pick).
+- `fix_round`, `step_up`, `resume` or `after_pick`: the launcher asks for the finishing job. If it waits, rerun the same command and arguments on the matching grant. Use `round` for a fix or step-up, `resume` to reopen a finished session, and `send <ticket> --from <message file>` to continue a live build or send review instructions on a `resume` grant. Keep the original `restart` or delegated handoff `start` for their `resume` grants. After a pick, use `round` for a live build or `go` for a new one.
 
-**Enforced grant (`admission` present):** `launch.py` redeems the exact ticket, job and grant ID once. Docket rechecks the target and overlap at redemption. A refusal sends nothing; wait for a current grant. For a new, mockup or after-pick build, the returned tip is the base. If an untouched preparation is behind, run `python3 "$D/launch.py" repin <ticket>` on the current grant, then `start`. `repin` fast-forwards only a clean, unlaunched worktree still at its recorded base and updates the loop and brief. A finishing job on an existing build keeps its HEAD. The terminal carries `docket.launch=<id>` before the start. If the launch is unresolved, follow [Interrupted redemption](recovery.md#interrupted-redemption) before any other launch command.
+`launch.py` redeems every ranked grant using the exact `granted[].job` and `granted[].id`. A refusal starts nothing; wait for a current grant. The terminal carries `docket.launch=<id>` before the start or send. If a launch is unresolved, follow [Interrupted redemption](recovery.md#interrupted-redemption) before any other launch command.
 
-A checked `--self` start uses the same redemption with `--self`; Docket records the start itself. Without `admission`, the legacy flow uses `docket slot self <ticket>` instead. The self slot is released on retire or failed preparation. Before handing it to a worker with `brief` and `start`, run `docket slot release <ticket>`. `start` then asks for a `resume` grant.
+When a grant carries `admission`, Docket rechecks the target and overlap. A new, mockup or after-pick worktree uses the returned tip. If an untouched preparation is behind, run `python3 "$D/launch.py" repin <ticket>` on the current grant, then `start`. `repin` fast-forwards only a clean, unlaunched worktree still at its recorded base and updates the loop and brief. A finishing job on an existing build keeps its HEAD.
+
+A ranked `--self` start redeems with `--self`; Docket records the start itself. The self slot is released on retire or failed preparation. Before handing it to a worker with `brief` and `start`, run `docket slot release <ticket>`. `start` then asks for a `resume` grant.
 
 - **0:** native startup confirmed. Keep the printed address, not the reusable name. Check `hc get <address>` for parent, cwd, labels and `die_with_parent: false`. A null `agent` is normal with the `env` wrapper. Recheck capacity and pickup; launch holds each `--also` ticket against the primary.
 - **2:** refused. On capacity status `parked`, stop silently: no launch, hold or message. Only the owner runs `docket park --owner` or `docket unpark --owner`; never ask for a return. For `turn_ended`, `build_blocked` or `build_error`, never start a second build. Follow **Wake-ups** for `needs_attention` and `skipped`: read the terminal now for a report, question or error; on a provider usage limit run `python3 "$D/launch.py" fallback <ticket>` per `models.md`. Use `go-state.py` to distinguish waits and reviews that offline pickup misses. For a slot refusal, follow [Go queue → Slots](go-queue.md#slots). Otherwise resolve the reported prerequisite before starting.
