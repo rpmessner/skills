@@ -840,6 +840,41 @@ else:
             'worker': 'reviewer', 'path': '~/dev/example/builds/demo-1/review.md', 'outcome': 'pass',
         })
 
+    def test_runner_result_round_trips_with_answerer_metadata(self):
+        digest = '0123456789abcdef' * 4
+        question_id = 'demo-q-0123456789abcdef'
+        for fields in (
+            {'outcome': 'owner', 'digest': digest, 'question_id': question_id},
+            {'outcome': 'answered', 'digest': digest},
+            {'outcome': 'owner', 'question_id': question_id},
+        ):
+            with self.subTest(fields=fields):
+                self.assert_runner_append('result', {
+                    'worker': 'answerer', 'path': '/builds/demo-1/evidence/answer.json', **fields,
+                })
+
+    def test_runner_result_still_accepts_legacy_packed_outcome(self):
+        self.assert_runner_append('result', {
+            'worker': 'answerer', 'path': '/builds/demo-1/evidence/answer.json',
+            'outcome': 'owner:demo-q-0123456789abcdef:' + '0123456789abcdef' * 4,
+        })
+
+    def test_runner_result_refuses_malformed_answerer_metadata_without_appending(self):
+        details = {'worker': 'answerer', 'path': '/builds/demo-1/evidence/answer.json', 'outcome': 'owner'}
+        for field, value, message in (
+            ('digest', 42, 'digest must be str'),
+            ('digest', 'a' * 63, 'digest must be 64 lowercase hex digits'),
+            ('digest', 'A' * 64, 'digest must be 64 lowercase hex digits'),
+            ('digest', 'g' * 64, 'digest must be 64 lowercase hex digits'),
+            ('question_id', 42, 'question_id must be str'),
+            ('question_id', 'demo-s-0123456789abcdef', 'question_id must be a Docket question ID'),
+        ):
+            with self.subTest(field=field, value=value):
+                before = self.loop.read_bytes()
+                error = self.runner_cmd('result', dict(details, **{field: value}), code=2)
+                self.assertIn(message, error)
+                self.assertEqual(self.loop.read_bytes(), before)
+
     def test_runner_relay_receipts_accept_only_their_exact_fields(self):
         details = {'relay_id': 'answerer-7', 'terminal': 't2'}
         self.stage_cmd('select')

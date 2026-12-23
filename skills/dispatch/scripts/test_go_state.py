@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -31,12 +32,16 @@ class GoStateTest(unittest.TestCase):
                    published=(), holds=None, other=(), stalled=(), skipped=(), questions=(), steps=(),
                    why=None, board=None, labels=None, peer=None, scope=None, chats=(),
                    reviewed=(), limits=None, preparations=(), capacity=None, read_grants=False,
-                   report_time=None, report_name='report-r2.md', review_files=(),
+                   report_time=None, report_name='report-r2.md', review_files=(), publishing=(),
                    live_builds=(), live_report_times=None, loop_addresses=None, hc_failure=None):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         subprocess.run(['git', 'init', '-q', temp.name], check=True)
         root = Path(temp.name)
+        for key in publishing:
+            lock = (root/'.git'/f'dispatch-publish-{key}.lock').open('a')
+            self.addCleanup(lock.close)
+            fcntl.flock(lock, fcntl.LOCK_EX)
         if other:
             (root / 'other').mkdir()
             (root / 'config/docket').mkdir(parents=True)
@@ -357,6 +362,17 @@ else:
         self.assertEqual(result.returncode, 4, result.stderr)
         self.assertEqual(out['stale_holds'], [])
         self.assertEqual(out['unreported'], [])
+
+    def test_old_publish_queue_hold_only_stales_if_the_waiter_is_gone(self):
+        reason = 'Publish queued behind a-1'
+        rows = [dict(id=key, accounted=dict(kind='held', reason=reason)) for key in ('a-2', 'a-3')]
+        board = dict(board='empty', stale_holds=[], finished_epics=[], go_outside_queue=[],
+                     needs_design=[], needs_attention=[], skipped_builds=[], unreported=[], tickets=rows)
+        stamp = (datetime.now(timezone.utc) - timedelta(minutes=90)).isoformat()
+        holds = {row['id']: dict(at=stamp, reason=reason, waits_on='a-1') for row in rows}
+        result, out = self.run_script([], board=board, holds=holds, publishing=['a-2'])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(out['stale_holds'], [dict(id='a-3', reason=reason, age_minutes=90)])
 
     def test_old_parked_repo_hold_does_not_go_stale(self):
         project = '/projects/library'

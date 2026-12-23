@@ -28,6 +28,7 @@ VERDICT = textwrap.dedent(f'''\
 
     Review prose is not part of the wire record.
 ''')
+RELAY_TARGET = {'address': 't42', 'cwd': '/builds/demo-1', 'pid': 121, 'created_ms': 1760000000000}
 FINDING = textwrap.dedent('''\
     findings:
       - severity: important
@@ -168,6 +169,42 @@ class ValidateResultTest(unittest.TestCase):
                           '"reason":"Resolved the hold","evidence":"See the hold record"}')
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('duplicate', result.stderr)
+
+    def test_answerer_packet_round_trips_structured_relay_target(self):
+        data = {
+            'ticket': 'demo-1', 'round': 2, 'head': HEAD,
+            'result': '/repo/builds/demo-1/evidence/runner-answerer-2-result.md',
+            'question': 'Which parser should I use?',
+            'inputs': ['/repo/builds/demo-1/brief.md', '/repo/tickets/demo-1.md'],
+            'relay_target': RELAY_TARGET,
+        }
+        result = self.cli('answerer-packet', json.dumps(data))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), data)
+
+    def test_answerer_packet_refuses_missing_relay_target_fields(self):
+        for field in RELAY_TARGET:
+            with self.subTest(field=field):
+                target = {key: value for key, value in RELAY_TARGET.items() if key != field}
+                result = self.cli('answerer-packet', json.dumps({'relay_target': target}))
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertEqual(result.stdout, '')
+                self.assertIn(f'relay_target.{field}', result.stderr)
+
+    def test_answerer_packet_refuses_malformed_relay_targets(self):
+        cases = [([], 'answerer packet'), ({}, 'relay_target'), ({'relay_target': []}, 'relay_target')]
+        for field, value in [('address', 42), ('address', ''), ('cwd', ['absolute']),
+                             ('cwd', 'relative/path'), ('pid', True), ('pid', 0),
+                             ('created_ms', '1760000000000'), ('created_ms', -1), ('created_ms', 1.0),
+                             ('extra', 'unexpected')]:
+            label = 'unexpected field' if field == 'extra' else f'relay_target.{field}'
+            cases.append(({'relay_target': dict(RELAY_TARGET, **{field: value})}, label))
+        for data, error in cases:
+            with self.subTest(data=data):
+                result = self.cli('answerer-packet', json.dumps(data))
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertEqual(result.stdout, '')
+                self.assertIn(error, result.stderr)
 
     def test_accepts_each_answerer_outcome(self):
         for data in [

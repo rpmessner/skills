@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate a factory runner verdict, recovery or answerer result and print its JSON record."""
+"""Validate a factory runner result or answerer packet and print its JSON record."""
 import argparse
 import json
 from pathlib import Path
@@ -135,6 +135,22 @@ def read_answerer(text):
     return data
 
 
+def read_answerer_packet(text):
+    data = json.loads(text, object_pairs_hook=unique_object, parse_constant=reject_constant)
+    require(isinstance(data, dict), 'answerer packet must be a JSON object')
+    target = data.get('relay_target')
+    require(isinstance(target, dict), 'relay_target must be a JSON object')
+    text_field(target, 'address', 'relay_target.')
+    cwd = text_field(target, 'cwd', 'relay_target.')
+    require('\0' not in cwd and Path(cwd).is_absolute(), 'relay_target.cwd must be an absolute path')
+    for field in ('pid', 'created_ms'):
+        value = target.get(field)
+        require(type(value) is int and value > 0, f'relay_target.{field} must be a positive integer')
+    extra = target.keys() - {'address', 'cwd', 'pid', 'created_ms'}
+    require(not extra, f'relay_target has unexpected field(s): {", ".join(map(repr, sorted(extra)))}')
+    return data
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     kinds = parser.add_subparsers(dest='kind', required=True)
@@ -145,6 +161,8 @@ def main():
     recovery.add_argument('file', type=Path)
     answerer = kinds.add_parser('answerer', help='read a JSON answerer record')
     answerer.add_argument('file', type=Path)
+    packet = kinds.add_parser('answerer-packet', help='read a JSON answerer packet')
+    packet.add_argument('file', type=Path)
     args = parser.parse_args()
     try:
         text = args.file.read_text(encoding='utf-8')
@@ -152,8 +170,10 @@ def main():
             data = read_verdict(text, args.head)
         elif args.kind == 'recovery':
             data = read_recovery(text)
-        else:
+        elif args.kind == 'answerer':
             data = read_answerer(text)
+        else:
+            data = read_answerer_packet(text)
     except (OSError, ValueError) as exc:
         print(f'{args.file}: {exc}', file=sys.stderr)
         return 1
