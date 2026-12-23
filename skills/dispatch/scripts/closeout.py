@@ -16,6 +16,7 @@ import os
 from pathlib import Path
 import re
 import runpy
+import selectors
 import shlex
 import shutil
 import signal
@@ -42,6 +43,8 @@ clean_runtime_dirs = LAUNCH['clean_runtime_dirs']
 FOOTER = '🤖 Generated with [Claude Code](https://claude.com/claude-code)'
 TRAILER = 'Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>'
 DEFAULT_GATE_TIMEOUT = 1800
+DEFAULT_ADMISSION_TIMEOUT = 7200
+GATE_ADMISSION_FD = 'HOUSE_GATE_ADMISSION_FD'
 CLOSEOUT_GIT_LOCK_TIMEOUT = 180
 GATE_KILL_GRACE = 2
 DEFAULT_MAX_BASE_MOVES = 3
@@ -122,7 +125,7 @@ def kill_gate_children(gate):
         time.sleep(.025)
 
 
-def supervise_gate(parent, command, locks):
+def supervise_gate(parent, command, locks, *, admission_fd=None):
     # This process sits outside both the caller and gate groups so it can
     # finish cancellation even when the caller's whole group is killed.
     cancelled = None
@@ -150,7 +153,16 @@ def supervise_gate(parent, command, locks):
         # evidence even if we finish cleaning up before the next invocation.
         for fd in locks:
             os.write(fd, f'{os.getpid()}\n'.encode('ascii'))
-        with subprocess.Popen(('sh', '-ec', command), start_new_session=True) as gate:
+        env = os.environ.copy()
+        env.pop(GATE_ADMISSION_FD, None)
+        pass_fds = ()
+        if admission_fd is not None:
+            env[GATE_ADMISSION_FD] = str(admission_fd)
+            pass_fds = (admission_fd,)
+        with subprocess.Popen(('sh', '-ec', command), start_new_session=True,
+                              env=env, pass_fds=pass_fds) as gate:
+            if admission_fd is not None:
+                os.close(admission_fd)
             state, deadline = 'running', None
             while state != 'done':
                 if linux:
@@ -180,10 +192,63 @@ def supervise_gate(parent, command, locks):
         return gate.returncode if gate.returncode >= 0 else 128 - gate.returncode
 
 
-def run_gate(command, cwd, timeout, locks):
+ADMISSION_TRANSITIONS = {
+    ('launch', b'waiting'): ('queued', 'admission'),
+    ('queued', b'progress'): ('queued', 'show'),
+    ('queued', b'acquired'): ('running', 'execution'),
+}
+
+
+def admission_step(state, event):
+    return ADMISSION_TRANSITIONS.get((state, event), (state, None))
+
+
+class GateAdmissionTimeout(subprocess.TimeoutExpired):
+    def __str__(self):
+        return f'gate never got a slot within {format_timeout(self.timeout)}'
+
+
+def capture_gate(proc, admission, args, timeout, admission_timeout):
+    state, phase = 'launch', 'execution'
+    limits = {'admission': admission_timeout, 'execution': timeout}
+    failures = {'admission': GateAdmissionTimeout, 'execution': subprocess.TimeoutExpired}
+    deadline = time.monotonic() + timeout
+    stdout, stderr = bytearray(), bytearray()
+    output = {proc.stdout.fileno(): stdout, proc.stderr.fileno(): stderr}
+    pending = b''
+    with selectors.DefaultSelector() as ready:
+        for fd in (*output, admission):
+            ready.register(fd, selectors.EVENT_READ)
+        # An unwrapped command may leave the inherited admission FD open in a descendant.
+        while output.keys() & ready.get_map().keys():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise failures[phase](args, limits[phase], bytes(stdout), bytes(stderr))
+            for key, _ in ready.select(remaining):
+                chunk = os.read(key.fd, 32768)
+                if not chunk:
+                    ready.unregister(key.fd)
+                elif key.fd in output:
+                    output[key.fd].extend(chunk)
+                else:
+                    *lines, pending = (pending + chunk).split(b'\n')
+                    for line in lines:
+                        progress = line.startswith(b'progress ')
+                        state, effect = admission_step(state, b'progress' if progress else line)
+                        if effect == 'show' and progress:
+                            print(os.fsdecode(line[len(b'progress '):]), file=sys.stderr, flush=True)
+                        elif effect in limits:
+                            phase = effect
+                            deadline = time.monotonic() + limits[phase]
+    proc.wait()
+    return bytes(stdout), bytes(stderr)
+
+
+def run_gate(command, cwd, timeout, locks, *, admission_timeout):
     args = ('sh', '-ec', command)
+    read_fd, write_fd = os.pipe()
     supervisor = (sys.executable, '-I', '-S', str(SCRIPTS/'closeout.py'),
-                  '_supervise_gate', str(os.getpid()), command, *map(str, locks))
+                  '_supervise_gate_admission', str(os.getpid()), command, str(write_fd), *map(str, locks))
     proc = cancelled = None
 
     def cancel(signum, _frame):
@@ -193,23 +258,29 @@ def run_gate(command, cwd, timeout, locks):
             if proc is not None:
                 proc.send_signal(signum)
 
-    with gate_signals(cancel):
+    with os.fdopen(read_fd, 'rb') as admission, os.fdopen(write_fd, 'wb') as sender, gate_signals(cancel):
         with subprocess.Popen(supervisor, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                              start_new_session=True, pass_fds=locks) as proc:
+                              start_new_session=True, pass_fds=(*locks, write_fd)) as proc:
+            sender.close()
             if cancelled:
                 proc.send_signal(cancelled)
             timed_out = None
             try:
-                stdout, stderr = proc.communicate(timeout=timeout)
+                stdout, stderr = capture_gate(proc, admission.fileno(), args, timeout, admission_timeout)
             except subprocess.TimeoutExpired as exc:
                 timed_out = exc
                 proc.terminate()
                 stdout, stderr = proc.communicate()
+                exc.output += stdout
+                exc.stderr += stderr
+            except BaseException:
+                proc.terminate()
+                raise
             if proc.returncode >= 0:
                 for fd in locks:
                     os.ftruncate(fd, 0)
             if timed_out and not cancelled:
-                raise subprocess.TimeoutExpired(args, timeout, output=stdout, stderr=stderr) from timed_out
+                raise timed_out
     if cancelled:
         raise SystemExit(128 + cancelled)
     if proc.returncode:
@@ -796,10 +867,15 @@ def lock_build(a):
     lock_build_tickets(a)
 
 
+def publish_lock_path(ticket):
+    require(re.fullmatch(r'[a-zA-Z0-9][\w.-]*', ticket), 'invalid publish ticket')
+    return safe_path(Path.cwd(), Path('.git') / f'dispatch-publish-{ticket}.lock')
+
+
 def lock_build_tickets(a):
     a.gate_locks = []
     for ticket_id in sorted(set(a.tickets)):
-        path = safe_path(Path.cwd(), Path('.git') / f'dispatch-publish-{ticket_id}.lock')
+        path = publish_lock_path(ticket_id)
         lock = a.locks.enter_context(path.open('a+b'))
         fd = lock.fileno()
         require(os.fstat(fd).st_nlink == 1, f'unsafe path: {path}')
@@ -817,8 +893,98 @@ def lock_build_tickets(a):
         a.gate_locks.append(fd)
 
 
+def publish_identity(a):
+    return tuple(a.tickets), a.tree, a.branch
+
+
+def publish_holds():
+    holds = json.loads(output('docket', 'hold', '--list', '--json'))
+    require(isinstance(holds, dict), 'invalid docket hold list')
+    return holds
+
+
+def serial_hold_reason(a, after):
+    return f'Publish queued behind {after}' if after else f'Publishing in Herdr terminal {a.publish_terminal}'
+
+
+def owned_serial_hold(a, hold, after):
+    return (hold.get('reason'), hold.get('waits_on'), hold.get('by')) == (
+        serial_hold_reason(a, after), after or 'rescope', a.publish_terminal)
+
+
+def replace_serial_holds(a, after, *, replacing=None):
+    with ask.checkout_lock():
+        instruct.check_stops(a.tickets)
+        holds = publish_holds()
+        for key in a.tickets:
+            require(key not in holds or (replacing and owned_serial_hold(a, holds[key], replacing)),
+                    f'{key}: resolve the existing hold before serial publishing')
+        # Arm cleanup before writing the first hold, including a partial batch.
+        a.locks.callback(clean_serial_holds, a, after)
+        for key in a.tickets:
+            flags = ('--waits-on', after) if after else ()
+            run('docket', 'hold', key, '--reason', serial_hold_reason(a, after), *flags)
+
+
+def release_serial_holds(a, holds, after):
+    for key in a.queued_build[0]:
+        if owned_serial_hold(a, holds.get(key, {}), after):
+            run('docket', 'release', key)
+            del holds[key]
+
+
+def clean_serial_holds(a, after):
+    with ask.checkout_lock():
+        release_serial_holds(a, publish_holds(), after)
+
+
+def serial_publish(a):
+    terminal = os.environ.get('HC_TERMINAL_ID', '')
+    require(re.fullmatch(r't[0-9a-z]+', terminal), 'serial publish needs a dedicated Herdr terminal')
+    current = json.loads(output('hc', 'get', terminal, '--json'))
+    labels = current.get('labels', {})
+    require(labels.get('publish') == a.ticket and 'ticket' not in labels,
+            f'serial publish needs a dedicated Herdr terminal labelled publish={a.ticket} (no ticket label)')
+    a.publish_terminal = terminal
+
+    with ExitStack() as predecessor:
+        ahead = None
+        if a.after is not None:
+            path = publish_lock_path(a.after)
+            require(path.is_file(), f'{a.after}: no publish lock yet; start the predecessor first')
+            ahead = predecessor.enter_context(path.open('rb'))
+            require(os.fstat(ahead.fileno()).st_nlink == 1, f'unsafe path: {path}')
+        # Admission is serialized; a waiter can only point at an existing
+        # reservation and keeps its own until its publish ends.
+        with git_phase(a):
+            build(a)
+            require(a.after not in a.tickets, 'cannot queue a publish behind its own ticket')
+            waiting = False
+            if ahead is not None:
+                try:
+                    fcntl.flock(ahead, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    waiting = True
+            lock_build_tickets(a)
+            a.queued_build = publish_identity(a)
+        if waiting:
+            replace_serial_holds(a, a.after)
+            print(f'{a.ticket}: waiting to publish after {a.after}', flush=True)
+            fcntl.flock(ahead, fcntl.LOCK_SH)
+        replace_serial_holds(a, None, replacing=a.after if waiting else None)
+
+
+def cancel_serial_publish(signum, _frame):
+    raise SystemExit(128 + signum)
+
+
 def check_gate(a):
-    lock_build(a)
+    reservation = getattr(a, 'queued_build', None)
+    if reservation:
+        build(a)
+        require(publish_identity(a) == reservation, 'build changed while queued; retry publish')
+    else:
+        lock_build(a)
     instruct.check_stops(a.tickets)
     require(a.gate and all(g.strip() for g in a.gate), 'provide at least one --gate')
     clean(a)
@@ -1136,7 +1302,9 @@ def gate_log(a, command, error, *, head=None):
             break
         except FileExistsError:
             n += 1
-    if isinstance(error, subprocess.TimeoutExpired):
+    if isinstance(error, GateAdmissionTimeout):
+        status = f'admission timeout: {error}'
+    elif isinstance(error, subprocess.TimeoutExpired):
         status = f'timeout after {format_timeout(error.timeout)}'
     elif isinstance(error, subprocess.CalledProcessError):
         status = str(error.returncode)
@@ -1297,9 +1465,10 @@ def run_gates(a, tree, branch, commit, *, commands=None):
     require(git(tree, 'rev-parse', '--verify', 'HEAD^{commit}') == commit, 'commit changed before gates')
     results = []
     timeout = getattr(a, 'gate_timeout', DEFAULT_GATE_TIMEOUT)
+    admission_timeout = getattr(a, 'admission_timeout', DEFAULT_ADMISSION_TIMEOUT)
     for command in (a.gate if commands is None else commands):
         try:
-            run_gate(command, tree, timeout, getattr(a, 'gate_locks', ()))
+            run_gate(command, tree, timeout, getattr(a, 'gate_locks', ()), admission_timeout=admission_timeout)
             clean_tree(tree, branch)
             require(git(tree, 'rev-parse', 'HEAD') == commit, 'commit changed during gates')
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired, ValueError) as error:
@@ -1455,6 +1624,8 @@ def post_pull_request(a):
         require(re.fullmatch(r'https://github.com/[\w.-]+/[\w.-]+/pull/[1-9][0-9]*', url), 'invalid pull URL')
         with ask.checkout_lock():
             holds = json.loads(output('docket', 'hold', '--list', '--json'))
+            if hasattr(a, 'publish_terminal'):
+                release_serial_holds(a, holds, None)
             for target in a.tickets:
                 if target in holds:
                     continue
@@ -2859,8 +3030,10 @@ def main():
     publish = commands.add_parser('publish')
     publish.add_argument('ticket')
     publish.add_argument('--title', required=True)
+    serial = publish.add_mutually_exclusive_group()
+    serial.add_argument('--serial', action='store_true', help='start a recorded publish chain')
+    serial.add_argument('--after', metavar='TICKET', help='record a wait for this publish before starting')
     publish.add_argument('--gate', action='append')
-    publish.add_argument('--gate-timeout', default=str(DEFAULT_GATE_TIMEOUT), metavar='SECONDS')
     publish.add_argument('--max-base-moves', type=int, default=DEFAULT_MAX_BASE_MOVES, metavar='N',
                          help='maximum base moves to merge and retest before stopping (default: %(default)s)')
     images = commands.add_parser('design-images', help='check and publish reviewed design-round PNGs')
@@ -2869,7 +3042,11 @@ def main():
     gate = commands.add_parser('gate')
     gate.add_argument('ticket')
     gate.add_argument('--gate', action='append', required=True)
-    gate.add_argument('--gate-timeout', default=str(DEFAULT_GATE_TIMEOUT), metavar='SECONDS')
+    for runner in (gate, publish):
+        runner.add_argument('--gate-timeout', default=str(DEFAULT_GATE_TIMEOUT), metavar='SECONDS',
+                            help='time per check (default: %(default)s)')
+        runner.add_argument('--admission-timeout', default=str(DEFAULT_ADMISSION_TIMEOUT), metavar='SECONDS',
+                            help='time per gate waiting for a slot (default: %(default)s)')
     trial = commands.add_parser('regate')
     trial.add_argument('ticket')
     trial.add_argument('--gate', action='append')
@@ -2919,10 +3096,11 @@ def main():
     a = parser.parse_args()
     a.git_lock_timeout = ask.GIT_LOCK_TIMEOUT
     if a.command in ('gate', 'publish'):
-        try:
-            a.gate_timeout = positive_seconds(a.gate_timeout)
-        except ValueError as exc:
-            parser.exit(2, f'refused: --gate-timeout {exc}\n')
+        for name in ('gate_timeout', 'admission_timeout'):
+            try:
+                setattr(a, name, positive_seconds(getattr(a, name)))
+            except ValueError as exc:
+                parser.exit(2, f"refused: --{name.replace('_', '-')} {exc}\n")
         try:
             a.git_lock_timeout = positive_seconds(os.getenv('DISPATCH_GIT_LOCK_TIMEOUT', CLOSEOUT_GIT_LOCK_TIMEOUT))
         except ValueError as exc:
@@ -2944,19 +3122,29 @@ def main():
                 a.details = step_details(a)
             except ValueError as exc:
                 parser.exit(2, f'refused: {exc}\n')
-    with ExitStack() as a.locks:
-        return execute(a)
+    a.serial_publish = a.command == 'publish' and (a.serial or a.after is not None)
+    if not a.serial_publish:
+        with ExitStack() as a.locks:
+            return execute(a)
+    try:
+        with gate_signals(cancel_serial_publish), ExitStack() as a.locks:
+            return execute(a)
+    except (ValueError, OSError, subprocess.SubprocessError) as exc:
+        print(f'failed to clean up serial publish holds: {exc}', file=sys.stderr)
+        return 1
 
 
 def execute(a):
     plan = PLANS[a.command]
+    if a.serial_publish:
+        plan = (serial_publish, *plan)
     index, effect = step(plan, -1, True)
     checkout_phase = None
     while effect:
         try:
             # Keep a consistent checkout across adjacent Git steps. Sync takes
             # its own lock; gates and waits must not retain the checkout.
-            if effect in (queue, hand_over, documents, gates, gate_tip_merge, regate, install, sync_main, ticket,
+            if effect in (serial_publish, queue, hand_over, documents, gates, gate_tip_merge, regate, install, sync_main, ticket,
                           build_previews, try_it_previews, remove_issue_chats, remove_terminals, remove_scratch,
                           pull_request):
                 if checkout_phase:
@@ -3026,6 +3214,10 @@ def execute(a):
 
 
 if __name__ == '__main__':
+    # A live publish can spawn this file after sync-main updates it on disk.
     if len(sys.argv) >= 4 and sys.argv[1] == '_supervise_gate':
         sys.exit(supervise_gate(int(sys.argv[2]), sys.argv[3], map(int, sys.argv[4:])))
+    if len(sys.argv) >= 5 and sys.argv[1] == '_supervise_gate_admission':
+        sys.exit(supervise_gate(int(sys.argv[2]), sys.argv[3], map(int, sys.argv[5:]),
+                                admission_fd=int(sys.argv[4])))
     sys.exit(main())

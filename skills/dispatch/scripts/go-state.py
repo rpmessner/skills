@@ -11,7 +11,7 @@ read (which can lift a project pause). stdout is JSON:
                     never work, slot, outside queue or stalled
   unreported        stopped builds whose current report still needs review and has no open PR
   send_back         research reports returned for revision (id, question), if any
-  stale_holds       duplicate asks, owner holds beside a pull in review, closed targets, cleared limit holds, or rescope holds over an hour old
+  stale_holds       duplicate asks, owner holds beside a pull in review, closed targets, abandoned publish waits, cleared limit holds, or rescope holds over an hour old
   limit_holds       holds waiting on an active provider usage limit in limited.json, if any
   ready_to_resume   cleared limit holds or holds whose parked repo has returned, if any
   finished_epics    unclosed epics with at least one child and all descendants closed
@@ -122,7 +122,10 @@ def hold_state(tickets, asks, in_review, holds):
                 ready_to_resume.append({'id': key, 'model': model, 'reason': hold['reason']})
             continue
         target = hold['waits_on']
-        if target == 'owner':
+        if publish_wait(hold):
+            if publishing(key):
+                waiting.add(key)
+        elif target == 'owner':
             waiting.add(key)
         elif target in asks or hold.get('ask_text') or re.match(r'^[^-]+-[qs]-', target):
             # Docket retains remote or inconclusive links until it confirms closure.
@@ -339,6 +342,30 @@ def publishing(ticket):
         except BlockingIOError:
             return True
     return False
+
+
+def publish_wait(hold):
+    target = hold.get('waits_on')
+    return (isinstance(target, str) and re.fullmatch(r'[a-zA-Z0-9][\w.-]*', target)
+            and hold.get('reason') == f'Publish queued behind {target}')
+
+
+def abandoned_publish_waits(board, stale):
+    seen = {row['id'] for row in stale}
+    candidates = []
+    for row in board.get('tickets', ()):
+        key, state = row['id'], row.get('accounted') or {}
+        reason = state.get('reason')
+        if (key not in seen and state.get('kind') == 'held' and isinstance(reason, str)
+                and reason.startswith('Publish queued behind ') and not publishing(key)):
+            candidates.append(key)
+    if not candidates:
+        return []
+    holds = active_holds()  # Recheck after the lock probe: a normal exit releases its hold.
+    now = datetime.now(timezone.utc)
+    return [dict(id=key, reason=holds[key]['reason'],
+                 age_minutes=(now - docket_time(holds[key]['at'])) // timedelta(minutes=1))
+            for key in candidates if key in holds and publish_wait(holds[key]) and not publishing(key)]
 
 
 def reviewed(ticket):
@@ -579,6 +606,8 @@ def main():
             reports, stale, limit_holds, ready_to_resume = board_limit_holds(report, parked)
             ready_to_resume.extend({'id': key, 'parked_repo': row['parked_repo']}
                                    for key, row in parked.items() if row.get('ready_to_resume') is True)
+            abandoned = abandoned_publish_waits(report, stale)
+            stale = [*stale, *abandoned]
             if all_tickets is None:
                 all_tickets = ticket_rows('ls')
             tickets = scoped_tickets(all_tickets, own, peers)
@@ -588,7 +617,7 @@ def main():
             extra_attention = stopped_outside_stalled(tickets, accounted)
             extra_ids = {row['id'] for row in extra_attention}
             reports = [row for row in reports if row['id'] not in extra_ids]
-            work = report['board'] == 'work' or bool(ready_to_resume or extra_attention)
+            work = report['board'] == 'work' or bool(ready_to_resume or abandoned or extra_attention)
             slot_waits = (row['id'] for row in stalled_rows
                           if (row.get('accounted') or {}).get('kind') == 'waiting_for_slot')
             return emit(pending, work, report['go_outside_queue'], report['needs_design'],
@@ -672,7 +701,8 @@ def main():
         reports = unreported(tickets, excluded | waiting | {row['id'] for row in extra_attention})
         attention.extend(extra_attention)
         finished = finished_epics(tickets)
-        work = work or bool(finished or ready_to_resume or extra_attention)
+        work = work or bool(finished or ready_to_resume or extra_attention
+                            or any(publish_wait(holds.get(row['id'], {})) for row in stale))
         slot_waits = (key for key, pickup in queued.items() if pickup == 'waiting_for_slot')
         return emit(pending, work, outside, needs_design, attention, skipped, reports, stale, finished,
                     limit_holds=limit_holds, ready_to_resume=ready_to_resume, maps=maps,
