@@ -9,6 +9,7 @@ from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 import fcntl
 from fnmatch import fnmatchcase
+from itertools import chain
 import json
 import math
 import os
@@ -380,6 +381,7 @@ def read_build(a):
         raise ValueError(f'no build recorded for {a.ticket}: nothing to publish or retire') from exc
     fields = loop_record.read(a.ticket, loop)
     a.scope = loop_record.fields(loop).get('Coordinator scope')
+    a.coordinator = fields.get('Coordinator')
     if 'Tickets' not in fields and 'Ticket' in fields:
         fields['Tickets'] = fields['Ticket']
     coordinator = fields.get('Author') == 'coordinator'
@@ -438,7 +440,7 @@ def clean(a):
     return clean_tree(a.tree, a.branch)
 
 
-def clean_tree(tree, branch):
+def check_worktree(tree, branch):
     require((tree/'.git').is_file() and git(tree, 'rev-parse', '--show-toplevel') == str(tree)
             and Path(git(tree, 'rev-parse', '--path-format=absolute', '--git-common-dir')) == (CODE or Path.cwd())/'.git'
             and git(tree, 'branch', '--show-current') == branch, 'wrong worktree or branch')
@@ -448,6 +450,10 @@ def clean_tree(tree, branch):
     entries = git(tree, 'ls-files', '-vz').split('\0')
     require(all(not item or item.startswith('H ') for item in entries),
             'cannot verify worktree with hidden or unmerged index entries')
+
+
+def clean_tree(tree, branch):
+    check_worktree(tree, branch)
     return clean_runtime_dirs(tree)
 
 
@@ -522,6 +528,54 @@ def capture_sections(lines):
     return sections['Summary'], sections['Evidence'], rows
 
 
+def capture_file_lines(path):
+    data = path.read_bytes()
+    if b'\0' in data:
+        return
+    try:
+        text = data.decode('utf-8')
+    except UnicodeDecodeError:
+        return
+    for number, line in enumerate(text.splitlines(), 1):
+        yield path, number, line
+
+
+def check_owner_names(paths, *, source_lines=()):
+    names = [name.strip() for name in os.getenv('DISPATCH_OWNER_NAMES', '').split(',') if name.strip()]
+    require(names, 'owner names not configured; set DISPATCH_OWNER_NAMES to a comma-separated list '
+            'in your local environment')
+    pattern = re.compile(r'(?<!\w)(?:' + '|'.join(map(re.escape, names)) + r')(?!\w)', re.IGNORECASE)
+    for path, number, line in chain(chain.from_iterable(map(capture_file_lines, paths)), source_lines):
+        require(not pattern.search(line), f'{path}:{number}: owner name found; use a placeholder name')
+
+
+def added_capture_lines(tree, base, name, path):
+    patch = git(tree, '--literal-pathspecs', 'diff', '-U0', '--inter-hunk-context=0', '--no-renames',
+                '--no-color', '--no-ext-diff', '--no-textconv', base, '--', name)
+    number = None
+    for line in patch.split('\n'):
+        hunk = re.match(r'^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@', line)
+        if hunk:
+            number = int(hunk[1])
+        elif number is not None and line.startswith('+'):
+            yield path, number, line[1:]
+            number += 1
+
+
+def capture_source_lines(tree, base):
+    changed = set(git(tree, 'diff', '--name-only', '--no-renames', '--diff-filter=AMT', '-z', base, '--').split('\0'))
+    untracked = set(git(tree, 'ls-files', '--others', '--exclude-standard', '-z').split('\0'))
+    untracked.update(git(tree, 'ls-files', '--others', '-z', '--', '.pi').split('\0'))
+    for name in sorted((changed | untracked) - {''}):
+        path = safe_path(tree, name)
+        if not path.is_file():
+            continue
+        if name in untracked or '.pi' in Path(name).parts[:-1]:
+            yield from capture_file_lines(path)
+        else:
+            yield from added_capture_lines(tree, base, name, path)
+
+
 def prepare_pictures(a):
     folder = Path.cwd()/a.pr.parent/'evidence'
     manifest = folder/'manifest.json'
@@ -529,6 +583,8 @@ def prepare_pictures(a):
     if not os.path.lexists(manifest):
         return None
     require(manifest.resolve() == manifest and manifest.is_file(), 'unsafe evidence manifest')
+    base = git(a.tree, 'merge-base', a.target, a.head)
+    check_owner_names([Path.cwd()/getattr(a, 'report', a.pr)], source_lines=capture_source_lines(a.tree, base))
     rows = json.loads(manifest.read_text(), object_pairs_hook=unique_keys)
     require(isinstance(rows, list) and rows, 'expected a list of evidence rows')
     files, changes = {}, a.manifest_changes
@@ -552,9 +608,7 @@ def prepare_pictures(a):
                     f'unsafe or missing picture: {path}')
             dest = f'{key}/{path.name}'
             require(dest not in files, f'duplicate picture: {dest}')
-            data = path.read_bytes()
-            require(data.startswith(b'\x89PNG\r\n\x1a\n'), f'not a PNG: {path}')
-            files[dest] = SYNC['git']('-C', CODE or '.', 'hash-object', '-w', '--stdin', data=data).strip()
+            files[dest] = picture_blob(path)
 
     pin = picture_commit(a.ticket, files)
     repo = output('gh', 'repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner')
@@ -576,6 +630,44 @@ def prepare_pictures(a):
     pos = headings[0].end()
     a.picture_body = a.reviewed_body[:pos] + '\n\n' + '\n'.join(table + extras) + '\n' + a.reviewed_body[pos:]
     return pin, files
+
+
+def picture_blob(path):
+    data = path.read_bytes()
+    require(data.startswith(b'\x89PNG\r\n\x1a\n'), f'not a PNG: {path}')
+    return SYNC['git']('-C', CODE or '.', 'hash-object', '-w', '--stdin', data=data).strip()
+
+
+def check_design_images(a):
+    lock_build(a)
+    require(a.mockups, 'design-images needs a mockups-only design round')
+    require(a.coordinator and a.coordinator == os.getenv('HC_TERMINAL_ID'), 'run from the recorded coordinator terminal')
+    check_worktree(a.tree, a.branch)
+    require(a.base_sha and re.fullmatch(r'[0-9a-f]{40}', a.base_sha)
+            and git(a.tree, 'merge-base', a.base_sha, 'HEAD') == a.base_sha, 'invalid prototype base SHA')
+    report = safe_path(Path.cwd(), a.report)
+    require(report.is_file(), f'write the draft design report before publishing: {report}')
+    pack = safe_path(Path.cwd(), a.report.parent/'evidence/design-pack.md')
+    reports = [report, pack] if pack.is_file() else [report]
+    check_owner_names(reports, source_lines=capture_source_lines(a.tree, a.base_sha))
+
+    a.reviewed_pngs = {}
+    for name in a.png:
+        match = re.fullmatch(r'([\w.-]+)/[\w-][\w.-]*/[\w-][\w.-]*\.png', name, re.ASCII)
+        require(match and match[1] in a.tickets and name not in a.reviewed_pngs,
+                f'invalid or duplicate reviewed PNG: {name}')
+        path = safe_path(a.tree, Path('.pi/design')/name)
+        require(path.is_file(), f'missing reviewed PNG: {path}')
+        a.reviewed_pngs[name] = path
+
+
+def publish_design_images(a):
+    files = {name: picture_blob(path) for name, path in a.reviewed_pngs.items()}
+    pin = picture_commit(a.ticket, files)
+    repo = output('gh', 'repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner')
+    push_pictures(a, pin, files)
+    for name in files:
+        print(f'Image: https://github.com/{repo}/blob/{pin}/{name}?raw=true')
 
 
 def picture_commit(ticket_id, files):
@@ -779,8 +871,13 @@ def check_publish(a):
                 LAUNCH['note'](record, 'Reviewed', f'{report} at {stamp}')
 
 
+def merge_subject(ticket, source, destination, *, trial=False):
+    action = 'trial merge' if trial else 'merge'
+    return f'chore({ticket}): {action} {source} into {destination}'
+
+
 def merge(a):
-    subject = f'chore({a.ticket}): merge {a.base} into {a.branch}'
+    subject = merge_subject(a.ticket, a.base, a.branch)
     # Invalidate before attempting the merge, including on interruption.
     safe_path(Path.cwd(), a.pr.parent/'gates.json').unlink(missing_ok=True)
     run('git', 'merge', '--no-ff', '-m', subject, a.target, cwd=a.tree)
@@ -813,7 +910,7 @@ def publish_base_refusal(a, reason, *, detail=''):
 def merge_moved_base(a):
     # A fresh gate run is required at the merged head; a reused or carried pass covered the old base.
     a.receipt = None
-    subject = f'chore({a.ticket}): merge {a.base} into {a.branch}'
+    subject = merge_subject(a.ticket, a.base, a.branch)
     merging = subprocess.run(['git', 'merge', '--no-ff', '-m', subject, a.next_base], cwd=a.tree, capture_output=True)
     if merging.returncode:
         # Leave the tree, and its gate pass, where the gates left them: the coordinator syncs and reruns.
@@ -1274,6 +1371,13 @@ def submit(a, *args, cwd=None):
         return os.fsdecode(stdout).removesuffix('\n')
 
 
+def push_pictures(a, pin, files):
+    submit(a, 'git', 'push', 'origin', f'{pin}:refs/heads/pr-assets')
+    tip = assets_tip()
+    for image in files:
+        verify_picture(pin, tip, image)
+
+
 def push(a):
     clean(a)
     require(git(a.tree, 'rev-parse', 'HEAD') == a.head, 'commit changed before push')
@@ -1296,11 +1400,7 @@ def push(a):
             check_captures(a, approvals)
             check_posted_body(a)
     if a.command == 'publish' and a.pictures:
-        pin, files = a.pictures
-        submit(a, 'git', 'push', 'origin', f'{pin}:refs/heads/pr-assets')
-        tip = assets_tip()
-        for image in files:
-            verify_picture(pin, tip, image)
+        push_pictures(a, *a.pictures)
     submit(a, 'git', 'push', '-u', 'origin', f'{a.branch}:{a.branch}', cwd=a.tree)
     if hasattr(a, 'closed_ids'):
         with ExitStack() as queue:
@@ -1753,7 +1853,7 @@ def check_retire(a):
     build(a)
     require(a.design_round == a.mockups and (not a.discard_design_branch or a.mockups),
             'use --design-round only and always for a design round')
-    require(a.mockups or a.review or (a.close or a.keep or '').strip(), 'supply a reason')
+    require(a.mockups or a.review or a.spec_epic or (a.close or a.keep or '').strip(), 'supply a reason')
     if a.review:
         a.ask_ids, a.accepted_reviews = research_reviews(a)
     if a.abandon:
@@ -1805,6 +1905,13 @@ def check_retire(a):
         if not a.abandoned_unmerged:
             a.merged_pr = merged_pull(a)
             a.merged_url = a.merged_pr['url']
+    if a.spec_epic:
+        require(not a.unchanged and a.tickets == [a.ticket], '--spec-epic needs a merged single-ticket build')
+        epic = json.loads(output('docket', 'show', a.ticket, '--json'))
+        require(epic.get('type') == 'epic' and epic['status'] != 'closed', '--spec-epic needs an open epic')
+        tickets = json.loads(output('docket', 'ls', '--json'))
+        require(any(row.get('parent') == a.ticket and row['status'] != 'closed' for row in tickets),
+                '--spec-epic needs an unfinished child')
     if os.path.lexists(a.tree):
         clean(a)
     if a.terminal or a.mockups:
@@ -2047,6 +2154,9 @@ def ticket(a):
                 holds = json.loads(output('docket', 'hold', '--list', '--json'))
                 if holds.get(target, {}).get('waits_on') == a.merged_url:
                     run('docket', 'release', target)
+    if a.spec_epic:
+        run('docket', 'check')
+        return
     if a.step or a.question:
         # Check every target before changing any ticket.
         for target in targets:
@@ -2229,9 +2339,11 @@ def remove_branch(a):
         LAUNCH['factory_step'](a.ticket, 'research accepted', reason='owner accepted the research results',
                                evidence=', '.join(a.accepted_reviews), head=a.base_sha if a.unchanged else None)
     if not (a.abandon or a.review):
+        evidence = 'retire --spec-epic' if a.spec_epic else (
+            f'retire --close {a.close}' if a.close else f'retire --keep {a.keep}')
         LAUNCH['factory_step'](a.ticket, 'abandoned' if a.unchanged else 'retired',
                                reason='retired without a pull request' if a.unchanged else 'build retired',
-                               evidence=f"retire --close {a.close}" if a.close else f'retire --keep {a.keep}')
+                               evidence=evidence)
     try:
         loop_record.append_scores(document(a.ticket, 'loop'), a.ticket, a.branch)
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
@@ -2534,11 +2646,16 @@ def gate_tip_merge(a):
     try:
         with trial_tree(a, a.head) as tree:
             try:
-                run('git', 'merge', '--no-ff', '--no-edit', a.target, cwd=tree)
+                subject = merge_subject(a.ticket, a.base, a.branch)
+                run('git', 'merge', '--no-ff', '-m', subject, a.target, cwd=tree)
             except subprocess.CalledProcessError as exc:
+                # Git can leave MERGE_HEAD after commit-msg refuses a clean merge.
+                conflicts = git(tree, 'ls-files', '--unmerged')
                 if Path(git(tree, 'rev-parse', '--absolute-git-dir'), 'MERGE_HEAD').exists():
                     run('git', 'merge', '--abort', cwd=tree)
                 detail = os.fsdecode((exc.stdout or b'') + (exc.stderr or b'')).strip()
+                if not conflicts:
+                    raise ValueError(f'merge commit refused by a hook; nothing was pushed:\n{detail}') from exc
                 raise TipMergeFailure(f'git merge failed:\n{detail}') from exc
             a.merged = git(tree, 'rev-parse', 'HEAD')
             require(git(tree, 'show', '-s', '--format=%P', a.merged) == f'{a.head} {a.target}',
@@ -2584,7 +2701,8 @@ def regate(a):
     path = safe_path(Path.cwd(), a.pr.parent/'gates.json')
     path.unlink(missing_ok=True)  # Even a same-base rerun can fail.
     with trial_tree(a, a.head) as tree:
-        run('git', 'merge', '--no-ff', '--no-edit', a.target, cwd=tree)
+        subject = merge_subject(a.ticket, a.base, a.branch)
+        run('git', 'merge', '--no-ff', '-m', subject, a.target, cwd=tree)
         commit = git(tree, 'rev-parse', 'HEAD')
         tree_id = git(tree, 'rev-parse', 'HEAD^{tree}')
         results = run_gates(a, tree, '', commit)
@@ -2640,8 +2758,10 @@ def candidates(a):
 
 def trial_merge(item, base, commands):
     with trial_tree(item, base) as tree:
+        short = git(tree, 'rev-parse', '--short', item.head)
+        subject = merge_subject(item.ticket, short, item.base, trial=True)
         try:
-            run('git', 'merge', '--no-ff', '--no-edit', item.head, cwd=tree)
+            run('git', 'merge', '--no-ff', '-m', subject, item.head, cwd=tree)
         except subprocess.CalledProcessError as error:
             path = gate_log(item, f'git merge {item.head} into {base}', error)
             raise GateFailure(path, error, 'trial merge failed') from error
@@ -2710,6 +2830,7 @@ PLANS = {
     'regate': (check_regate, regate),
     'tip-merge': (check_tip_merge, gate_tip_merge, push_tip_merge),
     'publish': (check_publish, merge, documents, gates, push, pull_request),
+    'design-images': (check_design_images, publish_design_images),
     'records': (check_records, records_tree, records_commit, push, pull_request, remove_tree),
     'retire': (check_retire, sync_main, verify_merged, typed_merge_notice, ticket, remove_issue_chats,
                build_previews, try_it_previews,
@@ -2742,6 +2863,9 @@ def main():
     publish.add_argument('--gate-timeout', default=str(DEFAULT_GATE_TIMEOUT), metavar='SECONDS')
     publish.add_argument('--max-base-moves', type=int, default=DEFAULT_MAX_BASE_MOVES, metavar='N',
                          help='maximum base moves to merge and retest before stopping (default: %(default)s)')
+    images = commands.add_parser('design-images', help='check and publish reviewed design-round PNGs')
+    images.add_argument('ticket')
+    images.add_argument('--png', action='append', required=True, metavar='TICKET/CHANGE/FILE.png')
     gate = commands.add_parser('gate')
     gate.add_argument('ticket')
     gate.add_argument('--gate', action='append', required=True)
@@ -2767,6 +2891,7 @@ def main():
     tip_target.add_argument('--pull', metavar='URL', help='select an open PR with a build loop')
     reason = retire.add_mutually_exclusive_group(required=True)
     reason.add_argument('--close')
+    reason.add_argument('--spec-epic', action='store_true', help='retire a merged spec build whose ticket became the epic')
     reason.add_argument('--design-round', action='store_true', help='keep tickets open after mockups')
     reason.add_argument('--review', action='store_true', help='retire a research build and finish its log after Accept')
     retire.add_argument('--discard-design-branch', action='store_true', help='archive mockups without question or image proof')
@@ -2858,6 +2983,8 @@ def execute(a):
                 result = 'kept closed' if len(detail) == len(a.tickets) else 'kept closed: ' + ', '.join(detail)
             elif effect is ticket and (a.mockups or a.abandon):
                 result = 'kept open'
+            elif effect is ticket and a.spec_epic:
+                result = 'open for its children'
             elif effect is ticket and a.review:
                 if a.ask_ids:
                     result = f"unchanged, waiting on research review ({', '.join(a.ask_ids)})"
