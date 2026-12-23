@@ -12,13 +12,16 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ask import checkout_lock, docket
-from handoff_model import State, step
+from handoff_model import State, always, step
 import loop_record
 
 NOTE = re.compile(r'^- \d{4}-\d\d-\d\d [^:\n]+: \[instruction ([\w-]+)'
                   r'(?: stop round (\d+) terminal (t[a-zA-Z0-9]+)| (seen|acting|paused|done))?'
                   r'\] (.+)$', re.M)
 ERRORS = (OSError, ValueError, KeyError, IndexError, TypeError, subprocess.SubprocessError)
+OUTCOME_TABLE = {
+    ('Done', 'done'): ((always, 'Done', ('complete_release',)),),
+}
 
 
 @dataclass
@@ -203,9 +206,11 @@ def record(item, status, evidence):
 
 
 def release_resumed(instructions, saved):
-    stops = list(binding_stops(list(instructions.values())))
-    instructions[saved.id] = saved
-    if not stops or any(binding_stops(list(instructions.values()))):
+    current = [saved if item.id == saved.id else item for item in instructions.values()]
+    at_completion = [item for item in current if item.order <= saved.order]
+    before_completion = [item for item in at_completion if item.id != saved.id]
+    stops = list(binding_stops(before_completion))
+    if not stops or any(binding_stops(at_completion)) or any(binding_stops(current)):
         return
     holds = docket('hold', '--list')
     if not isinstance(holds, dict):
@@ -223,6 +228,12 @@ def outcome(args):
         state = item.state()
         if item.address and status != 'seen' and state.phase != 'Paused':
             raise ValueError('use stop for a stop instruction')
+        _, outcome_effects = step(state, status, OUTCOME_TABLE)
+        if 'complete_release' in outcome_effects:
+            if not item.address:
+                release_resumed(instructions, item)
+            print(status, item.id)
+            return
         if state.phase == 'Paused':
             if not evidence.lower().startswith('lookup ') or status not in ('seen', 'done'):
                 raise ValueError('reconcile with lookup evidence before retry or completion')

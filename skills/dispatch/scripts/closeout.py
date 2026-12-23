@@ -67,6 +67,9 @@ GATE_TRANSITIONS = {
     ('running', 'exited'): ('done', None),
     ('draining', 'exited'): ('done', None),
     ('killing', 'exited'): ('done', None),
+    ('running', 'cancelled exit'): ('done', 'sweep'),
+    ('draining', 'cancelled exit'): ('done', 'sweep'),
+    ('killing', 'cancelled exit'): ('done', 'sweep'),
 }
 
 
@@ -90,16 +93,32 @@ def gate_group(pgid, signum):
     return True
 
 
-def gate_running(gate, *, reap):
-    if gate.poll() is None:
-        return True
-    if reap:
+def reap_gate_children(gate):
+    """Reap exited children and return whether any children remain."""
+    while True:
         try:
-            while os.waitpid(-gate.pid, os.WNOHANG)[0]:
-                pass
+            pid, status = os.waitpid(-1, os.WNOHANG)
         except ChildProcessError:
-            pass
-    return gate_group(gate.pid, 0)
+            return False
+        if pid == 0:
+            return True
+        if pid == gate.pid:
+            # This supervisor is the sole waiter. Preserve the status for Popen.
+            gate.returncode = os.waitstatus_to_exitcode(status)
+
+
+def kill_gate_children(gate):
+    # As each direct child dies, the subreaper adopts its surviving children,
+    # including those in other sessions. Only signal PIDs we own and keep going
+    # until waitpid (not the racy procfs listing) says no children remain.
+    children = Path(f'/proc/self/task/{os.getpid()}/children')
+    while reap_gate_children(gate):
+        for pid in children.read_text().split():
+            try:
+                os.kill(int(pid), signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        time.sleep(.025)
 
 
 def supervise_gate(parent, command, locks):
@@ -133,8 +152,12 @@ def supervise_gate(parent, command, locks):
         with subprocess.Popen(('sh', '-ec', command), start_new_session=True) as gate:
             state, deadline = 'running', None
             while state != 'done':
-                if not gate_running(gate, reap=linux):
-                    event = 'exited'
+                if linux:
+                    reap_gate_children(gate)
+                else:
+                    gate.poll()
+                if gate.returncode is not None and not gate_group(gate.pid, 0):
+                    event = 'cancelled exit' if linux and cancelled else 'exited'
                 elif deadline is not None and time.monotonic() >= deadline:
                     event = 'grace expired'
                 elif cancelled:
@@ -147,6 +170,10 @@ def supervise_gate(parent, command, locks):
                     deadline = time.monotonic() + GATE_KILL_GRACE
                 elif effect == 'kill':
                     gate_group(gate.pid, signal.SIGKILL)
+                    if linux:
+                        kill_gate_children(gate)
+                elif effect == 'sweep':
+                    kill_gate_children(gate)
                 if state != 'done':
                     time.sleep(.025)
         return gate.returncode if gate.returncode >= 0 else 128 - gate.returncode
@@ -1705,18 +1732,35 @@ def check_round_history(a):
     require(not unsafe, f'unprotected design round commits: {", ".join(unsafe[:3])}; {advice}')
 
 
+def research_reviews(a):
+    """Read the current review for each ticket; an old Accept cannot finish a later review."""
+    questions = ask.rows(ask.docket('question', 'ls'))
+    waiting, accepted = [], []
+    for target in ([a.ticket] if a.only_primary else a.tickets):
+        current = ask.docket('show', target)
+        require('wayfinder:research' in current['labels'], f'{target} is not a research ticket')
+        reviews = [q for q in questions if q.get('kind') == 'review' and q.get('ticket') == target]
+        latest = max(reviews, key=lambda q: (q['created'], ask.record_id(q)), default=None)
+        open_reviews = [q for q in reviews if ask.open_for(q, target, 'status')]
+        answer = latest.get('answer') if latest and latest.get('status') == 'answered' else None
+        verdict = answer.get('review') if isinstance(answer, dict) else None
+        if (not open_reviews and current['status'] == 'closed' and isinstance(verdict, dict)
+                and verdict.get('decision') == 'accept'):
+            accepted.append(ask.record_id(latest))
+        else:
+            require(latest is not None and open_reviews == [latest] and current['status'] != 'closed',
+                    f'{target} needs exactly one open review question or a verified Accept for --review')
+            waiting.append(ask.record_id(latest))
+    return waiting, accepted
+
+
 def check_retire(a):
     build(a)
     require(a.design_round == a.mockups and (not a.discard_design_branch or a.mockups),
             'use --design-round only and always for a design round')
-    require(a.mockups or a.review or (a.close or a.keep or '').strip(), 'supply a reason')
+    require(a.mockups or a.review or a.spec_epic or (a.close or a.keep or '').strip(), 'supply a reason')
     if a.review:
-        questions = ask.rows(ask.docket('question', 'ls'))
-        a.ask_ids = []
-        for target in ([a.ticket] if a.only_primary else a.tickets):
-            reviews = [q for q in questions if q.get('kind') == 'review' and ask.open_for(q, target, 'status')]
-            require(len(reviews) == 1, f'{target} needs exactly one open review question for --review')
-            a.ask_ids.append(ask.record_id(reviews[0]))
+        a.ask_ids, a.accepted_reviews = research_reviews(a)
     if a.abandon:
         require(json.loads(output('docket', 'show', a.ticket, '--json')).get('stage') == 'end',
                 '--abandon needs docket at end')
@@ -1733,8 +1777,11 @@ def check_retire(a):
         if dependency is None:
             raise missing
         require(dependency['status'] != 'closed', f'{a.waits_on} is closed')
-    a.unchanged = (bool(a.base_sha) and bool(git('.', 'branch', '--list', a.branch))
-                   and git('.', 'rev-parse', 'refs/heads/' + a.branch) == a.base_sha)
+    branch_exists = bool(a.base_sha) and bool(git('.', 'branch', '--list', a.branch))
+    a.unchanged = branch_exists and git('.', 'rev-parse', 'refs/heads/' + a.branch) == a.base_sha
+    if a.review and not a.ask_ids and a.base_sha and not branch_exists and not os.path.lexists(a.tree):
+        # An earlier --review may have retired the build while the review was open.
+        a.unchanged = True
     a.abandoned_unmerged = False
     if a.mockups:
         require(not a.only_primary and a.branch != 'pr-assets', 'retire the entire prototype branch only')
@@ -1763,6 +1810,13 @@ def check_retire(a):
         if not a.abandoned_unmerged:
             a.merged_pr = merged_pull(a)
             a.merged_url = a.merged_pr['url']
+    if a.spec_epic:
+        require(not a.unchanged and a.tickets == [a.ticket], '--spec-epic needs a merged single-ticket build')
+        epic = json.loads(output('docket', 'show', a.ticket, '--json'))
+        require(epic.get('type') == 'epic' and epic['status'] != 'closed', '--spec-epic needs an open epic')
+        tickets = json.loads(output('docket', 'ls', '--json'))
+        require(any(row.get('parent') == a.ticket and row['status'] != 'closed' for row in tickets),
+                '--spec-epic needs an unfinished child')
     if os.path.lexists(a.tree):
         clean(a)
     if a.terminal or a.mockups:
@@ -2005,6 +2059,9 @@ def ticket(a):
                 holds = json.loads(output('docket', 'hold', '--list', '--json'))
                 if holds.get(target, {}).get('waits_on') == a.merged_url:
                     run('docket', 'release', target)
+    if a.spec_epic:
+        run('docket', 'check')
+        return
     if a.step or a.question:
         # Check every target before changing any ticket.
         for target in targets:
@@ -2183,10 +2240,15 @@ def remove_branch(a):
                                    evidence='retire --design-round --discard-design-branch')
         return archive
     delete_branch(a)
+    if a.review and not a.ask_ids:
+        LAUNCH['factory_step'](a.ticket, 'research accepted', reason='owner accepted the research results',
+                               evidence=', '.join(a.accepted_reviews), head=a.base_sha if a.unchanged else None)
     if not (a.abandon or a.review):
+        evidence = 'retire --spec-epic' if a.spec_epic else (
+            f'retire --close {a.close}' if a.close else f'retire --keep {a.keep}')
         LAUNCH['factory_step'](a.ticket, 'abandoned' if a.unchanged else 'retired',
                                reason='retired without a pull request' if a.unchanged else 'build retired',
-                               evidence=f"retire --close {a.close}" if a.close else f'retire --keep {a.keep}')
+                               evidence=evidence)
     try:
         loop_record.append_scores(document(a.ticket, 'loop'), a.ticket, a.branch)
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
@@ -2730,8 +2792,9 @@ def main():
     tip_target.add_argument('--pull', metavar='URL', help='select an open PR with a build loop')
     reason = retire.add_mutually_exclusive_group(required=True)
     reason.add_argument('--close')
+    reason.add_argument('--spec-epic', action='store_true', help='retire a merged spec build whose ticket became the epic')
     reason.add_argument('--design-round', action='store_true', help='keep tickets open after mockups')
-    reason.add_argument('--review', action='store_true', help='keep tickets on their existing research review')
+    reason.add_argument('--review', action='store_true', help='retire a research build and finish its log after Accept')
     retire.add_argument('--discard-design-branch', action='store_true', help='archive mockups without question or image proof')
     forms = '--keep requires exactly one of --step, --question, --waits-on or --abandon'
     reason.add_argument('--keep', metavar='REASON', help=forms)
@@ -2821,8 +2884,13 @@ def execute(a):
                 result = 'kept closed' if len(detail) == len(a.tickets) else 'kept closed: ' + ', '.join(detail)
             elif effect is ticket and (a.mockups or a.abandon):
                 result = 'kept open'
+            elif effect is ticket and a.spec_epic:
+                result = 'open for its children'
             elif effect is ticket and a.review:
-                result = f"unchanged, waiting on research review ({', '.join(a.ask_ids)})"
+                if a.ask_ids:
+                    result = f"unchanged, waiting on research review ({', '.join(a.ask_ids)})"
+                else:
+                    result = f"already closed by research Accept ({', '.join(a.accepted_reviews)})"
             elif effect is ticket:
                 result = 'closed' if a.close else 'open on hold' if a.waits_on else f"open, waiting on the owner ({', '.join(a.ask_ids)})"
             if effect is remove_branch and a.mockups:

@@ -27,7 +27,9 @@ if Path(sys.argv[0]).name == 'docket':
     elif a[0] == 'hold':
         target = a[a.index('--waits-on')+1] if '--waits-on' in a else 'rescope'
         (root/'holds').write_text(json.dumps({a[1]: dict(waits_on=target, reason=a[a.index('--reason')+1])}))
-    elif a[0] == 'release': (root/'holds').write_text('{}')
+    elif a[0] == 'release':
+        if os.getenv('FAIL_RELEASE'): sys.exit(1)
+        (root/'holds').write_text('{}')
     else: sys.exit(2)
 else:
     coord = dict(address='t1', state='live', cwd=str(root), labels=dict(role='coordinator'))
@@ -163,6 +165,110 @@ class Instructions(unittest.TestCase):
         self.cli('outcome', 'x-1', resume, 'done', '--evidence', 'confirmed')
         submission(False)
         self.assertEqual(json.loads(self.holds.read_text()), {})
+
+    def test_resume_done_replay_releases_interrupted_hold(self):
+        self.build()
+        stop = self.new('--stop').split()[1]
+        self.cli('stop', 'x-1', stop)
+        resume = self.cli('new', 'x-1', '--text', 'resume x-1').split()[1]
+        self.cli('outcome', 'x-1', resume, 'acting', '--evidence', 'resuming')
+        self.env['FAIL_RELEASE'] = '1'
+        failure = self.cli('outcome', 'x-1', resume, 'done', '--evidence', 'confirmed', fail=True)
+        self.assertIn("('docket', 'release', 'x-1')", failure)
+        del self.env['FAIL_RELEASE']
+        self.assertEqual(json.loads(self.holds.read_text())['x-1']['waits_on'], f'instruction:{stop}')
+        recorded = self.notes.read_text()
+        self.assertIn(f'[instruction {resume} done] confirmed', recorded)
+
+        self.assertEqual(self.cli('outcome', 'x-1', resume, 'done', '--evidence', 'retried'),
+                         f'done {resume}')
+        self.assertEqual(json.loads(self.holds.read_text()), {})
+        self.assertEqual(self.notes.read_text(), recorded)
+
+        self.env['FAIL_RELEASE'] = '1'
+        self.assertEqual(self.cli('outcome', 'x-1', resume, 'done', '--evidence', 'retried again'),
+                         f'done {resume}')
+        self.assertEqual(json.loads(self.holds.read_text()), {})
+        self.assertEqual(self.notes.read_text(), recorded)
+
+    def test_prose_resume_done_replay_releases_interrupted_hold(self):
+        self.build()
+        stop = self.new('--stop').split()[1]
+        self.cli('stop', 'x-1', stop)
+        text = 'Owner (2026-12-22, owner-chat): "resume". Lift the hold and carry on.'
+        resume = self.cli('new', 'x-1', '--text', text).split()[1]
+        self.cli('outcome', 'x-1', resume, 'acting', '--evidence', 'resuming')
+        self.env['FAIL_RELEASE'] = '1'
+        failure = self.cli('outcome', 'x-1', resume, 'done', '--evidence', 'confirmed', fail=True)
+        self.assertIn("('docket', 'release', 'x-1')", failure)
+        del self.env['FAIL_RELEASE']
+        self.assertEqual(json.loads(self.holds.read_text())['x-1']['waits_on'], f'instruction:{stop}')
+        recorded = self.notes.read_text()
+        self.assertIn(f'[instruction {resume} done] confirmed', recorded)
+
+        self.assertEqual(self.cli('outcome', 'x-1', resume, 'done', '--evidence', 'retried'),
+                         f'done {resume}')
+        self.assertEqual(json.loads(self.holds.read_text()), {})
+        self.assertEqual(self.notes.read_text(), recorded)
+
+    def test_ordinary_done_replay_does_not_release_stop_hold(self):
+        key = self.new().split()[1]
+        self.cli('outcome', 'x-1', key, 'acting', '--evidence', 'working')
+        self.cli('outcome', 'x-1', key, 'done', '--evidence', 'confirmed')
+        self.build()
+        stop = self.new('--stop').split()[1]
+        self.cli('stop', 'x-1', stop)
+        recorded = self.notes.read_text()
+        holds = self.holds.read_text()
+        self.assertEqual(json.loads(holds)['x-1']['waits_on'], f'instruction:{stop}')
+
+        self.assertEqual(self.cli('outcome', 'x-1', key, 'done', '--evidence', 'retried'),
+                         f'done {key}')
+        self.assertEqual(self.notes.read_text(), recorded)
+        self.assertEqual(self.holds.read_text(), holds)
+
+    def test_resume_done_replay_leaves_replacement_hold(self):
+        self.build()
+        stop = self.new('--stop').split()[1]
+        self.cli('stop', 'x-1', stop)
+        resume = self.cli('new', 'x-1', '--text', 'resume x-1').split()[1]
+        self.cli('outcome', 'x-1', resume, 'acting', '--evidence', 'resuming')
+        self.cli('outcome', 'x-1', resume, 'done', '--evidence', 'confirmed')
+        replacement = json.dumps({'x-1': {'waits_on': 'instruction:012345abcdef'}})
+        self.holds.write_text(replacement)
+
+        self.assertEqual(self.cli('outcome', 'x-1', resume, 'done', '--evidence', 'retried'),
+                         f'done {resume}')
+        self.assertEqual(self.holds.read_text(), replacement)
+
+    def test_resume_done_replay_does_not_release_while_new_stop_binds(self):
+        self.build()
+        stop = self.new('--stop').split()[1]
+        self.cli('stop', 'x-1', stop)
+        resume = self.cli('new', 'x-1', '--text', 'resume x-1').split()[1]
+        self.cli('outcome', 'x-1', resume, 'acting', '--evidence', 'resuming')
+        self.env['FAIL_RELEASE'] = '1'
+        self.cli('outcome', 'x-1', resume, 'done', '--evidence', 'confirmed', fail=True)
+        del self.env['FAIL_RELEASE']
+        self.new('--stop')
+        holds = self.holds.read_text()
+        self.assertEqual(json.loads(holds)['x-1']['waits_on'], f'instruction:{stop}')
+
+        self.assertEqual(self.cli('outcome', 'x-1', resume, 'done', '--evidence', 'retried'),
+                         f'done {resume}')
+        self.assertEqual(self.holds.read_text(), holds)
+
+    def test_done_still_refuses_other_statuses(self):
+        key = self.new().split()[1]
+        self.cli('outcome', 'x-1', key, 'acting', '--evidence', 'working')
+        self.cli('outcome', 'x-1', key, 'done', '--evidence', 'confirmed')
+        recorded = self.notes.read_text()
+
+        for status in ('seen', 'acting', 'paused'):
+            with self.subTest(status=status):
+                result = self.cli('outcome', 'x-1', key, status, '--evidence', 'lookup confirmed', fail=True)
+                self.assertIn(f'illegal transition done -> {status}', result)
+        self.assertEqual(self.notes.read_text(), recorded)
 
     def test_resume_leaves_replacement_hold(self):
         self.build()
