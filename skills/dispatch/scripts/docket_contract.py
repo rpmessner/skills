@@ -35,7 +35,6 @@ LAUNCHER_FIELDS = {
     'stalled.needs_attention[]': {'id'},
     'stalled.needs_design[]': {'id'},
     'stalled.parked_holds.*': {'parked_repo', 'ready_to_resume'},
-    'stalled.skipped[]': {'id', 'reason'},
     'stalled.skipped_builds[]': {'id'},
     'stalled.stale_holds[]': {'id', 'other_open_ask', 'pull_request_is_the_ask', 'reason'},
     'stalled.tickets[]': {'accounted', 'id'},

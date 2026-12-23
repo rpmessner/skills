@@ -11,7 +11,7 @@ import tempfile
 import unittest
 
 SCRIPT = Path(__file__).with_name('docket_contract.py')
-# Docket b590a073 plus the row identities and legacy skipped notes required by Dispatch.
+# Docket b590a073 plus the row identities required by ranked slot redemption.
 V1 = '''{
   "version": 1,
   "pickup_values": [
@@ -40,7 +40,6 @@ V1 = '''{
     "stalled.needs_attention[]": ["id"],
     "stalled.needs_design[]": ["id"],
     "stalled.parked_holds.*": ["parked_repo", "ready_to_resume"],
-    "stalled.skipped[]": ["id", "reason"],
     "stalled.skipped_builds[]": ["id"],
     "stalled.stale_holds[]": ["id", "other_open_ask", "pull_request_is_the_ask", "reason"],
     "stalled.tickets[]": ["accounted", "id"],
@@ -128,9 +127,9 @@ class ContractCLI(unittest.TestCase):
                 self.contract['launcher_fields'][path].remove('id')
                 self.assert_refused(f'{path}: missing field(s): id')
 
-    def test_missing_stalled_note_fields_refuse_declaration(self):
-        del self.contract['launcher_fields']['stalled.skipped[]']
-        self.assert_refused('stalled.skipped[]: missing field(s): id, reason')
+    def test_missing_stalled_build_fields_refuse_declaration(self):
+        del self.contract['launcher_fields']['stalled.skipped_builds[]']
+        self.assert_refused('stalled.skipped_builds[]: missing field(s): id')
 
     def test_unknown_version_refuses_declaration(self):
         self.contract['version'] = 2
