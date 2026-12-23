@@ -409,6 +409,20 @@ class ModelFallbackTest(unittest.TestCase):
         marks = fb.update('anthropic/claude-haiku-5-5')
         self.assertEqual(sorted(marks), ['openai-codex/gpt-6-luna'])
 
+    def test_provider_reset_retires_old_credit_evidence_on_other_models(self):
+        self.set_fallback('anthropic/claude-haiku-5-5', 'anthropic/claude-sonnet-5-5')
+        haiku, sonnet, opus = ('anthropic/claude-haiku-5-5', 'anthropic/claude-sonnet-5-5',
+                              'anthropic/claude-opus-5-5')
+        with patch.object(fb, 'pi_catalog', return_value=ANTHROPIC_LISTING):
+            fb.update(haiku, CREDIT_ERROR)
+            fb.update(sonnet, 'Error: rate limit exceeded')
+            self.assertEqual(set(fb.update(haiku)), {sonnet})
+            marks, cleared = fb.record_refusal(opus, CREDIT_ERROR, fb.timestamp('2000-01-01T00:00:00Z'),
+                                              recover=True)
+        self.assertTrue(cleared)
+        self.assertEqual(set(marks), {sonnet})
+        self.assertEqual(fb.limits(), marks)
+
     def test_credit_error_from_native_status_needs_no_screen(self):
         native = CREDIT_ERROR.removeprefix('Error: ')
         with patch.object(fb.subprocess, 'check_output', side_effect=AssertionError('should not read screen')):
