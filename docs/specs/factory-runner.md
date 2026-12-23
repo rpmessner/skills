@@ -420,8 +420,12 @@ What moves to the runner, from that evidence:
     with an agent until it is logged, and phase 1 logged none.
 23. **(agent call) Runner lines.** Facts only the runner has go into the same `loop.md`, under the loop
     lock, as `- Runner: {json}` lines written by `loop_record.py runner`. Kinds:
-    - `watch`: `entry_at`, `from`, `coordinator_to`, `runner_to` (null when no row matches), `agree`,
-      `facts`, `runner_version`, `factory_digest`;
+    - `watch`: `entry_at`, `from`, `coordinator_to`, `runner_to` (null when no row matches), `agree`
+      (boolean), `facts`, `runner_version`, `factory_digest`;
+    - `watch_skipped`: `stage_index` (zero-based index among stage moves in this ticket's log),
+      `table_digest` (the watcher's pinned factory digest), `live_digest` (the live `factory/factory.yaml`
+      digest), and `reason` (a short, nonblank single line). Both digests must be 64 lowercase hex
+      characters and must differ. Do not send `agree`;
     - `agent`: `worker`, `harness`, `model`, `terminal`, `round`, `head`, `inputs`;
     - `result`: `worker`, `path`, `outcome`;
     - `relay_attempt`: `relay_id`, `terminal`;
@@ -490,9 +494,12 @@ What moves to the runner, from that evidence:
 29. **(owner, sk-q-51b74b26feda4dd8, Q5: A; sk-q-4895ab736a4a6bf1, Q6: all four)** Watch first, then
     skills, then the rest.
     - **Phase W (watch skills).** Coordinators still run skills builds. The runner follows each one,
-      replays the stage log and facts, and writes a `watch` line for each stage change the coordinator
-      logs: the step its table would have taken. Watching ends when the runner has followed 10 skills
-      builds from select to end and agreed on every stage change in the last 5. A disagreement is filed
+      replays the stage log and facts, and writes a `watch` line for each comparison. If the pinned
+      factory digest differs from the live digest, the runner writes `watch_skipped` instead.
+      `loop_record.py tally` counts those rows separately (`watch.not_comparable` in JSON when nonzero).
+      A skip does not cover a stage move or extend or reset the agreement streak.
+      Watching ends when the runner has followed 10 skills builds from select to end and agreed on
+      every stage change in the last 5. A disagreement is filed
       as a ticket and resets the count of 5. (agent call) The runner files it with `docket new` from a
       fixed template in the skills main checkout (type bug, discovered from the build's ticket). The
       count is computed from `watch` lines, not from tickets.
