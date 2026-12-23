@@ -11,7 +11,7 @@ import tempfile
 import unittest
 
 SCRIPT = Path(__file__).with_name('docket_contract.py')
-# Launcher portion of Docket's v1 snapshot after b590a073e098f12b3094d5a5e1134c369272dc58.
+# Docket b590a073 plus the row identities and legacy skipped notes required by Dispatch.
 V1 = '''{
   "version": 1,
   "pickup_values": [
@@ -21,14 +21,31 @@ V1 = '''{
   "launcher_fields": {
     "ready --go": ["hold", "id", "labels", "pickup", "stale_claim", "status", "title", "why"],
     "capacity": ["granted", "ids", "launching", "next", "remaining", "running", "status", "waiting"],
-    "capacity.granted[]": ["admission", "expires", "job", "ticket"],
+    "capacity.granted[]": ["admission", "expires", "id", "job", "ticket"],
     "capacity.granted[].admission": ["id", "target", "tip"],
-    "capacity.launching[]": ["admission", "ticket"],
+    "capacity.launching[]": ["admission", "id", "ticket"],
     "capacity.launching[].admission": ["id"],
     "capacity.waiting[]": ["job", "ticket"],
     "slot ask": ["state"],
     "slot redeem": ["launch", "state", "ticket"],
-    "stalled": ["board"]
+    "slot redeem.launch": ["admission", "id", "job", "ticket"],
+    "slot redeem.launch.admission": ["id", "target", "tip"],
+    "slot redeem --self": ["admission", "id", "job", "state", "ticket"],
+    "slot redeem --self.admission": ["id", "target", "tip"],
+    "stalled": ["board", "finished_epics", "go_outside_queue", "needs_attention", "needs_design",
+                "parked_holds", "skipped", "skipped_builds", "stale_holds", "tickets", "unreported",
+                "unreported_reason"],
+    "stalled.finished_epics[]": ["children", "id"],
+    "stalled.go_outside_queue[]": ["id"],
+    "stalled.needs_attention[]": ["id"],
+    "stalled.needs_design[]": ["id"],
+    "stalled.parked_holds.*": ["parked_repo", "ready_to_resume"],
+    "stalled.skipped[]": ["id", "reason"],
+    "stalled.skipped_builds[]": ["id"],
+    "stalled.stale_holds[]": ["id", "other_open_ask", "pull_request_is_the_ask", "reason"],
+    "stalled.tickets[]": ["accounted", "id"],
+    "stalled.tickets[].accounted": ["kind", "reason", "root", "terminal", "why"],
+    "stalled.unreported[]": ["id", "report"]
   }
 }'''
 
@@ -104,6 +121,17 @@ class ContractCLI(unittest.TestCase):
         self.contract['launcher_fields']['capacity.waiting[]'].remove('job')
         self.assert_refused('capacity.waiting[]: missing field(s): job')
 
+    def test_admission_identity_does_not_cover_grant_or_redemption_identity(self):
+        for path in ('capacity.granted[]', 'capacity.launching[]', 'slot redeem.launch', 'slot redeem --self'):
+            with self.subTest(path=path):
+                self.contract = json.loads(V1)
+                self.contract['launcher_fields'][path].remove('id')
+                self.assert_refused(f'{path}: missing field(s): id')
+
+    def test_missing_stalled_note_fields_refuse_declaration(self):
+        del self.contract['launcher_fields']['stalled.skipped[]']
+        self.assert_refused('stalled.skipped[]: missing field(s): id, reason')
+
     def test_unknown_version_refuses_declaration(self):
         self.contract['version'] = 2
         self.assert_refused('unsupported contract version 2')
@@ -165,6 +193,67 @@ def comprehensions_over(tree, *names):
             and any(ast.unparse(gen.iter) in names for gen in node.generators))
 
 
+def redemption_reads(launch):
+    redeem = named_function(launch, 'redeem_slot')
+    identity = named_function(launch, 'grant_identity')
+    for root in ('capacity.granted[]', 'capacity.launching[]'):
+        yield from wire_reads(identity, row=root)
+    # `context` is reply.launch for a terminal, but the reply itself for --self.
+    for context in ('slot redeem.launch', 'slot redeem --self'):
+        yield from wire_reads(redeem, context=context, checked=context + '.admission')
+        yield from wire_reads(identity, row=context)
+        yield from wire_reads(identity, row=context + '.admission')
+    for node in redeem.body:
+        if isinstance(node, ast.If) and ast.unparse(node.test) == 'as_self':
+            for statement in node.body:
+                yield from wire_reads(statement, reply='slot redeem --self')
+            for statement in node.orelse:
+                yield from wire_reads(statement, reply='slot redeem')
+        else:
+            for command in ('slot redeem', 'slot redeem --self'):
+                yield from wire_reads(node, reply=command)
+
+
+def stalled_reads(board, launch):
+    main = named_function(board, 'main')
+    tickets = 'stalled.tickets[]'
+    accounted = tickets + '.accounted'
+    yield from wire_reads(main, report='stalled', state=accounted)
+    yield from wire_reads(named_function(board, 'stopped_builds'), report='stalled', row=tickets,
+                          state=accounted, note='stalled.skipped[]')
+    yield from wire_reads(named_function(launch, 'stopped_advice'), report='stalled', row=tickets)
+    yield from wire_reads(named_function(launch, 'check_round_pickup'), stalled=tickets)
+    for node in comprehensions_over(named_function(launch, 'start'), 'stalled'):
+        yield from wire_reads(node, row=tickets)
+    for node in comprehensions_over(main, 'stalled_rows'):
+        yield from wire_reads(node, row=tickets)
+    for node in comprehensions_over(main, 'parked.items()', 'parked.values()'):
+        yield from wire_reads(node, row='stalled.parked_holds.*')
+    # go-state validates the same row fields for each entry in `keys`, then
+    # copies selected legacy accounted fields with a dynamic subscript.
+    for node in ast.walk(main):
+        if isinstance(node, ast.Assign) and ast.unparse(node.targets[0]) == 'keys':
+            for key in ast.literal_eval(node.value):
+                yield 'stalled', key
+                for check in comprehensions_over(main, 'report[k]'):
+                    yield from wire_reads(check, row=f'stalled.{key}[]')
+        if isinstance(node, ast.DictComp) and ast.unparse(node.value) == 'state[k]':
+            for key in ast.literal_eval(node.generators[0].iter):
+                yield accounted, key
+    holds = named_function(board, 'board_limit_holds')
+    yield from wire_reads(holds, report='stalled', state=accounted)
+    for node in ast.walk(holds):
+        if isinstance(node, ast.For) and ast.unparse(node.target) == 'row':
+            source = 'stalled.stale_holds[]' if isinstance(node.iter, ast.Subscript) else tickets
+            yield from wire_reads(node, row=source)
+    for node in comprehensions_over(holds, "report['unreported']"):
+        yield from wire_reads(node, row='stalled.unreported[]')
+    yield from wire_reads(named_function(board, 'has_newer_review_file'), row='stalled.unreported[]')
+    for name in ('emit', 'research_send_backs'):
+        for node in comprehensions_over(named_function(board, name), 'reports'):
+            yield from wire_reads(node, row='stalled.unreported[]')
+
+
 def launcher_fields(board, launch):
     ready, granted, launching = 'ready --go', 'capacity.granted', 'capacity.launching'
     board_ready = next(node for node in ast.walk(named_function(board, 'main'))
@@ -184,8 +273,7 @@ def launcher_fields(board, launch):
              wire_reads(named_function(launch, 'prepare_slot'), row=granted + '[]'),
              wire_reads(named_function(launch, 'check_launching'), row=launching + '[]'),
              wire_reads(named_function(launch, 'redeem'), row=launching + '[]'),
-             wire_reads(named_function(launch, 'grant_identity'), pin=granted + '[].admission'),
-             wire_reads(named_function(launch, 'grant_identity'), pin=launching + '[].admission'),
+             redemption_reads(launch), stalled_reads(board, launch),
              wire_reads(named_function(launch, 'repin'), pin=granted + '[].admission'),
              wire_reads(named_function(launch, 'redeem_slot'), pin=granted + '[].admission'),
              *(wire_reads(node, row=ready) for node in ready_exprs),
@@ -233,7 +321,8 @@ class ContractSource(unittest.TestCase):
     def test_declares_fields_read_by_board_and_launcher(self):
         from docket_contract import LAUNCHER_FIELDS
 
-        self.assertEqual(launcher_fields(self.board, self.launch), LAUNCHER_FIELDS)
+        self.maxDiff = None
+        self.assertEqual(dict(launcher_fields(self.board, self.launch)), LAUNCHER_FIELDS)
 
     def test_declares_pickups_handled_by_board_and_launcher(self):
         from docket_contract import PICKUP_VALUES
