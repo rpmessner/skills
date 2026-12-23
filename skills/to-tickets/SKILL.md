@@ -118,6 +118,7 @@ Publish from the main checkout in dependency order (blockers first), so each blo
 Build sessions hand ticket proposals to the coordinator rather than allocating ids in worktrees.
 
 On docket, follow `tickets` → Epic-first filing and Docket approval parts. In the `references/files.md` commands pass the full proposal to `--body`, with the spec or child content below under `## Details`, not the raw spec or slice.
+For visual bugs, follow the picture attachment rule in [`tickets` → Docket approval parts](../tickets/SKILL.md#docket-approval-parts).
 
 - **Epic.** If the source is an existing ticket, it is the parent: don't close it or rewrite its body,
   but set its type to `epic` if it is not one already (`$TICKETS update <id> --type epic`). Otherwise
