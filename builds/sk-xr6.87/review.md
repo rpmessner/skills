@@ -19,3 +19,6 @@ No findings.
 Minor: the capacity read moved earlier in `start` and is reused, so the grant read and the admission happen in the same call as before. Redemption code is untouched; the step-up tests and the enforced-admission tests pass.
 
 Findings: Standards 0/0/0, Spec 0/1 fixed/0, Risk 0/0/1. Verdict: publish.
+
+## Round 3 (f6272a3, after PR 346 was sent back on a conflict with main)
+Merge of main after PR 339 (redeem every grant). Kept the early capacity read with `permit.identity`. The two tests now expect a redeem: the limited-Fable round asks for and redeems `fix_round`, and the recovery redeems the stranded `step_up` grant once, before `hc run`, without a new ask. That matches sk-xr6.74: a restart is a start. No findings. Verdict: publish.
