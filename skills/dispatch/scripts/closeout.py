@@ -124,7 +124,7 @@ def kill_gate_children(gate):
         time.sleep(.025)
 
 
-def supervise_gate(parent, command, locks, admission_fd):
+def supervise_gate(parent, command, locks, *, admission_fd=None):
     # This process sits outside both the caller and gate groups so it can
     # finish cancellation even when the caller's whole group is killed.
     cancelled = None
@@ -154,12 +154,13 @@ def supervise_gate(parent, command, locks, admission_fd):
             os.write(fd, f'{os.getpid()}\n'.encode('ascii'))
         env = os.environ.copy()
         env.pop(GATE_ADMISSION_FD, None)
-        pass_fds = () if admission_fd < 0 else (admission_fd,)
-        if pass_fds:
+        pass_fds = ()
+        if admission_fd is not None:
             env[GATE_ADMISSION_FD] = str(admission_fd)
+            pass_fds = (admission_fd,)
         with subprocess.Popen(('sh', '-ec', command), start_new_session=True,
                               env=env, pass_fds=pass_fds) as gate:
-            if pass_fds:
+            if admission_fd is not None:
                 os.close(admission_fd)
             state, deadline = 'running', None
             while state != 'done':
@@ -246,7 +247,7 @@ def run_gate(command, cwd, timeout, locks, *, admission_timeout):
     args = ('sh', '-ec', command)
     read_fd, write_fd = os.pipe()
     supervisor = (sys.executable, '-I', '-S', str(SCRIPTS/'closeout.py'),
-                  '_supervise_gate', str(os.getpid()), command, str(write_fd), *map(str, locks))
+                  '_supervise_gate_admission', str(os.getpid()), command, str(write_fd), *map(str, locks))
     proc = cancelled = None
 
     def cancel(signum, _frame):
@@ -2950,8 +2951,10 @@ def execute(a):
 
 
 if __name__ == '__main__':
+    # A live publish can spawn this file after sync-main updates it on disk.
     if len(sys.argv) >= 4 and sys.argv[1] == '_supervise_gate':
-        parent, command, *fds = sys.argv[2:]
-        admission_fd, *locks = map(int, fds or ['-1'])
-        sys.exit(supervise_gate(int(parent), command, locks, admission_fd))
+        sys.exit(supervise_gate(int(sys.argv[2]), sys.argv[3], map(int, sys.argv[4:])))
+    if len(sys.argv) >= 5 and sys.argv[1] == '_supervise_gate_admission':
+        sys.exit(supervise_gate(int(sys.argv[2]), sys.argv[3], map(int, sys.argv[5:]),
+                                admission_fd=int(sys.argv[4])))
     sys.exit(main())

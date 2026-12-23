@@ -2655,6 +2655,19 @@ time.sleep(60)
         self.assertIn('before', log)
         self.assertIn(command, log)
 
+    def test_legacy_gate_supervisor_argv_preserves_publish_lock(self):
+        command = 'test -z "${HOUSE_GATE_ADMISSION_FD+x}"; echo checked'
+        env = dict(self.env, HOUSE_GATE_ADMISSION_FD='stale')
+        with (self.root/'publish.lock').open('a+b') as lock:
+            args = (sys.executable, '-I', '-S', SCRIPT, '_supervise_gate', str(os.getpid()),
+                    command, str(lock.fileno()))
+            with subprocess.Popen(args, cwd=self.repo, env=env, stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE, pass_fds=(lock.fileno(),)) as supervisor:
+                stdout, stderr = supervisor.communicate(timeout=10)
+            self.assertEqual(os.pread(lock.fileno(), 64, 0), f'{supervisor.pid}\n'.encode('ascii'))
+        self.assertEqual(supervisor.returncode, 0, stderr)
+        self.assertEqual(stdout, b'checked\n')
+
     @unittest.skipUnless(sys.platform == 'linux', 'Linux child subreaper')
     def test_gate_reaps_adopted_zombies_while_running(self):
         command = shlex.join((sys.executable, '-c', '''
