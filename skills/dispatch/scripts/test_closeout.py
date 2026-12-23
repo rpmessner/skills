@@ -2094,10 +2094,10 @@ No'''
 
     def test_gate_logs_survive_retry(self):
         command = 'cat "$HOME/stdout"; cat "$HOME/stderr" >&2; exit 7'
-        stdout = b'first\n' + b'progress\n' * 100 + b'last\xff\n'
+        stdout = b'first\ngate: build 12s\n' + b'progress\n' * 100 + b'last\xff\n'
         (self.root/'stdout').write_bytes(stdout)
         for n in (1, 2):
-            stderr = f'problem {n}\n'.encode()
+            stderr = f'problem {n}\ngate: total 30s (including slot wait)\n'.encode()
             (self.root/'stderr').write_bytes(stderr)
             out = self.cli(*PUBLISH, '--gate', command, code=1)
             path = self.docs/f'gate-fail-{n}.log'
@@ -2289,7 +2289,7 @@ No'''
         self.assertEqual((self.root/'runs').read_text().splitlines(), [start])
 
     def test_publish_reuses_builder_pass_after_no_op_base_merge(self):
-        command = 'git rev-parse HEAD >> "$HOME/runs"'
+        command = 'git rev-parse HEAD >> "$HOME/runs"; echo "gate: build 12s" >&2'
         (self.tree/'code').write_text('feature')
         self.git(self.tree, 'commit', '-qam', 'feature')
         tested = self.git(self.tree, 'rev-parse', 'HEAD')
@@ -2308,8 +2308,11 @@ No'''
         record = json.loads((self.docs/'gates.json').read_text())
         self.assertEqual((record['tested'], record['tip']), (tested, tip))
         self.assertEqual(record['documents'], ['builds/x-1/pr.md', 'builds/x-1/report.md'])
+        self.assertEqual(record['gates'][0]['timing'], ['gate: build 12s'])
         self.cli('regate', 'x-1')
         self.assertEqual((self.root/'runs').read_text().splitlines(), [tested, tip])
+        record = json.loads((self.docs/'gates.json').read_text())
+        self.assertEqual(record['gates'][0]['timing'], ['gate: build 12s'])
 
     def test_document_retry_keeps_pass_after_clean_merge(self):
         command = 'echo ran >> "$HOME/runs"'
@@ -2378,6 +2381,16 @@ No'''
         self.assertEqual(output.count('waiting for main checkout lock'), 1)
         self.assertIn('main checkout lock busy after 0.2s; retry', output)
         self.assertFalse((self.root/'ran').exists())
+
+    def test_gate_records_only_timing_lines_from_successful_output(self):
+        command = ("printf '%s\\n' 'gate: setup 2s' noise 'not gate: build 12s'; "
+                   "printf '%s\\n' 'gate: build 12s' warning 'gate: total 30s (including slot wait)' >&2")
+        self.cli('gate', 'x-1', '--gate', 'echo quiet', '--gate', command)
+        receipt = json.loads((self.docs/'gates.json').read_text())
+        self.assertEqual([(g['command'], g.get('timing', [])) for g in receipt['gates']], [
+            ('echo quiet', []),
+            (command, ['gate: setup 2s', 'gate: build 12s', 'gate: total 30s (including slot wait)']),
+        ])
 
     def test_gate_uses_local_tracking_ref_when_origin_is_unreachable(self):
         base = self.work_branch()
