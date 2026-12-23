@@ -75,8 +75,8 @@ class ModelFallbackTest(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def set_fallback(self, *specs):
-        entries = ''.join(f"      - harness: {'agy' if s.startswith('agy:') else 'pi'}\n"
-                          f"        model: {s.removeprefix('agy:')}\n" for s in specs)
+        entries = ''.join(f"      - harness: {fb.parse(s)[0]}\n"
+                          f"        model: {fb.parse(s)[1]}\n" for s in specs)
         path = self.factory / 'factory.yaml'
         text = re.sub(r'(?ms)^    fallback:\n.*?(?=^    complexSlice:)', lambda _: '    fallback:\n' + entries,
                       path.read_text())
@@ -88,7 +88,10 @@ class ModelFallbackTest(unittest.TestCase):
         self.assertEqual(fb.parse('agy:gemini-4-neon-medium'), ('agy', 'gemini-4-neon-medium'))
         self.assertEqual(fb.canonical('pi:google-ai-ultra/gemini-4-neon'), 'google-ai-ultra/gemini-4-neon')
         self.assertEqual(fb.canonical('agy:gemini-4-neon-medium'), 'agy:gemini-4-neon-medium')
-        for bad in ('', 'plain', 'agy:', 'agy:bad/slash', 'agy:has space', 'pi:noslash'):
+        self.assertEqual(fb.parse('claude:claude-sonnet-5-5'), ('claude', 'claude-sonnet-5-5'))
+        self.assertEqual(fb.canonical('claude:claude-sonnet-5-5'), 'claude:claude-sonnet-5-5')
+        for bad in ('', 'plain', 'agy:', 'agy:bad/slash', 'agy:has space', 'pi:noslash',
+                    'claude:', 'claude:bad/slash', 'claude:has space'):
             with self.subTest(bad=bad):
                 self.assertFalse(fb.valid(bad))
                 with self.assertRaises(ValueError):
@@ -130,6 +133,25 @@ class ModelFallbackTest(unittest.TestCase):
         # Clearing limit restores agy.
         marks = fb.update('agy:gemini-4-neon-medium')
         self.assertEqual(fb.choose('sk-1', listed, marks), 'agy:gemini-4-neon-medium')
+
+    def test_claude_entries_listed_when_installed_and_chosen_after_limited_pi(self):
+        self.state.mkdir(parents=True)
+        self.set_fallback('anthropic/claude-haiku-5-5', 'openai-codex/gpt-6.2-sol', 'claude:claude-haiku-5-5')
+        with patch.object(fb, 'pi_catalog', return_value=ANTHROPIC_LISTING), \
+                patch.object(fb.shutil, 'which', return_value='/usr/bin/claude'):
+            listed = fb.catalog(['pi', 'claude'])
+        self.assertIn('claude:claude-haiku-5-5', listed)
+        fb.update('anthropic/claude-haiku-5-5', CREDIT_ERROR)
+        marks = fb.update('openai-codex/gpt-6.2-sol', 'Error: Codex error: The usage limit has been reached')
+        self.assertEqual(fb.choose('sk-1', listed, marks), 'claude:claude-haiku-5-5')
+        # A live Pi build cannot switch harness in place: no Pi entry left means no in-place fallback.
+        with self.assertRaises(ValueError):
+            fb.choose('sk-1', listed, marks, current='openai-codex/gpt-6.2-sol', harness='pi')
+
+    def test_claude_entries_skipped_when_claude_missing(self):
+        self.set_fallback('claude:claude-haiku-5-5')
+        with patch.object(fb.shutil, 'which', return_value=None):
+            self.assertEqual(fb.catalog(['claude']), set())
 
     def test_choose_no_unlimited_fallback_scopes_hold_to_ticket(self):
         self.state.mkdir(parents=True)
@@ -361,7 +383,8 @@ class ModelFallbackTest(unittest.TestCase):
         house = fb.house()
         self.assertEqual(house['builder'], 'anthropic/claude-haiku-5-5')
         self.assertEqual(house['fallback'], ['anthropic/claude-haiku-5-5', 'anthropic/claude-sonnet-5-5',
-                                             'anthropic/claude-opus-5-5', 'openai-codex/gpt-6.2-sol'])
+                                             'anthropic/claude-opus-5-5', 'openai-codex/gpt-6.2-sol',
+                                             'claude:claude-haiku-5-5', 'claude:claude-sonnet-5-5'])
         self.assertEqual(house['complex'], 'anthropic/claude-opus-5-5')
         self.assertEqual(house['complex_fallback'], 'openai-codex/gpt-6.3-astra')
         self.assertEqual((house['step_from'], house['step_to'], house['step_at']),

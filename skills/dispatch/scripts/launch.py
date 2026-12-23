@@ -10,6 +10,8 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
+import uuid
 import runpy
 import shlex
 import sqlite3
@@ -305,10 +307,12 @@ def type_slash(address, command):
 def send_to_build(address, message, *, harness=None, before_send=None):
     """Send a message to a build terminal; Pi slash commands go via `hc keys`, agy clears any quota menu first."""
     is_agy = harness == 'agy'
+    is_pi = harness == 'pi'
     if harness is None:
         row = json.loads(output('hc', 'get', address, '--json', timeout=10))
-        is_agy = (row.get('status') or {}).get('app') == 'antigravity'
-    if not is_agy and isinstance(message, str) and message.startswith('/'):
+        app = (row.get('status') or {}).get('app')
+        is_agy, is_pi = app == 'antigravity', app not in ('antigravity', 'claude-code')
+    if is_pi and isinstance(message, str) and message.startswith('/'):
         if before_send is not None:
             raise ValueError('a finishing turn requires a message, not a Pi slash command')
         return type_slash(address, message)
@@ -555,6 +559,12 @@ def install_agy_guard(tree):
 
 def check_provider(model):
     harness, name = fallback.parse(model)
+    if harness == 'claude':
+        if not fallback.valid(model):
+            raise ValueError('invalid claude model')
+        if not shutil.which('claude'):
+            raise ValueError('claude is not on PATH; choose another model')
+        return
     if harness == 'agy':
         if not fallback.valid(model):
             raise ValueError('invalid agy model')
@@ -658,6 +668,8 @@ def launch_worker(name, ticket, round_number, packet, *, scratch):
         settings = json.dumps({'trustedWorkspaces': [str(tree)]}, separators=(',', ':'))
         run = ['agy', '--settings', settings, '--model', model, '--effort', effort,
                '--dangerously-skip-permissions', '-i', prompt]
+    elif harness == 'claude':
+        run = claude_command(model, '--effort', effort, prompt)
     else:
         guard = AGY_HOOK.with_name('index.ts')
         if not guard.is_file():
@@ -2048,6 +2060,8 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
             settings = json.dumps({'trustedWorkspaces': [str(tree)]}, separators=(',', ':'))
             run_cmd = ['agy', '--settings', settings, '--model', model_name,
                        '--dangerously-skip-permissions', '-i', prompt]
+        elif harness == 'claude':
+            run_cmd = claude_command(model_name, '--session-id', str(uuid.uuid4()), prompt)
         else:
             run_cmd = ['pi', '--model', model_name, prompt]
         approved = check_approval(design, tickets, launching=not resuming or fields['Design'] == [DESIGN_ROUND],
@@ -2247,7 +2261,31 @@ def switch_live_model(address, target):
         settled(lambda current, tokens: current == target and 'Bifrost · pinned' in tokens)
 
 
+def claude_command(model, *args):
+    # Auto mode (Ryan, 2026-12-23): Claude Code's classifier reviews each action, and the house hooks
+    # in the user's settings still run. A blocked action stops the build like any other question.
+    return ['claude', '--model', model, '--permission-mode', 'auto', *args]
+
+
+def claude_session_id(previous):
+    # A Claude Code build is started with --session-id (or reopened with --resume); its argv names the session.
+    try:
+        argv = json.loads(output('hc', 'get', previous, '--json', stderr=subprocess.PIPE, timeout=10)).get('argv')
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    if not isinstance(argv, list):
+        return None
+    for flag in ('--session-id', '--resume'):
+        if flag in argv[:-1]:
+            value = argv[argv.index(flag) + 1]
+            if isinstance(value, str) and re.fullmatch(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}', value):
+                return value
+    return None
+
+
 def terminal_session_id(harness, previous, *, exit_hint=False):
+    if harness == 'claude':
+        return claude_session_id(previous)
     pattern = (r'agy\s+--conversation(?:=|\s+)([A-Za-z0-9][A-Za-z0-9._-]*)'
                if harness == 'agy'
                else r'pi\s+--session(?:=|\s+)([A-Za-z0-9][A-Za-z0-9._-]*)')
@@ -2383,6 +2421,9 @@ def resume_session(record, fields, text, scope, model_name, registration, permit
         settings = json.dumps({'trustedWorkspaces': [str(tree)]}, separators=(',', ':'))
         run_cmd = ['agy', '--settings', settings, '--model', model_name,
                    '--conversation', session_id, '--dangerously-skip-permissions']
+    elif harness == 'claude':
+        run_cmd = claude_command(model_name, '--resume', session_id,
+                                 *([continuation] if continuation is not None else []))
     else:
         run_cmd = ['pi', '--model', model_name, '--session', session_id]
         if continuation is not None:

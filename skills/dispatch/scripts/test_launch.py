@@ -89,7 +89,7 @@ class LaunchTest(unittest.TestCase):
         self.git('init', '-q', '-b', 'main', self.repo, cwd=self.root)
         self.git('-c', 'user.name=Test', '-c', 'user.email=test@example.org',
                  'commit', '-qm', 'base', '--allow-empty')
-        for name in ('hc', 'docket', 'pi', 'gh', 'agy'):
+        for name in ('hc', 'docket', 'pi', 'gh', 'agy', 'claude'):
             stub = self.root / name
             stub.write_text(f'#!{sys.executable}\n' + '''
 import json, os, signal, sys
@@ -491,6 +491,17 @@ else:
         hooks = json.loads((self.repo/'.agents/hooks.json').read_text())
         command = hooks['house-guard']['PreToolUse'][0]['hooks'][0]['command']
         self.assertEqual(command, str(SCRIPT.parents[3]/'pi/house-guard/agy-hook.py'))
+
+    def test_claude_worker_launch_uses_auto_mode_and_configured_effort(self):
+        worker = self.factory/'workers/writer/worker.md'
+        worker.write_text(worker.read_text().replace('type: pi', 'type: claude').replace(
+            'model: anthropic/claude-haiku-5-5', 'model: claude-haiku-5-5'))
+        receipt = json.loads(self.cli('worker', 'writer', 'sk-x'))
+        self.assertEqual(receipt['harness'], 'claude')
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertEqual(run[run.index('claude'):-1], ['claude', '--model', 'claude-haiku-5-5',
+                                                       '--permission-mode', 'auto', '--effort', 'medium'])
+        self.assertFalse((self.repo/'.agents/hooks.json').exists())
 
     def test_worker_refuses_to_overwrite_local_agy_hooks(self):
         self.set_writer_to_agy()
@@ -4150,6 +4161,22 @@ else:
         loop_text = self.loop.read_text()
         self.assertIn('- Restart harness: agy\n', loop_text)
         self.assertIn('- Restart model: gemini-4-neon-medium\n', loop_text)
+
+    def test_restart_in_claude_code_uses_auto_mode_and_a_named_session(self):
+        self.failed_start()
+        self.assertEqual(self.cli('restart', 'demo-1', '--model', 'claude:claude-haiku-5-5'), 't10')
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertIn('herdr.space=demo-1-build', self.run_labels(run))
+        self.assertEqual(run[run.index('--cwd') + 1], str(self.tree))
+        claude = run[run.index('claude'):]
+        self.assertEqual(claude[:5], ['claude', '--model', 'claude-haiku-5-5', '--permission-mode', 'auto'])
+        self.assertNotIn('--dangerously-skip-permissions', claude)
+        self.assertNotIn('bypassPermissions', claude)
+        self.assertEqual(claude[5], '--session-id')
+        self.assertRegex(claude[6], r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
+        loop_text = self.loop.read_text()
+        self.assertIn('- Restart harness: claude\n', loop_text)
+        self.assertIn('- Restart model: claude-haiku-5-5\n', loop_text)
 
     def test_round_launch_sets_herdr_space_label(self):
         self.park()
