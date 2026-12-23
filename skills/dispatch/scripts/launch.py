@@ -679,6 +679,7 @@ def launch_worker(name, ticket, round_number, packet, *, scratch):
 FACTORY_STEPS = {
     ('prepare', '*'): ('select', 'prepare'),
     ('prepare', 'design'): (),  # The real build or next mockup round after a design round.
+    ('prepare research revision', 'review'): ('prepare',),
     ('launch', 'prepare'): ('build',),
     ('launch', 'design'): ('build',),
     ('launch design round', 'prepare'): ('design',),
@@ -928,6 +929,23 @@ def factory_event(ticket, event, **fields):
     print(f"event {ticket}: {event} at {entry['stage']}", file=sys.stderr, flush=True)
 
 
+def research_send_back(ticket, previous):
+    """Find the review that sent back a research build whose resources are gone."""
+    if previous is None or loop_record.current_stage(loop_record.parse_stage_log(previous)) != 'review':
+        return None
+    shown = ask.docket('show', ticket)
+    if 'wayfinder:research' not in shown['labels'] or shown['status'] == 'closed':
+        return None
+    reviews = [q for q in ask.rows(ask.docket('question', 'ls'))
+               if q.get('kind') == 'review' and q.get('ticket') == ticket]
+    latest = max(reviews, key=lambda q: (q['created'], ask.record_id(q)), default=None)
+    answer = latest.get('answer') if latest and latest.get('status') == 'answered' else None
+    verdict = answer.get('review') if isinstance(answer, dict) else None
+    if isinstance(verdict, dict) and verdict.get('decision') == 'send_back':
+        return ask.record_id(latest)
+    return None
+
+
 def prepare(args, project, *, after_pick_granted=False, permit=None):
     repo = Path.cwd()
     # A broken repo factory file stops the launch; a repo without one runs on the shared factory alone.
@@ -957,6 +975,7 @@ def prepare(args, project, *, after_pick_granted=False, permit=None):
     loop = document(args.ticket, 'loop')
     previous = (check_retired(args.ticket, loop, terminals, checkout, after_pick_granted=after_pick_granted)
                 if loop.exists() else None)
+    sent_back = research_send_back(args.ticket, previous)
     available(args.name, tickets, tree, rows=terminals)
     if not args.self or design == [DESIGN_ROUND]:
         report = document(args.ticket, 'report')
@@ -1024,11 +1043,11 @@ def prepare(args, project, *, after_pick_granted=False, permit=None):
                                  if line.startswith((loop_record.STAGE_LOG_PREFIX, loop_record.RUNNER_LOG_PREFIX))))
     if args.self:
         print(tree)
-        return
-    with brief.open('x') as file:
-        file.write(text)
-    print(brief)
-    return model
+    else:
+        with brief.open('x') as file:
+            file.write(text)
+        print(brief)
+    return model, sent_back
 
 
 def note(record, key, value):
@@ -2649,9 +2668,14 @@ def review_start(ticket):
 def prepare_build(args, permit, *, ranked_slots=False):
     with SYNC['locked_project']() as project:
         picked = prepare_slot(args, permit) if ranked_slots else False
-        checked_model = prepare(args, project, after_pick_granted=picked, permit=permit)
-    factory_step(args.ticket, 'prepare', reason='Go ticket selected; worktree, branch and loop record prepared',
-                 evidence=f'launch.py {args.command} --name {args.name} --branch {args.branch}')
+        checked_model, sent_back = prepare(args, project, after_pick_granted=picked, permit=permit)
+    evidence = f'launch.py {args.command} --name {args.name} --branch {args.branch}'
+    if sent_back:
+        factory_step(args.ticket, 'prepare research revision', reason='owner sent back the retired research build',
+                     evidence=f'{sent_back}; {evidence}')
+    else:
+        factory_step(args.ticket, 'prepare', reason='Go ticket selected; worktree, branch and loop record prepared',
+                     evidence=evidence)
     if args.self:
         round_ = (args.design or [None])[0] in ('round', DESIGN_ROUND)
         factory_step(args.ticket, 'launch design round' if round_ else 'launch',
