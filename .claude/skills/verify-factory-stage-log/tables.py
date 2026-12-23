@@ -25,7 +25,10 @@ def tuple_(values):
 
 def render():
     graph = loop_record.stage_graph()
-    edges = sorted((frm, to) for frm, targets in graph.edges.items() for to in targets)
+    all_edges = {(frm, to) for frm, targets in graph.edges.items() for to in targets}
+    edges = {edge for edge in all_edges if loop_record.classify(graph, *edge) == 'allowed'}
+    research_edges = {edge for edge in all_edges - edges
+                      if loop_record.classify(graph, *edge, labels=('wayfinder:research',)) == 'allowed'}
     rows = sorted(launch.FACTORY_STEPS.items())
     if not edges or not rows:
         raise ValueError('empty stage graph or FACTORY_STEPS')
@@ -36,8 +39,10 @@ def render():
         'EXTENDS TLC',
         '',
         'Edges == {',
-        ',\n'.join('  ' + tuple_(edge) for edge in edges),
+        ',\n'.join('  ' + tuple_(edge) for edge in sorted(edges)),
         '}',
+        '',
+        'ResearchEdges == {' + ', '.join(tuple_(edge) for edge in sorted(research_edges)) + '}',
         '',
         'Wildcard == {' + ', '.join(quote(to) for to in sorted(graph.wildcard)) + '}',
         '',
