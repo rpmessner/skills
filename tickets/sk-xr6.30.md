@@ -2,7 +2,7 @@
 id: sk-xr6.30
 title: "Move worktrees that loop records name into <repo>-worktrees"
 type: task
-status: in_progress
+status: closed
 priority: 3
 parent: sk-xr6
 blocked_by: ["sk-6us"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-20
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-22
+close_reason: "Merged in PR 328: sweep --move migrates recorded worktrees and rewrites their paths"
+stage: "end"
 ---
 
 ## For you

@@ -322,6 +322,7 @@ class StageGraph(NamedTuple):
     wildcard: frozenset
     events: tuple
     design_gates: dict
+    ticket_labels: dict
 
 
 def _targets(to):
@@ -353,8 +354,15 @@ def stage_graph(factory_dir=FACTORY_DIR):
     stages = blueprint['stages']
     edges = {'start': frozenset(_targets(blueprint['start']['to']))}
     design_gates = {}
+    ticket_labels = {}
     for name, stage in stages.items():
-        edges[name] = frozenset(_targets(stage.get('to')))
+        to = stage.get('to')
+        edges[name] = frozenset(_targets(to))
+        if isinstance(to, list):
+            for edge in to:
+                move = (name, edge['stage'])
+                if move == check_factory.RESEARCH_CLOSE_OUT_EDGE:
+                    ticket_labels[move] = edge['x-house']['ticketLabel']
         for gname, gate in (stage.get('gates') or {}).items():
             if isinstance(gate, dict) and gate.get('x-approval') == 'design':
                 design_gates[name] = gname
@@ -362,10 +370,14 @@ def stage_graph(factory_dir=FACTORY_DIR):
     abandon = house.get('abandon') or {}
     to = abandon.get('to')
     wildcard = frozenset([to]) if abandon.get('from') == '*' and isinstance(to, str) else frozenset()
-    return StageGraph(frozenset(stages), edges, wildcard, tuple(house.get('stageEvents') or ()), design_gates)
+    return StageGraph(frozenset(stages), edges, wildcard, tuple(house.get('stageEvents') or ()),
+                      design_gates, ticket_labels)
 
 
-def classify(graph, frm, to):
+def classify(graph, frm, to, *, labels=()):
+    required = graph.ticket_labels.get((frm, to))
+    if required is not None and required not in labels:
+        return 'off-graph'
     if to in graph.edges.get(frm, frozenset()):
         return 'allowed'
     if frm != 'start' and to in graph.wildcard:
@@ -663,7 +675,8 @@ def record_stage(ticket, to, *, reason, evidence, foreman, head=None, review=Non
             raise ValueError(f'{ticket}: end is already logged')
         # A ticket's loop keeps every build's log; a stage after end starts its next build.
         frm = 'start' if current in (None, 'end') else current
-        entry = {'at': utc_now(), 'kind': 'stage', 'from': frm, 'to': to, 'graph': classify(graph, frm, to),
+        labels = json.loads(_docket('show', ticket, '--json'))['labels'] if (frm, to) in graph.ticket_labels else ()
+        entry = {'at': utc_now(), 'kind': 'stage', 'from': frm, 'to': to, 'graph': classify(graph, frm, to, labels=labels),
                  'reason': reason, 'evidence': evidence, 'foreman': foreman}
         if to == 'build' and entry['graph'] == 'allowed' and frm in graph.design_gates:
             entry['gate'] = graph.design_gates[frm]
