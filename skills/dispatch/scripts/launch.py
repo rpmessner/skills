@@ -1892,6 +1892,26 @@ def restart_brief(tree, text):
             + paths + '\n')
 
 
+def stopped_step_up_grant(ticket, fields, raw_fields, head, capacity):
+    grant = grant_for(capacity, ticket)
+    if grant is None or grant['job'] != 'step_up':
+        return None
+    previous = fields['Terminal'].split()[0]
+    if raw_fields.get('Step up recovery') == fields['Brief']:
+        raise ValueError(f'{ticket}: step-up recovery already attempted; inspect stopped build: hc get {previous}')
+    if fields.get('Harness', 'pi') != 'pi' or fields.get('Round HEAD') != head:
+        return None
+    # Pi can report working before the provider refuses its first call.
+    model = fields['Model']
+    error = raw_fields.get('Check launch', '')
+    startup_failed = error.startswith((f'usage limit on {model} at startup ({previous}): ',
+                                       f'startup unconfirmed for {previous}: '))
+    if not startup_failed and model not in fallback.limits():
+        return None
+    require_grant(ticket, 'step_up', grant)
+    return grant
+
+
 def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=None, permit=None):
     event = 'restart' if restart else 'start'
     with ExitStack() as build, ExitStack() as registration:
@@ -1946,7 +1966,22 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
         policy = raw_fields.get('Model policy')
         house = fallback.house()
         startup_fallback = None
-        if model is None and not resuming:
+        capacity = read_capacity(ticket, permit=permit.identity)
+        ranked_slots = slots_supported()
+        recovery_grant = None
+        if restart and ranked_slots:
+            recovery_grant = stopped_step_up_grant(ticket, fields, raw_fields, head, capacity)
+        live = None
+        previous_paths = loop_record.moved_from(loop_text)
+        if resuming:
+            _, live = available(name, tickets, tree, previous=fields.get('Previous terminal'),
+                                previous_paths=previous_paths)
+            _, effect = lifecycle_step('checking start', 'live' if live else 'gone')
+        if recovery_grant:
+            if model is not None:
+                raise ValueError(f'{ticket}: retry restart without --model to choose an unlimited Pi model')
+            selected = available_model(ticket, recorded_spec, harness='pi')
+        elif model is None and not resuming:
             if not restart:
                 requested = recorded_spec
                 if 'Switch model' not in raw_fields and policy in ('default', 'complex'):
@@ -1961,10 +1996,21 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
                 selected = available_model(ticket, recorded_spec, retry_builder=True)
                 if selected != recorded_spec:
                     print(f'launch: restart: {recorded_spec} is limited; using {selected}', file=sys.stderr)
-        # Stuck review: once the fix rounds reach the factory's limit, each round runs on the newest Fable.
         stuck = resuming and model is None and int(fields['Fix rounds']) > house['stuck_after']
+        fable_step = False
         if stuck:
-            selected = fallback.newest_fable(fallback.fable_models(house['fable_query']), house['fable_query'])
+            fable = fallback.newest_fable(fallback.fable_models(house['fable_query']), house['fable_query'])
+            marks = fallback.limits()
+            if fable not in marks:
+                selected = fable
+                fable_step = selected != recorded_spec
+            else:
+                if recorded_spec in marks:
+                    harnesses = [recorded_harness] if live else [fallback.parse(entry)[0] for entry in house['fallback']]
+                    selected = fallback.choose(ticket, fallback.catalog(harnesses), marks,
+                                               harness=recorded_harness if live else None)
+                action = 'stays on' if selected == recorded_spec else 'uses fallback'
+                print(f'launch: stuck-review target {fable} is limited; round {action} {selected}', file=sys.stderr)
         # Step-up: a build on the cheaper tier moves up on its second fix round instead of spending more there.
         step_up = (resuming and model is None and not stuck and recorded_spec == house['step_from']
                    and int(fields['Fix rounds']) >= house['step_at'])
@@ -1973,14 +2019,12 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
             step_up = False
         if step_up:
             selected = house['step_to']
-        moving = stuck or step_up
+        switch_round_model = step_up or (stuck and (recorded_harness == 'pi' or selected != recorded_spec))
         if selected != checked_model:
             check_provider(selected)
         harness, model_name = fallback.parse(selected)
         if harness == 'agy':
             install_agy_guard(tree)
-        capacity = read_capacity(ticket, permit=permit.identity)
-        ranked_slots = slots_supported()
         if type(capacity['running']) is not int or capacity['running'] < 0:
             raise ValueError('Herdr unreadable; cannot check capacity')
         ready = json.loads(output('docket', 'ready', '--go', *flags, '--json'))
@@ -1988,12 +2032,6 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
         pickups = [row['pickup'] for row in rows]
         if 'waiting_for_undo' in pickups:
             raise ValueError(f'{ticket}: wait for the undo window to end')
-        live = None
-        previous_paths = loop_record.moved_from(loop_text)
-        if resuming:
-            _, live = available(name, tickets, tree, previous=fields.get('Previous terminal'),
-                                previous_paths=previous_paths)
-            _, effect = lifecycle_step('checking start', 'live' if live else 'gone')
         for pickup in pickups:
             if pickup == 'turn_ended' and live:
                 continue
@@ -2057,7 +2095,7 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
                              and any(not isinstance(value, str) for value in approved.values())
                              and after_pick(ticket, loop_text))
         live_model = None
-        if effect == 'send' and moving:
+        if effect == 'send' and switch_round_model:
             if recorded_harness != 'pi' or harness != 'pi':
                 kind = 'stuck' if stuck else 'step-up'
                 raise ValueError(f'{ticket}: {kind} round needs {selected}; a {recorded_harness} build cannot '
@@ -2068,9 +2106,9 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
             if picked_live_round:
                 job = 'after_pick'
             elif resuming:
-                job = 'step_up' if moving else 'fix_round'
+                job = 'step_up' if fable_step or step_up else 'fix_round'
             elif restart or adopted:
-                job = 'resume'
+                job = 'step_up' if recovery_grant else 'resume'
             elif not mockups and after_pick(ticket, loop_text):
                 job = 'after_pick'
             else:
@@ -2080,9 +2118,11 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
                     raise ValueError(f'{ticket}: redeemed for {permit.job}, not {job}; {SLOT_RETRY}')
             else:
                 capacity = read_capacity(ticket)
-                if job in ('new', 'design_round'):
+                if recovery_grant or job in ('new', 'design_round'):
                     grant = grant_for(capacity, ticket)
                     require_grant(ticket, job, grant)
+                    if recovery_grant and grant != recovery_grant:
+                        raise ValueError(f'{ticket}: step-up grant changed; inspect docket capacity before retrying')
                 else:
                     grant = slot_ask(ticket, job, capacity)
                 permit.redeem(grant)
@@ -2125,7 +2165,7 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
             round_guard.update(committed=True, picked_live_round=picked_live_round)  # Later refusals persist.
             print(round_guard['brief'], flush=True)  # Announce the brief only once it is committed.
         if effect == 'send':
-            if moving and live_model != selected:
+            if switch_round_model and live_model != selected:
                 switch_live_model(live, selected)
             send_admitted(permit, tree, name, live, baseline, prompt, harness=harness)
         # A refused send is retryable; even a failed run can leave a live terminal.
@@ -2139,6 +2179,8 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
                 record.write('\n')
             note(record, 'Restart', f'{stamp} previous terminal {previous}, reason terminal gone')
             note(record, 'Restart HEAD', head)
+            if recovery_grant:
+                note(record, 'Step up recovery', brief)
             if model is not None or selected != recorded_spec:
                 if harness == 'agy' or harness != recorded_harness:
                     note(record, 'Restart harness', harness)
@@ -2195,8 +2237,10 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
             build.close()  # The stage log takes the loop lock itself.
             design_round = design == [DESIGN_ROUND]
             if restart:
-                destination = {} if resuming else {'resume_at': 'design' if design_round else 'build'}
-                factory_event(ticket, 'recovery', outcome='resume', reason='terminal gone; restarted in the existing worktree',
+                destination = {} if recovery_grant else {'resume_at': 'design' if design_round else 'build'}
+                reason = ('stopped step-up; reused its outstanding grant' if recovery_grant
+                          else 'terminal gone; restarted in the existing worktree')
+                factory_event(ticket, 'recovery', outcome='resume', reason=reason,
                               evidence=f'launch.py restart: {previous} -> {address}', **destination)
             if startup_fallback:
                 factory_event(ticket, 'fallback', reason='requested model is limited',
