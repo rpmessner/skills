@@ -3781,7 +3781,7 @@ fi
         self.terms.write_text('[]')
         preview = subprocess.check_output([sys.executable, SCRIPT.with_name('worktree_sweep.py'), self.repo],
                                           env=self.env, cwd=self.repo, text=True)
-        self.assertIn(f'kept {self.tree}: untracked or ignored files', preview)
+        self.assertIn(f"kept {self.tree}: named by an open loop record\n  '.pi/': 1", preview)
         self.terms.write_text(json.dumps(self.terminals))
         local = self.tree / 'notes'
         local.write_text('untracked notes')
