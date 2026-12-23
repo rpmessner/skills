@@ -83,6 +83,10 @@ MUTANTS = (
      drop_row(('approved', 'merge-approval'))),
     ('MergedTracked', "FACTORY_STEPS loses ('merged', 'integrate')", drop_row(('merged', 'integrate'))),
     ('EndTracked', "FACTORY_STEPS loses ('retired', 'close-out')", drop_row(('retired', 'close-out'))),
+    ('OnGraph', 'factory.yaml loses the edge review -> close-out', drop_edge('review', 'close-out')),
+    ('EndTracked', "FACTORY_STEPS loses ('research accepted', 'review')",
+     drop_row(('research accepted', 'review'))),
+    ('EndTracked', 'research Accept logs end without close-out', set_row(('research accepted', 'review'), ('end',))),
     ('OnGraph', "FACTORY_STEPS loses ('retired design round', 'prepare')",
      drop_row(('retired design round', 'prepare'))),
 )

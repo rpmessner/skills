@@ -45,8 +45,14 @@ After launching a recovery agent for a logged hold, run `loop_record.py event <t
 
 ## Sweep old worktrees
 
-Run `python3 "$D/worktree_sweep.py" <main-checkout>` to preview cleanup and the one-time move. It lists removals, moves and keeps, with a reason for each. Pass the ticket checkout for a repo with a separate code checkout.
+Run `python3 "$D/worktree_sweep.py" <main-checkout>` to preview cleanup and the one-time move. It lists removals, moves and keeps, with a reason for each. When the sweep checks untracked or ignored files, the preview counts Git entries by cache or runtime pattern, or by top-level path for everything else. Pass the ticket checkout for a repo with a separate code checkout.
+
+A worktree can pass the untracked-files check with only these leftovers: ordinary `.pyc` files under `__pycache__/`, files in a wholly untracked root `.pi/`, and files in a wholly untracked, ignored root `target/` in the docket GitHub repo with a root `Cargo.toml`. Symlinks and embedded repositories are not disposable. Retire also treats wholly untracked `.pi/` directories at deeper paths as runtime; the sweep allows only the root one. `--apply` discards these files only when removing the worktree. A move leaves them in place inside the moved worktree.
 
 For a real run, wait for all coordinators to be idle, fetch the remote and review a fresh preview. `--apply` removes eligible worktrees; add `--move` to also migrate eligible siblings. `--move` alone does not change files. The sweep uses local remote-tracking refs: the docket work branch is the base when configured, otherwise `origin/HEAD` names the default. A branch is deleted only if its tip is on that base. The sweep prunes missing registrations only when Git can prune all of them safely; it leaves their branches alone.
 
-The sweep keeps worktrees named by a loop record until its stage log reaches `end`, even if the branch is already on the remote base. After `end`, a merged, clean, idle worktree is eligible for removal. Migration still leaves recorded paths alone: moving them would break recovery.
+An open loop protects a worktree from removal, not from an explicit `--move`. After `end`, a merged, clean, idle worktree is eligible for removal. A live terminal in or below a worktree blocks both actions.
+
+Preview recorded moves with `--move`. The listing names each loop, current brief and Pi session it would rewrite. `--apply --move` locks the loop records while Git moves the worktree and the paths are updated. Finished Herdr terminals keep their original cwd; `Moved from` records that exact path for recovery and retire. The sweep leaves worktrees with stored Agy conversations in place.
+
+A record in another configured ticket checkout is read-only. If the preview labels a record `read-only checkout`, apply keeps that worktree. Run from the checkout that owns its loop, not the linked code checkout. If more than one checkout names it, apply still refuses the move.
