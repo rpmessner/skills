@@ -309,6 +309,8 @@ def send_to_build(address, message, *, harness=None, before_send=None):
         row = json.loads(output('hc', 'get', address, '--json', timeout=10))
         is_agy = (row.get('status') or {}).get('app') == 'antigravity'
     if not is_agy and isinstance(message, str) and message.startswith('/'):
+        if before_send is not None:
+            raise ValueError('a finishing turn requires a message, not a Pi slash command')
         return type_slash(address, message)
     if is_agy:
         check_agy_editor(address)
@@ -1119,6 +1121,8 @@ LIFECYCLE = {
     ('launched', 'resume'): ('checking resume', 'check terminal'),
     ('round launched', 'resume'): ('checking resume', 'check terminal'),
     ('checking resume', 'gone'): ('launched', 'resume'),
+    ('launched', 'send'): ('launched', 'send'),
+    ('round launched', 'send'): ('round launched', 'send'),
     ('launched', 'round'): ('checking round', 'check terminal'),
     ('round launched', 'round'): ('checking round', 'check terminal'),
     ('checking round', 'live'): ('round prepared', 'write round'),
@@ -1545,45 +1549,39 @@ class RedeemRefused(ValueError):
     pass
 
 
-def grant_identity(pin):
-    identity = pin.get('id') if isinstance(pin, dict) else None
+def grant_identity(row):
+    identity = row.get('id') if isinstance(row, dict) else None
     if type(identity) is not int or identity <= 0:
-        raise ValueError('unreadable docket admission identity')
+        raise ValueError('unreadable docket slot identity (requires docket with ranked slot redemption)')
     return identity
 
 
-def redeem_slot(ticket, grant, *, as_self=False):
-    # Docket PR 471, Proposal for Dispatch:
-    # “Keep the legacy flow when a grant has no `admission`. For an enforced grant, run
-    # `docket slot redeem TICKET JOB GRANT_ID --json` using exactly the grant’s `job`
-    # and `admission.id`. Start only on success, from the returned `launch.admission.tip`,
-    # and carry `docket.launch=<id>` on the new Herdr terminal or the existing terminal
-    # before starting a finishing turn. Use `--self` on the same redeem command for
-    # checked self starts; that response returns the refreshed pin as `admission`
-    # and records the start itself.”
-    if grant is None or 'admission' not in grant:
-        if as_self:
-            slot_self(ticket)
-        return None
-    pin = grant['admission']
-    identity = grant_identity(pin)
+def redeem_slot(ticket, grant, identity, *, as_self=False):
     cmd = ['docket', 'slot', 'redeem', ticket, grant['job'], str(identity)]
     if as_self:
         cmd.append('--self')
     result = subprocess.run([*cmd, '--json'], capture_output=True, text=True, timeout=60)
-    if result.returncode:
+    if result.returncode == 2:
         raise RedeemRefused(f'{ticket}: docket refused slot redemption: '
                             f'{result.stderr.strip() or result.stdout.strip()}; {SLOT_RETRY}')
+    result.check_returncode()
     reply = json.loads(result.stdout)
+    if not isinstance(reply, dict):
+        raise ValueError(f'{ticket}: unreadable docket redemption receipt for {identity}; do not launch')
     if as_self:
         context, state, job = reply, 'running', 'self'
     else:
-        context, state, job = reply['launch'], 'launching', grant['job']
-    checked = context['admission']
-    if (reply['state'] != state or reply['ticket'] != ticket or context['ticket'] != ticket
-            or context['job'] != job or type(checked['id']) is not int or checked['id'] != identity
-            or checked['target'] != pin['target'] or not re.fullmatch(r'[0-9a-f]{40}', checked['tip'])):
+        context, state, job = reply.get('launch'), 'launching', grant['job']
+    if (reply.get('state') != state or not isinstance(context, dict) or context.get('ticket') != ticket
+            or context.get('job') != job or grant_identity(context) != identity):
         raise ValueError(f'{ticket}: unreadable docket redemption receipt for {identity}; do not launch')
+    pin = grant.get('admission')
+    checked = context.get('admission')
+    tip = checked.get('tip') if isinstance(checked, dict) else None
+    if (pin is not None or checked is not None) and (
+            not isinstance(tip, str) or not re.fullmatch(r'[0-9a-f]{40}', tip)
+            or grant_identity(checked) != identity or (pin is not None and checked.get('target') != pin['target'])):
+        raise ValueError(f'{ticket}: unreadable docket redemption pin for {identity}; do not launch')
     return checked
 
 
@@ -1626,20 +1624,20 @@ def check_launching(ticket, capacity, permit, pending):
     launches = [row for row in capacity.get('launching', []) if row['ticket'] == ticket]
     if len(launches) > 1:
         raise ValueError(f'{ticket}: ambiguous docket launches; do not relaunch')
-    inflight = grant_identity(launches[0]['admission']) if launches else None
+    inflight = grant_identity(launches[0]) if launches else None
     if pending is not None and 'cwd' not in pending:
         identity = grant_identity(pending)
         if pending['as_self'] and ticket in (capacity.get('ids') or []):
             raise ValueError(f'{ticket}: docket counts checked self launch {identity} as running; '
                              'inspect the worktree and loop; do not restart')
         grant = grant_for(capacity, ticket)
-        if inflight is None and grant is not None and 'admission' in grant:
+        if inflight is None and grant is not None:
             # No Herdr effect was submitted. The same grant can still be redeemed atomically,
             # or Docket has issued a new one after the unused reservation ended.
             launch_receipt(ticket).unlink()
             return
-    if permit is not None and permit['id'] != inflight:
-        raise ValueError(f'{ticket}: redeemed launch {permit["id"]} is no longer in flight; do not launch')
+    if permit is not None and permit != inflight:
+        raise ValueError(f'{ticket}: redeemed launch {permit} is no longer in flight; do not launch')
     if pending is None and (inflight is None or permit is not None):
         return
     identity = pending['id'] if pending is not None else inflight
@@ -1680,13 +1678,11 @@ def return_unused_launch(ticket, identity):
 
 
 PERMIT_STEPS = {
-    ('unchecked', 'legacy'): 'legacy',
     ('unchecked', 'checked'): 'checked',
     ('unchecked', 'self'): 'self',
     ('checked', 'submit'): 'submitted',
     ('submitted', 'acknowledge'): 'acknowledged',
     ('self', 'acknowledge'): 'acknowledged',
-    ('legacy', 'acknowledge'): 'acknowledged',
     ('unchecked', 'acknowledge'): 'acknowledged',  # Docket predates slots.
 }
 
@@ -1696,6 +1692,7 @@ class LaunchPermit:
     # across those reads; only the current process can execute a checked permit.
     def __init__(self, ticket):
         self.ticket = ticket
+        self.identity = None
         self.pin = None
         self.job = None
         self.receipt = None
@@ -1707,21 +1704,21 @@ class LaunchPermit:
     def redeem(self, grant, *, as_self=False):
         if self.state != 'unchecked':
             raise ValueError(f'{self.ticket}: already redeemed; do not relaunch')
-        if grant is not None and 'admission' in grant:
-            # A lost redeem reply may still have reserved the slot (or started --self).
-            self.write_receipt(dict(id=grant_identity(grant['admission']), as_self=as_self))
+        # A lost redeem reply may still have reserved the slot (or started --self).
+        identity = grant_identity(grant)
+        self.write_receipt(dict(id=identity, as_self=as_self))
         try:
-            self.pin = redeem_slot(self.ticket, grant, as_self=as_self)
+            self.pin = redeem_slot(self.ticket, grant, identity, as_self=as_self)
         except RedeemRefused:
-            if self.receipt:
-                capacity = capacity_snapshot()
-                if self.ticket not in (capacity.get('ids') or []) and not any(
-                        row['ticket'] == self.ticket for row in capacity.get('launching', [])):
-                    self.forget_receipt()
+            capacity = capacity_snapshot()
+            running = capacity.get('running')
+            reserved = any(row['ticket'] == self.ticket for row in capacity.get('launching', []))
+            if type(running) is int and running >= 0 and not reserved and self.ticket not in (capacity.get('ids') or []):
+                self.forget_receipt()
             raise
-        self.job = grant['job'] if self.pin else None
-        event = 'self' if as_self else 'checked' if self.pin else 'legacy'
-        self.state = PERMIT_STEPS[self.state, event]
+        self.identity = identity
+        self.job = grant['job']
+        self.state = PERMIT_STEPS[self.state, 'self' if as_self else 'checked']
 
     def check_tip(self, tree, head, *, fresh, prepared=True):
         if self.pin is None:
@@ -1734,11 +1731,11 @@ class LaunchPermit:
         git(tree, 'rev-parse', '--verify', f'{tip}^{{commit}}')
 
     def submit(self, tree, name, *, address=None, baseline=None):
-        if self.pin is None:
+        if self.identity is None:
             return
         if self.state != 'checked':
             raise ValueError(f'{self.ticket}: already submitted; do not relaunch')
-        self.write_receipt(dict(id=self.pin['id'], cwd=str(tree), name=name,
+        self.write_receipt(dict(id=self.identity, cwd=str(tree), name=name,
                                 address=address, baseline=baseline))
         self.state = PERMIT_STEPS[self.state, 'submit']
 
@@ -1771,17 +1768,10 @@ class LaunchPermit:
         self.release_unused()
 
     def release_unused(self):
-        if self.state == 'checked' and return_unused_launch(self.ticket, self.pin['id']):
+        if self.state == 'checked' and return_unused_launch(self.ticket, self.identity):
             self.forget_receipt()
         elif self.state == 'self' and release_slot(self.ticket):
             self.forget_receipt()
-
-
-def slot_self(ticket):
-    result = subprocess.run(['docket', 'slot', 'self', ticket, '--json'], capture_output=True, text=True, timeout=60)
-    if result.returncode:
-        raise ValueError(f'{ticket}: docket refused the self slot: '
-                         f'{result.stderr.strip() or result.stdout.strip()}; {SLOT_RETRY}')
 
 
 def release_slot(ticket):
@@ -1861,7 +1851,7 @@ def build_command(ticket, name, tree, own, run_cmd, permit):
     return ['hc', 'run', '--bg', '--outlive-parent', '--json', '--name', name,
             '--cwd', tree, '--label', f'ticket={ticket}', '--label', f'herdr.space={name}',
             *(['--label', f'scope={own}'] if own else []),
-            *(['--label', f'docket.launch={permit.pin["id"]}'] if permit.pin else []),
+            *(['--label', f'docket.launch={permit.identity}'] if permit.identity is not None else []),
             '--', 'env', *(f'-u{key}' for key in unset), f'DEVSERVE_OWNER={name}',
             f'GH_CONFIG_DIR={gh_dir}', f'GIT_SSH_COMMAND={ssh}', 'GIT_TERMINAL_PROMPT=0',
             'GIT_ASKPASS=', 'GIT_CONFIG_COUNT=1', 'GIT_CONFIG_KEY_0=credential.helper',
@@ -1880,10 +1870,11 @@ def send_admitted(permit, tree, name, address, baseline, prompt, *, harness):
         if row.get('turn') != baseline or row.get('state') != 'live' or (
                 (row.get('status') or {}).get('state') not in ('idle', 'done', 'error')):
             raise ValueError(f'build turn changed; inspect hc get {address}')
-        output('hc', 'label', address, f'docket.launch={permit.pin["id"]}', timeout=15)
+        output('hc', 'label', address, f'docket.launch={permit.identity}', timeout=15)
         permit.submit(tree, name, address=address, baseline=baseline)
 
-    send_to_build(address, prompt, harness=harness, before_send=register_send if permit.pin else None)
+    send_to_build(address, prompt, harness=harness,
+                  before_send=register_send if permit.identity is not None else None)
 
 
 RESTART_WORKTREE_SECTION = '\n\n## Restart worktree\n<!-- launch.py generated -->\n'
@@ -1988,7 +1979,7 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
         harness, model_name = fallback.parse(selected)
         if harness == 'agy':
             install_agy_guard(tree)
-        capacity = read_capacity(ticket, permit=permit.pin)
+        capacity = read_capacity(ticket, permit=permit.identity)
         ranked_slots = slots_supported()
         if type(capacity['running']) is not int or capacity['running'] < 0:
             raise ValueError('Herdr unreadable; cannot check capacity')
@@ -2073,7 +2064,7 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
                                  'switch harness in place; ask Ryan')
             live_model = fallback.screen(live, fallback.catalog())[0]
         instruct.check_stops(tickets)  # Do not change Design on a refused start.
-        if ranked_slots or permit.pin is not None:
+        if ranked_slots or permit.identity is not None:
             if picked_live_round:
                 job = 'after_pick'
             elif resuming:
@@ -2084,7 +2075,7 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
                 job = 'after_pick'
             else:
                 job = 'design_round' if mockups else 'new'
-            if permit.pin is not None:
+            if permit.identity is not None:
                 if permit.job != job:
                     raise ValueError(f'{ticket}: redeemed for {permit.job}, not {job}; {SLOT_RETRY}')
             else:
@@ -2128,7 +2119,7 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
                 replace_brief(brief, text)
         baseline = idle_turn(live) if effect == 'send' else 0
         instruct.check_stops(tickets)
-        if permit.pin is not None and git(tree, 'rev-parse', 'HEAD') != head:
+        if permit.identity is not None and git(tree, 'rev-parse', 'HEAD') != head:
             raise ValueError('worktree HEAD changed during redemption')
         if round_guard is not None:
             round_guard.update(committed=True, picked_live_round=picked_live_round)  # Later refusals persist.
@@ -2156,7 +2147,7 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
             note(record, 'Launch', 'attempted')
         deadline = time.monotonic() + 60
         try:
-            if permit.pin is not None:
+            if permit.identity is not None:
                 record.flush()  # An interrupted run must still leave an attempted launch in the loop.
             address = live or run_admitted(permit, ticket, name, tree, own, run_cmd)
             if not isinstance(address, str) or not address.strip():
@@ -2448,13 +2439,43 @@ def resume(ticket):
         target = available_model(ticket, recorded, prefer=prefer, harness=harness)
         _, model_name = fallback.parse(target)
         switched = f'{previous} {recorded} -> {target}: recorded model is limited' if target != recorded else None
-        permit.redeem(grant)
+        if grant is not None:
+            permit.redeem(grant)
         permit.check_tip(tree, None, fresh=False)
         code, address = resume_session(record, fields, loop_text, own, model_name, registration, permit,
                                        switched=switched)
     if switched and not code:
         factory_event(ticket, 'fallback', reason='recorded model is limited', evidence=switched)
     return code, address
+
+
+def resume_send(ticket, source):
+    message = source.read_text()
+    if not message.strip() or '\0' in message or message.lstrip().startswith('/'):
+        raise ValueError('expected a nonempty message, not a slash command')
+    if message.startswith('-'):
+        message = '\n' + message  # Keep a Markdown list from being parsed as hc send options.
+    with ask.git_lock(), instruct.checkout_lock(), LaunchPermit(ticket) as permit:
+        reconcile_pending(ticket)
+        with prepared(ticket, 'send') as (record, fields, _, text, _):
+            tickets = fields['Tickets'].split()
+            tree = Path(fields['Worktree'])
+            name = fields['Build name']
+            own, _ = check_scope(tickets)
+            if loop_record.fields(text).get('Coordinator scope') != own:
+                raise ValueError(f'{ticket}: coordinator scope changed since prepare')
+            _, live = available(name, tickets, tree, previous=fields['Terminal'].split()[0],
+                                previous_paths=loop_record.moved_from(text))
+            if live is None:
+                raise ValueError(f'{ticket}: no live build; inspect the recorded terminal')
+            baseline = idle_turn(live)
+            instruct.check_stops(tickets)
+            permit.redeem(slot_ask(ticket, 'resume', read_capacity(ticket)))
+            permit.check_tip(tree, None, fresh=False)
+            instruct.check_stops(tickets)
+            send_admitted(permit, tree, name, live, baseline, message, harness=fields.get('Harness', 'pi'))
+            permit.acknowledge(record)
+    print(live)
 
 
 def switch(ticket):
@@ -2497,7 +2518,7 @@ def switch(ticket):
                     t in holds and (t == ticket or not isinstance(holds[t], dict) or holds[t].get('waits_on') != ticket)
                     for t in tickets):
                 raise ValueError(f'{ticket}: held or unreadable holds')
-            read_capacity(ticket, permit=permit.pin)
+            read_capacity(ticket, permit=permit.identity)
             instruct.check_stops(tickets)
             if type(row.get('turn')) is not int or row['turn'] < 0:
                 raise ValueError('invalid build turn')
@@ -2581,14 +2602,12 @@ def switch(ticket):
             evidence = f'{address} {old} -> {target}: {error}'
             code, resumed = resume_session(record, fields, text, own, target, registration, permit,
                                            switched=evidence, session_id=session_id,
-                                           continuation=continuation if permit.pin else None)
+                                           continuation=continuation)
+            if resumed:
+                events.callback(factory_event, ticket, 'fallback', reason='provider usage limit',
+                                evidence=f'{address} -> {resumed} {old} -> {target}: {error}')
             if code:
                 raise ValueError(f'fallback restart unconfirmed; inspect {record.name}')
-            events.callback(factory_event, ticket, 'fallback', reason='provider usage limit',
-                            evidence=f'{address} -> {resumed} {old} -> {target}: {error}')
-            if permit.pin is None:
-                instruct.check_stops(tickets)
-                send_to_build(resumed, continuation, harness='pi')
             continued_at = resumed
         else:
             def send(command):
@@ -2690,7 +2709,7 @@ def prepare_build(args, permit, *, ranked_slots=False):
 
 
 def prepare_slot(args, permit):
-    """An enforced go with a current grant creates its worktree at the redeemed tip."""
+    """Redeem before preparing a pinned worktree or a self start; otherwise start redeems."""
     ticket = args.ticket
     reconcile_pending(ticket)
     pick = after_pick(ticket)
@@ -2711,10 +2730,10 @@ def prepare_slot(args, permit):
             raise
         return False  # Prepare only; start still requires a readable capacity snapshot.
     check_launching(ticket, capacity, None, None)
-    enforced = any(isinstance(row, dict) and row.get('ticket') == ticket and 'admission' in row
-                   for row in (capacity.get('granted') or []))
-    if not (args.self or picked or enforced):
-        return False  # Record-only go prepares first; start checks the grant.
+    pinned = any(isinstance(row, dict) and row.get('ticket') == ticket and row.get('admission') is not None
+                 for row in (capacity.get('granted') or []))
+    if not (args.self or picked or pinned):
+        return False  # Without a tip to pin, prepare first and redeem in start.
     if capacity.get('status') == 'parked':
         raise ValueError(f'{ticket}: this project is parked; only the owner brings it back')
     if mockups is None:
@@ -2722,11 +2741,9 @@ def prepare_slot(args, permit):
     if picked:
         grant = slot_ask(ticket, 'after_pick', capacity)
     else:
-        job = 'design_round' if mockups else 'new'
         grant = grant_for(capacity, ticket)
-        if args.self or (grant is not None and 'admission' in grant):
-            require_grant(ticket, job, grant)
-    if args.self or (grant is not None and 'admission' in grant):
+        require_grant(ticket, 'design_round' if mockups else 'new', grant)
+    if args.self or (grant is not None and grant.get('admission') is not None):
         permit.redeem(grant, as_self=args.self)
     return picked and args.command == 'go'
 
@@ -2845,6 +2862,9 @@ def main():
     restart_cmd = commands.add_parser('restart', help='restart a gone build in its existing worktree')
     restart_cmd.add_argument('--model')
     resume_cmd = commands.add_parser('resume', help='reopen a finished build session in a new terminal')
+    send_cmd = commands.add_parser('send', help='send a message to a live build on a resume grant')
+    send_cmd.add_argument('ticket')
+    send_cmd.add_argument('--from', dest='source', required=True, type=Path, help='file containing the message')
     commands.add_parser('review-start', help='log entry to review before reviewing the build').add_argument('ticket')
     round_cmd = commands.add_parser('round', help='prepare a fix round, or fill and start it with --from')
     round_cmd.add_argument('--from', dest='source', type=Path, help='findings under ## This round; other fills optional')
@@ -2908,6 +2928,8 @@ def main():
             factory_event(args.ticket, 'recovery', outcome='resume', reason='reopened the finished build session',
                           evidence=f'launch.py resume: {address}')
         return code
+    elif args.command == 'send':
+        return resume_send(args.ticket, args.source)
     elif args.command == 'review-start':
         return review_start(args.ticket)
     elif args.command == 'round':
