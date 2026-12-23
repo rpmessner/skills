@@ -709,13 +709,31 @@ def picture_blob(path):
     return SYNC['git']('-C', CODE or '.', 'hash-object', '-w', '--stdin', data=data).strip()
 
 
+def check_design_image_label(ticket):
+    record = json.loads(output('docket', 'show', ticket, '--json'))
+    require(isinstance(record, dict) and record.get('id') == ticket and isinstance(record.get('labels'), list),
+            f'cannot verify the design label for {ticket}')
+    require('design' in record['labels'], f'{ticket} needs the design label to publish images from a live build')
+
+
+def committed_design_image(tree, head, path):
+    entry = git(tree, 'ls-tree', head, '--', path).partition('\t')[0]
+    require(entry, f'missing reviewed PNG at committed HEAD: {path}')
+    mode, kind, blob = entry.split()
+    require(kind == 'blob' and mode in ('100644', '100755'), f'not a regular PNG at committed HEAD: {path}')
+    data = subprocess.check_output(['git', 'cat-file', 'blob', blob], cwd=tree)
+    require(data.startswith(b'\x89PNG\r\n\x1a\n'), f'not a PNG: {path}')
+    return blob.encode('ascii')
+
+
 def check_design_images(a):
     lock_build(a)
-    require(a.mockups, 'design-images needs a mockups-only design round')
+    require(a.mockups or a.terminal, 'design-images needs a mockups-only design round or a live build')
     require(a.coordinator and a.coordinator == os.getenv('HC_TERMINAL_ID'), 'run from the recorded coordinator terminal')
     check_worktree(a.tree, a.branch)
+    head = git(a.tree, 'rev-parse', 'HEAD')
     require(a.base_sha and re.fullmatch(r'[0-9a-f]{40}', a.base_sha)
-            and git(a.tree, 'merge-base', a.base_sha, 'HEAD') == a.base_sha, 'invalid prototype base SHA')
+            and git(a.tree, 'merge-base', a.base_sha, head) == a.base_sha, 'invalid prototype base SHA')
     report = safe_path(Path.cwd(), a.report)
     require(report.is_file(), f'write the draft design report before publishing: {report}')
     pack = safe_path(Path.cwd(), a.report.parent/'evidence/design-pack.md')
@@ -723,17 +741,26 @@ def check_design_images(a):
     check_owner_names(reports, source_lines=capture_source_lines(a.tree, a.base_sha))
 
     a.reviewed_pngs = {}
+    checked_labels = set()
     for name in a.png:
         match = re.fullmatch(r'([\w.-]+)/[\w-][\w.-]*/[\w-][\w.-]*\.png', name, re.ASCII)
         require(match and match[1] in a.tickets and name not in a.reviewed_pngs,
                 f'invalid or duplicate reviewed PNG: {name}')
-        path = safe_path(a.tree, Path('.pi/design')/name)
-        require(path.is_file(), f'missing reviewed PNG: {path}')
-        a.reviewed_pngs[name] = path
+        relative = Path('.pi/design')/name
+        path = safe_path(a.tree, relative)
+        if a.mockups:
+            require(path.is_file(), f'missing reviewed PNG: {path}')
+            a.reviewed_pngs[name] = path
+        else:
+            if match[1] not in checked_labels:
+                check_design_image_label(match[1])
+                checked_labels.add(match[1])
+            a.reviewed_pngs[name] = committed_design_image(a.tree, head, relative.as_posix())
 
 
 def publish_design_images(a):
-    files = {name: picture_blob(path) for name, path in a.reviewed_pngs.items()}
+    files = ({name: picture_blob(path) for name, path in a.reviewed_pngs.items()}
+             if a.mockups else a.reviewed_pngs)
     pin = picture_commit(a.ticket, files)
     repo = output('gh', 'repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner')
     push_pictures(a, pin, files)

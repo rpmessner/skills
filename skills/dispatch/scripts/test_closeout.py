@@ -1428,6 +1428,45 @@ class CloseoutTest(unittest.TestCase):
         self.env['DISPATCH_OWNER_NAMES'] = 'Alex'
         return 'design-images', 'x-1', '--png', name
 
+    def start_nonvisual_for_design_images(self):
+        Path(self.prepare()).write_text(NONVISUAL)
+        self.launch('start', 'x-1')
+        self.report.write_text('Draft report\n')
+        return self.design_image_args()
+
+    def test_design_images_publishes_committed_pngs_before_live_pick(self):
+        args = self.start_nonvisual_for_design_images()
+        self.env['DESIGN'] = '{}'  # Labelled, with no approved design question yet.
+        image = '.pi/design/x-1/badge/plan.png'
+        self.git(self.tree, 'add', '-f', image)
+        self.git(self.tree, 'commit', '-qm', 'reviewed mockup')
+        (self.tree/image).write_bytes(b'\x89PNG\r\n\x1a\nnew draft')
+
+        out = self.cli(*args)
+
+        pin = self.git(self.remote, 'rev-parse', 'pr-assets')
+        self.assertIn(f'Image: https://github.com/test/demo/blob/{pin}/x-1/badge/plan.png?raw=true', out)
+        self.assertEqual(self.git(self.remote, 'rev-parse', f'{pin}:x-1/badge/plan.png'),
+                         self.git(self.tree, 'rev-parse', f'HEAD:{image}'))
+        self.assertEqual(self.git(self.remote, 'ls-tree', '-r', '--name-only', pin), 'x-1/badge/plan.png')
+        self.assertFalse(self.git(self.remote, 'branch', '--list', 'feat/demo'))
+
+    def test_design_images_refuses_unlabelled_live_build(self):
+        args = self.start_nonvisual_for_design_images()
+        self.git(self.tree, 'add', '-f', '.pi/design')
+        self.git(self.tree, 'commit', '-qm', 'mockups without a pick')
+
+        self.assertIn('x-1 needs the design label', self.cli(*args, code=2))
+        self.assertFalse(self.git(self.remote, 'branch', '--list', 'pr-assets'))
+
+    def test_design_images_refuses_uncommitted_png_for_labelled_live_build(self):
+        args = self.start_nonvisual_for_design_images()
+        self.env['DESIGN'] = '{}'
+        self.git(self.tree, 'add', '-f', '.pi/design')
+
+        self.assertIn('missing reviewed PNG at committed HEAD', self.cli(*args, code=2))
+        self.assertFalse(self.git(self.remote, 'branch', '--list', 'pr-assets'))
+
     def test_design_images_ignores_base_mention_but_refuses_new_line(self):
         guide = self.base_with_existing_owner_mention()
         self.mockups()
