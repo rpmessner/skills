@@ -2,7 +2,7 @@
 id: sk-xr6.83
 title: "Fix rounds rerun the failing test alone before asking for a full gate"
 type: chore
-status: in_progress
+status: closed
 priority: 3
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-22
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-23
+close_reason: "Merged in PR 340: fix rounds rerun the failing test alone before the full gate."
+stage: "end"
 ---
 
 ## For you

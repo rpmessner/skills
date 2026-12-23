@@ -4,7 +4,8 @@
 status <id>: show one instruction's status and evidence.
 status <ticket> --json: read all instructions in the order they were recorded.
 Each row has id, kind, status, round (string), terminal, order (zero-based
-instruction-note index, updated by outcomes), and binding (boolean).
+index of the latest instruction note), created_order (index of the creation
+note in the same numbering), and binding (boolean).
 Round, terminal and binding are null for non-stops. A ticket with no
 instructions returns [].
 """
@@ -39,6 +40,7 @@ class Instruction:
     round: str
     address: str
     text: str
+    created_order: int
     status: str = 'recorded'
     evidence: str = ''
     order: int = 0
@@ -78,7 +80,8 @@ def notes(ticket):
         elif key in result:
             raise ValueError('duplicate instruction id')
         else:
-            result[key] = Instruction(ticket['id'], key, number, address, text, order=order)
+            result[key] = Instruction(ticket['id'], key, number, address, text,
+                                      created_order=order, order=order)
     return result
 
 
@@ -129,7 +132,7 @@ def ticket_status(ticket):
     items = list(notes(show(ticket)).values())
     binding = {item.id for item in binding_stops(items)}
     return [dict(id=item.id, kind=item.kind, status=item.status, round=item.round,
-                 terminal=item.address, order=item.order,
+                 terminal=item.address, order=item.order, created_order=item.created_order,
                  binding=item.id in binding if item.address else None) for item in items]
 
 
