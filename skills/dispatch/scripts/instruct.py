@@ -1,5 +1,13 @@
 #!/usr/bin/env python3
-"""Read owner instructions and coordinator outcomes in ticket note order."""
+"""Read owner instructions and coordinator outcomes in ticket note order.
+
+status <id>: show one instruction's status and evidence.
+status <ticket> --json: read all instructions in the order they were recorded.
+Each row has id, kind, status, round (string), terminal, order (zero-based
+instruction-note index, updated by outcomes), and binding (boolean).
+Round, terminal and binding are null for non-stops. A ticket with no
+instructions returns [].
+"""
 import argparse
 from dataclasses import dataclass, replace
 import fcntl
@@ -12,13 +20,16 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ask import checkout_lock, docket
-from handoff_model import State, step
+from handoff_model import State, always, step
 import loop_record
 
 NOTE = re.compile(r'^- \d{4}-\d\d-\d\d [^:\n]+: \[instruction ([\w-]+)'
                   r'(?: stop round (\d+) terminal (t[a-zA-Z0-9]+)| (seen|acting|paused|done))?'
                   r'\] (.+)$', re.M)
 ERRORS = (OSError, ValueError, KeyError, IndexError, TypeError, subprocess.SubprocessError)
+OUTCOME_TABLE = {
+    ('Done', 'done'): ((always, 'Done', ('complete_release',)),),
+}
 
 
 @dataclass
@@ -114,6 +125,14 @@ def binding_stops(items):
         yield item
 
 
+def ticket_status(ticket):
+    items = list(notes(show(ticket)).values())
+    binding = {item.id for item in binding_stops(items)}
+    return [dict(id=item.id, kind=item.kind, status=item.status, round=item.round,
+                 terminal=item.address, order=item.order,
+                 binding=item.id in binding if item.address else None) for item in items]
+
+
 def check_stops(tickets):
     """Called inside checkout_lock just before submission, never around a gate."""
     for ticket in tickets:
@@ -203,9 +222,11 @@ def record(item, status, evidence):
 
 
 def release_resumed(instructions, saved):
-    stops = list(binding_stops(list(instructions.values())))
-    instructions[saved.id] = saved
-    if not stops or any(binding_stops(list(instructions.values()))):
+    current = [saved if item.id == saved.id else item for item in instructions.values()]
+    at_completion = [item for item in current if item.order <= saved.order]
+    before_completion = [item for item in at_completion if item.id != saved.id]
+    stops = list(binding_stops(before_completion))
+    if not stops or any(binding_stops(at_completion)) or any(binding_stops(current)):
         return
     holds = docket('hold', '--list')
     if not isinstance(holds, dict):
@@ -223,6 +244,12 @@ def outcome(args):
         state = item.state()
         if item.address and status != 'seen' and state.phase != 'Paused':
             raise ValueError('use stop for a stop instruction')
+        _, outcome_effects = step(state, status, OUTCOME_TABLE)
+        if 'complete_release' in outcome_effects:
+            if not item.address:
+                release_resumed(instructions, item)
+            print(status, item.id)
+            return
         if state.phase == 'Paused':
             if not evidence.lower().startswith('lookup ') or status not in ('seen', 'done'):
                 raise ValueError('reconcile with lookup evidence before retry or completion')
@@ -306,7 +333,9 @@ def main():
     create.add_argument('--text', required=True)
     create.add_argument('--stop', action='store_true')
     commands.add_parser('pending').add_argument('--json', action='store_true')
-    commands.add_parser('status').add_argument('id')
+    status = commands.add_parser('status')
+    status.add_argument('id', metavar='ID_OR_TICKET')
+    status.add_argument('--json', action='store_true', help='list all instructions for a ticket')
     record = commands.add_parser('outcome')
     for sub in (record, commands.add_parser('stop')):
         sub.add_argument('ticket')
@@ -322,6 +351,8 @@ def main():
             else:
                 for row in rows:
                     print(row['ticket'], row['id'], row['kind'])
+        elif args.command == 'status' and args.json:
+            print(json.dumps(ticket_status(args.id)))
         elif args.command == 'status':
             item, = (i for group in instruction_groups(args.id) for i in group if i.id == args.id)
             print(item.status, item.id, item.ticket, item.evidence or item.address or '')
