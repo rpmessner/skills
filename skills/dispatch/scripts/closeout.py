@@ -1544,10 +1544,13 @@ def settle_publish_holds(a, url, republish):
                 else:
                     run('docket', 'hold', target, '--reason', 'Review the pull request', '--waits-on', url)
     finally:
-        reason = LAUNCH['REPUBLISHED_SLOT_HOLD']
-        for target, job in dropped.items():
-            LAUNCH['factory_event'](a.ticket, 'hold', cause='owner', fact=f'{target}: {reason} ({job})',
-                                    evidence=f'{url} at {a.head}')
+        if dropped:
+            jobs = ', '.join(f'{target} {job}' for target, job in dropped.items())
+            with loop_record.lock_worktree_record(document(a.ticket, 'loop')) as loop:
+                text = loop.read()
+                if text and not text.endswith('\n'):
+                    loop.write('\n')
+                LAUNCH['note'](loop, 'Dropped finishing slot asks', f'{jobs}; superseded by {url} at {a.head}')
 
 
 def post_pull_request(a):

@@ -3285,7 +3285,11 @@ fi
         self.assertFalse(ask.exists(), 'the fix round survived the republish')
         self.assertEqual(PULL, json.loads((self.root/'holds').read_text())['x-1']['waits_on'])
         self.assertNotIn('launch-failed', (self.root/'slot-calls').read_text())
-        self.assertIn('"event": "hold"', (self.docs/'loop.md').read_text())
+        loop = (self.docs/'loop.md').read_text()
+        self.assertNotIn('hold', [row.get('event') for row in self.stage_log()])
+        head = self.git(self.remote, 'rev-parse', 'feat/demo')
+        note = f'- Dropped finishing slot asks: x-1 fix_round; superseded by {PULL} at {head}'
+        self.assertEqual(1, loop.splitlines().count(note))
 
     def test_republish_drops_waiting_tip_merge_round(self):
         ask = self.queue_tip_merge_round()
@@ -3319,6 +3323,7 @@ fi
         self.assertTrue(ask.exists(), 'the same-head publish dropped a still-wanted round')
         self.assertEqual(before, ask.read_bytes())
         self.assertEqual({}, json.loads((self.root/'holds').read_text()))
+        self.assertEqual(1, (self.docs/'loop.md').read_text().count('- Dropped finishing slot asks:'))
 
     def test_new_head_leaves_another_tickets_finishing_ask_alone(self):
         ask = self.queue_tip_merge_round()
@@ -3328,7 +3333,7 @@ fi
         self.manually_republish_tip_merge_conflict()
         self.assertEqual(unrelated, json.loads(ask.read_text()))
         self.assertEqual(holds, (self.root/'holds').read_bytes())
-        self.assertNotIn('"event": "hold"', (self.docs/'loop.md').read_text())
+        self.assertNotIn('- Dropped finishing slot asks:', (self.docs/'loop.md').read_text())
 
     def test_later_round_releases_the_republish_hold_and_asks_fresh(self):
         self.queue_tip_merge_round()
