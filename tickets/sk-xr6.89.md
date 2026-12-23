@@ -13,7 +13,7 @@ labels: []
 created: 2026-12-23
 closed: null
 close_reason: null
-stage: "review"
+stage: "merge-approval"
 ---
 
 `loop_record.py runner <ticket> watch …` accepts only a boolean `agree`. The refusals are `watch runner field agree must be bool`, `watch runner record requires agree` and `unknown runner kind watch_skipped`. Foreman's watcher (fm-0v5.25) now skips a comparison while its pinned table is behind the live `factory/factory.yaml`, and writes nothing. So skipped comparisons are neither durable nor countable. Probe commands and output, read-only: `~/dev/utils/foreman/builds/fm-0v5.25/report.md`. Raised by the foreman coordinator, 2026-12-23.
