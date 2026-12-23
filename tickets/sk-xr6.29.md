@@ -2,7 +2,7 @@
 id: sk-xr6.29
 title: "Worktree sweep: which untracked or ignored files are safe to discard"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: ["sk-6us"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-20
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-22
+close_reason: "Merged in PR 333: worktree sweep discards an owner-approved list of leftover files (__pycache__, root .pi/, docket's target/)"
+stage: "end"
 ---
 
 ## For you

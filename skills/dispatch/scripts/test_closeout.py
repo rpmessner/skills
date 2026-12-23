@@ -606,6 +606,7 @@ class CloseoutTest(unittest.TestCase):
         return question, head, body, summary, table
 
     def pictures(self):
+        self.env['DISPATCH_OWNER_NAMES'] = 'Alex'
         evidence = self.docs/'evidence'
         evidence.mkdir()
         for name in ('before', 'after', 'detail'):
@@ -615,6 +616,52 @@ class CloseoutTest(unittest.TestCase):
         manifest = evidence/'manifest.json'
         manifest.write_text(json.dumps(rows))
         return manifest, rows
+
+    def base_with_existing_owner_mention(self):
+        base = self.repo/'guide.txt'
+        base.write_text('Raised by Alex in owner chat\nTitle\nOverview\n', encoding='utf-8')
+        self.git(self.repo, 'add', 'guide.txt')
+        self.git(self.repo, 'commit', '-qm', 'base with existing mention')
+        self.git(self.repo, 'push', '-q', 'origin', 'main')
+        self.git(self.tree, 'merge', '--ff-only', 'main')
+        return self.tree/base.name
+
+    def test_picture_publish_ignores_base_mention_but_refuses_new_line(self):
+        guide = self.base_with_existing_owner_mention()
+        self.pictures()
+        guide.write_text('Raised by Alex in owner chat\nNew title\nOverview\n', encoding='utf-8')
+        self.git(self.tree, 'commit', '-qam', 'edit the title only')
+        self.publish()
+        pin = self.git(self.remote, 'rev-parse', 'pr-assets')
+        published = self.git(self.remote, 'rev-parse', 'feat/demo')
+        guide.write_text(guide.read_text(encoding='utf-8') + '++ Another request by Alex\n', encoding='utf-8')
+        self.git(self.tree, 'commit', '-qam', 'add a new mention')
+        self.assertIn('guide.txt:4:', self.publish(2))
+        self.assertEqual(self.git(self.remote, 'rev-parse', 'pr-assets'), pin)
+        self.assertEqual(self.git(self.remote, 'rev-parse', 'feat/demo'), published)
+
+    def test_picture_publish_refuses_owner_name_in_render_fixture(self):
+        self.pictures()
+        fixture = self.tree/'fixture.txt'
+        fixture.write_text('Mockup\nRaised by Alex in owner chat\n')
+        self.git(self.tree, 'add', 'fixture.txt')
+        self.git(self.tree, 'commit', '-qm', 'render fixture')
+        out = self.publish(2)
+        self.assertIn('fixture.txt:2:', out)
+        self.assertIn('use a placeholder name', out)
+        self.assertFalse(self.git(self.remote, 'branch', '--list', 'pr-assets'))
+        self.assertFalse(self.git(self.remote, 'branch', '--list', 'feat/demo'))
+
+    def test_picture_publish_checks_ignored_runtime_fixture(self):
+        self.pictures()
+        (self.tree/'.gitignore').write_text('.pi/\n')
+        self.git(self.tree, 'add', '.gitignore')
+        self.git(self.tree, 'commit', '-qm', 'ignore capture runtime')
+        (self.tree/'.pi').mkdir()
+        (self.tree/'.pi/fixture.txt').write_text('Raised by Alex in owner chat\n')
+        out = self.publish(2)
+        self.assertIn('.pi/fixture.txt:1:', out)
+        self.assertFalse(self.git(self.remote, 'branch', '--list', 'pr-assets'))
 
     def test_picture_publish(self):
         manifest, rows = self.pictures()
@@ -1371,6 +1418,82 @@ class CloseoutTest(unittest.TestCase):
         self.git(asset, 'commit', '-qm', 'mockups')
         pin = self.git(asset, 'rev-parse', 'HEAD')
         return asset, f'https://github.com/test/demo/blob/{pin}/x-1/badge/plan.png?raw=true'
+
+    def design_image_args(self):
+        name = 'x-1/badge/plan.png'
+        folder = self.tree/'.pi/design/x-1/badge'
+        folder.mkdir(parents=True)
+        (folder/'plan.png').write_bytes(b'\x89PNG\r\n\x1a\nplan')
+        (folder/'unreviewed.png').write_bytes(b'\x89PNG\r\n\x1a\nother')
+        self.env['DISPATCH_OWNER_NAMES'] = 'Alex'
+        return 'design-images', 'x-1', '--png', name
+
+    def test_design_images_ignores_base_mention_but_refuses_new_line(self):
+        guide = self.base_with_existing_owner_mention()
+        self.mockups()
+        self.report.write_text('Draft report\n')
+        args = self.design_image_args()
+        guide.write_text('Raised by Alex in owner chat\nNew title\nOverview\n', encoding='utf-8')
+        self.git(self.tree, 'commit', '-qam', 'edit the title only')
+        self.cli(*args)
+        pin = self.git(self.remote, 'rev-parse', 'pr-assets')
+        guide.write_text(guide.read_text(encoding='utf-8') + 'Another request by Alex', encoding='utf-8')
+        self.git(self.tree, 'commit', '-qam', 'add a new mention')
+        self.assertIn('guide.txt:4:', self.cli(*args, code=2))
+        self.assertEqual(self.git(self.remote, 'rev-parse', 'pr-assets'), pin)
+
+    def test_design_images_refuses_owner_name_in_round_fixture(self):
+        self.mockups()
+        self.report.write_text('Draft report\n')
+        args = self.design_image_args()
+        fixture = self.tree/'.pi/prototype.txt'
+        fixture.write_text('Mockup\nRaised by Alex in owner chat\n')
+        self.git(self.tree, 'add', '-f', '.pi/prototype.txt')
+        self.git(self.tree, 'commit', '-qm', 'render fixture')
+        out = self.cli(*args, code=2)
+        self.assertIn('.pi/prototype.txt:2:', out)
+        self.assertIn('use a placeholder name', out)
+        self.assertFalse(self.git(self.remote, 'branch', '--list', 'pr-assets'))
+
+    def test_design_images_refuses_owner_name_in_draft_report(self):
+        self.mockups()
+        self.report.write_text('Draft report\nRaised by aLEX in owner chat\n')
+        args = self.design_image_args()
+        self.env['DISPATCH_OWNER_NAMES'] = ' , Taylor , Alex '
+        out = self.cli(*args, code=2)
+        self.assertIn('report.md:2:', out)
+        self.assertNotIn('aLEX', out)
+        self.assertFalse(self.git(self.remote, 'branch', '--list', 'pr-assets'))
+
+    def test_design_images_refuses_unconfigured_names(self):
+        self.mockups()
+        self.report.write_text('Draft report\n')
+        args = self.design_image_args()
+        self.env.pop('DISPATCH_OWNER_NAMES')
+        out = self.cli(*args, code=2)
+        self.assertIn('owner names not configured; set DISPATCH_OWNER_NAMES', out)
+        self.assertFalse(self.git(self.remote, 'branch', '--list', 'pr-assets'))
+
+    def test_design_images_pushes_only_reviewed_pngs_for_clean_text(self):
+        self.mockups()
+        self.report.write_text('Raised by Sam in owner chat\n')
+        (self.tree/'code').write_text('Raised by Sam in owner chat; Alexandria is a city.\n')
+        (self.tree/'sample.bin').write_bytes(b'\0Raised by Alex in owner chat\0')
+        self.git(self.tree, 'add', 'code', 'sample.bin')
+        self.git(self.tree, 'commit', '-qm', 'capture fixtures')
+        out = self.cli(*self.design_image_args())
+        pin = self.git(self.remote, 'rev-parse', 'pr-assets')
+        self.assertIn(f'Image: https://github.com/test/demo/blob/{pin}/x-1/badge/plan.png?raw=true', out)
+        self.assertEqual(self.git(self.remote, 'ls-tree', '-r', '--name-only', pin), 'x-1/badge/plan.png')
+        self.assertFalse(self.git(self.remote, 'branch', '--list', 'feat/demo'))
+
+    def test_design_images_refuses_the_build_terminal(self):
+        self.mockups()
+        self.report.write_text('Draft report\n')
+        self.env['HC_TERMINAL_ID'] = 't1'
+        out = self.cli(*self.design_image_args(), code=2)
+        self.assertIn('run from the recorded coordinator terminal', out)
+        self.assertFalse(self.git(self.remote, 'branch', '--list', 'pr-assets'))
 
     def answered_round(self):
         self.mockups()
@@ -2877,8 +3000,22 @@ fi
         self.env['VIEW'] = json.dumps(dict(json.loads(self.env['VIEW']), mergeStateStatus=state,
                                            statusCheckRollup=list(checks)))
 
+    def commit_msg_hook(self, body):
+        hook = self.repo/'.git/hooks/commit-msg'
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text('#!/bin/sh\n' + body)
+        hook.chmod(0o755)
+
+    def require_conventional_subject(self):
+        self.commit_msg_hook('''if ! head -n 1 "$1" | grep -Eq '^[a-z]+\\([^)]+\\): '; then
+    echo 'expected a conventional commit subject' >&2
+    exit 1
+fi
+''')
+
     def test_tip_merge_pushes_one_merge_after_gating_its_head(self):
         self.advance_base()
+        self.require_conventional_subject()
         self.tip_merge_view('DIRTY')  # GitHub's conflict snapshot can lag the fetched base.
         receipt = json.loads(self.receipt.read_text())
         receipt['gates'].append(dict(command='test -f other && git rev-parse HEAD > "$HOME/tested-tip"',
@@ -2888,11 +3025,24 @@ fi
         head = self.git(self.remote, 'rev-parse', 'feat/demo')
         self.assertEqual(head, self.git(self.tree, 'rev-parse', 'HEAD'))
         self.assertEqual(f'{self.tip} {self.base}', self.git(self.repo, 'show', '-s', '--format=%P', head))
+        self.assertEqual('chore(x-1): merge main into feat/demo', self.git(self.repo, 'show', '-s', '--format=%s', head))
         self.assertEqual('other', self.git(self.repo, 'diff', '--name-only', self.tip, head))
         self.assertEqual(head, (self.root/'tested-tip').read_text().strip())
         self.assertEqual(head, json.loads(self.receipt.read_text())['tip'])
         self.assertEqual(self.worktrees, self.git(self.repo, 'worktree', 'list', '--porcelain')
                          .replace(f'HEAD {head}', f'HEAD {self.tip}'))
+
+    def test_tip_merged_head_can_publish_without_another_review(self):
+        self.prepare_tip_merge_round(conflict=False)
+        self.tip_merge_view('DIRTY')
+        self.require_conventional_subject()
+        self.cli('tip-merge', 'x-1')
+        merged = self.git(self.tree, 'rev-parse', 'HEAD')
+        pr = dict(json.loads(self.env['VIEW']), headRefOid=merged, baseRefOid=self.base, mergeStateStatus='CLEAN')
+        self.env.update(PRS=json.dumps([pr]), VIEW=json.dumps(pr))
+        self.assertIn(PULL, self.cli(*PUBLISH, '--gate', 'test "$(cat code)" = feature',
+                                     '--gate', 'pwd > "$HOME/gated"'))
+        self.assertEqual(merged, self.git(self.remote, 'rev-parse', 'feat/demo'))
 
     def test_tip_merge_refuses_only_behind(self):
         self.advance_base()
@@ -2954,6 +3104,23 @@ fi
         out = self.cli('tip-merge', 'x-1', code=1)
         self.assertIn('CONFLICT (content): Merge conflict in code', self.assert_tip_merge_sent_round_without_pushing(out))
 
+    def test_tip_merge_hook_refusal_does_not_send_a_fix_round(self):
+        self.prepare_tip_merge_round(conflict=False)
+        self.tip_merge_view('DIRTY')
+        self.commit_msg_hook('echo "commit-msg rejected the merge" >&2\nexit 1\n')
+        before = self.receipt.read_bytes()
+        slot_calls = self.root/'slot-calls'
+        before_calls = slot_calls.read_bytes()
+        out = self.cli('tip-merge', 'x-1', code=1)
+        self.assertIn('merge commit refused by a hook', out)
+        self.assertIn('commit-msg rejected the merge', out)
+        self.assertEqual(before_calls, slot_calls.read_bytes())
+        self.assertFalse((self.docs/'brief-r2.md').exists())
+        self.assertEqual(before, self.receipt.read_bytes())
+        self.assertEqual(self.tip, self.git(self.tree, 'rev-parse', 'HEAD'))
+        self.assertEqual(self.tip, self.git(self.remote, 'rev-parse', 'feat/demo'))
+        self.assertEqual(self.worktrees, self.git(self.repo, 'worktree', 'list', '--porcelain'))
+
     def test_tip_merge_failing_gate_aborts_and_sends_the_log(self):
         self.prepare_tip_merge_round(conflict=False)
         self.tip_merge_view('BEHIND', [dict(status='COMPLETED', conclusion='FAILURE')])
@@ -2997,6 +3164,12 @@ fi
         self.assertEqual(self.worktrees, self.git(self.repo, 'worktree', 'list', '--porcelain'))
         self.assertEqual(self.tip, self.git(self.remote, 'rev-parse', 'feat/demo'))
         self.assertIn(f'--match-head-commit {self.tip}', self.cli('approved', 'x-1'))
+
+    def test_regate_uses_a_conventional_merge_subject(self):
+        self.advance_base()
+        self.require_conventional_subject()
+        self.cli('regate', 'x-1', '--gate', 'git show -s --format=%s HEAD > "$HOME/trial-subject"')
+        self.assertEqual('chore(x-1): merge main into feat/demo', (self.root/'trial-subject').read_text().strip())
 
     def test_regate_legacy(self):
         self.advance_base()
@@ -3229,6 +3402,19 @@ fi
             for n, pr in [(2, two), (1, one), (3, own)]])
         self.assertNotIn('gh pr merge', self.calls.read_text())
         self.assertEqual(self.git(self.repo, 'worktree', 'list', '--porcelain'), before)
+
+    def test_queue_gates_with_a_conventional_trial_merge_subject(self):
+        _, _, own = self.queue_builds()
+        receipt = self.docs.parent/'x-3'/'gates.json'
+        record = json.loads(receipt.read_text())
+        record['gates'][0]['command'] = 'git show -s --format=%s HEAD > "$HOME/trial-subject"'
+        receipt.write_text(json.dumps(record))
+        self.require_conventional_subject()
+        output = self.cli('queue', '--gate')
+        self.assertIn(f"x-3 {own['url']} {own['headRefOid']} ready to merge", output)
+        short = self.git(self.repo, 'rev-parse', '--short', own['headRefOid'])
+        self.assertEqual(f'chore(x-3): trial merge {short} into main',
+                         (self.root/'trial-subject').read_text().strip())
 
     def test_queue_combined_failure(self):
         one, two, own = self.queue_builds(breaks=True)
