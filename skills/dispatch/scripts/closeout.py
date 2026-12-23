@@ -1475,7 +1475,12 @@ def push(a):
             check_posted_body(a)
     if a.command == 'publish' and a.pictures:
         push_pictures(a, *a.pictures)
-    submit(a, 'git', 'push', '-u', 'origin', f'{a.branch}:{a.branch}', cwd=a.tree)
+    if a.command == 'publish':
+        result = submit(a, 'git', 'push', '--porcelain', '-u', 'origin', f'{a.branch}:{a.branch}', cwd=a.tree)
+        ref = f'refs/heads/{a.branch}'
+        a.moved_pr_head = any(line.startswith(f' \t{ref}:{ref}\t') for line in result.splitlines())
+    else:
+        submit(a, 'git', 'push', '-u', 'origin', f'{a.branch}:{a.branch}', cwd=a.tree)
     if hasattr(a, 'closed_ids'):
         with ExitStack() as queue:
             pending = lock_closed(queue)
@@ -1508,6 +1513,43 @@ def open_blockers(target):
     return blockers
 
 
+def drop_superseded_slot_ask(target, url):
+    # Replace with docket slot withdraw once docket-nwi.53 ships.
+    run('docket', 'hold', target, '--reason', LAUNCH['REPUBLISHED_SLOT_HOLD'], '--waits-on', url)
+
+
+def settle_publish_holds(a, url, republish):
+    finishing = {'fix_round', 'resume', 'step_up', 'after_pick'}
+    dropped = {}
+    try:
+        with ask.checkout_lock():
+            pending = {}
+            if republish and LAUNCH['slots_supported']():
+                capacity = LAUNCH['capacity_snapshot']()
+                pending = {row['ticket']: row['job'] for queue in ('waiting', 'granted')
+                           for row in capacity.get(queue, []) if row['ticket'] in a.tickets}
+                superseded = {target: job for target, job in pending.items() if job in finishing}
+                if a.moved_pr_head and superseded:
+                    instruct.check_stops(a.tickets)
+                    for target, job in superseded.items():
+                        drop_superseded_slot_ask(target, url)
+                        dropped[target] = job
+            holds = json.loads(output('docket', 'hold', '--list', '--json'))
+            for target in a.tickets:
+                if target in holds or target in pending:
+                    continue
+                blockers = open_blockers(target)
+                if blockers:
+                    print(f'{target}: The pull request is the ask; the ticket waits on {", ".join(blockers)}.')
+                else:
+                    run('docket', 'hold', target, '--reason', 'Review the pull request', '--waits-on', url)
+    finally:
+        reason = LAUNCH['REPUBLISHED_SLOT_HOLD']
+        for target, job in dropped.items():
+            LAUNCH['factory_event'](a.ticket, 'hold', cause='owner', fact=f'{target}: {reason} ({job})',
+                                    evidence=f'{url} at {a.head}')
+
+
 def post_pull_request(a):
     prs = json.loads(output('gh', 'pr', 'list', '--head', a.branch, '--state', 'open',
                             '--json', 'url,baseRefName'))
@@ -1517,26 +1559,16 @@ def post_pull_request(a):
     if prs:
         require(prs[0]['baseRefName'] == a.base, 'existing PR targets a different base')
         url = prs[0]['url']
-        if a.command == 'publish' and a.pending.exists():
-            submit(a, 'gh', 'pr', 'edit', url, '--body-file', a.body)
     else:
         url = submit(a, 'gh', 'pr', 'create', '--base', a.base, '--head', a.branch,
                      '--title', a.title, '--body-file', a.body)
-    if a.command == 'publish':
-        a.pending.unlink(missing_ok=True)
     a.url = url
     if a.command == 'publish':
         require(re.fullmatch(r'https://github.com/[\w.-]+/[\w.-]+/pull/[1-9][0-9]*', url), 'invalid pull URL')
-        with ask.checkout_lock():
-            holds = json.loads(output('docket', 'hold', '--list', '--json'))
-            for target in a.tickets:
-                if target in holds:
-                    continue
-                blockers = open_blockers(target)
-                if blockers:
-                    print(f'{target}: The pull request is the ask; the ticket waits on {", ".join(blockers)}.')
-                else:
-                    run('docket', 'hold', target, '--reason', 'Review the pull request', '--waits-on', url)
+        settle_publish_holds(a, url, republish=bool(prs))
+        if prs and a.pending.exists():
+            submit(a, 'gh', 'pr', 'edit', url, '--body-file', a.body)
+        a.pending.unlink(missing_ok=True)
         LAUNCH['factory_step'](a.ticket, 'published', reason='pull request open for the owner\'s Approve',
                                evidence=f'{url} at {a.head}',
                                pull_pin=dict(pull=url, head=a.head, target=a.base, base=a.target))

@@ -1478,6 +1478,7 @@ def slots_supported():
 
 
 SLOT_RETRY = 'wait for the [docket] Slot granted notice and rerun the same command'
+REPUBLISHED_SLOT_HOLD = 'The new pull request head superseded the finishing slot request'
 
 
 def capacity_snapshot():
@@ -1979,6 +1980,12 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
         harness, model_name = fallback.parse(selected)
         if harness == 'agy':
             install_agy_guard(tree)
+        if resuming:
+            hold = json.loads(output('docket', 'hold', '--list', '--json')).get(ticket, {})
+            if hold.get('reason') == REPUBLISHED_SLOT_HOLD and re.fullmatch(
+                    r'https://github.com/[\w.-]+/[\w.-]+/pull/[1-9][0-9]*', hold.get('waits_on') or ''):
+                instruct.check_stops(tickets)
+                output('docket', 'release', ticket)
         capacity = read_capacity(ticket, permit=permit.identity)
         ranked_slots = slots_supported()
         if type(capacity['running']) is not int or capacity['running'] < 0:
