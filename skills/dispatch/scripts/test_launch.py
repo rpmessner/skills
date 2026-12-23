@@ -1541,7 +1541,9 @@ else:
         (state/'limited.json').write_text(json.dumps({
             'anthropic/claude-haiku-5-5': {'reason': 'Error: 429', 'until': None},
             'anthropic/claude-sonnet-5-5': {'reason': 'Error: 429', 'until': None},
-            'openai-codex/gpt-6.3-astra': {'reason': 'Error: 429', 'until': None}}))
+            'openai-codex/gpt-6.3-astra': {'reason': 'Error: 429', 'until': None},
+            'claude:claude-haiku-5-5': {'reason': 'Error: 429', 'until': None},
+            'claude:claude-sonnet-5-5': {'reason': 'Error: 429', 'until': None}}))
         self.env['MODELS'] = ('provider model context\nanthropic claude-haiku-5-5 1M\nanthropic claude-sonnet-5-5 1M\n'
                               'openai-codex gpt-6.3-astra 128K')
         error = self.prepare(code=2)
@@ -1689,7 +1691,8 @@ else:
         self.env.update(TERMINALS='[]')
         shown = self.cli('model', 'show')
         self.assertIn('Fallback: anthropic/claude-haiku-5-5, anthropic/claude-sonnet-5-5, '
-                      'anthropic/claude-opus-5-5, openai-codex/gpt-6.2-sol\n', shown + '\n')
+                      'anthropic/claude-opus-5-5, openai-codex/gpt-6.2-sol, claude:claude-haiku-5-5, '
+                      'claude:claude-sonnet-5-5\n', shown + '\n')
         self.assertIn('Complex: anthropic/claude-opus-5-5, fallback openai-codex/gpt-6.3-astra', shown)
         self.assertIn('Step-up: openai-codex/gpt-6.2-sol -> openai-codex/gpt-6.3-astra at fix round 2', shown)
 
