@@ -2,7 +2,7 @@
 id: sk-xr6.35
 title: "Retire a spec build whose ticket became the epic"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-20
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-22
+close_reason: "Merged in PR 323: retire --spec-epic for a spec build whose ticket became the epic"
+stage: "end"
 ---
 
 ## For you
