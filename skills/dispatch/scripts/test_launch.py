@@ -1629,7 +1629,8 @@ else:
         (state/'limited.json').write_text(json.dumps({
             model: {'reason': 'Error: 429', 'until': None} for model in (
                 'anthropic/claude-fable-5-2', 'anthropic/claude-haiku-5-5',
-                'anthropic/claude-sonnet-5-5', 'anthropic/claude-opus-5-5', 'openai-codex/gpt-6.2-sol')}))
+                'anthropic/claude-sonnet-5-5', 'anthropic/claude-opus-5-5', 'openai-codex/gpt-6.2-sol',
+                'claude:claude-haiku-5-5', 'claude:claude-sonnet-5-5')}))
         self.slots()
         source = self.root/'findings.md'
         source.write_text('## This round\nFix again.')
