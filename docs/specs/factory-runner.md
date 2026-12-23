@@ -261,12 +261,35 @@ What moves to the runner, from that evidence:
     evidence, never a transcript:
     - reviewer: ticket, brief, report, the diff against the base, `gates.json`, any gate-fail log, and
       the round;
-    - answerer: question, brief, ticket and spec paths;
+    - answerer: build question, brief, ticket and spec paths, and the pinned relay target (below);
     - writers and briefer: the records their job names;
     - recovery: the build's `loop.md`, the hold record and the last screen of the stopped terminal, as
       evidence only.
 
-    The packet is rebuilt from records on restart and is not stored.
+    **Answerer packet (row 14):** The runner writes a JSON object. The question and its inputs stay
+    separate from the relay target:
+
+    ```json
+    {
+      "ticket": "demo-1",
+      "round": 1,
+      "head": "0123456789abcdef0123456789abcdef01234567",
+      "result": "/repo/builds/demo-1/evidence/runner-answerer-1-result.md",
+      "question": "Which parser should I use?",
+      "inputs": ["/repo/builds/demo-1/brief.md", "/repo/tickets/demo-1.md", "/repo/docs/specs/parser.md"],
+      "relay_target": {"address": "t42", "cwd": "/worktrees/demo-1", "pid": 1234, "created_ms": 1760000000000}
+    }
+    ```
+
+    `relay_target` has exactly four fields: `address` is a nonblank Herdr address string, `cwd` is an
+    absolute path string, and `pid` and `created_ms` are positive integers. The runner can call
+    `validate_result.py answerer-packet <file>` after writing the packet and again when reading it back.
+    The command checks the JSON object and `relay_target` shape, leaves the other packet fields alone,
+    and prints the validated object as JSON. The runner still checks the pin against the live build
+    terminal before relaying. Never extract a relay target from evidence text.
+
+    Rebuild packets from records on restart, except for the answerer packet's relay target. Keep that
+    pin in the packet so a restart cannot silently replace it with a different terminal.
 19. **(owner, sk-q-64efa2104e0b3e09, Q10 #9)** Unchanged: the docket window and ticket format,
     Herdr, the three gates (Go, design pick, Approve), owner-chat and issue-chat, and the Python
     scripts as the implementation of each step.
@@ -423,7 +446,10 @@ What moves to the runner, from that evidence:
     - `watch`: `entry_at`, `from`, `coordinator_to`, `runner_to` (null when no row matches), `agree`,
       `facts`, `runner_version`, `factory_digest`;
     - `agent`: `worker`, `harness`, `model`, `terminal`, `round`, `head`, `inputs`;
-    - `result`: `worker`, `path`, `outcome`;
+    - `result`: `worker`, `path`, `outcome` (a plain outcome word, such as `answered` or `owner`);
+      optionally `digest` (64 lowercase hex characters, SHA-256 of the result file's bytes) and
+      `question_id` (a Docket question ID string, `<prefix>-q-<16 hex digits>`, for an owner answer).
+      Do not pack the digest or question ID into `outcome`. Old receipts without either field still validate;
     - `relay_attempt`: `relay_id`, `terminal`;
     - `relay_delivered`: `relay_id`, `terminal`.
 

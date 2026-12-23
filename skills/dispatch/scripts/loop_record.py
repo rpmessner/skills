@@ -808,6 +808,8 @@ RUNNER_FIELDS = {
     'relay_delivered': {'relay_id': str, 'terminal': str},
 }
 
+RUNNER_OPTIONAL_FIELDS = {'result': {'digest': str, 'question_id': str}}
+
 RELAY_TRANSITIONS = {
     ('unsent', 'relay_attempt'): 'ambiguous',
     ('ambiguous', 'relay_delivered'): 'delivered',
@@ -824,13 +826,22 @@ def _check_runner_fields(kind, details):
     missing = schema.keys() - details.keys()
     if missing:
         raise ValueError(f'{kind} runner record requires {", ".join(sorted(missing))}')
-    unexpected = details.keys() - schema.keys()
+    optional = RUNNER_OPTIONAL_FIELDS.get(kind, {})
+    unexpected = details.keys() - schema.keys() - optional.keys()
     if unexpected:
         raise ValueError(f'unexpected fields for {kind}: {", ".join(sorted(unexpected))}')
-    for key, expected in schema.items():
+    present_fields = {**schema, **{key: optional[key] for key in optional.keys() & details.keys()}}
+    for key, expected in present_fields.items():
         types = expected if isinstance(expected, tuple) else (expected,)
         if type(details[key]) not in types:
             raise ValueError(f'{kind} runner field {key} must be {" or ".join(t.__name__ for t in types)}')
+    if kind == 'result':
+        if 'digest' in details and not re.fullmatch(r'[0-9a-f]{64}', details['digest']):
+            raise ValueError('result runner field digest must be 64 lowercase hex digits')
+        if 'question_id' in details:
+            from validate_result import DOCKET_QUESTION_ID
+            if not DOCKET_QUESTION_ID.fullmatch(details['question_id']):
+                raise ValueError('result runner field question_id must be a Docket question ID')
 
 
 def _replay_relays(entries):
