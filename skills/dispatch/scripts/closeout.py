@@ -709,9 +709,24 @@ def picture_blob(path):
     return SYNC['git']('-C', CODE or '.', 'hash-object', '-w', '--stdin', data=data).strip()
 
 
+def check_design_image_label(ticket):
+    record = json.loads(output('docket', 'show', ticket, '--json'))
+    require(isinstance(record, dict) and record.get('id') == ticket and isinstance(record.get('labels'), list),
+            f'cannot verify the design label for {ticket}')
+    require('design' in record['labels'], f'{ticket} needs the design label to publish images from a live build')
+
+
+def check_untracked_design_image(tree, path):
+    result = subprocess.run(['git', 'ls-files', '--with-tree=HEAD', '--error-unmatch', '--', path],
+                            cwd=tree, capture_output=True)
+    require(result.returncode != 0, f'{path} is tracked; keep mockups out of the build branch')
+    if result.returncode != 1:
+        result.check_returncode()
+
+
 def check_design_images(a):
     lock_build(a)
-    require(a.mockups, 'design-images needs a mockups-only design round')
+    require(a.mockups or a.terminal, 'design-images needs a mockups-only design round or a live build')
     require(a.coordinator and a.coordinator == os.getenv('HC_TERMINAL_ID'), 'run from the recorded coordinator terminal')
     check_worktree(a.tree, a.branch)
     require(a.base_sha and re.fullmatch(r'[0-9a-f]{40}', a.base_sha)
@@ -723,11 +738,18 @@ def check_design_images(a):
     check_owner_names(reports, source_lines=capture_source_lines(a.tree, a.base_sha))
 
     a.reviewed_pngs = {}
+    checked_labels = set()
     for name in a.png:
         match = re.fullmatch(r'([\w.-]+)/[\w-][\w.-]*/[\w-][\w.-]*\.png', name, re.ASCII)
         require(match and match[1] in a.tickets and name not in a.reviewed_pngs,
                 f'invalid or duplicate reviewed PNG: {name}')
-        path = safe_path(a.tree, Path('.pi/design')/name)
+        relative = Path('.pi/design')/name
+        path = safe_path(a.tree, relative)
+        if not a.mockups:
+            if match[1] not in checked_labels:
+                check_design_image_label(match[1])
+                checked_labels.add(match[1])
+            check_untracked_design_image(a.tree, relative.as_posix())
         require(path.is_file(), f'missing reviewed PNG: {path}')
         a.reviewed_pngs[name] = path
 
