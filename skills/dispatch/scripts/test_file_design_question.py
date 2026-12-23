@@ -74,7 +74,8 @@ class FileDesignQuestionTest(unittest.TestCase):
         (self.repo / 'draft.json').write_text(json.dumps(self.draft), encoding='utf-8')
         return subprocess.run(
             [sys.executable, str(SCRIPT), 'app-1', '--draft', 'draft.json', '--report', 'report.md', *args],
-            cwd=self.repo, env={**os.environ, 'PATH': f'{self.repo}{os.pathsep}{os.environ["PATH"]}', **env},
+            cwd=self.repo, env={**os.environ, 'PATH': f'{self.repo}{os.pathsep}{os.environ["PATH"]}',
+                                'DISPATCH_OWNER_NAMES': 'Alex', **env},
             capture_output=True, text=True,
         )
 
@@ -87,6 +88,14 @@ class FileDesignQuestionTest(unittest.TestCase):
         self.assertEqual(record['options'], ['Blue mockup', 'Red mockup', 'Neither'])
         self.assertEqual(record['evidence'], [BEFORE, BLUE, RED])
         self.assertEqual(record['design_options'], self.draft['design_options'])
+
+    def test_refuses_owner_name_in_final_report_before_filing(self):
+        report = self.repo/'report.md'
+        report.write_text(report.read_text() + 'Raised by Alex in owner chat\n')
+        result = self.file()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('report.md:4:', result.stderr)
+        self.assertFalse((self.repo/'question.json').exists())
 
     def test_refuses_unpinned_or_unreviewed_image_before_filing(self):
         for url, diagnostic in (
