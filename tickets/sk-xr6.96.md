@@ -2,7 +2,7 @@
 id: sk-xr6.96
 title: "Publish and rounds refuse while the stage log shows an open hold"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: sk-x1e
 labels: []
 created: 2026-12-24
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-24
+close_reason: "Merged in PR 357 at ed2d563; approved at c844857"
+stage: "end"
 ---
 
 ## For you

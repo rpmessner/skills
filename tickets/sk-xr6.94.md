@@ -2,7 +2,7 @@
 id: sk-xr6.94
 title: "Fallback handles a Claude Code build that hits its usage limit"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: ["sk-xr6.92"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: sk-xr6.92
 labels: []
 created: 2026-12-23
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-24
+close_reason: "Merged in PR 358 at d4bdb0a7; approved at b0d9987"
+stage: "end"
 ---
 
 ## For you
