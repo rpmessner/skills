@@ -1,25 +1,20 @@
 #!/usr/bin/env python3
-"""Validate a factory runner verdict, recovery or answerer result and print its JSON record."""
+"""Validate a factory runner result or answerer packet and print its JSON record."""
 import argparse
 import json
 from pathlib import Path
 import re
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'scripts'))
-from check_factory import parse_frontmatter
+REPO = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(REPO / 'scripts'))
+from check_factory import parse_frontmatter, parse_yaml_mapping
 
 FULL_SHA = re.compile(r'[0-9a-fA-F]{40}')
 DOCKET_QUESTION_ID = re.compile(r'[a-z][a-z0-9_]*-q-[0-9a-fA-F]{16}')
 DOCKET_STEP_ID = re.compile(r'[a-z][a-z0-9_]*-s-[0-9a-fA-F]{16}')
 SEVERITIES = ('critical', 'important', 'minor')
 AXES = ('standards', 'spec', 'risk', 'ux')
-# Decision 20's per-build states; the runner separately owns recovery transition guards.
-RUNNER_STATES = frozenset('''
-    waiting briefing launching designing design_review design_pick rebriefing relaunching
-    building reviewing correcting trying writing_pr publishing awaiting_approve merging closing
-    done abandoned asked held
-'''.split())
 
 
 def require(condition, message):
@@ -88,6 +83,24 @@ def reject_constant(value):
     raise ValueError(f'invalid JSON constant {value}')
 
 
+def runner_states():
+    """Read declared states; the runner separately owns recovery transition guards."""
+    path = REPO / 'factory' / 'factory.yaml'
+    runner = parse_yaml_mapping(path.read_text(encoding='utf-8')).get('x-runner')
+    label = f'{path}: x-runner'
+    require(isinstance(runner, dict), f'{label} must be a mapping')
+    initial = text_field(runner, 'initial', label + '.')
+    stages, interrupts = runner.get('stages'), runner.get('interrupts')
+    require(isinstance(stages, dict) and isinstance(interrupts, dict),
+            f'{label} stages and interrupts must be mappings')
+    states = {initial, *interrupts}
+    for group in [runner.get('end_states'), *stages.values()]:
+        require(isinstance(group, list) and all(isinstance(state, str) for state in group),
+                f'{label} stage and end states must be lists of names')
+        states.update(group)
+    return states
+
+
 def read_recovery(text):
     data = json.loads(text, object_pairs_hook=unique_object, parse_constant=reject_constant)
     require(isinstance(data, dict), 'recovery result must be a JSON object')
@@ -96,7 +109,7 @@ def read_recovery(text):
     text_field(data, 'reason')
     text_field(data, 'evidence')
     if outcome == 'resume':
-        require(text_field(data, 'resume_at') in RUNNER_STATES, 'resume_at must name a runner state')
+        require(text_field(data, 'resume_at') in runner_states(), 'resume_at must name a runner state')
     else:
         require('resume_at' not in data, 'resume_at is allowed for resume only')
     if outcome == 'owner':
@@ -122,6 +135,22 @@ def read_answerer(text):
     return data
 
 
+def read_answerer_packet(text):
+    data = json.loads(text, object_pairs_hook=unique_object, parse_constant=reject_constant)
+    require(isinstance(data, dict), 'answerer packet must be a JSON object')
+    target = data.get('relay_target')
+    require(isinstance(target, dict), 'relay_target must be a JSON object')
+    text_field(target, 'address', 'relay_target.')
+    cwd = text_field(target, 'cwd', 'relay_target.')
+    require('\0' not in cwd and Path(cwd).is_absolute(), 'relay_target.cwd must be an absolute path')
+    for field in ('pid', 'created_ms'):
+        value = target.get(field)
+        require(type(value) is int and value > 0, f'relay_target.{field} must be a positive integer')
+    extra = target.keys() - {'address', 'cwd', 'pid', 'created_ms'}
+    require(not extra, f'relay_target has unexpected field(s): {", ".join(map(repr, sorted(extra)))}')
+    return data
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     kinds = parser.add_subparsers(dest='kind', required=True)
@@ -132,6 +161,8 @@ def main():
     recovery.add_argument('file', type=Path)
     answerer = kinds.add_parser('answerer', help='read a JSON answerer record')
     answerer.add_argument('file', type=Path)
+    packet = kinds.add_parser('answerer-packet', help='read a JSON answerer packet')
+    packet.add_argument('file', type=Path)
     args = parser.parse_args()
     try:
         text = args.file.read_text(encoding='utf-8')
@@ -139,8 +170,10 @@ def main():
             data = read_verdict(text, args.head)
         elif args.kind == 'recovery':
             data = read_recovery(text)
-        else:
+        elif args.kind == 'answerer':
             data = read_answerer(text)
+        else:
+            data = read_answerer_packet(text)
     except (OSError, ValueError) as exc:
         print(f'{args.file}: {exc}', file=sys.stderr)
         return 1

@@ -2,7 +2,7 @@
 id: sk-xr6.59
 title: "Typed owner facts for the runner: an abandonment it can trust, and what a recovery's owner result waits on"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: sk-xr6.48
 labels: []
 created: 2026-12-21
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-21
+close_reason: "Merged in PR 304 at 7a28391: a recovery owner result requires waits_on naming a docket question or step; rows 38 and 39 say what the runner verifies; row 34 follow-up is sk-xr6.65 on docket-nwi.40; seven gates passed at the published head."
+stage: "end"
 ---
 
 ## For you

@@ -76,6 +76,8 @@ class Checker:
         a = argparse.Namespace(command='approved', ticket=w.TICKET if ticket else None,
                                pull=None if ticket else URL)
         logged = []
+        if ticket:
+            (self.folder / 'builds' / w.TICKET / 'loop.md').write_text(f'- Tickets: {w.TICKET}\n')
         self.closeout.LAUNCH['factory_step'] = lambda *args, **kw: logged.append((args, kw))
         out = io.StringIO()
         try:
@@ -253,6 +255,9 @@ class Checker:
         for tip, gate in itertools.product(tips, gates):
             record = {k: v for k, v in (('base', 'f' * 40), ('tip', tip), ('gates', gate)) if v is not ABSENT}
             texts.append((json.dumps(record), tip == A and gate is w.GATES_OK))
+        timing = ['gate: build 12s', 'gate: total 30s (including slot wait)']
+        texts.extend((json.dumps(dict(tip=A, gates=[dict(good, exit=status, timing=timing)])), status == 0)
+                     for status in (0, 1))
         texts += [('[]', False), ('not json', False), ('null', False),
                   (json.dumps(dict(tip=B, gates=w.GATES_OK))[:-1] + f', "tip": "{A}"}}', False)]
 

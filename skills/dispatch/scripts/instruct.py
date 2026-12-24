@@ -1,5 +1,16 @@
 #!/usr/bin/env python3
-"""Read owner instructions and coordinator outcomes in ticket note order."""
+"""Read owner instructions and coordinator outcomes in ticket note order.
+
+status <id>: show one instruction's status and evidence.
+status <ticket> --json: read all instructions in the order they were recorded.
+Each row has id, kind, status, round (string), terminal, order (zero-based
+index of the latest instruction note), created_order (index of the creation
+note in the same numbering), and binding (boolean).
+Round, terminal and binding are null for non-stops. A ticket with no
+instructions returns [].
+abandon-outcome <ticket> <question-id>: record verified retirement for a
+still-pending typed abandonment. Returns the handled Docket row as JSON.
+"""
 import argparse
 from dataclasses import dataclass, replace
 import fcntl
@@ -13,13 +24,17 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ask import checkout_lock, docket
-from handoff_model import State, step
+from docket_query import unique_keys
+from handoff_model import State, always, step
 import loop_record
 
 NOTE = re.compile(r'^- \d{4}-\d\d-\d\d [^:\n]+: \[instruction ([\w-]+)'
                   r'(?: stop round (\d+) terminal (t[a-zA-Z0-9]+)| (seen|acting|paused|done))?'
                   r'\] (.+)$', re.M)
 ERRORS = (OSError, ValueError, KeyError, IndexError, TypeError, subprocess.SubprocessError)
+OUTCOME_TABLE = {
+    ('Done', 'done'): ((always, 'Done', ('complete_release',)),),
+}
 
 
 @dataclass
@@ -29,6 +44,7 @@ class Instruction:
     round: str
     address: str
     text: str
+    created_order: int
     status: str = 'recorded'
     evidence: str = ''
     order: int = 0
@@ -68,7 +84,8 @@ def notes(ticket):
         elif key in result:
             raise ValueError('duplicate instruction id')
         else:
-            result[key] = Instruction(ticket['id'], key, number, address, text, order=order)
+            result[key] = Instruction(ticket['id'], key, number, address, text,
+                                      created_order=order, order=order)
     return result
 
 
@@ -86,6 +103,55 @@ def pending_instructions():
     for items in instruction_groups():
         pending.extend(dict(id=i.id, ticket=i.ticket, kind=i.kind) for i in items if i.status != 'done')
     return pending
+
+
+def nonempty_text(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def pending_abandons(ticket=None):
+    args = ['docket', 'instruction', 'list', *([ticket] if ticket is not None else []), '--json']
+    result = subprocess.run(args, capture_output=True, text=True, timeout=30)
+    unknown_instruction = r"^error: unknown command (?:'instruction'|instruction)(?:\.|[ \t\n]|$)"
+    if result.returncode == 2 and re.match(unknown_instruction, result.stderr):
+        return []  # Docket predates typed instructions.
+    if result.returncode:
+        raise ValueError(result.stderr.strip() or f"{' '.join(args)} exited {result.returncode}")
+    rows = json.loads(result.stdout, object_pairs_hook=unique_keys)
+    if not isinstance(rows, list):
+        raise ValueError('invalid docket instruction list')
+    pending = []
+    seen = set()
+    for row in rows:
+        if not isinstance(row, dict) or not nonempty_text(row.get('kind')):
+            raise ValueError('invalid docket instruction row')
+        if row['kind'] != 'abandon':
+            continue
+        build = row.get('build')
+        if (not all(nonempty_text(row.get(k)) for k in ('id', 'ticket', 'reason', 'acceptance'))
+                or not re.fullmatch(r'[a-zA-Z0-9][\w.-]*', row['ticket'])
+                or row.get('state') not in ('pending', 'stale', 'handled')
+                or not isinstance(build, dict) or not nonempty_text(build.get('brief'))
+                or not Path(build['brief']).is_absolute() or not nonempty_text(build.get('terminal'))
+                or row['id'] in seen or (ticket is not None and row['ticket'] != ticket)):
+            raise ValueError('invalid docket abandonment row')
+        seen.add(row['id'])
+        if row['state'] == 'pending' and matches_abandon_build(row['ticket'], build):
+            pending.append(row)
+    return pending
+
+
+def matches_abandon_build(ticket, build):
+    loop = Path.cwd() / 'builds' / ticket / 'loop.md'
+    if loop.resolve() != loop:
+        raise ValueError(f'unsafe loop path for {ticket}')
+    try:
+        fields = loop_record.fields(loop.read_text())
+    except FileNotFoundError:
+        return False  # The build is no longer current.
+    brief = Path(fields.get('Brief', '')).expanduser()
+    terminal = fields.get('Terminal', '').split()
+    return str(brief) == build['brief'] and terminal[:1] == [build['terminal']]
 
 
 def show(ticket):
@@ -113,6 +179,14 @@ def binding_stops(items):
                                          and later.order > item.order for later in items[index+1:]):
             continue
         yield item
+
+
+def ticket_status(ticket):
+    items = list(notes(show(ticket)).values())
+    binding = {item.id for item in binding_stops(items)}
+    return [dict(id=item.id, kind=item.kind, status=item.status, round=item.round,
+                 terminal=item.address, order=item.order, created_order=item.created_order,
+                 binding=item.id in binding if item.address else None) for item in items]
 
 
 def check_stops(tickets):
@@ -204,9 +278,11 @@ def record(item, status, evidence):
 
 
 def release_resumed(instructions, saved):
-    stops = list(binding_stops(list(instructions.values())))
-    instructions[saved.id] = saved
-    if not stops or any(binding_stops(list(instructions.values()))):
+    current = [saved if item.id == saved.id else item for item in instructions.values()]
+    at_completion = [item for item in current if item.order <= saved.order]
+    before_completion = [item for item in at_completion if item.id != saved.id]
+    stops = list(binding_stops(before_completion))
+    if not stops or any(binding_stops(at_completion)) or any(binding_stops(current)):
         return
     holds = docket('hold', '--list')
     if not isinstance(holds, dict):
@@ -224,6 +300,12 @@ def outcome(args):
         state = item.state()
         if item.address and status != 'seen' and state.phase != 'Paused':
             raise ValueError('use stop for a stop instruction')
+        _, outcome_effects = step(state, status, OUTCOME_TABLE)
+        if 'complete_release' in outcome_effects:
+            if not item.address:
+                release_resumed(instructions, item)
+            print(status, item.id)
+            return
         if state.phase == 'Paused':
             if not evidence.lower().startswith('lookup ') or status not in ('seen', 'done'):
                 raise ValueError('reconcile with lookup evidence before retry or completion')
@@ -249,6 +331,18 @@ def outcome(args):
         if status == 'done' and not item.address:
             release_resumed(instructions, saved)
         print(status, item.id)
+
+
+def abandon_outcome(args):
+    rows = pending_abandons(args.ticket)
+    row = next((row for row in rows if row['id'] == args.id and row['acceptance'] == args.acceptance), None)
+    if row is None:
+        raise ValueError(f'{args.id}: no matching pending abandonment for the current build and acceptance')
+    saved = docket('instruction', 'outcome', args.id, '--acceptance', args.acceptance,
+                   '--detail', args.detail)
+    if saved != dict(row, state='handled'):
+        raise ValueError(f'{args.id}: abandonment outcome readback mismatch')
+    print(json.dumps(saved))
 
 
 def stop(args):
@@ -307,13 +401,20 @@ def main():
     create.add_argument('--text', required=True)
     create.add_argument('--stop', action='store_true')
     commands.add_parser('pending').add_argument('--json', action='store_true')
-    commands.add_parser('status').add_argument('id')
+    status = commands.add_parser('status')
+    status.add_argument('id', metavar='ID_OR_TICKET')
+    status.add_argument('--json', action='store_true', help='list all instructions for a ticket')
     record = commands.add_parser('outcome')
     for sub in (record, commands.add_parser('stop')):
         sub.add_argument('ticket')
         sub.add_argument('id')
     record.add_argument('status', choices=('seen', 'acting', 'paused', 'done'))
     record.add_argument('--evidence', required=True)
+    abandon = commands.add_parser('abandon-outcome', help='record a verified typed abandonment outcome')
+    abandon.add_argument('ticket')
+    abandon.add_argument('id', metavar='QUESTION_ID')
+    abandon.add_argument('--acceptance', required=True)
+    abandon.add_argument('--detail', required=True)
     args = parser.parse_args()
     try:
         if args.command == 'pending':
@@ -323,11 +424,13 @@ def main():
             else:
                 for row in rows:
                     print(row['ticket'], row['id'], row['kind'])
+        elif args.command == 'status' and args.json:
+            print(json.dumps(ticket_status(args.id)))
         elif args.command == 'status':
             item, = (i for group in instruction_groups(args.id) for i in group if i.id == args.id)
             print(item.status, item.id, item.ticket, item.evidence or item.address or '')
         else:
-            {'new': new, 'outcome': outcome, 'stop': stop}[args.command](args)
+            {'new': new, 'outcome': outcome, 'stop': stop, 'abandon-outcome': abandon_outcome}[args.command](args)
     except ERRORS as exc:
         parser.exit(2, ('unsaved: ' if args.command == 'new' else 'refused: ') + str(exc) + '\n')
 

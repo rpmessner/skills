@@ -2,7 +2,7 @@
 id: sk-6us
 title: "Worktrees live in a <repo>-worktrees folder and are cleaned up automatically"
 type: task
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "prepare"
+closed: 2026-12-22
+close_reason: "Merged in PR 319: build worktrees live in <repo>-worktrees, with a dry-run sweep of old worktrees"
+stage: "end"
 ---
 
 ## For you
@@ -39,3 +39,4 @@ No
 
 ## Notes
 - 2026-12-19 docket: Backlog: Created without an approved epic
+- 2026-12-21 user: 2026-12-21 coordinator t5c8: claimed by hand for the existing build t3wk (inherited, reported 2026-12-20, never reviewed). Branch conflicts with main in six files; merge round sent, review follows its report.

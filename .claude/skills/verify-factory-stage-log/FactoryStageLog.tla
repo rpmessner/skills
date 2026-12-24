@@ -16,7 +16,7 @@ CONSTANTS MaxBuilds,  \* builds prepared on the one ticket
 VARIABLES
   stage,     \* last stage in the log: loop_record.current_stage ("none" = empty log)
   pos,       \* where the build really is, from what the procedures did
-  kind,      \* "build" | "self" (--self) | "round" (design round) | "selfround"
+  kind,      \* "build" | "self" (--self) | "round" (design round) | "selfround" | "research"
   tree,      \* the worktree and branch exist (prepared, not retired)
   launched,  \* a build launch was confirmed, or the --self coordinator began
   commits,   \* the branch has moved off Base SHA
@@ -42,13 +42,15 @@ From(s) == IF s \in {"none", "end"} THEN "start" ELSE s
 
 \* loop_record.classify
 Allowed(f, t) == <<f, t>> \in Edges \/ (f # "start" /\ t \in Wildcard)
+                \/ (kind = "research" /\ <<f, t>> \in ResearchEdges)
 
 \* launch.py _steps_after: the guarded row wins if review can be skipped.
 \* factory_step only extends a build with an empty log at prepare.
 Steps(proc, s, skipReview) ==
   IF s = "none" /\ proc # "prepare" THEN <<>>
-  ELSE IF skipReview /\ <<proc, s, "skip review">> \in DOMAIN StepRows THEN
-    StepRows[<<proc, s, "skip review">>]
+  ELSE IF skipReview THEN
+    IF <<proc, s, "skip review">> \in DOMAIN StepRows THEN StepRows[<<proc, s, "skip review">>]
+    ELSE <<>>
   ELSE IF <<proc, s>> \in DOMAIN StepRows THEN StepRows[<<proc, s>>]
   ELSE IF <<proc, "*">> \in DOMAIN StepRows THEN StepRows[<<proc, "*">>]
   ELSE <<>>
@@ -115,22 +117,38 @@ Exit ==
 Idle == repair = <<>> /\ unlogged = <<>>
 
 Init ==
-  /\ stage = "none" /\ pos = "none" /\ kind = "build"
-  /\ tree = FALSE /\ launched = FALSE /\ commits = FALSE /\ visible = FALSE
-  /\ pr = "none" /\ approval = FALSE
-  /\ logged = <<>> /\ builds = 0 /\ faults = 0 /\ unlogged = <<>> /\ repair = <<>>
+  /\ kind = "build" /\ commits = FALSE /\ pr = "none" /\ approval = FALSE
+  /\ logged = <<>> /\ faults = 0 /\ unlogged = <<>> /\ repair = <<>>
+  /\ \/ /\ stage = "none" /\ pos = "none"
+        /\ tree = FALSE /\ launched = FALSE /\ visible = FALSE /\ builds = 0
+     \* A live non-prototype build at design, after launch.py design recorded the pick.
+     \/ /\ stage = "design" /\ pos = "picked-live"
+        /\ tree = TRUE /\ launched = TRUE /\ visible = TRUE /\ builds = 1
 
 \* launch.py prepare / go. check_retired: the ticket's earlier build is gone.
 \* After a design round the build stays at design, waiting for the pick.
 Prepare(k, v) ==
   /\ Idle /\ ~tree /\ builds < MaxBuilds
-  /\ k \in Rounds => ~v
+  /\ ~(kind = "research" /\ pos \in {"building", "fixing", "reviewing"})
+  /\ k \in (Rounds \cup {"research"}) => ~v
   /\ kind' = k /\ visible' = v
   /\ tree' = TRUE /\ launched' = FALSE /\ commits' = FALSE
   /\ pr' = "none" /\ approval' = FALSE
   /\ builds' = builds + 1
   /\ pos' = IF pos \in {"design", "startup-failed after design"} THEN "design" ELSE "prepared"
   /\ Log("prepare")
+
+\* launch.py prepare / go after the owner sends back the latest research review.
+\* check_retired proved the old resources are gone; research_send_back checks the
+\* ticket label, review stage, and the docket decision before recording preparation.
+PrepareResearchRevision ==
+  /\ Idle /\ ~tree /\ builds < MaxBuilds
+  /\ kind = "research" /\ pos = "reviewing" /\ stage = "review"
+  /\ tree' = TRUE /\ launched' = FALSE /\ commits' = FALSE
+  /\ pr' = "none" /\ approval' = FALSE
+  /\ builds' = builds + 1 /\ pos' = "prepared"
+  /\ UNCHANGED <<kind, visible>>
+  /\ Log("prepare research revision")
 
 \* launch.py main, --self: the second factory_step of the same run. It retries
 \* what the prepare step left unlogged, when RETRY_UNLOGGED is on.
@@ -148,8 +166,8 @@ SelfStart ==
 Launch ==
   /\ Idle /\ tree /\ kind \notin Self /\ ~launched /\ pos \notin Failed
   /\ launched' = TRUE
-  /\ pos' = IF kind = "build" THEN "building" ELSE "design"
-  /\ Log(IF kind = "build" THEN "launch" ELSE "launch design round")
+  /\ pos' = IF kind \in Rounds THEN "design" ELSE "building"
+  /\ Log(IF kind \in Rounds THEN "launch design round" ELSE "launch")
   /\ UNCHANGED <<kind, tree, commits, visible, pr, approval, builds>>
 
 \* launch.py start, a terminal was recorded but confirm() failed. start does not
@@ -165,8 +183,8 @@ StartupFailed ==
 StartupFallback ==
   /\ Idle /\ tree /\ pos \in Failed
   /\ launched' = TRUE
-  /\ pos' = IF kind = "build" THEN "building" ELSE "design"
-  /\ Log(IF kind = "build" THEN "startup fallback" ELSE "startup design fallback")
+  /\ pos' = IF kind \in Rounds THEN "design" ELSE "building"
+  /\ Log(IF kind \in Rounds THEN "startup design fallback" ELSE "startup fallback")
   /\ UNCHANGED <<kind, tree, commits, visible, pr, approval, builds>>
 
 \* launch.py restart: the recorded terminal is gone and HEAD descends from Base
@@ -178,13 +196,13 @@ Restart ==
   /\ Idle /\ tree /\ kind \notin Self
   /\ pos \in Failed \/ (launched /\ pos \in {"building", "fixing", "design"})
   /\ launched' = TRUE
-  /\ pos' = IF pos \notin Failed THEN pos ELSE IF kind = "build" THEN "building" ELSE "design"
-  /\ Log(IF kind = "build" THEN "launch" ELSE "launch design round")
+  /\ pos' = IF pos \notin Failed THEN pos ELSE IF kind \in Rounds THEN "design" ELSE "building"
+  /\ Log(IF kind \in Rounds THEN "launch design round" ELSE "launch")
   /\ UNCHANGED <<kind, tree, commits, visible, pr, approval, builds>>
 
 \* The builder or the --self coordinator commits.
 Work ==
-  /\ tree /\ launched /\ ~commits
+  /\ tree /\ launched /\ ~commits /\ kind # "research"
   /\ commits' = TRUE
   /\ NoLog
   /\ UNCHANGED <<pos, kind, tree, launched, visible, pr, approval, builds>>
@@ -204,9 +222,17 @@ ReviewStart ==
 \* Findings lead to correct; --sent-back or a try-it problem returns to build
 \* (factory.yaml, closeout.md Try it), independent of the logging table.
 Round(sentBack) ==
-  /\ Idle /\ tree /\ launched /\ kind = "build" /\ pr # "merged"
+  /\ Idle /\ tree /\ launched /\ kind \in {"build", "research"} /\ pr # "merged"
+  /\ pos # "picked-live"
   /\ pos' = IF sentBack \/ pos = "try-it" THEN "building" ELSE "fixing"
   /\ Log(IF sentBack THEN "round sent back" ELSE "round")
+  /\ UNCHANGED <<kind, tree, launched, commits, visible, pr, approval, builds>>
+
+\* launch.py round/start: the after_pick grant matched and the live send was confirmed.
+AfterPickRound ==
+  /\ Idle /\ pos = "picked-live"
+  /\ pos' = "building"
+  /\ Log("after-pick round")
   /\ UNCHANGED <<kind, tree, launched, commits, visible, pr, approval, builds>>
 
 \* closeout.md Try it before publish; dispatch/SKILL.md lets the coordinator
@@ -221,20 +247,24 @@ EnterTryIt ==
   /\ UNCHANGED <<kind, tree, launched, commits, visible, pr, approval, builds, faults, unlogged, repair>>
 
 \* closeout.py publish through its gates step; read_build refuses design rounds.
-\* Whether a known non-visible build gets a literal false from docket is external
-\* to this model. All other routes (including unknown) keep review.
-PublishGates(skipReview) ==
-  /\ Idle /\ tree /\ launched /\ kind \notin Rounds /\ pr # "merged"
-  /\ skipReview => ~visible
+\* The CLI tests check review evidence at the starting head and the routing read.
+\* With no review evidence only an explicit waiver can publish, from the skip
+\* path at build or on a retry already in publish. Other attempts log no move.
+PublishGates(reviewRecorded, waived) ==
+  /\ Idle /\ tree /\ launched /\ kind \notin (Rounds \cup {"research"}) /\ pr # "merged"
+  /\ pos # "picked-live"
+  /\ LET skipReview == ~reviewRecorded /\ waived /\ ~visible /\ stage \in {"build", "publish"} IN
+     /\ reviewRecorded \/ skipReview
+     /\ LogWithRoute(IF visible THEN "publish visible" ELSE "publish", skipReview)
   /\ commits' = TRUE
   /\ pos' = "publishing"
-  /\ LogWithRoute(IF visible THEN "publish visible" ELSE "publish", skipReview)
   /\ UNCHANGED <<kind, tree, launched, visible, pr, approval, builds>>
 
 \* closeout.py publish, push and pull_request. Not taking this step is a
 \* publish that failed after its gates passed. A base that moved during the
 \* gates is merged and the gates rerun inside this step; the rerun logs
-\* nothing (gates skips factory_step once a.moved is set).
+\* nothing (gates skips factory_step after a base move). A withdrawn waiver
+\* can stop publication there too, represented by not taking this step.
 PublishPost ==
   /\ Idle /\ tree /\ pos = "publishing"
   /\ pr' = "open" /\ approval' = FALSE
@@ -332,6 +362,23 @@ RetireDesign ==
         /\ NoLog
   /\ UNCHANGED <<kind, commits, visible, pr, approval, builds>>
 
+\* closeout.py retire --review before Accept: cleanup leaves the review log alone.
+\* An older build may not have explicitly logged review-start yet.
+RetireResearchWaiting ==
+  /\ Idle /\ tree /\ launched /\ kind = "research"
+  /\ pos \in {"building", "fixing", "reviewing"}
+  /\ tree' = FALSE /\ launched' = FALSE
+  /\ NoLog
+  /\ UNCHANGED <<pos, kind, commits, visible, pr, approval, builds>>
+
+\* closeout.py retire --review after verified Accept: the worktree may already be gone.
+RetireResearchAccepted ==
+  /\ Idle /\ kind = "research" /\ pos \in {"building", "fixing", "reviewing"}
+  /\ tree' = FALSE /\ launched' = FALSE
+  /\ pos' = "research-ended"
+  /\ Log("research accepted")
+  /\ UNCHANGED <<kind, commits, visible, pr, approval, builds>>
+
 \* The coordinator runs the printed loop_record.py stage command.
 RunPrintedCommand ==
   /\ repair # <<>> /\ ~SelfPending
@@ -343,12 +390,15 @@ RunPrintedCommand ==
 Finished == ~tree /\ builds = MaxBuilds /\ Idle /\ UNCHANGED vars
 
 RegularNext ==
-  \/ \E k \in {"build", "self", "round", "selfround"}, v \in BOOLEAN : Prepare(k, v)
+  \/ \E k \in {"build", "self", "round", "selfround", "research"}, v \in BOOLEAN : Prepare(k, v)
+  \/ PrepareResearchRevision
   \/ SelfStart \/ Launch \/ StartupFailed \/ StartupFallback \/ Restart \/ Work \/ ReviewStart \/ EnterTryIt
+  \/ AfterPickRound
   \/ \E sentBack \in BOOLEAN : Round(sentBack)
-  \/ \E skipReview \in BOOLEAN : PublishGates(skipReview)
+  \/ \E reviewRecorded, waived \in BOOLEAN : PublishGates(reviewRecorded, waived)
   \/ PublishPost \/ OwnerApproves \/ Approved \/ Merge
   \/ RetireTicket \/ RetireBranch \/ RetireUnchanged \/ RetireDesign
+  \/ RetireResearchWaiting \/ RetireResearchAccepted
   \/ Exit \/ RunPrintedCommand \/ Finished
   \/ LogAbandon
 
@@ -371,7 +421,11 @@ At(p, stages) == (Settled /\ pos = p) => stage \in stages
 
 StartTracked    == /\ At("none", {"none"}) /\ At("prepared", {"prepare"}) /\ At("startup-failed", {"prepare"})
                    /\ At("design", {"design"}) /\ At("startup-failed after design", {"design"})
+                   /\ At("picked-live", {"design"})
                    /\ At("building", {"build"})
+\* The fresh preparation edge is not available to an ordinary code build in review.
+ResearchPrepareGuarded == (kind = "build" /\ stage = "review") => ~Allowed("review", "prepare")
+
 ReviewTracked   == At("reviewing", {"review"})
 FixRoundTracked == At("fixing", {"correct"})
 TryItTracked    == At("try-it", {"try-it"})
@@ -379,7 +433,9 @@ PublishTracked  == At("publishing", {"publish"})
 AwaitingTracked == At("awaiting", {"merge-approval"})
 ApprovedTracked == At("approved", {"integrate"})
 MergedTracked   == At("merged", {"close-out"})
-EndTracked      == At("ended", {"end"})
+EndTracked      == /\ At("ended", {"end"}) /\ At("research-ended", {"end"})
+                   /\ (pos = "research-ended" =>
+                         \A i \in 1..Len(logged) : logged[i][2] = "end" => logged[i][1] = "close-out")
 
 \* Prepare -> Launch -> Work reaches a committed build that still owes its
 \* report. Require Restart in that state under its terminal-gone and

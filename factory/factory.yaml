@@ -85,6 +85,14 @@ blueprint:
           when: Review passes and the ticket has a user-visible change.
         - stage: publish
           when: Review passes and the ticket has no user-visible change.
+        - stage: prepare
+          when: The owner sends back the research results after the earlier build's resources were retired.
+          x-house:
+            ticketLabel: wayfinder:research
+        - stage: close-out
+          when: The owner accepts the research results.
+          x-house:
+            ticketLabel: wayfinder:research
 
     correct:
       worker: builder
@@ -348,6 +356,23 @@ x-runner:
         - log_publish
         - start_pr_writer
     - from: reviewing
+      event: research_sent_back
+      source: owner
+      guard:
+        - research_ticket
+        - research_resources_retired
+      to: briefing
+      effects:
+        - launch_prepare
+        - start_briefer
+    - from: reviewing
+      event: research_accepted
+      source: owner
+      guard: research_ticket
+      to: closing
+      effects:
+        - retire_research
+    - from: reviewing
       event: verdict_findings
       source: agent
       to: correcting
@@ -385,6 +410,14 @@ x-runner:
       to: publishing
       effects:
         - publish_with_brief_gates
+    - from: writing_pr
+      event: routing_requires_review # The skip is unavailable on recheck, or publish refused for missing review.
+      source: runner
+      guard: clear
+      to: reviewing
+      effects:
+        - log_review
+        - start_reviewer
     - from: publishing
       event: published # exit 0 and PR at head
       source: runner
@@ -402,6 +435,7 @@ x-runner:
       effects:
         - log_review
         - start_reviewer_with_log
+    # 27: an unresolved loop.md approval attempt is result_unknown (row 35), not a merge command.
     - from: awaiting_approve
       event: approved
       source: owner
@@ -420,6 +454,7 @@ x-runner:
         - log_review
         - start_reviewer
     # 29-30: run closeout.py regate once per merge_failed event, before choosing a row.
+    # On an interrupted approval retry in row 29, use result_unknown (row 35).
     - from: merging
       event: merge_failed
       source: runner
@@ -464,7 +499,8 @@ x-runner:
     # '*' includes interrupts but excludes the initial and end states.
     - from: "*"
       event: abandoned
-      source: owner
+      source: owner # Accepted typed record from `docket instruction list --json`.
+      guard: pending_abandon_for_current_build # Same ticket and current brief/terminal; not already handled.
       to: abandoned
       effects:
         - log_end
@@ -566,6 +602,10 @@ x-house:
         model: anthropic/claude-opus-5-5
       - harness: pi
         model: openai-codex/gpt-6.2-sol
+      - harness: claude
+        model: claude-haiku-5-5
+      - harness: claude
+        model: claude-sonnet-5-5
     complexSlice:
       harness: pi
       model: anthropic/claude-opus-5-5

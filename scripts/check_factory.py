@@ -25,6 +25,8 @@ STAGE_KEYS = frozenset({
     "to", "start", "stages",
 })
 EDGE_KEYS = frozenset({"stage", "when"})
+RESEARCH_EDGES = (("review", "close-out"), ("review", "prepare"))
+RESEARCH_LABEL = "wayfinder:research"
 GATE_KEYS = frozenset({"when", "prompt", "outputs"})
 PROMPT_FILE_KEYS = frozenset({"file"})
 WORKER_KEYS = frozenset({
@@ -37,6 +39,7 @@ HARNESS_AUTH_KEYS = frozenset({"source", "secretName"})
 RUNNER_REASONING = {
     'pi': frozenset({'off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'}),
     'agy': frozenset({'none', 'low', 'medium', 'high', 'xhigh', 'max'}),
+    'claude': frozenset({'low', 'medium', 'high', 'xhigh', 'max'}),
 }
 WORKER_NAME = re.compile(r'[a-z0-9]+(?:-[a-z0-9]+)*')
 WORKER_ROLES = frozenset({"foreman", "triage", "spec", "implement", "review", "verify", "custom", None})
@@ -443,7 +446,14 @@ def _check_blueprint_graph(blueprint, errors):
                         val = gate.get(req)
                         if not isinstance(val, str) or not val.strip():
                             errors.append(f"factory: stage '{name}'.gates.{gname}: missing '{req}'")
-        targets = _extract_edges(stage.get("to"), f"stage '{name}'.to", errors)
+        to = stage.get("to")
+        targets = _extract_edges(to, f"stage '{name}'.to", errors)
+        for frm, target in RESEARCH_EDGES:
+            if name == frm and target in targets:
+                conditions = [edge.get("x-house") for edge in to
+                              if isinstance(edge, dict) and edge.get("stage") == target]
+                if conditions != [{"ticketLabel": RESEARCH_LABEL}]:
+                    errors.append(f"factory: edge '{frm}' -> '{target}' requires x-house.ticketLabel: {RESEARCH_LABEL}")
         valid_targets = []
         for target in targets:
             if target != "end" and target not in stage_set:

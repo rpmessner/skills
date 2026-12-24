@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -95,6 +96,53 @@ def fields(text):
     return apply_restarts(dict(re.findall(r'^- ([\w ]+): (.+)$', text, re.M)), text)
 
 
+def worktree_path(value):
+    path = Path(value.strip()).expanduser()
+    return path.resolve() if path.is_absolute() else None
+
+
+def pi_session_dir(tree):
+    root = Path(os.environ.get('PI_CODING_AGENT_SESSION_DIR')
+                or Path(os.environ.get('PI_CODING_AGENT_DIR') or Path.home() / '.pi' / 'agent') / 'sessions')
+    key = str(tree.resolve()).lstrip('/').translate(str.maketrans('/\\:', '---'))
+    return root.resolve() / f'--{key}--'
+
+
+def moved_from(text):
+    return tuple(re.findall(r'^- Moved from: (/.+)$', text, re.M))
+
+
+def terminal_cwd(row, tree, previous_paths=()):
+    cwd = row.get('cwd')
+    return (isinstance(cwd, str) and Path(cwd).is_absolute()
+            and (Path(cwd).resolve() == tree
+                 or (row.get('state') == 'finished' and cwd in previous_paths)))
+
+
+def worktree_rewrite(text, old, new):
+    if '\n' in str(new) or '\r' in str(new):
+        raise ValueError(f'worktree path cannot be written to a loop record: {new!r}')
+    lines = list(re.finditer(r'^- Worktree: ([^\r\n]+)(\r?\n|$)', text, re.M))
+    if len(lines) != 1 or worktree_path(lines[0][1]) != old:
+        raise ValueError('expected exactly one matching Worktree field')
+    line = lines[0]
+    newline = line[2] or '\n'
+    return text[:line.start()] + f'- Worktree: {new}{newline}- Moved from: {old}{newline}' + text[line.end():]
+
+
+@contextmanager
+def lock_worktree_record(loop):
+    # Same inode lock as launch and stage writes. Replacing the file would detach that lock.
+    if loop.resolve() != loop or not loop.is_file():
+        raise ValueError(f'unsafe loop record: {loop}')
+    with loop.open('r+', encoding='utf-8', newline='') as record:
+        fcntl.flock(record, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        stat = os.fstat(record.fileno())
+        if stat.st_nlink != 1 or not os.path.samestat(stat, loop.lstat()):
+            raise ValueError(f'unsafe loop record: {loop}')
+        yield record
+
+
 def current_report(text):
     return os.path.expanduser(fields(text).get('Report', ''))
 
@@ -147,7 +195,11 @@ def main_checkout(tree):
 def check_model(model):
     harness, name = fallback.parse(model)
     if not fallback.valid(model):
-        raise ValueError('expected --model provider/model or agy:model')
+        raise ValueError('expected --model provider/model, agy:model or claude:model')
+    if harness == 'claude':
+        if not shutil.which('claude'):
+            raise ValueError(f'cannot verify model {model}: claude is not on PATH')
+        return harness, name
     if harness == 'agy':
         try:
             listed = fallback.agy_models()
@@ -265,7 +317,7 @@ def update(ticket, *, model=None, coordinator=None, recovery=None, terminal=None
         writes = []
         if model_change is not None:
             harness, name = model_change
-            if harness == 'agy' or model.startswith('pi:') or current.get('Harness') == 'agy':
+            if harness != 'pi' or model.startswith('pi:') or current.get('Harness', 'pi') != 'pi':
                 writes.append(('Switch harness', harness))
             writes.append(('Switch model', name))
         writes.extend(additions)
@@ -302,6 +354,7 @@ class StageGraph(NamedTuple):
     wildcard: frozenset
     events: tuple
     design_gates: dict
+    ticket_labels: dict
 
 
 def _targets(to):
@@ -333,8 +386,15 @@ def stage_graph(factory_dir=FACTORY_DIR):
     stages = blueprint['stages']
     edges = {'start': frozenset(_targets(blueprint['start']['to']))}
     design_gates = {}
+    ticket_labels = {}
     for name, stage in stages.items():
-        edges[name] = frozenset(_targets(stage.get('to')))
+        to = stage.get('to')
+        edges[name] = frozenset(_targets(to))
+        if isinstance(to, list):
+            for edge in to:
+                house_edge = edge.get('x-house')
+                if isinstance(house_edge, dict) and isinstance(house_edge.get('ticketLabel'), str):
+                    ticket_labels[name, edge['stage']] = house_edge['ticketLabel']
         for gname, gate in (stage.get('gates') or {}).items():
             if isinstance(gate, dict) and gate.get('x-approval') == 'design':
                 design_gates[name] = gname
@@ -342,10 +402,14 @@ def stage_graph(factory_dir=FACTORY_DIR):
     abandon = house.get('abandon') or {}
     to = abandon.get('to')
     wildcard = frozenset([to]) if abandon.get('from') == '*' and isinstance(to, str) else frozenset()
-    return StageGraph(frozenset(stages), edges, wildcard, tuple(house.get('stageEvents') or ()), design_gates)
+    return StageGraph(frozenset(stages), edges, wildcard, tuple(house.get('stageEvents') or ()),
+                      design_gates, ticket_labels)
 
 
-def classify(graph, frm, to):
+def classify(graph, frm, to, *, labels=()):
+    required = graph.ticket_labels.get((frm, to))
+    if required is not None and required not in labels:
+        return 'off-graph'
     if to in graph.edges.get(frm, frozenset()):
         return 'allowed'
     if frm != 'start' and to in graph.wildcard:
@@ -498,7 +562,7 @@ def _set_docket_stage(ticket, before, target):
 
 
 @contextmanager
-def _locked_loop(ticket):
+def _locked_loop(ticket, *, legacy_ticket=False):
     loop = Path(_docket('doc', 'path', 'loop', ticket).strip())
     if not loop.exists():
         raise ValueError(f'no build recorded for {ticket}')
@@ -506,9 +570,72 @@ def _locked_loop(ticket):
         fcntl.flock(record, fcntl.LOCK_EX | fcntl.LOCK_NB)
         record.seek(0)
         text = record.read()
-        if os.fstat(record.fileno()).st_nlink != 1 or fields(text).get('Tickets', '').split()[:1] != [ticket]:
+        labels = fields(text)
+        tickets = labels.get('Tickets', labels.get('Ticket', '') if legacy_ticket else '')
+        if os.fstat(record.fileno()).st_nlink != 1 or tickets.split()[:1] != [ticket]:
             raise ValueError(f'inspect existing build: {loop}')
         yield record, text
+
+
+APPROVAL_ATTEMPT_PREFIX = '- Approval attempt: '
+
+
+def pending_approval(text):
+    """An integrate receipt only supersedes an earlier attempt at its exact pull and head."""
+    pending = None
+    for line in text.splitlines():
+        if line.startswith(APPROVAL_ATTEMPT_PREFIX):
+            entry = json.loads(line[len(APPROVAL_ATTEMPT_PREFIX):])
+            pin = {'pull': entry['pull'], 'head': entry['head']}
+            if entry['status'] == 'started':
+                pending = pin
+            elif entry['status'] == 'cleared' and pin == pending:
+                pending = None
+            else:
+                raise ValueError('invalid Approval attempt line in loop.md')
+        elif pending and line.startswith(STAGE_LOG_PREFIX):
+            entry = json.loads(line[len(STAGE_LOG_PREFIX):])
+            if ((entry.get('kind'), entry.get('from'), entry.get('to'), entry.get('graph'))
+                    == ('stage', 'merge-approval', 'integrate', 'allowed')
+                    and entry.get('evidence') == f"{pending['pull']} at {pending['head']}"):
+                pending = None
+    return pending
+
+
+def _append_approval(record, text, pin, status):
+    prefix = '\n' if text and not text.endswith('\n') else ''
+    record.write(prefix + APPROVAL_ATTEMPT_PREFIX + json.dumps(dict(pin, status=status)) + '\n')
+    record.flush()
+    os.fsync(record.fileno())
+
+
+def _interrupted_approval(record, pin):
+    return ValueError(f"interrupted approval attempt for {pin['pull']} at {pin['head']}; inspect {record.name}")
+
+
+def begin_approval(ticket, pull, head, *, already_merged):
+    _ticket(ticket)
+    with _locked_loop(ticket, legacy_ticket=True) as (record, text):
+        pending = pending_approval(text)
+        if pending:
+            raise _interrupted_approval(record, pending)
+        if already_merged:
+            return None
+        check_head(head)
+        stage = current_stage(parse_stage_log(text))
+        _append_approval(record, text, dict(pull=pull, head=head), 'started')
+        return stage
+
+
+def finish_approval(ticket, *, require_receipt=False):
+    with _locked_loop(ticket, legacy_ticket=True) as (record, text):
+        pending = pending_approval(text)
+        if pending is None:
+            os.fsync(record.fileno())  # The integrate row supersedes the marker; make it durable.
+        elif require_receipt:
+            raise _interrupted_approval(record, pending)
+        else:
+            _append_approval(record, text, pending, 'cleared')
 
 
 def _append_entry(ticket, make_entry, *, make_check=None, existing_event=None):
@@ -543,11 +670,27 @@ def _append_entry(ticket, make_entry, *, make_check=None, existing_event=None):
 # The moves that say "the gate passed" and "the review is clean" for the branch head they were made at
 # (docs/specs/merge-types.md, decision 10). Only these carry `head`; an entry without it still parses.
 HEAD_MOVES = frozenset({('build', 'review'), ('review', 'publish')})
+PULL_PIN_MOVE = ('publish', 'merge-approval')
 
 
-def record_stage(ticket, to, *, reason, evidence, foreman, head=None, review=None):
+def check_pull_pin(pin, evidence):
+    if (not isinstance(pin, dict) or pin.keys() != {'pull', 'head', 'target', 'base'}
+            or not all(isinstance(value, str) for value in pin.values())):
+        raise ValueError('pull pin needs pull, head, target and base strings')
+    if not re.fullmatch(r'https://github.com/[\w.-]+/[\w.-]+/pull/[1-9][0-9]*', pin['pull']):
+        raise ValueError('pull pin needs a GitHub pull URL')
+    if not all(re.fullmatch(r'[0-9a-f]{40}', pin[key]) for key in ('head', 'base')):
+        raise ValueError('pull pin needs full 40-character head and base SHAs')
+    if _note('pull pin target', pin['target']) != pin['target']:
+        raise ValueError('pull pin target must not have surrounding whitespace')
+    if evidence != f"{pin['pull']} at {pin['head']}":
+        raise ValueError('pull pin pull and head must match the evidence')
+
+
+def record_stage(ticket, to, *, reason, evidence, foreman, head=None, review=None, pull_pin=None):
     """Log a move and its optional review verdict. Refuse a second consecutive end.
-    `head` is the full branch SHA; only HEAD_MOVES put it on the move itself."""
+    `head` is the full branch SHA; only HEAD_MOVES put it on the move itself.
+    `pull_pin` captures the published pull and base on PULL_PIN_MOVE."""
     _ticket(ticket)
     if head is not None and not re.fullmatch(r'[0-9a-f]{40}', head):
         raise ValueError('head must be a full 40-character commit SHA')
@@ -555,6 +698,8 @@ def record_stage(ticket, to, *, reason, evidence, foreman, head=None, review=Non
     if to != 'end' and to not in graph.stages:
         raise ValueError(f'unknown stage {to!r}')
     reason, evidence = _note('reason', reason), _note('evidence', evidence)
+    if pull_pin is not None:
+        check_pull_pin(pull_pin, evidence)
     check_coordinator(foreman)
 
     def make(current):
@@ -562,12 +707,17 @@ def record_stage(ticket, to, *, reason, evidence, foreman, head=None, review=Non
             raise ValueError(f'{ticket}: end is already logged')
         # A ticket's loop keeps every build's log; a stage after end starts its next build.
         frm = 'start' if current in (None, 'end') else current
-        entry = {'at': utc_now(), 'kind': 'stage', 'from': frm, 'to': to, 'graph': classify(graph, frm, to),
+        labels = json.loads(_docket('show', ticket, '--json'))['labels'] if (frm, to) in graph.ticket_labels else ()
+        entry = {'at': utc_now(), 'kind': 'stage', 'from': frm, 'to': to, 'graph': classify(graph, frm, to, labels=labels),
                  'reason': reason, 'evidence': evidence, 'foreman': foreman}
         if to == 'build' and entry['graph'] == 'allowed' and frm in graph.design_gates:
             entry['gate'] = graph.design_gates[frm]
         if head is not None and (frm, to) in HEAD_MOVES:
             entry['head'] = head
+        if pull_pin is not None:
+            if (frm, to) != PULL_PIN_MOVE:
+                raise ValueError('pull pin belongs on publish -> merge-approval')
+            entry['pull_pin'] = pull_pin
         return entry
     make_check = None
     if review is not None:
@@ -678,12 +828,15 @@ def record_event(ticket, event, *, foreman, reason=None, evidence=None, legacy=F
 RUNNER_FIELDS = {
     'watch': {'entry_at': str, 'from': str, 'coordinator_to': str, 'runner_to': (str, type(None)),
               'agree': bool, 'facts': list, 'runner_version': str, 'factory_digest': str},
+    'watch_skipped': {'stage_index': int, 'table_digest': str, 'live_digest': str, 'reason': str},
     'agent': {'worker': str, 'harness': str, 'model': str, 'terminal': str, 'round': int,
               'head': str, 'inputs': list},
     'result': {'worker': str, 'path': str, 'outcome': str},
     'relay_attempt': {'relay_id': str, 'terminal': str},
     'relay_delivered': {'relay_id': str, 'terminal': str},
 }
+
+RUNNER_OPTIONAL_FIELDS = {'result': {'digest': str, 'question_id': str}}
 
 RELAY_TRANSITIONS = {
     ('unsent', 'relay_attempt'): 'ambiguous',
@@ -701,13 +854,31 @@ def _check_runner_fields(kind, details):
     missing = schema.keys() - details.keys()
     if missing:
         raise ValueError(f'{kind} runner record requires {", ".join(sorted(missing))}')
-    unexpected = details.keys() - schema.keys()
+    optional = RUNNER_OPTIONAL_FIELDS.get(kind, {})
+    unexpected = details.keys() - schema.keys() - optional.keys()
     if unexpected:
         raise ValueError(f'unexpected fields for {kind}: {", ".join(sorted(unexpected))}')
-    for key, expected in schema.items():
+    present_fields = {**schema, **{key: optional[key] for key in optional.keys() & details.keys()}}
+    for key, expected in present_fields.items():
         types = expected if isinstance(expected, tuple) else (expected,)
         if type(details[key]) not in types:
             raise ValueError(f'{kind} runner field {key} must be {" or ".join(t.__name__ for t in types)}')
+    if kind == 'watch_skipped':
+        if details['stage_index'] < 0:
+            raise ValueError('watch_skipped stage_index must be non-negative')
+        for key in ('table_digest', 'live_digest'):
+            if not re.fullmatch(r'[0-9a-f]{64}', details[key]):
+                raise ValueError(f'watch_skipped {key} must be 64 lowercase hexadecimal characters')
+        if details['table_digest'] == details['live_digest']:
+            raise ValueError('watch_skipped digests must differ')
+        _note('reason', details['reason'])
+    if kind == 'result':
+        if 'digest' in details and not re.fullmatch(r'[0-9a-f]{64}', details['digest']):
+            raise ValueError('result runner field digest must be 64 lowercase hex digits')
+        if 'question_id' in details:
+            from validate_result import DOCKET_QUESTION_ID
+            if not DOCKET_QUESTION_ID.fullmatch(details['question_id']):
+                raise ValueError('result runner field question_id must be a Docket question ID')
 
 
 def _replay_relays(entries):
@@ -928,12 +1099,19 @@ def tally(paths):
     """Phase-1 progress over loop records, plus Phase W measures when watch rows exist."""
     builds = []
     watch = {'agree': 0, 'disagree': 0, 'no_row': []}
+    not_comparable = 0
     watched = []
     for path in map(Path, paths):
         text = path.read_text(encoding='utf-8')
         ticket = path.parent.name
-        watches = [entry for entry in parse_runner_log(text) if entry['kind'] == 'watch']
-        for entry in watches:
+        watches = []
+        for entry in parse_runner_log(text):
+            if entry['kind'] == 'watch_skipped':
+                not_comparable += 1
+                continue
+            if entry['kind'] != 'watch':
+                continue
+            watches.append(entry)
             watch['agree' if entry['agree'] else 'disagree'] += 1
             if entry['runner_to'] is None:
                 watch['no_row'].append({'ticket': ticket, **entry})
@@ -961,8 +1139,11 @@ def tally(paths):
         'last5': {'builds': len(last),
                   'clean': len(last) == TALLY_WINDOW and all(b['off_graph'] == 0 for b in last)},
     }
-    if watch['agree'] or watch['disagree']:
+    if not_comparable:
+        watch['not_comparable'] = not_comparable
+    if watch['agree'] or watch['disagree'] or not_comparable:
         summary['watch'] = watch
+    if watch['agree'] or watch['disagree']:
         summary['phase_w'] = _phase_w(watched)
     return summary
 
@@ -979,6 +1160,9 @@ def tally_text(summary):
         watch = summary['watch']
         lines.append(f"runner watch: {watch['agree']} agree, {watch['disagree']} disagree "
                      f"({len(watch['no_row'])} with no matching row)")
+        if 'not_comparable' in watch:
+            lines.append(f"runner watch skipped: {watch['not_comparable']} not comparable")
+    if 'phase_w' in summary:
         phase = summary['phase_w']
         streak = phase['agreed_streak']
         reviews = phase['last5']['reviews']
@@ -1015,6 +1199,7 @@ def main():
     stg.add_argument('--head', help='full SHA for a review check or a head-bound stage move')
     stg.add_argument('--review-result', choices=CHECK_RESULTS['review'])
     stg.add_argument('--review-evidence')
+    stg.add_argument('--pull-pin', type=json.loads, metavar='JSON', help='publication pin for recovery')
     evt = commands.add_parser('event', help='append a stage-log event')
     evt.add_argument('ticket')
     evt.add_argument('event', nargs='?', help='hold, hold-recovery, recovery, fallback or needs-coordinator')
@@ -1046,7 +1231,7 @@ def main():
                 raise ValueError('give --review-result and --review-evidence together')
             review = (args.review_result, args.review_evidence)
         entry = record_stage(args.ticket, args.to, reason=args.reason, evidence=args.evidence,
-                             foreman=args.foreman, head=args.head, review=review)
+                             foreman=args.foreman, head=args.head, review=review, pull_pin=args.pull_pin)
         print(f"{args.ticket}: {entry['from']} -> {entry['to']} ({entry['graph']})")
     elif args.command == 'event':
         if bool(args.event) == bool(args.legacy_event):

@@ -12,7 +12,7 @@ A TLA+ model of one ticket's builds moving through the dispatch procedures, chec
 1. **On graph.** Every stage change a dispatch procedure logs is a step `factory/factory.yaml` allows. Harm when it breaks: the build is counted off-graph in `loop_record.py tally`, and phase 1 of the factory (docs/specs/factory.md, decision 6) cannot finish.
 2. **Tracked.** When a procedure finishes, the last logged stage is the stage that procedure put the build in. Harm when it breaks: docket shows the wrong stage for the build, the log leaves out real steps, and the tally counts the build as clean.
 
-Rule 1 is the invariant `OnGraph`. Rule 2 is one invariant per place a build can be:
+Rule 1 is the invariant `OnGraph`. `ResearchPrepareGuarded` also checks that `review → prepare` is unavailable to code builds. Rule 2 is one invariant per place a build can be:
 
 | Invariant | The build is | The log must say |
 |---|---|---|
@@ -32,21 +32,22 @@ Yes if it changes any row here. The first two rows are generated from the code o
 
 | Model (`V/FactoryStageLog.tla`) | Code |
 |---|---|
-| `Edges`, `Wildcard` (generated) | `factory/factory.yaml` stages, `to:` edges, `x-house.abandon`, read by `loop_record.stage_graph` |
+| `Edges`, `ResearchEdges`, `Wildcard` (generated) | `factory/factory.yaml` stage graph, research ticket label condition, and `x-house.abandon`, read by `loop_record.stage_graph` |
 | `StepRows` (generated) | `FACTORY_STEPS` in `skills/dispatch/scripts/launch.py` |
 | `Steps`, `Log`, `RetryLog`, `Exit` | `factory_step`, `_retry_unlogged`, `_warn_unlogged`, `report_unlogged` in `launch.py` (`RETRY_UNLOGGED` generated as `RetryUnlogged`) |
 | `From`, `Allowed` | `record_stage` (its `make`), `classify` in `skills/dispatch/scripts/loop_record.py` |
-| `Prepare`, `SelfStart` | `launch.py` `main` (`prepare`/`go` branch), `prepare`, `check_retired` |
+| `Prepare`, `PrepareResearchRevision`, `SelfStart` | `launch.py` `main` (`prepare`/`go` branch), `prepare`, `check_retired`, `research_send_back` |
 | `Launch`, `Restart` | `launch.py` `start` (its `factory_step` call, the ancestry and report checks of a restart), `prepared`, `LIFECYCLE` |
 | `StartupFailed`, `StartupFallback` | `launch.py` `start` (`confirm` fails after the Terminal is recorded), `switch` (its `factory_step` call) |
 | `ReviewStart` | `launch.py` `review_start` (refuses a stage with no `review-start` row) |
+| `AfterPickRound` | `launch.py` `start` confirms a live after-pick send and logs the move to build |
 | `Round` | `launch.py` `main` (`round` branch, including `--sent-back`), `prepared`, `prepare_round`; `skills/dispatch/closeout.md` → Try it send-back |
 | `EnterTryIt` | `skills/dispatch/closeout.md` → Try it before publish; `skills/dispatch/SKILL.md` → Factory (`loop_record.py stage` for unscripted steps) |
 | `PublishGates` | `gates`, `read_build`, `review_not_required` in `skills/dispatch/scripts/closeout.py` |
 | `PublishPost` | `closeout.py` `push`, `post_pull_request` |
 | `Approved` | `closeout.py` `approved` (by ticket, or `--pull` resolved by `build_ticket_for_branch`), `require_approval` |
 | `RetireTicket` | `closeout.py` `check_retire`, `ticket` |
-| `RetireBranch`, `RetireUnchanged`, `RetireDesign` | `closeout.py` `remove_branch`, `check_retire` |
+| `RetireBranch`, `RetireUnchanged`, `RetireDesign`, `RetireResearchWaiting`, `RetireResearchAccepted` | `closeout.py` `remove_branch`, `check_retire`, `research_reviews` |
 | `CanRetire`, `SeenAsRound` | `closeout.py` `read_build` (`prepared_only`, `needs_terminal`, `a.mockups`); `launch.py` `start` (writes the Design lines) |
 | `RunPrintedCommand` | `report_unlogged`; `skills/dispatch/SKILL.md` → Factory ("run the commands it prints, in order") |
 
@@ -83,7 +84,7 @@ About 2 seconds. It rewrites `V/FactoryTables.tla` from the code, runs TLC 1.7.4
    python3 .claude/skills/verify-factory-stage-log/replay.py prepare launch publish published approved publish published
    ```
 
-   Procedure names: `prepare`, `launch`, `launch design round`, `review-start`, `round`, `round sent back`, `publish`, `publish skip review`, `publish visible`, `published`, `approved`, `merged`, `retired`, `retired design round`, `abandoned`, `startup fallback`, `startup design fallback` (quote the names with spaces). `FAIL` before a name makes that procedure's next log write fail; `hand:<stage>` runs the printed command. Steps that log nothing (a commit, Ryan's Approve, the merge) have no word.
+   Procedure names: `prepare`, `launch`, `launch design round`, `after-pick round`, `review-start`, `round`, `round sent back`, `publish`, `publish skip review`, `publish visible`, `published`, `approved`, `merged`, `retired`, `retired design round`, `abandoned`, `startup fallback`, `startup design fallback` (quote the names with spaces). `FAIL` before a name makes that procedure's next log write fail; `hand:<stage>` runs the printed command. Steps that log nothing (a commit, Ryan's Approve, the merge) have no word.
 3. Decide:
    - The replay shows the same log as the path, and each step can really be run in that order (check the guard in the code the table above names): **a bug in the code.** Report it with the path. Do not edit the model, the rules or `known-findings.txt` to make it pass.
    - A step cannot happen in the code (a guard refuses it), or the replay logs something else: **the model is wrong.** Fix the action's guard in `FactoryStageLog.tla` from the code and say what was wrong.
@@ -118,6 +119,7 @@ Fixed:
 Checked: every order of the actions above for one ticket, up to 2 builds on it and at most 1 failed log write.
 
 Assumed, not checked:
+- The live after-pick case starts from a running non-prototype build with a recorded pick at `design`. The CLI tests cover recording the pick and matching the grant; the model covers the stage write after the send is confirmed.
 - The CLI interprets docket routing and the Design record correctly. `PublishGates` explores both skip and normal routing for a non-visible build; a visible build takes only the normal route. The publish CLI tests check the routing input and the gate evidence at the pushed head.
 - For an explicitly logged try-it before publish, `review-start` records review and the coordinator records `try-it` by hand. `EnterTryIt` models that manual write succeeding. Publish can still fill missing stages in lazily. Other manual writes only replay the commands from an exit report, in order before the next procedure.
 - A process that is killed never reaches its exit report. Its warning names the stage that failed; the coordinator checks that stage in the log before anything else. The model does not cover a kill, and the retry is per process: a later process does not retry what an earlier one left unlogged.
@@ -134,5 +136,5 @@ Not covered:
 - Review verdicts and heads on the stage moves (`review=`, `head=`, `HEAD_MOVES`, `REVIEW_EXITS`, check entries), and `record_stage` refusing a second `end`.
 - `closeout.py` `tip-merge`, `regate`, `queue` and `hand-over`: they change the pull request head or merge it and log no stage.
 - The other state tables: `LIFECYCLE` and `STARTUP` in `launch.py`, `QUEUE` in `merge_queue.py`, `PLANS` in `closeout.py`.
-- Whether an approval is real: `require_approval` and the pinned merge command.
+- Whether an approval is real: `require_approval` and the pinned merge command, or `research_reviews` and docket's Accept. The research model covers retirement with resources present or already removed, and a fresh build after a logged review is sent back after cleanup. The CLI tests cover the docket decision used by `research_send_back`.
 - Builds prepared before the factory (no stage log), and the `--also` tickets of a build.

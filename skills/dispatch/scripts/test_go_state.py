@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -9,6 +10,8 @@ import unittest
 
 SCRIPT = Path(__file__).resolve().with_name('go-state.py')
 GO = {'by': 'owner', 'at': '2026-12-13T21:47:13Z'}
+ABANDON = dict(id='a-q-0123456789abcdef', kind='abandon', ticket='a-1',
+               reason='Scope changed', acceptance='2026-12-21T12:00:00Z#1', state='pending')
 SEND_BACK = dict(id='a-q-28a5193e18c43196', ticket='a-1', kind='review', status='answered',
                  created='2026-12-20T00:01:06.688957219Z', answered='2026-12-20T01:00:00.123456789Z',
                  answer={'review': {'decision': 'send_back', 'comments': [
@@ -20,16 +23,28 @@ def ticket(ticket_id, status, go=None, kind='task', blocked_by=(), labels=()):
             'go': go, 'blocked_by': list(blocked_by), 'labels': list(labels)}
 
 
+def board_with_reports(root, keys, report_name='report-r2.md'):
+    return dict(board='empty', stale_holds=[], finished_epics=[], go_outside_queue=[],
+                needs_design=[], needs_attention=[], skipped_builds=[],
+                unreported=[dict(id=key, report=str(root/'builds'/key/report_name)) for key in keys])
+
+
 class GoStateTest(unittest.TestCase):
     def run_script(self, tickets, queued=(), running=(), ready=(), pickup=None, builds=(),
                    published=(), holds=None, other=(), stalled=(), skipped=(), questions=(), steps=(),
                    why=None, board=None, labels=None, peer=None, scope=None, chats=(),
                    reviewed=(), limits=None, preparations=(), capacity=None, read_grants=False,
-                   report_time=None, home_paths=False):
+                   report_time=None, report_name='report-r2.md', review_files=(), publishing=(),
+                   live_builds=(), live_report_times=None, loop_addresses=None, hc_failure=None,
+                   instructions=(), home_paths=False):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         subprocess.run(['git', 'init', '-q', temp.name], check=True)
-        root = Path(temp.name)
+        root = Path(temp.name).resolve()
+        for key in publishing:
+            lock = (root/'.git'/f'dispatch-publish-{key}.lock').open('a')
+            self.addCleanup(lock.close)
+            fcntl.flock(lock, fcntl.LOCK_EX)
         if other:
             (root / 'other').mkdir()
             (root / 'config/docket').mkdir(parents=True)
@@ -56,8 +71,8 @@ class GoStateTest(unittest.TestCase):
             terminals.append({'address': address, 'state': 'live', 'status': status})
             path = f'~/builds/{key}' if home_paths else folder
             (folder / 'loop.md').write_text(
-                f'- Branch: fix/{key}\n- Terminal: {address}\n- Report: {path}/report-r2.md\n')
-            report = folder / ('report-r2.md' if current else 'report.md')
+                f'- Branch: fix/{key}\n- Terminal: {address}\n- Report: {path}/{report_name}\n')
+            report = folder / (report_name if current else 'report.md')
             report.touch()
             if report_time is not None:
                 os.utime(report, (report_time, report_time))
@@ -65,31 +80,64 @@ class GoStateTest(unittest.TestCase):
                 for ticket_id, name in reviewed:
                     if ticket_id == key:
                         loop.write(f'- Reviewed: {path}/{name} at 2026-12-17T01:00:00Z\n')
-        if labels is not None:
+        for key, name, modified, text in review_files:
+            review = root / 'builds' / key / name
+            review.write_text(text)
+            os.utime(review, (modified, modified))
+        build_labels = {}
+        for key, status, metadata in live_builds:
+            folder = root / 'builds' / key
+            folder.mkdir(parents=True)
+            address = f't{len(terminals)}'
+            terminals.append({'address': address, 'state': 'live', 'status': status})
+            build_labels[address] = {'ticket': key, **metadata}
+            brief = folder / 'brief.md'
+            brief.touch()
+            os.utime(brief, (100, 100))
+            report = folder / report_name
+            modified = (live_report_times or {}).get(key)
+            if modified is not None:
+                report.touch()
+                os.utime(report, (modified, modified))
+            recorded = (loop_addresses or {}).get(key, address)
+            (folder / 'loop.md').write_text(
+                f'- Branch: fix/{key}\n- Terminal: {recorded}\n- Brief: {brief}\n- Report: {report}\n')
+        if labels is not None or builds or live_builds:
             hc = root / 'hc'
             hc.write_text(f'''#!{sys.executable}
 import json,sys,os
 from pathlib import Path
 args = sys.argv[1:]
-if args == ['get','t1','--json']:
+if args == ['get','t91','--json']:
     Path('own').touch(exist_ok=False)
     print(json.dumps(dict(labels={labels!r})))
 elif args == ['ls','--label','role=coordinator','--json']:
-    print(json.dumps(dict(terminals=[dict(address='t2',state='live',cwd=os.getcwd())] if {peer!r} else [])))
-elif args == ['get','t2','--json']:
+    print(json.dumps(dict(terminals=[dict(address='t92',state='live',cwd=os.getcwd())] if {peer!r} else [])))
+elif args == ['get','t92','--json']:
     print(json.dumps(dict(labels=dict(role='coordinator',scope={peer!r}))))
-else: sys.exit(2)
+elif args == ['ls', '--all', '--label', 'role=issue-chat', '--json']:
+    print(json.dumps(dict(terminals=[dict(address=t) for t in {chats!r}])))
+elif args[0] == 'get':
+    if {hc_failure!r} == 'get': sys.exit(2)
+    address = args[1]
+    status = next(row['status'] for row in {terminals!r} if row['address'] == address)
+    row = dict(address=address, state='live', labels={build_labels!r}.get(address, {{}}),
+               status=dict(state='working' if {hc_failure!r} == 'resumed' else status))
+    if {hc_failure!r} == 'missing labels': del row['labels']
+    if {hc_failure!r} == 'missing status': del row['status']
+    print(json.dumps(row))
+else:
+    assert args in (['ls', '--all', '--json'], ['ls', '--json'])
+    if {hc_failure!r} == 'ls': sys.exit(2)
+    rows = {terminals!r}
+    if {hc_failure!r} == 'missing state': del rows[0]['state']
+    if {hc_failure!r} == 'unrelated missing state': del rows[1]['state']
+    if {hc_failure!r} == 'duplicate candidate': rows.append(rows[0])
+    if {hc_failure!r} == 'duplicate unrelated': rows.append(rows[1])
+    print(json.dumps(dict(terminals=rows)))
 ''')
             hc.chmod(0o755)
-        if builds:
-            hc = root / 'hc'
-            hc.write_text(
-                f'#!{sys.executable}\nimport json,sys\n'
-                'if sys.argv[1:] == ["ls", "--all", "--label", "role=issue-chat", "--json"]:\n'
-                f'    print(json.dumps(dict(terminals=[dict(address=t) for t in {chats!r}]))); sys.exit()\n'
-                'assert sys.argv[1:] == ["ls", "--all", "--json"]\n'
-                f'print(json.dumps({{"terminals": {terminals!r}}}))\n')
-            hc.chmod(0o755)
+        if builds or live_builds:
             gh = root / 'gh'
             gh.write_text(
                 f'#!{sys.executable}\nimport json,sys\n'
@@ -100,6 +148,8 @@ else: sys.exit(2)
             gh.chmod(0o755)
         if callable(board):
             board = board(root)
+        if callable(instructions):
+            instructions = instructions(root)
         docket = root / 'docket'
         docket.write_text(
             f'#!{sys.executable}\nimport json,sys\n'
@@ -113,6 +163,12 @@ else: sys.exit(2)
             'if sys.argv[1:]==["ls","--json"]: print(json.dumps([dict({"body":""}, **t) for t in tickets]))\n'
             'elif sys.argv[1:]==["stalled","--json"]:\n'
             f'    print(json.dumps({{"tickets": {stalled!r}, "skipped": {skipped!r}, **{board or {}!r}}}))\n'
+            'elif sys.argv[1:]==["instruction","list","--json"]:\n'
+            f'    rows = {instructions!r}\n'
+            '    if rows == "legacy": print("error: unknown command \'instruction\'.", file=sys.stderr); sys.exit(2)\n'
+            '    if rows == "failed": print("error: cannot read instructions", file=sys.stderr); sys.exit(2)\n'
+            '    if rows == "unreadable": print("{not json"); sys.exit(0)\n'
+            '    print(json.dumps(rows))\n'
             'elif sys.argv[1:] in (["question","ls","--json"], ["step","list","--json"]):\n'
             '    Path(sys.argv[1]).touch(exist_ok=False)\n'
             f'    rows = {questions!r} if sys.argv[1] == "question" else {steps!r}\n'
@@ -140,6 +196,7 @@ else: sys.exit(2)
             '    print(json.dumps([t for t in tickets if t["id"] in ready or\n'
             '                      (t["id"] in queued and pickup.get(t["id"]) != "needs_design")]))\n'
             'elif sys.argv[1:]==["capacity","--json"]:\n'
+            '    Path("capacity").touch(exist_ok=False)\n'
             f'    extra = {capacity!r}\n'
             '    if extra == "fail": sys.exit(2)\n'
             f'    print(json.dumps({{"ids": {running!r}, "running": {len(running) if running is not None else None},'
@@ -149,7 +206,7 @@ else: sys.exit(2)
         env = os.environ.copy()
         env.pop('HC_TERMINAL_ID', None)
         if labels is not None:
-            env['HC_TERMINAL_ID'] = 't1'
+            env['HC_TERMINAL_ID'] = 't91'
         self.root = root
         state = root / 'state' / 'dispatch'
         if limits is not None:
@@ -192,6 +249,78 @@ else: sys.exit(2)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(out['go_outside_queue'], [])
         self.assertTrue((self.root/'ready').exists())
+
+    def test_pending_abandon_of_current_build_makes_board_work(self):
+        def instructions(root):
+            return [dict(ABANDON, build=dict(brief=str(root/'builds/a-1/brief.md'), terminal='t0'))]
+
+        result, out = self.run_script([], preparations=[('a-1', 'launched')],
+                                      board=board_with_reports(Path.cwd(), []), read_grants=True,
+                                      instructions=instructions)
+        self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
+        self.assertEqual(out['board'], 'work')
+        self.assertEqual(out['pending_abandons'], instructions(self.root))
+        self.assertEqual(out['pending_instructions'], [])
+
+    def test_abandon_only_lists_for_current_pending_typed_record(self):
+        def instructions(root):
+            brief = root/'builds/a-1/brief.md'
+            row = dict(ABANDON, build=dict(brief=str(brief), terminal='t0'))
+            return [dict(row, id='a-q-old-brief', build=dict(brief=str(brief.with_name('brief-r2.md')), terminal='t0')),
+                    dict(row, id='a-q-old-terminal', build=dict(row['build'], terminal='t2')),
+                    dict(row, id='a-q-stale', state='stale'), dict(row, id='a-q-handled', state='handled')]
+
+        ordinary = dict(ticket('a-1', 'open'), body='- 2026-01-01 user: [instruction ordinary] abandon a-1')
+        question = dict(id='a-q-ordinary', ticket='a-1', kind='confirm', status='answered',
+                        ask='Abandon this build?', answer={'text': 'yes'})
+        result, out = self.run_script([ordinary], preparations=[('a-1', 'launched')],
+                                      stalled=[dict(id='a-1', accounted=dict(kind='building'))],
+                                      questions=[question], read_grants=True, instructions=instructions)
+        self.assertEqual(result.returncode, 4, result.stderr)
+        self.assertFalse(out.get('pending_abandons'))
+        self.assertEqual(out['pending_instructions'], [dict(id='ordinary', kind='ordinary', ticket='a-1')])
+
+    def test_abandon_matches_the_effective_restart_terminal(self):
+        def instructions(root):
+            folder = root/'builds/a-1'
+            with (folder/'loop.md').open('a') as loop:
+                loop.write('- Restart: 2026-12-21T11:00:00Z\n- Restart terminal: t5\n')
+            return [dict(ABANDON, id=f'a-q-{terminal}',
+                         build=dict(brief=str(folder/'brief.md'), terminal=terminal))
+                    for terminal in ('t0', 't5')]
+
+        result, out = self.run_script([], preparations=[('a-1', 'launched')],
+                                      read_grants=True, instructions=instructions)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([row['id'] for row in out['pending_abandons']], ['a-q-t5'])
+
+    def test_abandon_list_failure_is_unknown(self):
+        for listing in ('failed', 'unreadable', None, {}, [ABANDON]):
+            with self.subTest(listing=listing):
+                result, out = self.run_script([], read_grants=True, instructions=listing)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIsNone(out)
+                self.assertTrue(result.stderr.startswith('go-state:'), result.stderr)
+
+    def test_old_docket_without_instruction_command_keeps_empty_board(self):
+        result, out = self.run_script([], read_grants=True, instructions='legacy')
+        self.assertEqual(result.returncode, 4, result.stderr)
+        self.assertFalse(out.get('pending_abandons'))
+
+    def test_scoped_coordinator_only_sees_its_own_pending_abandons(self):
+        def instructions(root):
+            return [dict(ABANDON, id=f'a-q-{key}', ticket=key,
+                         build=dict(brief=str(root/'builds'/key/'brief.md'), terminal='t0'))
+                    for key in ('a-1.1', 'a-2.1')]
+
+        rows = [dict(ticket(key, 'open', kind='epic'), parent=None) for key in ('a-1', 'a-2')]
+        rows += [dict(ticket(key, 'in_progress'), parent=key[:3]) for key in ('a-1.1', 'a-2.1')]
+        result, out = self.run_script(rows, board=board_with_reports(Path.cwd(), []),
+                                      labels=dict(role='coordinator', scope='a-1'), scope='a-1',
+                                      preparations=[('a-1.1', 'launched'), ('a-2.1', 'launched')],
+                                      instructions=instructions, read_grants=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([row['ticket'] for row in out['pending_abandons']], ['a-1.1'])
 
     def test_pending_instruction_kinds_on_empty_board(self):
         row = dict(ticket('a-1', 'in_progress'), body=(
@@ -320,6 +449,58 @@ else: sys.exit(2)
         self.assertEqual(out['stale_holds'], [])
         self.assertEqual(out['unreported'], [])
 
+    def test_old_publish_queue_hold_only_stales_if_the_waiter_is_gone(self):
+        reason = 'Publish queued behind a-1'
+        rows = [dict(id=key, accounted=dict(kind='held', reason=reason)) for key in ('a-2', 'a-3')]
+        board = dict(board='empty', stale_holds=[], finished_epics=[], go_outside_queue=[],
+                     needs_design=[], needs_attention=[], skipped_builds=[], unreported=[], tickets=rows)
+        stamp = (datetime.now(timezone.utc) - timedelta(minutes=90)).isoformat()
+        holds = {row['id']: dict(at=stamp, reason=reason, waits_on='a-1') for row in rows}
+        result, out = self.run_script([], board=board, holds=holds, publishing=['a-2'])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(out['stale_holds'], [dict(id='a-3', reason=reason, age_minutes=90)])
+
+    def test_old_parked_repo_hold_does_not_go_stale(self):
+        project = '/projects/library'
+        wait = dict(waits_on=f'parked-repo:{project}', parked_repo=project)
+        board = dict(board='empty', stale_holds=[], finished_epics=[], go_outside_queue=[],
+                     needs_design=[], needs_attention=[], skipped_builds=[], unreported=[],
+                     parked_holds={'a-1': wait})
+        for reason in ('Wait for the library project', 'limit:openai-codex/gpt-6.3-astra'):
+            with self.subTest(reason=reason):
+                result, out = self.run_script(
+                    [], board=board, stalled=[dict(id='a-1', accounted=dict(kind='held', reason=reason))],
+                    holds={'a-1': dict(wait, at='2000-01-01T00:00:00Z', reason=reason)})
+                self.assertIn(result.returncode, (0, 4), result.stderr)
+                self.assertEqual(out['stale_holds'], [])
+                self.assertNotIn('ready_to_resume', out)
+                self.assertEqual(result.returncode, 4)
+
+    def test_returned_parked_repo_hold_is_ready_to_resume(self):
+        project = '/projects/library'
+        wait = dict(waits_on=f'parked-repo:{project}', parked_repo=project, ready_to_resume=True)
+        board = dict(board='work', stale_holds=[], finished_epics=[], go_outside_queue=[],
+                     needs_design=[], needs_attention=[], skipped_builds=[], unreported=[],
+                     parked_holds={'a-1': wait, 'a-2': dict(wait, ready_to_resume='true')})
+        result, out = self.run_script(
+            [], board=board, stalled=[dict(id='a-1', accounted=dict(kind='held', reason='Wait for library'))],
+            holds='fail')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(out.get('ready_to_resume'), [dict(id='a-1', parked_repo=project)])
+        self.assertEqual(out['stale_holds'], [])
+
+    def test_parked_repo_hold_preserves_duplicate_ask_diagnostic(self):
+        project = '/projects/library'
+        stale = dict(id='a-1', reason='limit:openai-codex/gpt-6.3-astra', age_minutes=90,
+                     other_open_ask='a-q-0123456789abcdef')
+        board = dict(board='empty', stale_holds=[stale], finished_epics=[], go_outside_queue=[],
+                     needs_design=[], needs_attention=[], skipped_builds=[], unreported=[],
+                     parked_holds={'a-1': dict(waits_on=f'parked-repo:{project}', parked_repo=project)})
+        result, out = self.run_script([], board=board, holds='fail')
+        self.assertEqual(result.returncode, 4, result.stderr)
+        self.assertEqual(out['stale_holds'], [stale])
+        self.assertNotIn('ready_to_resume', out)
+
     def test_old_holds_without_owner_or_unfinished_ticket_are_stale(self):
         now = datetime.now(timezone.utc)
         old = (now - timedelta(minutes=90, seconds=10)).isoformat().replace('+00:00', 'Z')
@@ -434,6 +615,61 @@ else: sys.exit(2)
         self.assertEqual([r['id'] for r in out['unreported']], ['a-1'])
         self.assertTrue(out['unreported'][0]['report'].endswith('/a-1/report-r2.md'))
 
+    def test_pending_fix_round_is_not_unreported(self):
+        keys = ('a-1', 'a-2', 'a-3')
+        waits = [dict(ticket='a-1', project='a', job='fix_round', place=1, ahead=[]),
+                 dict(ticket='a-2', project='a', job='resume', place=2, ahead=[])]
+        for board in (None, lambda root: board_with_reports(root, keys)):
+            with self.subTest(modern_board=board is not None):
+                result, out = self.run_script(
+                    [ticket(key, 'in_progress') for key in keys],
+                    builds=[(key, 'done', True) for key in keys], read_grants=True,
+                    board=board, capacity={'waiting': waits})
+                self.assertEqual(result.returncode, 4, result.stderr)
+                self.assertEqual([row['id'] for row in out['unreported']], ['a-2', 'a-3'])
+
+    def test_newer_review_covers_round_three_even_without_a_round_three_review(self):
+        keys = ('a-1', 'a-2')
+        report_name = 'report-r3.md'
+        result, out = self.run_script(
+            [ticket(key, 'in_progress') for key in keys],
+            builds=[(key, 'done', True) for key in keys],
+            board=lambda root: board_with_reports(root, keys, report_name),
+            report_name=report_name, report_time=100,
+            review_files=[('a-1', 'review.md', 101, '## Findings\n'),
+                          ('a-2', 'review.md', 99, '## Findings\n')])
+        self.assertEqual(result.returncode, 4, result.stderr)
+        self.assertEqual([row['id'] for row in out['unreported']], ['a-2'])
+
+    def test_only_newer_review_files_cover_the_current_report(self):
+        keys = ('a-1', 'a-2', 'a-3', 'a-4', 'a-5')
+        findings = '## Findings\nSend a fix round.\n'
+        for report_name, review_name, other_review in (
+                ('report.md', 'review.md', 'review-r2.md'),
+                ('report-r2.md', 'review-r2.md', 'review.md')):
+            for board in (None, lambda root: board_with_reports(root, keys, report_name)):
+                with self.subTest(report=report_name, modern_board=board is not None):
+                    result, out = self.run_script(
+                        [ticket(key, 'in_progress') for key in keys],
+                        builds=[(key, 'done', True) for key in keys], board=board, capacity='fail',
+                        report_name=report_name, report_time=100,
+                        review_files=[('a-1', review_name, 101, findings), ('a-2', review_name, 99, findings),
+                                      ('a-3', other_review, 101, findings), ('a-4', review_name, 100, findings)],
+                        stalled=[dict(id='a-5', accounted=dict(kind='waiting_for_slot', why='in_line'))],
+                        queued=['a-5'], pickup={'a-5': 'waiting_for_slot'})
+                    self.assertEqual(result.returncode, 4, result.stderr)
+                    self.assertEqual([row['id'] for row in out['unreported']], ['a-2', 'a-4', 'a-5'])
+                    self.assertEqual(out['waiting_for_slot'], [dict(id='a-5', prepared=False)])
+
+    def test_passing_review_without_a_fix_round_is_not_unreported_while_publish_waits(self):
+        result, out = self.run_script(
+            [ticket(key, 'in_progress') for key in ('a-1', 'a-2')],
+            builds=[('a-1', 'done', True), ('a-2', 'done', True)],
+            published=['fix/a-2'], capacity='fail', report_time=100,
+            review_files=[('a-1', 'review-r2.md', 101, '## Verdict\nPASS\n')])
+        self.assertEqual(result.returncode, 4, result.stderr)
+        self.assertEqual(out['unreported'], [])
+
     def test_unreported_follows_resumed_terminal_not_previous(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -469,6 +705,7 @@ else: sys.exit(2)
             f'tickets={tickets!r}\n'
             'if sys.argv[1:]==["ls","--json"]: print(json.dumps([dict({"body":""}, **t) for t in tickets]))\n'
             'elif sys.argv[1:]==["stalled","--json"]: print(json.dumps({"tickets":[],"skipped":[]}))\n'
+            'elif sys.argv[1:]==["instruction","list","--json"]: print("[]")\n'
             'elif sys.argv[1:] in (["question","ls","--json"],["step","list","--json"],["ready","--go","--json"],["ready","--json"]):\n'
             '    print("[]")\n'
             'elif sys.argv[1:]==["hold","--list","--json"]: print("{}")\n'
@@ -517,6 +754,16 @@ else: sys.exit(2)
         self.assertEqual(out['unreported'], [])
         self.assertEqual(out['send_back'], [dict(id='a-1', question=SEND_BACK['id'])])
         self.assertEqual(out['needs_attention'], [dict(id='a-1', **stop)])
+
+    def test_local_review_does_not_hide_an_owners_research_send_back(self):
+        research = ticket('a-1', 'in_progress', GO, labels=['wayfinder:research'])
+        result, out = self.run_script(
+            [research], board=lambda root: board_with_reports(root, ['a-1']),
+            builds=[('a-1', 'done', True)], questions=[SEND_BACK], report_time=100,
+            review_files=[('a-1', 'review-r2.md', 101, '## Verdict\nPASS\n')])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(out['unreported'], [])
+        self.assertEqual(out['send_back'], [dict(id='a-1', question=SEND_BACK['id'])])
 
     def test_revised_report_is_unreported_until_submitted_for_review(self):
         research = ticket('a-1', 'in_progress', GO, labels=['wayfinder:research'])
@@ -742,6 +989,121 @@ else: sys.exit(2)
         self.assertEqual(result.returncode, 4, result.stderr)
         self.assertEqual(out, {'pending_instructions': [], 'go_outside_queue': [], 'board': 'empty', 'unreported': [],
                                'stale_holds': [], 'needs_attention': [], 'finished_epics': []})
+
+    def test_stopped_live_build_without_go_wakes_the_coordinator(self):
+        for board in (None, lambda root: board_with_reports(root, [])):
+            with self.subTest(modern=board is not None):
+                result, out = self.run_script([ticket('x-2', 'in_progress')], board=board,
+                                              live_builds=[('x-2', 'done', {})])
+                self.assertEqual(out['needs_attention'], [dict(id='x-2', kind='turn_ended', terminal='t0')])
+                self.assertEqual(out['board'], 'work')
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_only_reports_newer_than_current_brief_suppress_attention(self):
+        ids = ['x-1', 'x-2', 'x-3']
+        for board in (None, lambda root: board_with_reports(root, ['x-3'])):
+            with self.subTest(modern=board is not None):
+                result, out = self.run_script(
+                    [ticket(key, 'in_progress') for key in ids], board=board,
+                    live_builds=[(key, 'idle', {}) for key in ids],
+                    live_report_times={'x-1': 99, 'x-2': 100, 'x-3': 101})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(out['needs_attention'], [dict(id='x-1', kind='turn_ended', terminal='t0'),
+                                                          dict(id='x-2', kind='turn_ended', terminal='t1')])
+                self.assertEqual([row['id'] for row in out['unreported']], ['x-3'])
+
+    def test_only_a_live_matching_build_can_need_attention(self):
+        builds = [('x-1', 'done', {'role': 'issue-chat'}), ('x-2', 'idle', {'scratch': '1'}),
+                  ('x-3', 'done', {'ticket': 'elsewhere-3'}), ('x-4', 'working', {}),
+                  ('x-5', 'done', {}), ('elsewhere-1', 'done', {})]
+        result, out = self.run_script(
+            [ticket(key, 'in_progress') for key, _, _ in builds[:-1]],
+            board=lambda root: board_with_reports(root, []), live_builds=builds,
+            loop_addresses={'x-5': 't99'})
+        self.assertEqual(result.returncode, 4, result.stderr)
+        self.assertEqual(out['needs_attention'], [])
+
+    def test_native_status_and_stalled_rows_account_for_each_build_once(self):
+        builds = [('x-1', 'done', {}), ('x-2', 'blocked', {}), ('x-3', 'error', {}), ('x-4', 'idle', {})]
+        first = dict(id='x-1', kind='turn_ended', terminal='t0')
+        stalled = [dict(id='x-1', accounted=dict(kind='turn_ended', terminal='t0')),
+                   dict(id='x-4', accounted=dict(kind='held'))]
+        for board in (None, lambda root: dict(board_with_reports(root, []), needs_attention=[first])):
+            with self.subTest(modern=board is not None):
+                result, out = self.run_script(
+                    [ticket(key, 'in_progress', GO if key in ('x-1', 'x-4') else None)
+                     for key, _, _ in builds], live_builds=builds, stalled=stalled, board=board)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(out['needs_attention'], [first, dict(id='x-2', kind='build_blocked', terminal='t1'),
+                                                          dict(id='x-3', kind='build_error', terminal='t2')])
+
+    def test_stopped_builds_are_scoped_to_the_coordinator(self):
+        rows = [dict(ticket('x-1', 'open', kind='epic'), parent=None),
+                dict(ticket('x-1.1', 'in_progress'), parent='x-1'),
+                dict(ticket('x-2', 'in_progress'), parent=None)]
+        result, out = self.run_script(rows, board=lambda root: board_with_reports(root, []),
+                                      labels={'role': 'coordinator', 'scope': 'x-1'}, scope='x-1',
+                                      live_builds=[('x-1.1', 'done', {}), ('x-2', 'done', {})])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(out['needs_attention'], [dict(id='x-1.1', kind='turn_ended', terminal='t0')])
+
+    def test_unreadable_or_incomplete_herdr_is_unknown(self):
+        for failure in ('ls', 'missing state', 'get', 'missing labels', 'missing status'):
+            with self.subTest(failure=failure):
+                result, out = self.run_script(
+                    [ticket('x-2', 'in_progress')], board=lambda root: board_with_reports(root, []),
+                    live_builds=[('x-2', 'done', {})], hc_failure=failure)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIsNone(out)
+                self.assertIn('go-state:', result.stderr)
+
+    def test_unknown_native_status_only_matters_for_a_recorded_terminal(self):
+        for status, unrelated, expected in (('done', 'waiting', 0), ('waiting', 'done', 1)):
+            with self.subTest(candidate=status):
+                result, out = self.run_script(
+                    [ticket('x-2', 'in_progress')], board=lambda root: board_with_reports(root, []),
+                    live_builds=[('x-2', status, {}), ('elsewhere-1', unrelated, {})])
+                self.assertEqual(result.returncode, expected, result.stderr)
+                if expected == 1:
+                    self.assertIsNone(out)
+                    self.assertIn('incomplete hc terminal list', result.stderr)
+                else:
+                    self.assertEqual(out['needs_attention'], [dict(id='x-2', kind='turn_ended', terminal='t0')])
+
+    def test_only_duplicate_candidate_addresses_are_unknown(self):
+        for duplicate, expected in (('duplicate unrelated', 0), ('duplicate candidate', 1)):
+            with self.subTest(duplicate=duplicate):
+                result, out = self.run_script(
+                    [ticket('x-2', 'in_progress')], board=lambda root: board_with_reports(root, []),
+                    live_builds=[('x-2', 'done', {}), ('elsewhere-1', 'done', {})], hc_failure=duplicate)
+                self.assertEqual(result.returncode, expected, result.stderr)
+                if expected == 1:
+                    self.assertIsNone(out)
+                else:
+                    self.assertEqual(out['needs_attention'], [dict(id='x-2', kind='turn_ended', terminal='t0')])
+
+    def test_unrelated_row_without_state_still_makes_listing_unknown(self):
+        result, out = self.run_script(
+            [ticket('x-2', 'in_progress')], board=lambda root: board_with_reports(root, []),
+            live_builds=[('x-2', 'done', {}), ('elsewhere-1', 'done', {})],
+            hc_failure='unrelated missing state')
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIsNone(out)
+
+    def test_disconnected_machine_cannot_rule_out_its_recorded_build(self):
+        result, out = self.run_script(
+            [ticket('x-2', 'in_progress')], board=lambda root: board_with_reports(root, []),
+            live_builds=[('x-2', 'done', {})], loop_addresses={'x-2': 'remote/t0'})
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIsNone(out)
+        self.assertIn('incomplete hc terminal list for remote', result.stderr)
+
+    def test_build_that_resumes_during_the_read_does_not_wake_coordinator(self):
+        result, out = self.run_script(
+            [ticket('x-2', 'in_progress')], board=lambda root: board_with_reports(root, []),
+            live_builds=[('x-2', 'done', {})], hc_failure='resumed')
+        self.assertEqual(result.returncode, 4, result.stderr)
+        self.assertEqual(out['needs_attention'], [])
 
     def test_stopped_build_needs_attention_even_outside_ready(self):
         for kind in ('turn_ended', 'build_blocked', 'build_error'):

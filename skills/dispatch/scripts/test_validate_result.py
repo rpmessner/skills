@@ -1,12 +1,14 @@
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
 import textwrap
 import unittest
 
-SCRIPT = Path(__file__).with_name('validate_result.py')
+SCRIPT = Path(__file__).resolve().with_name('validate_result.py')
+REPO = SCRIPT.parents[3]
 HEAD = 'a' * 40
 BASE = 'b' * 40
 VERDICT = textwrap.dedent(f'''\
@@ -26,6 +28,7 @@ VERDICT = textwrap.dedent(f'''\
 
     Review prose is not part of the wire record.
 ''')
+RELAY_TARGET = {'address': 't42', 'cwd': '/builds/demo-1', 'pid': 121, 'created_ms': 1760000000000}
 FINDING = textwrap.dedent('''\
     findings:
       - severity: important
@@ -42,9 +45,9 @@ class ValidateResultTest(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.path = Path(temp.name) / 'result'
 
-    def cli(self, kind, text, *args):
+    def cli(self, kind, text, *args, script=SCRIPT):
         self.path.write_text(text, encoding='utf-8')
-        return subprocess.run([sys.executable, '-I', SCRIPT, kind, self.path, *args],
+        return subprocess.run([sys.executable, '-I', script, kind, self.path, *args],
                               capture_output=True, text=True, timeout=10)
 
     def verdict(self, kind='pass', extra=''):
@@ -112,6 +115,38 @@ class ValidateResultTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(json.loads(result.stdout), data)
 
+    def test_resumes_at_design_question_states(self):
+        for state in ('writing_design_question', 'filing_design_question'):
+            with self.subTest(state=state):
+                data = dict(outcome='resume', reason='Resolved the hold', evidence='See the hold record',
+                            resume_at=state)
+                result = self.cli('recovery', json.dumps(data))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(result.stdout), data)
+
+    def test_resume_states_follow_the_factory_manifest(self):
+        checkout = self.path.parent / 'checkout'
+        for relative in (SCRIPT.relative_to(REPO), Path('scripts/check_factory.py')):
+            destination = checkout / relative
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(REPO / relative, destination)
+        manifest = Path('factory/factory.yaml')
+        (checkout / manifest).parent.mkdir()
+        before, after = 'writing_design_question', 'drafting_design_question'
+        yaml = (REPO / manifest).read_text(encoding='utf-8')
+        (checkout / manifest).write_text(yaml.replace(before, after), encoding='utf-8')
+        script = checkout / SCRIPT.relative_to(REPO)
+
+        data = dict(outcome='resume', reason='Resolved the hold', evidence='See the hold record', resume_at=after)
+        result = self.cli('recovery', json.dumps(data), script=script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), data)
+
+        data['resume_at'] = before
+        result = self.cli('recovery', json.dumps(data), script=script)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn('resume_at must name a runner state', result.stderr)
+
     def test_refuses_malformed_recovery(self):
         for overrides, error in [
             ({'outcome': 'retry'}, 'outcome'),
@@ -134,6 +169,42 @@ class ValidateResultTest(unittest.TestCase):
                           '"reason":"Resolved the hold","evidence":"See the hold record"}')
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('duplicate', result.stderr)
+
+    def test_answerer_packet_round_trips_structured_relay_target(self):
+        data = {
+            'ticket': 'demo-1', 'round': 2, 'head': HEAD,
+            'result': '/repo/builds/demo-1/evidence/runner-answerer-2-result.md',
+            'question': 'Which parser should I use?',
+            'inputs': ['/repo/builds/demo-1/brief.md', '/repo/tickets/demo-1.md'],
+            'relay_target': RELAY_TARGET,
+        }
+        result = self.cli('answerer-packet', json.dumps(data))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), data)
+
+    def test_answerer_packet_refuses_missing_relay_target_fields(self):
+        for field in RELAY_TARGET:
+            with self.subTest(field=field):
+                target = {key: value for key, value in RELAY_TARGET.items() if key != field}
+                result = self.cli('answerer-packet', json.dumps({'relay_target': target}))
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertEqual(result.stdout, '')
+                self.assertIn(f'relay_target.{field}', result.stderr)
+
+    def test_answerer_packet_refuses_malformed_relay_targets(self):
+        cases = [([], 'answerer packet'), ({}, 'relay_target'), ({'relay_target': []}, 'relay_target')]
+        for field, value in [('address', 42), ('address', ''), ('cwd', ['absolute']),
+                             ('cwd', 'relative/path'), ('pid', True), ('pid', 0),
+                             ('created_ms', '1760000000000'), ('created_ms', -1), ('created_ms', 1.0),
+                             ('extra', 'unexpected')]:
+            label = 'unexpected field' if field == 'extra' else f'relay_target.{field}'
+            cases.append(({'relay_target': dict(RELAY_TARGET, **{field: value})}, label))
+        for data, error in cases:
+            with self.subTest(data=data):
+                result = self.cli('answerer-packet', json.dumps(data))
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertEqual(result.stdout, '')
+                self.assertIn(error, result.stderr)
 
     def test_accepts_each_answerer_outcome(self):
         for data in [

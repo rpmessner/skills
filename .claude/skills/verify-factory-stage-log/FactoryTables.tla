@@ -28,6 +28,8 @@ Edges == {
   <<"try-it", "publish">>
 }
 
+ResearchEdges == {<<"review", "close-out">>, <<"review", "prepare">>}
+
 Wildcard == {"end"}
 
 RetryUnlogged == TRUE
@@ -35,6 +37,7 @@ RetryUnlogged == TRUE
 StepRows ==
   (<<"abandoned", "*">> :> <<"end">>) @@
   (<<"abandoned", "end">> :> <<>>) @@
+  (<<"after-pick round", "design">> :> <<"build">>) @@
   (<<"approved", "merge-approval">> :> <<"integrate">>) @@
   (<<"launch", "design">> :> <<"build">>) @@
   (<<"launch", "prepare">> :> <<"build">>) @@
@@ -44,11 +47,13 @@ StepRows ==
   (<<"merged", "merge-approval">> :> <<"integrate", "close-out">>) @@
   (<<"prepare", "*">> :> <<"select", "prepare">>) @@
   (<<"prepare", "design">> :> <<>>) @@
+  (<<"prepare research revision", "review">> :> <<"prepare">>) @@
   (<<"publish", "build">> :> <<"review", "publish">>) @@
   (<<"publish", "build", "skip review">> :> <<"publish">>) @@
   (<<"publish", "correct">> :> <<"review", "publish">>) @@
   (<<"publish", "integrate">> :> <<"review", "publish">>) @@
   (<<"publish", "merge-approval">> :> <<"review", "publish">>) @@
+  (<<"publish", "publish", "skip review">> :> <<>>) @@
   (<<"publish", "review">> :> <<"publish">>) @@
   (<<"publish", "try-it">> :> <<"publish">>) @@
   (<<"publish visible", "build">> :> <<"review", "try-it", "publish">>) @@
@@ -58,6 +63,10 @@ StepRows ==
   (<<"publish visible", "review">> :> <<"try-it", "publish">>) @@
   (<<"publish visible", "try-it">> :> <<"publish">>) @@
   (<<"published", "publish">> :> <<"merge-approval">>) @@
+  (<<"research accepted", "build">> :> <<"review", "close-out", "end">>) @@
+  (<<"research accepted", "close-out">> :> <<"end">>) @@
+  (<<"research accepted", "correct">> :> <<"review", "close-out", "end">>) @@
+  (<<"research accepted", "review">> :> <<"close-out", "end">>) @@
   (<<"retired", "close-out">> :> <<"end">>) @@
   (<<"retired design round", "prepare">> :> <<"end">>) @@
   (<<"review-start", "build">> :> <<"review">>) @@

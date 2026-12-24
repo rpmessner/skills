@@ -261,12 +261,35 @@ What moves to the runner, from that evidence:
     evidence, never a transcript:
     - reviewer: ticket, brief, report, the diff against the base, `gates.json`, any gate-fail log, and
       the round;
-    - answerer: question, brief, ticket and spec paths;
+    - answerer: build question, brief, ticket and spec paths, and the pinned relay target (below);
     - writers and briefer: the records their job names;
     - recovery: the build's `loop.md`, the hold record and the last screen of the stopped terminal, as
       evidence only.
 
-    The packet is rebuilt from records on restart and is not stored.
+    **Answerer packet (row 14):** The runner writes a JSON object. The question and its inputs stay
+    separate from the relay target:
+
+    ```json
+    {
+      "ticket": "demo-1",
+      "round": 1,
+      "head": "0123456789abcdef0123456789abcdef01234567",
+      "result": "/repo/builds/demo-1/evidence/runner-answerer-1-result.md",
+      "question": "Which parser should I use?",
+      "inputs": ["/repo/builds/demo-1/brief.md", "/repo/tickets/demo-1.md", "/repo/docs/specs/parser.md"],
+      "relay_target": {"address": "t42", "cwd": "/worktrees/demo-1", "pid": 1234, "created_ms": 1760000000000}
+    }
+    ```
+
+    `relay_target` has exactly four fields: `address` is a nonblank Herdr address string, `cwd` is an
+    absolute path string, and `pid` and `created_ms` are positive integers. The runner can call
+    `validate_result.py answerer-packet <file>` after writing the packet and again when reading it back.
+    The command checks the JSON object and `relay_target` shape, leaves the other packet fields alone,
+    and prints the validated object as JSON. The runner still checks the pin against the live build
+    terminal before relaying. Never extract a relay target from evidence text.
+
+    Rebuild packets from records on restart, except for the answerer packet's relay target. Keep that
+    pin in the packet so a restart cannot silently replace it with a different terminal.
 19. **(owner, sk-q-64efa2104e0b3e09, Q10 #9)** Unchanged: the docket window and ticket format,
     Herdr, the three gates (Go, design pick, Approve), owner-chat and issue-chat, and the Python
     scripts as the implementation of each step.
@@ -310,7 +333,8 @@ What moves to the runner, from that evidence:
     | 10 | design_pick | revise (owner) | | designing | design round through `launch.py` |
     | 11 | rebriefing | brief_written (agent) | | relaunching | `launch.py prepare`, `fill`, `start` |
     | 12 | relaunching | started (runner) | | building | |
-    | 13 | building | reported (world: message and report file) | | reviewing | log review; start reviewer |
+    | 13 | building | reported (world: message and report file) | review required, routing unknown, or not explicitly non-visible | reviewing | log review; start reviewer |
+    | 13a | building | reported (world: message and report file) | routing explicitly waives review and build is non-visible | writing_pr | start writer; publish logs `build → publish` only after gates pass |
     | 14 | designing, building, correcting | question (world: build message) | | asked | start answerer; `return_to` = from |
     | 15 | asked | answered (agent, with a citation) | | return_to | relay the answer to the build using decision 23 |
     | 16 | asked | owner_answered (owner) | | return_to | relay the answer to the build using decision 23 |
@@ -322,22 +346,35 @@ What moves to the runner, from that evidence:
     | 22 | trying | presented (agent) | | writing_pr | log publish; start writer |
     | 23 | trying | try_failed (agent) | | building | `launch.py round` |
     | 24 | writing_pr | pr_written (agent) | | publishing | `closeout.py publish` with the brief's gates |
+    | 24a | writing_pr | routing_requires_review (runner) | clear | reviewing | log review; start reviewer |
     | 25 | publishing | published (runner: exit 0, PR at head) | | awaiting_approve | print the PR line |
     | 26 | publishing | gate_failed or conflict (runner) | | reviewing | log review; start reviewer with the log |
-    | 27 | awaiting_approve | approved (owner: Approve on this head) | Approve names the current head | merging | `closeout.py approved`; run the printed merge through the guard (decision 31) |
+    | 27 | awaiting_approve | approved (owner: Approve on this head) | Approve names the current head | merging | `closeout.py approved`; hold on an interrupted attempt, otherwise run the printed merge through the guard (decision 31) |
     | 28 | awaiting_approve | head_changed or sent_back (world) | | reviewing | log review; start reviewer |
-    | 29 | merging | merge_failed (runner) | `closeout.py regate` result: pass | merging | `closeout.py approved` again |
+    | 29 | merging | merge_failed (runner) | `closeout.py regate` result: pass | merging | `closeout.py approved` again; hold on an interrupted attempt |
     | 30 | merging | merge_failed (runner) | `closeout.py regate` result: fail | reviewing | log review; start reviewer |
     | 31 | merging | merge_verified (runner) | | closing | `sync-main.py`; `closeout.py install` (the runner starts the close-out evidence writer on success) |
     | 32 | closing | evidence_written (agent) | | closing | `closeout.py retire --close`; start follow-up; records PR (decision 24) |
     | 33 | closing | retired (runner) | | done | |
-    | 34 | any but waiting and the end states | abandoned (owner) | | abandoned | log `end`; `closeout.py retire T --keep REASON --abandon` with the owner's abandonment reason. Create no ask or hold. |
+    | 34 | any but waiting and the end states | abandoned (owner: typed Docket instruction) | `pending_abandon_for_current_build` | abandoned | log `end`; `closeout.py retire T --keep REASON --abandon` with the owner's reason; verify retirement and record the typed outcome. Create no ask or hold. |
     | 35 | any but waiting and the end states | no row; timeout; result unknown; agent-failed; launch-failed; install-failed; usage limit | | held | log hold; `docket hold`; start recovery |
     | 36 | any but waiting and the end states | owner hold (owner) | | held | log hold; for a stop instruction, `instruct.py stop` |
     | 37 | held | recovery resume (agent) | `resume_at` matches `return_to` | `return_to` | `docket release`; log recovery |
     | 38 | held | recovery owner (agent: validated result names the Docket question or step on this ticket in `waits_on`) | | held | wait on that ID |
     | 39 | held | owner released or answered (owner) | No active Docket hold remains. For an answer, the exact `waits_on` question is answered or step is done; use the recovery result's `waits_on`, or the hold's linked ask if there is no recovery owner result. | return_to | log recovery |
     | 40 | held | owner resume (owner: pending `resume` instruction) | `matching_owner_stop` | return_to | record resume with `instruct.py outcome` and verify the stop hold cleared; log recovery |
+
+    A writer started via row 13a returns via row 24a if the review waiver is no longer available,
+    including an unknown routing read. This also applies if `closeout.py publish` detects the change
+    after the runner's recheck and exits 1 at `gates` with `no review recorded for this head; run review before publishing`.
+    Treat that result as `routing_requires_review` while still in `writing_pr`, not as a failed gate in row 26.
+
+    Row 34 reads `docket instruction list --json` separately from note-based instructions.
+    `pending_abandon_for_current_build` requires `kind: abandon`, `state: pending` (not already handled),
+    and the same ticket, numbered brief and effective terminal as the current build. A failed or unreadable
+    list is unknown. An ordinary confirmation or free text isn't a typed instruction. Under the runner's
+    retirement lock, re-read and match the ID, build and acceptance before acting; record the outcome only
+    after verifying retirement. See [Go queue](../../skills/dispatch/go-queue.md#pending-abandonments).
 
     Row 36 starts no recovery agent. `instruct.py stop` owns the interrupt, instruction-linked
     Docket hold, and stop outcome. For row 40, `matching_owner_stop` requires a pending resume
@@ -359,11 +396,18 @@ What moves to the runner, from that evidence:
     ticket in the round. On refusal, follow the runner's hold path; do not retire. `retire --design-round`
     still checks the image proofs and accepts open or answered questions.
 
+    For rows 27 and 29, `approved` on a recorded build writes `- Approval attempt: ` in
+    `loop.md` before checking approval. The JSON names `pull`, `head` and `status` (`started`).
+    On restart, a later `cleared` line for that pin or a later allowed `merge-approval → integrate`
+    row with evidence `<pull> at <head>` resolves it. An older integrate row, even at the same
+    head, is not a receipt for a retry. An unresolved attempt goes to row 35 (`result unknown`):
+    report its pull and head and do not run the approval or merge again until inspected.
+
     Rules, in the owner's words, checked by TLC on the pack's model:
     1. No build leaves waiting without Go.
     2. Every step follows a blueprint edge; a hold or a question stays in its stage.
     3. Nothing merges unless the owner's Approve names the current head.
-    4. Nothing is published unless the reviewer passed the current head.
+    4. Nothing is published unless the reviewer passed the current head or routing explicitly waives review for a non-visible build.
     5. A visible change is picked in design before build.
     6. A visible change is tried at the current head before publish.
 
@@ -406,10 +450,17 @@ What moves to the runner, from that evidence:
     with an agent until it is logged, and phase 1 logged none.
 23. **(agent call) Runner lines.** Facts only the runner has go into the same `loop.md`, under the loop
     lock, as `- Runner: {json}` lines written by `loop_record.py runner`. Kinds:
-    - `watch`: `entry_at`, `from`, `coordinator_to`, `runner_to` (null when no row matches), `agree`,
-      `facts`, `runner_version`, `factory_digest`;
+    - `watch`: `entry_at`, `from`, `coordinator_to`, `runner_to` (null when no row matches), `agree`
+      (boolean), `facts`, `runner_version`, `factory_digest`;
+    - `watch_skipped`: `stage_index` (zero-based index among stage moves in this ticket's log),
+      `table_digest` (the watcher's pinned factory digest), `live_digest` (the live `factory/factory.yaml`
+      digest), and `reason` (a short, nonblank single line). Both digests must be 64 lowercase hex
+      characters and must differ. Do not send `agree`;
     - `agent`: `worker`, `harness`, `model`, `terminal`, `round`, `head`, `inputs`;
-    - `result`: `worker`, `path`, `outcome`;
+    - `result`: `worker`, `path`, `outcome` (a plain outcome word, such as `answered` or `owner`);
+      optionally `digest` (64 lowercase hex characters, SHA-256 of the result file's bytes) and
+      `question_id` (a Docket question ID string, `<prefix>-q-<16 hex digits>`, for an owner answer).
+      Do not pack the digest or question ID into `outcome`. Old receipts without either field still validate;
     - `relay_attempt`: `relay_id`, `terminal`;
     - `relay_delivered`: `relay_id`, `terminal`.
 
@@ -476,9 +527,12 @@ What moves to the runner, from that evidence:
 29. **(owner, sk-q-51b74b26feda4dd8, Q5: A; sk-q-4895ab736a4a6bf1, Q6: all four)** Watch first, then
     skills, then the rest.
     - **Phase W (watch skills).** Coordinators still run skills builds. The runner follows each one,
-      replays the stage log and facts, and writes a `watch` line for each stage change the coordinator
-      logs: the step its table would have taken. Watching ends when the runner has followed 10 skills
-      builds from select to end and agreed on every stage change in the last 5. A disagreement is filed
+      replays the stage log and facts, and writes a `watch` line for each comparison. If the pinned
+      factory digest differs from the live digest, the runner writes `watch_skipped` instead.
+      `loop_record.py tally` counts those rows separately (`watch.not_comparable` in JSON when nonzero).
+      A skip does not cover a stage move or extend or reset the agreement streak.
+      Watching ends when the runner has followed 10 skills builds from select to end and agreed on
+      every stage change in the last 5. A disagreement is filed
       as a ticket and resets the count of 5. (agent call) The runner files it with `docket new` from a
       fixed template in the skills main checkout (type bug, discovered from the build's ticket). The
       count is computed from `watch` lines, not from tickets.
