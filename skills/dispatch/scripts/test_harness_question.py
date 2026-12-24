@@ -115,6 +115,8 @@ elif args[:2] == ['update', 'demo-2'] and args[2:] == ['--status', 'in_progress'
 elif args[:3] == ['doc', 'show', 'loop']:
     print('error: unknown command show', file=sys.stderr)
     sys.exit(2)
+elif args == ['instruction', 'list', '--json']:
+    print('[]')
 elif args[0] == 'guard':
     print('error: unknown command guard', file=sys.stderr)
     sys.exit(2)

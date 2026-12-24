@@ -556,9 +556,9 @@ else:
         return self.cli('stage', ticket, '--to', to, '--reason', reason, '--evidence', evidence,
                         '--foreman', foreman, code=code, env=env)
 
-    def event_cmd(self, name, code=0, env=None, reason='why', evidence='proof', foreman='t88'):
-        return self.cli('event', 'demo-1', '--event', name, '--reason', reason, '--evidence', evidence,
-                        '--foreman', foreman, code=code, env=env)
+    def hold_cmd(self, state='select', code=0):
+        return self.cli('event', 'demo-1', 'hold', '--cause', 'owner', '--state', state,
+                        '--fact', 'waiting for an answer', '--foreman', 't88', code=code)
 
     def logged(self):
         return loop_record.parse_stage_log(self.loop.read_text())
@@ -643,27 +643,59 @@ else:
         self.assertEqual(entry['reason'], 'prepare skipped by hand')
         self.assertEqual(self.docket_stage(), 'build')
 
-    def test_every_event_is_logged_and_leaves_stage_unchanged(self):
+    def test_fallback_and_needs_coordinator_events_leave_stage_unchanged(self):
         self.stage_cmd('select')
-        for name in ('fallback', 'recovery', 'hold', 'needs-coordinator'):
+        for name in ('fallback', 'needs-coordinator'):
             with self.subTest(event=name):
-                self.event_cmd(name, reason='quota out', evidence='hc get t88')
-                entries = self.logged()
-                self.assertEqual(entries[-1]['kind'], 'event')
-                self.assertEqual((entries[-1]['event'], entries[-1]['stage'], entries[-1]['reason']),
-                                 (name, 'select', 'quota out'))
+                self.cli('event', 'demo-1', name, '--reason', 'quota out', '--evidence', 'hc get t88',
+                         '--foreman', 't88')
+                entry = self.logged()[-1]
+                self.assertEqual((entry['kind'], entry['event'], entry['stage']), ('event', name, 'select'))
+                self.assertEqual((entry['reason'], entry['evidence']), ('quota out', 'hc get t88'))
                 self.assertEqual(self.docket_stage(), 'select')
-        self.assertEqual([e['kind'] for e in self.logged()], ['stage'] + ['event'] * 4)
+        self.assertEqual([e['kind'] for e in self.logged()], ['stage', 'event', 'event'])
         self.assertEqual(loop_record.current_stage(self.logged()), 'select')
+
+    def test_legacy_needs_coordinator_records_the_same_event(self):
+        flags = ('--reason', 'no report', '--evidence', 'hc get t88', '--foreman', 't88')
+        self.cli('event', 'demo-1', 'needs-coordinator', *flags)
+        self.cli('event', 'demo-1', '--event', 'needs-coordinator', *flags)
+        positional, legacy = self.logged()
+        self.assertEqual({k: v for k, v in positional.items() if k != 'at'},
+                         {k: v for k, v in legacy.items() if k != 'at'})
+
+    def test_event_refuses_legacy_recovery_without_appending(self):
+        self.stage_cmd('select')
+        before = self.loop.read_text()
+        error = self.cli('event', 'demo-1', '--event', 'recovery', '--reason', 'credits added',
+                         '--evidence', 'limit reset', '--foreman', 't88', code=2)
+        self.assertIn('event demo-1 recovery', error)
+        self.assertEqual(self.loop.read_text(), before)
+
+    def test_event_refuses_legacy_hold_without_appending(self):
+        self.stage_cmd('select')
+        before = self.loop.read_text()
+        error = self.cli('event', 'demo-1', '--event', 'hold', '--reason', 'quota out',
+                         '--evidence', 'hc get t88', '--foreman', 't88', code=2)
+        self.assertIn('event demo-1 hold', error)
+        self.assertEqual(self.loop.read_text(), before)
 
     def test_structured_hold_round_trips_beside_legacy_events(self):
         self.stage_cmd('select')
-        self.event_cmd('hold')
-        old = self.logged()[-1]
+        old = [
+            dict(at='2026-12-23T16:55:34Z', kind='event', event='hold', stage='select',
+                 foreman='t88', reason='quota out', evidence='provider limit'),
+            dict(at='2026-12-23T17:13:11Z', kind='event', event='recovery', stage='select',
+                 foreman='t88', reason='credits added', evidence='limit reset'),
+        ]
+        with self.loop.open('a') as log:
+            for entry in old:
+                log.write('- Stage log: ' + json.dumps(entry) + '\n')
         self.cli('event', 'demo-1', 'hold', '--cause', 'missing-rule', '--state', 'dispatch',
                  '--fact', 'gate result from worker', '--recovery', 't99', env={'HC_TERMINAL_ID': 't88'})
-        self.assertEqual(self.logged()[1], old)
-        self.assertEqual(len(self.logged()), 3)
+        self.assertEqual(self.logged()[1:3], old)
+        self.assertEqual(loop_record.read_holds(self.loop.read_text())[2], old[0])
+        self.assertEqual(len(self.logged()), 4)
         entry = self.logged()[-1]
         self.assertEqual({key: entry[key] for key in ('event', 'stage', 'cause', 'state', 'fact', 'recovery')},
                          dict(event='hold', stage='select', cause='missing-rule', state='dispatch',
@@ -694,7 +726,7 @@ else:
         (self.repo / 'docket.toml').write_text('prefix = "demo"\n')
         (self.repo / 'tickets').mkdir()
         self.stage_cmd('select')
-        self.event_cmd('hold')
+        self.hold_cmd()
         self.cli('event', 'demo-1', 'hold-recovery', '--hold-index', '2', '--recovery', 't99',
                  '--foreman', 't88')
 
@@ -706,7 +738,7 @@ else:
 
     def test_hold_recovery_retry_reuses_the_receipt_and_refuses_a_different_address(self):
         self.stage_cmd('select')
-        self.event_cmd('hold')
+        self.hold_cmd()
         args = ('event', 'demo-1', 'hold-recovery', '--foreman', 't88', '--hold-index', '2')
         self.cli(*args, '--recovery', 't99')
         before = self.loop.read_bytes()
@@ -734,6 +766,21 @@ else:
                          '--fact', 'gate result from worker', '--foreman', 't88', code=2)
         self.assertIn('unknown hold cause', error)
         self.assertEqual(self.loop.read_bytes(), before)
+
+    def test_typed_hold_and_resume_record_the_interrupted_state(self):
+        for to in ('select', 'prepare', 'build'):
+            self.stage_cmd(to)
+        self.cli('event', 'demo-1', 'hold', '--cause', 'usage-limit', '--state', 'build',
+                 '--fact', 'provider usage limit', '--foreman', 't88')
+        self.cli('event', 'demo-1', 'recovery', '--outcome', 'resume', '--resume-at', 'build',
+                 '--reason', 'credits added', '--evidence', 'limit reset', '--foreman', 't88')
+        hold, recovery = self.logged()[-2:]
+        self.assertEqual((hold['event'], hold['cause'], hold['state'], hold['fact']),
+                         ('hold', 'usage-limit', 'build', 'provider usage limit'))
+        self.assertEqual((recovery['event'], recovery['outcome'], recovery['resume_at']),
+                         ('recovery', 'resume', 'build'))
+        self.assertEqual((hold['stage'], recovery['stage'], self.docket_stage()), ('build', 'build', 'build'))
+        self.assertEqual(loop_record.current_stage(self.logged()), 'build')
 
     def test_recovery_records_outcome_and_resume_state(self):
         self.stage_cmd('select')
@@ -786,6 +833,47 @@ else:
         self.assertEqual(self.docket_stage(), 'select')
         self.assertEqual([json.loads(line) for line in self.log.read_text().splitlines()],
                          [['docket', 'doc', 'path', 'loop', 'demo-1']])
+
+    def test_runner_watch_skipped_round_trips_without_moving_the_stage(self):
+        self.stage_cmd('select')
+        entries = self.logged()
+        self.assert_runner_append('watch_skipped', {
+            'stage_index': 0, 'table_digest': 'a' * 64, 'live_digest': 'b' * 64,
+            'reason': 'factory digest mismatch',
+        })
+        self.assertEqual(self.logged(), entries)
+        self.assertEqual(self.docket_stage(), 'select')
+
+    def test_runner_watch_skipped_requires_both_digests(self):
+        details = {'stage_index': 0, 'table_digest': 'a' * 64, 'live_digest': 'b' * 64,
+                   'reason': 'factory digest mismatch'}
+        before = self.loop.read_bytes()
+        for key in ('table_digest', 'live_digest'):
+            with self.subTest(key=key):
+                missing = {name: value for name, value in details.items() if name != key}
+                self.assertIn(f'requires {key}', self.runner_cmd('watch_skipped', missing, code=2))
+                self.assertEqual(self.loop.read_bytes(), before)
+
+    def test_runner_watch_skipped_refuses_invalid_details_without_appending(self):
+        details = {'stage_index': 0, 'table_digest': 'a' * 64, 'live_digest': 'b' * 64,
+                   'reason': 'factory digest mismatch'}
+        before = self.loop.read_bytes()
+        for changes, message in [
+            ({'live_digest': 'a' * 64}, 'digests must differ'),
+            ({'table_digest': 'A' * 64}, 'table_digest must be 64 lowercase hexadecimal characters'),
+            ({'live_digest': 'b' * 63}, 'live_digest must be 64 lowercase hexadecimal characters'),
+            ({'live_digest': 'g' * 64}, 'live_digest must be 64 lowercase hexadecimal characters'),
+            ({'live_digest': 'b' * 64 + '\n'}, 'live_digest must be 64 lowercase hexadecimal characters'),
+            ({'stage_index': True}, 'stage_index must be int'),
+            ({'stage_index': -1}, 'stage_index must be non-negative'),
+            ({'reason': ' '}, 'reason must be non-empty'),
+            ({'reason': 'first\nsecond'}, 'reason must be single-line'),
+            ({'agree': False}, 'unexpected fields for watch_skipped: agree'),
+        ]:
+            with self.subTest(changes=changes):
+                error = self.runner_cmd('watch_skipped', dict(details, **changes), code=2)
+                self.assertIn(message, error)
+                self.assertEqual(self.loop.read_bytes(), before)
 
     def test_runner_agent_round_trips(self):
         self.assert_runner_append('agent', {
@@ -959,7 +1047,7 @@ else:
             self.assertEqual(self.loop.read_text(), BASE_LOOP)
 
     def test_unknown_event_is_refused_without_writing(self):
-        err = self.event_cmd('coffee-break', code=2)
+        err = self.cli('event', 'demo-1', 'coffee-break', '--foreman', 't88', code=2)
         self.assertIn('unknown event', err)
         self.assertEqual(self.loop.read_text(), BASE_LOOP)
 
@@ -969,7 +1057,7 @@ else:
         snapshots.append(self.loop.read_text())
         self.stage_cmd('build', reason='off graph')
         snapshots.append(self.loop.read_text())
-        self.event_cmd('hold')
+        self.hold_cmd('build')
         snapshots.append(self.loop.read_text())
         self.stage_cmd('end', reason='owner abandoned')
         snapshots.append(self.loop.read_text())
@@ -980,7 +1068,7 @@ else:
     def test_docket_stage_matches_last_logged_stage(self):
         self.stage_cmd('select')
         self.stage_cmd('build')
-        self.event_cmd('hold')
+        self.hold_cmd('build')
         self.assertEqual(self.docket_stage(), loop_record.current_stage(self.logged()))
         self.assertEqual(self.docket_stage(), 'build')
 
@@ -996,7 +1084,7 @@ else:
         # docket stage succeeded, then the append failed: docket is one stage ahead of the log.
         self.stage_cmd('select')
         self.stage_file.write_text('prepare')
-        err = self.event_cmd('hold', code=2)
+        err = self.hold_cmd(code=2)
         self.assertIn('stage demo-1 --to prepare', err)
         self.log.write_text('')
         self.stage_cmd('prepare', reason='retry')
@@ -1204,6 +1292,33 @@ else:
         self.assertEqual(summary, {'agree': 1, 'disagree': 2, 'no_row': [
             {'ticket': 'demo-1', **loop_record.parse_runner_log(self.loop.read_text())[2]},
         ]})
+
+    def test_tally_counts_watch_skipped_without_extending_or_resetting_streak(self):
+        self.write_watched_build('followed', 1)
+        partial = self.write_watched_build('demo-1', 2, skip=(1, 4))
+        partial.write_text(BASE_LOOP + partial.read_text())
+        for index in (1, 4):
+            self.runner_cmd('watch_skipped', {
+                'stage_index': index, 'table_digest': 'a' * 64, 'live_digest': 'b' * 64,
+                'reason': 'factory digest mismatch',
+            })
+
+        summary = json.loads(self.cli('tally', '--json'))
+        self.assertEqual(summary['watch'], {'agree': 16, 'disagree': 0, 'no_row': [], 'not_comparable': 2})
+        self.assertEqual(summary['phase_w']['followed_builds'], 1)
+        self.assertEqual(summary['phase_w']['agreed_streak'], 1)
+        self.assertIn('runner watch skipped: 2 not comparable', self.cli('tally'))
+
+    def test_tally_reports_a_watch_skip_without_comparable_watches(self):
+        self.stage_cmd('select')
+        self.runner_cmd('watch_skipped', {
+            'stage_index': 0, 'table_digest': 'a' * 64, 'live_digest': 'b' * 64,
+            'reason': 'factory digest mismatch',
+        })
+        summary = json.loads(self.cli('tally', '--json'))
+        self.assertEqual(summary['watch'], {'agree': 0, 'disagree': 0, 'no_row': [], 'not_comparable': 1})
+        self.assertNotIn('phase_w', summary)
+        self.assertIn('runner watch skipped: 1 not comparable', self.cli('tally'))
 
     def test_terminal_update_rejects_wrong_label_cwd_or_state(self):
         terminals = {

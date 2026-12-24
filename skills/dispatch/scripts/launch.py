@@ -1202,6 +1202,7 @@ def confirm(address, record, deadline, baseline=0, *, ticket=None, model=None):
     phase = 'pending'
     last = None
     last_status = None
+    row = {}
     limit_error = None
     while time.monotonic() < deadline:
         row = json.loads(output('hc', 'get', address, '--json', timeout=deadline - time.monotonic()))
@@ -1232,7 +1233,7 @@ def confirm(address, record, deadline, baseline=0, *, ticket=None, model=None):
         error = limit_error or fallback.startup_refusal(address, last_status)
         if error:
             if fallback.valid(model):
-                fallback.update(model, error)
+                fallback.record_refusal(model, error, fallback.status_time(row))
             if ticket:
                 note(record, 'Usage limit', f'{ticket} {address} {model}: {error}')
             raise ValueError(f'usage limit on {model} at startup ({address}): {error}')
@@ -2559,6 +2560,7 @@ def finished_pi_limit(address, tree):
     if len(paths) != 1:
         return None
     latest = {}
+    observed_at = None
     try:
         with paths[0].open() as file:
             next(file, None)  # header
@@ -2573,6 +2575,7 @@ def finished_pi_limit(address, tree):
                     return None
                 if message.get('role') in ('assistant', 'user'):
                     latest = message
+                    observed_at = entry.get('timestamp')
     except (OSError, ValueError):
         return None
     if latest.get('role') != 'assistant' or latest.get('stopReason') != 'error':
@@ -2583,7 +2586,11 @@ def finished_pi_limit(address, tree):
     error = fallback.native_refusal(latest.get('errorMessage'))
     model = f'{provider}/{name}'
     if error and fallback.valid(model):
-        return session_id, model, ' '.join(error.splitlines())
+        try:
+            observed_at = fallback.timestamp(observed_at)
+        except ValueError:
+            observed_at = None
+        return session_id, model, ' '.join(error.splitlines()), observed_at
 
 
 def find_session_id(harness, previous, tree):
@@ -2763,8 +2770,7 @@ def resume_send(ticket, source):
 
 
 def switch(ticket):
-    # Append confirmed fallback evidence after prepared releases the loop lock,
-    # even if the pin or the subsequent continuation fails.
+    # Factory events take the loop lock again, so record them after prepared exits.
     with ExitStack() as registration, ExitStack() as events, ExitStack() as build:
         registration.enter_context(ask.git_lock())
         registration.enter_context(instruct.checkout_lock())
@@ -2806,7 +2812,7 @@ def switch(ticket):
             instruct.check_stops(tickets)
             if type(row.get('turn')) is not int or row['turn'] < 0:
                 raise ValueError('invalid build turn')
-            return row['turn'], action
+            return (row['turn'], action), row
 
         def wait_screen(check):
             deadline = time.monotonic() + float(os.getenv('DISPATCH_SWITCH_WAIT', '5'))
@@ -2821,19 +2827,28 @@ def switch(ticket):
                     return None, None
                 time.sleep(min(0.25, max(0, deadline - time.monotonic())))
 
-        snapshot = guard()
+        snapshot, row = guard()
         turn, action = snapshot
+        status = row.get('status') or {}
+        observed_at = fallback.status_time(row)
+
+        def check_snapshot(message, *, same_status=False):
+            current, latest = guard()
+            if current != snapshot or (same_status and
+                    (latest.get('status'), latest.get('status_ms')) != (row.get('status'), row.get('status_ms'))):
+                raise ValueError(f'build turn or status changed; inspect before {message}')
+
         event = f'{address} turn {turn}'
-        if f'- Fallback attempt: {event}\n' in text:
-            raise ValueError('fallback already attempted; inspect terminal before retrying')
+        attempted = f'- Fallback attempt: {event}\n' in text
+        already_attempted = 'fallback already attempted; inspect terminal before retrying'
+        if f'- Cleared limit attempt: {event}\n' in text or (attempted and action == 'mark'):
+            raise ValueError(already_attempted)
         if action == 'mark':
             model_map = fallback.agy_models()
             old, body = fallback.agy_screen(address, model_map)
-            status = json.loads(output('hc', 'get', address, '--json')).get('status') or {}
             error = fallback.refusal(body, status.get('msg') if status.get('state') == 'error' else None)
-            if guard() != snapshot:
-                raise ValueError('build turn changed; inspect before recording a limit')
-            marks = fallback.update(old, error)
+            check_snapshot('recording a limit', same_status=True)
+            marks, _ = fallback.record_refusal(old, error, observed_at)
             if not text.endswith('\n'):
                 record.write('\n')
             note(record, 'Usage limit', f'{ticket} {address} {old}: {error}')
@@ -2845,11 +2860,10 @@ def switch(ticket):
             raise ValueError(f'marked {old} limited; new launches will use {target}; '
                              f'running agy build {address} cannot switch harnesses in place')
         if action == 'resume':
-            tree = Path(fields['Worktree'])
             evidence = finished_pi_limit(address, tree)
             if not evidence:
                 raise ValueError(f'inspect stopped build: hc get {address}')
-            session_id, old, error = evidence
+            session_id, old, error, observed_at = evidence
             check_branch(tree, fields['Branch'], SYNC['project']())
             check_tree(tree, fields['Branch'])
             if loop_record.fields(text).get('Coordinator scope') != own:
@@ -2859,64 +2873,86 @@ def switch(ticket):
                 raise ValueError(f'recorded terminal {live} is still live')
         else:
             listed = fallback.catalog()
-            old, bifrost, body = fallback.screen(address, listed)
-            status = json.loads(output('hc', 'get', address, '--json')).get('status') or {}
-            error = fallback.refusal(body, status.get('msg') if status.get('state') == 'error' else None)
+            try:
+                old, bifrost, body = fallback.screen(address, listed)
+                error = fallback.refusal(body, status.get('msg') if status.get('state') == 'error' else None)
+            except ValueError:
+                if attempted:
+                    raise ValueError(already_attempted) from None
+                raise
+        fallback.check_refusal(old, observed_at, recover=True, attempted=attempted)
         grant = slot_ask(ticket, 'resume', read_capacity(ticket))
-        if guard() != snapshot:
-            raise ValueError('build turn changed; inspect before recording a limit')
+        check_snapshot('recording a limit', same_status=True)
         permit.redeem(grant)
         permit.check_tip(tree, None, fresh=False)
-        marks = fallback.update(old, error)
+        marks, cleared = fallback.record_refusal(old, error, observed_at, recover=True, attempted=attempted)
         if not text.endswith('\n'):
             record.write('\n')
-        note(record, 'Usage limit', f'{ticket} {address} {old}: {error}')
-        note(record, 'Fallback attempt', event)
-        if action == 'resume':
-            listed = fallback.catalog()
-        # A complex slice falls back to its own tier, not the general list.
-        policy = loop_record.fields(text).get('Model policy')
-        prefer = fallback.house()['complex_fallback'] if policy == 'complex' else None
-        target = fallback.choose(ticket, listed, marks, old, harness='pi', prefer=prefer)
+        if cleared:
+            note(record, 'Cleared limit attempt', event)
+            target = old
+        else:
+            note(record, 'Usage limit', f'{ticket} {address} {old}: {error}')
+            note(record, 'Fallback attempt', event)
+            if action == 'resume':
+                listed = fallback.catalog()
+            # A complex slice falls back to its own tier, not the general list.
+            policy = loop_record.fields(text).get('Model policy')
+            prefer = fallback.house()['complex_fallback'] if policy == 'complex' else None
+            target = fallback.choose(ticket, listed, marks, old, harness='pi', prefer=prefer)
 
         continuation = 'Continue the interrupted build from where you stopped. Follow the same brief.'
+        reason = f'usage limit cleared for {old}' if cleared else 'provider usage limit'
         if action == 'resume':
             record.seek(0)
             text = record.read()
             evidence = f'{address} {old} -> {target}: {error}'
             code, resumed = resume_session(record, fields, text, own, target, registration, permit,
-                                           switched=evidence, session_id=session_id,
+                                           switched=None if cleared else evidence, session_id=session_id,
                                            continuation=continuation)
-            if resumed:
-                events.callback(factory_event, ticket, 'fallback', reason='provider usage limit',
+            if resumed and cleared:
+                if fields['Model'] != old:
+                    note(record, 'Switch model', old)
+                events.callback(factory_event, ticket, 'recovery', outcome='resume', reason=reason,
+                                evidence=f'{address} -> {resumed}: reopened {session_id} on {old}')
+            elif resumed:
+                events.callback(factory_event, ticket, 'fallback', reason=reason,
                                 evidence=f'{address} -> {resumed} {old} -> {target}: {error}')
             if code:
                 raise ValueError(f'fallback restart unconfirmed; inspect {record.name}')
             continued_at = resumed
         else:
-            def send(command):
-                if guard() != snapshot:
-                    raise ValueError('build turn changed; inspect before continuing')
-                send_to_build(address, command, harness='pi')
+            if cleared:
+                if fallback.screen(address, listed)[0] != old:
+                    raise ValueError('build model changed; inspect before continuing')
+            else:
+                def send(command):
+                    check_snapshot('continuing')
+                    send_to_build(address, command, harness='pi')
 
-            send('/model ' + target)
-            current, status = wait_screen(lambda m, _: m == target)
-            if current != target:
-                raise ValueError(f'unconfirmed model switch to {target}; inspect {address}')
-            events.callback(factory_event, ticket, 'fallback', reason='provider usage limit',
-                            evidence=f'{address} {old} -> {target}: {error}')
-            note(record, 'Fallback', f'{ticket} {address} {old} -> {target}: {error}')
-            note(record, 'Fallback model', target)
-            if bifrost or status:
-                send('/bifrost pin')
-                current, status = wait_screen(lambda m, s: m == target and 'Bifrost · pinned' in s)
-                if current != target or 'Bifrost · pinned' not in status:
-                    raise ValueError(f'unconfirmed pinned model; inspect {address}')
-            if guard() != snapshot:
-                raise ValueError('build turn changed; inspect before continuing')
+                send('/model ' + target)
+                current, pin = wait_screen(lambda m, _: m == target)
+                if current != target:
+                    raise ValueError(f'unconfirmed model switch to {target}; inspect {address}')
+                events.callback(factory_event, ticket, 'fallback', reason=reason,
+                                evidence=f'{address} {old} -> {target}: {error}')
+                note(record, 'Fallback', f'{ticket} {address} {old} -> {target}: {error}')
+                note(record, 'Fallback model', target)
+                if bifrost or pin:
+                    send('/bifrost pin')
+                    current, pin = wait_screen(lambda m, s: m == target and 'Bifrost · pinned' in s)
+                    if current != target or 'Bifrost · pinned' not in pin:
+                        raise ValueError(f'unconfirmed pinned model; inspect {address}')
+            check_snapshot('continuing', same_status=cleared)
             send_admitted(permit, tree, fields['Build name'], address, turn, continuation, harness='pi')
             permit.acknowledge(record)
-            print(f'{ticket} {address}: {old} -> {target}; continuation sent')
+            if cleared:
+                if fields['Model'] != old:
+                    note(record, 'Switch model', old)
+                events.callback(factory_event, ticket, 'recovery', outcome='resume', reason=reason,
+                                evidence=f'{address} turn {turn}: continuation sent on {old}')
+            summary = reason if cleared else f'{old} -> {target}'
+            print(f'{ticket} {address}: {summary}; continuation sent')
             continued_at = address
     procedure = 'startup design fallback' if fields['Design'] == [DESIGN_ROUND] else 'startup fallback'
     factory_step(ticket, procedure, reason='build continued after the startup limit',

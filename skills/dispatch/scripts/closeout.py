@@ -285,6 +285,7 @@ def run_gate(command, cwd, timeout, locks, *, admission_timeout):
         raise SystemExit(128 + cancelled)
     if proc.returncode:
         raise subprocess.CalledProcessError(proc.returncode, args, stdout, stderr)
+    return stdout, stderr
 
 
 def step(plan, index, succeeded):
@@ -1490,7 +1491,7 @@ def run_gates(a, tree, branch, commit, *, commands=None):
     admission_timeout = getattr(a, 'admission_timeout', DEFAULT_ADMISSION_TIMEOUT)
     for command in (a.gate if commands is None else commands):
         try:
-            run_gate(command, tree, timeout, getattr(a, 'gate_locks', ()), admission_timeout=admission_timeout)
+            stdout, stderr = run_gate(command, tree, timeout, getattr(a, 'gate_locks', ()), admission_timeout=admission_timeout)
             clean_tree(tree, branch)
             require(git(tree, 'rev-parse', 'HEAD') == commit, 'commit changed during gates')
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired, ValueError) as error:
@@ -1503,7 +1504,9 @@ def run_gates(a, tree, branch, commit, *, commands=None):
             if commands is None:  # Queue probes do not produce a gate receipt.
                 gate_check(a, commit, 'fail', path.relative_to(Path.cwd()))
             raise GateFailure(path, error, summary) from error
-        results.append(dict(command=command, exit=0, time=datetime.now(timezone.utc).isoformat()))
+        timing = [os.fsdecode(line) for stream in (stdout, stderr) for line in stream.splitlines()
+                  if line.startswith(b'gate: ')]
+        results.append(dict(command=command, exit=0, time=datetime.now(timezone.utc).isoformat(), timing=timing))
     if commands is None:
         gate_check(a, commit, 'pass', a.pr.parent/'gates.json')
     return results

@@ -27,7 +27,7 @@ Build without asking again. Use [Slots](#slots) to start the jobs docket grants 
 
 ### Hold
 
-Hold for facts or tickets: `docket hold <id> --reason "<plain words>"`, never `docket stage` (the stage log sets it). For a launched build also log the `hold` event (`SKILL.md` → **Factory**); `hold-limit` logs its own. Keeps Go; no owner flag. Recheck each wake; release ended holds (`docket release <id>`) before launch even if a slot has been granted.
+Hold for facts or tickets: `docket hold <id> --reason "<plain words>"`, never `docket stage` (the stage log sets it). Keeps Go; no owner flag. Recheck each wake; release ended holds (`docket release <id>`) before launch even if a slot has been granted. For a launched build, log the `hold` and the confirmed resume using [Factory → Stage-log commands](SKILL.md#stage-log-commands) if the scripts did not log them.
 
 - An open pull request, question or step on that ticket already counts as waiting on Ryan: never add another ask or an owner hold.
 - Model or harness question: hold only each ticket whose launch depends on the answer with `docket hold <id> --reason "<plain words>" --waits-on <question id>` (never `--waits-on owner` or an unlinked reason), so docket releases it when the question is answered. Never hold unrelated Go tickets or the whole queue; launch other approved work on the next available model per `launch_model()`.
@@ -42,6 +42,14 @@ Hold for facts or tickets: `docket hold <id> --reason "<plain words>"`, never `d
 - `missing` or `incomplete`: keep the `design` label and prepare a design round per `launch.md` (`Design round: mockups only`). Start it on its `design_round` grant. On `[<ticket> images]` follow `closeout.md`. After retirement file the `--kind design` question with its images per `to-tickets`. Wait for Ryan’s pick before the real build.
 - `not_approved`: read Ryan’s answer, revise and re-propose with `--supersedes`.
 - `pending`: wait. The question is the ask; no hold or step.
+
+## Pending abandonments
+
+For each `pending_abandons` entry from `go-state.py`, work from the main checkout:
+
+1. Re-read `docket instruction list <ticket> --json` just before acting. Require the same pending `abandon` ID, ticket, brief, terminal and acceptance as the listed entry, and confirm the brief and effective terminal in the current `loop.md`. Stop if the read fails or anything changed.
+2. Follow [Factory](SKILL.md#factory) to log `end` with the owner reason and question ID as evidence, then run `python3 "$D/closeout.py" retire <ticket> --keep '<reason from the instruction>' --abandon`. If that instruction already logged `end`, verify the evidence instead of logging it again.
+3. Confirm retirement succeeded and the recorded worktree, local branch and build terminal are gone. Then run `python3 "$D/instruct.py" abandon-outcome <ticket> <question-id> --acceptance '<unchanged acceptance>' --detail '<verified retirement evidence>'` and require `state: handled`. If retirement cannot be verified, leave the outcome unwritten.
 
 ## Wake-ups
 

@@ -356,7 +356,7 @@ What moves to the runner, from that evidence:
     | 31 | merging | merge_verified (runner) | | closing | `sync-main.py`; `closeout.py install` (the runner starts the close-out evidence writer on success) |
     | 32 | closing | evidence_written (agent) | | closing | `closeout.py retire --close`; start follow-up; records PR (decision 24) |
     | 33 | closing | retired (runner) | | done | |
-    | 34 | any but waiting and the end states | abandoned (owner) | | abandoned | log `end`; `closeout.py retire T --keep REASON --abandon` with the owner's abandonment reason. Create no ask or hold. |
+    | 34 | any but waiting and the end states | abandoned (owner: typed Docket instruction) | `pending_abandon_for_current_build` | abandoned | log `end`; `closeout.py retire T --keep REASON --abandon` with the owner's reason; verify retirement and record the typed outcome. Create no ask or hold. |
     | 35 | any but waiting and the end states | no row; timeout; result unknown; agent-failed; launch-failed; install-failed; usage limit | | held | log hold; `docket hold`; start recovery |
     | 36 | any but waiting and the end states | owner hold (owner) | | held | log hold; for a stop instruction, `instruct.py stop` |
     | 37 | held | recovery resume (agent) | `resume_at` matches `return_to` | `return_to` | `docket release`; log recovery |
@@ -368,6 +368,13 @@ What moves to the runner, from that evidence:
     including an unknown routing read. This also applies if `closeout.py publish` detects the change
     after the runner's recheck and exits 1 at `gates` with `no review recorded for this head; run review before publishing`.
     Treat that result as `routing_requires_review` while still in `writing_pr`, not as a failed gate in row 26.
+
+    Row 34 reads `docket instruction list --json` separately from note-based instructions.
+    `pending_abandon_for_current_build` requires `kind: abandon`, `state: pending` (not already handled),
+    and the same ticket, numbered brief and effective terminal as the current build. A failed or unreadable
+    list is unknown. An ordinary confirmation or free text isn't a typed instruction. Under the runner's
+    retirement lock, re-read and match the ID, build and acceptance before acting; record the outcome only
+    after verifying retirement. See [Go queue](../../skills/dispatch/go-queue.md#pending-abandonments).
 
     Row 36 starts no recovery agent. `instruct.py stop` owns the interrupt, instruction-linked
     Docket hold, and stop outcome. For row 40, `matching_owner_stop` requires a pending resume
@@ -443,8 +450,12 @@ What moves to the runner, from that evidence:
     with an agent until it is logged, and phase 1 logged none.
 23. **(agent call) Runner lines.** Facts only the runner has go into the same `loop.md`, under the loop
     lock, as `- Runner: {json}` lines written by `loop_record.py runner`. Kinds:
-    - `watch`: `entry_at`, `from`, `coordinator_to`, `runner_to` (null when no row matches), `agree`,
-      `facts`, `runner_version`, `factory_digest`;
+    - `watch`: `entry_at`, `from`, `coordinator_to`, `runner_to` (null when no row matches), `agree`
+      (boolean), `facts`, `runner_version`, `factory_digest`;
+    - `watch_skipped`: `stage_index` (zero-based index among stage moves in this ticket's log),
+      `table_digest` (the watcher's pinned factory digest), `live_digest` (the live `factory/factory.yaml`
+      digest), and `reason` (a short, nonblank single line). Both digests must be 64 lowercase hex
+      characters and must differ. Do not send `agree`;
     - `agent`: `worker`, `harness`, `model`, `terminal`, `round`, `head`, `inputs`;
     - `result`: `worker`, `path`, `outcome` (a plain outcome word, such as `answered` or `owner`);
       optionally `digest` (64 lowercase hex characters, SHA-256 of the result file's bytes) and
@@ -516,9 +527,12 @@ What moves to the runner, from that evidence:
 29. **(owner, sk-q-51b74b26feda4dd8, Q5: A; sk-q-4895ab736a4a6bf1, Q6: all four)** Watch first, then
     skills, then the rest.
     - **Phase W (watch skills).** Coordinators still run skills builds. The runner follows each one,
-      replays the stage log and facts, and writes a `watch` line for each stage change the coordinator
-      logs: the step its table would have taken. Watching ends when the runner has followed 10 skills
-      builds from select to end and agreed on every stage change in the last 5. A disagreement is filed
+      replays the stage log and facts, and writes a `watch` line for each comparison. If the pinned
+      factory digest differs from the live digest, the runner writes `watch_skipped` instead.
+      `loop_record.py tally` counts those rows separately (`watch.not_comparable` in JSON when nonzero).
+      A skip does not cover a stage move or extend or reset the agreement streak.
+      Watching ends when the runner has followed 10 skills builds from select to end and agreed on
+      every stage change in the last 5. A disagreement is filed
       as a ticket and resets the count of 5. (agent call) The runner files it with `docket new` from a
       fixed template in the skills main checkout (type bug, discovered from the build's ticket). The
       count is computed from `watch` lines, not from tickets.
