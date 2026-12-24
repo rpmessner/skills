@@ -1,10 +1,12 @@
 """Codex builds: the command a build starts with, the session a resume finds, the house hook Codex runs, and sends."""
+import importlib.util
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -158,16 +160,40 @@ class CodexGuardTest(unittest.TestCase):
         self.assertEqual(broken.returncode, 2)
         self.assertIn('internal error', broken.stderr)
 
-    def test_apply_patch_checks_every_path_the_patch_names(self):
-        patch = '*** Begin Patch\n*** Add File: notes.md\n+hi\n*** Update File: sub/a.txt\n@@\n-x\n+y\n*** End Patch'
-        if not (HOOKS_DIR / 'docket-owner.py').is_file():
-            self.skipTest('house docket-owner hook is not installed')
-        self.assertEqual(self.run_hook({'tool_name': 'apply_patch', 'tool_input': {'command': patch}}).returncode, 0)
-
     def run_hook(self, event):
         event = dict(event, cwd=str(self.tree))
         return subprocess.run([sys.executable, str(HOOK)], input=json.dumps(event), capture_output=True,
                               text=True, timeout=60)
+
+
+PATCH = '*** Begin Patch\n*** Add File: notes.md\n+hi\n*** Update File: sub/a.txt\n@@\n-x\n+y\n*** End Patch'
+
+
+class CodexApplyPatchTest(unittest.TestCase):
+    """The docket check itself is docket-owner.py's own test; here only which paths reach it is checked."""
+
+    def evaluate(self, check):
+        spec = importlib.util.spec_from_file_location('codex_hook', HOOK)
+        hook = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(hook)
+        seen = []
+
+        def record(request, hdir, deadline):
+            seen.append(request['path'])
+            return check(request['path'])
+        event = {'tool_name': 'apply_patch', 'tool_input': {'command': PATCH}, 'cwd': '/work'}
+        with mock.patch.object(hook.agy, 'check_destination', side_effect=record):
+            reason = hook.evaluate(event, hdir='/unused', deadline=time.monotonic() + 5)
+        return reason, seen
+
+    def test_every_path_the_patch_names_is_checked(self):
+        reason, seen = self.evaluate(lambda path: None)
+        self.assertIsNone(reason)
+        self.assertEqual(seen, ['notes.md', 'sub/a.txt'])
+
+    def test_one_refused_path_refuses_the_patch(self):
+        reason, _ = self.evaluate(lambda path: 'BLOCKED: docket-owner.py: no' if path == 'sub/a.txt' else None)
+        self.assertEqual(reason, 'BLOCKED: docket-owner.py: no')
 
 
 class CodexFallbackSpecTest(unittest.TestCase):
