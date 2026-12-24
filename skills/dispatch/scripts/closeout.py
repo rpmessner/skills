@@ -436,8 +436,25 @@ def configured_repos():
 
 def safe_path(root, relative):
     path = root / relative
-    require(path.resolve() == path and not path.is_symlink(), f'unsafe path: {path}')
-    return path
+    if path.resolve() == path and not path.is_symlink():
+        return path
+    raise ValueError(f'unsafe path: {path}{untracked_copy_hint(root, relative)}')
+
+
+def untracked_copy_hint(root, relative):
+    # An untracked copy under .pi/ (a "before" build) carries links that publish refuses. Name that copy.
+    parts = Path(relative).parts
+    if '.pi' not in parts:
+        return ''
+    index = parts.index('.pi')
+    copy = Path(*parts[:min(index + 3, len(parts))])  # .pi/<ticket>/<copy>
+    try:
+        if git(root, 'ls-files', '--', str(copy)):
+            return ''
+    except (OSError, subprocess.SubprocessError):
+        return ''
+    return (f'. Untracked copy {copy} holds it: remove {copy} and rebuild the "before" copy '
+            'outside the worktree, under /var/tmp or the build\'s own scratch folder.')
 
 
 def build(a):
@@ -2147,6 +2164,7 @@ def check_retire(a):
         clean(a)
     if a.terminal or a.mockups:
         terminals(a)
+    a.scratch_sessions = build_sessions(a)
 
 
 def check_unmerged_abandon(a):
@@ -2525,6 +2543,96 @@ def remove_scratch(a):
                 removed.append(address)
             except errors as exc:
                 print(f'skipping scratch terminal {address}: {exc}', file=sys.stderr)
+    return removed
+
+
+CACHEDIR_SIGNATURE = b'Signature: 8a477f597d28d172789f06886806bc55'
+CLAUDE_SCRATCHPAD = re.compile(r'/[^"]*/claude-[0-9]+/s/[0-9]+/scratchpad')
+
+
+def build_sessions(a):
+    # Read before the build's terminal goes: its argv names the Claude session (--session-id or --resume).
+    session = LAUNCH['claude_session_id'](a.terminal) if a.terminal else None
+    return (session,) if session else ()
+
+
+def session_scratchpads(session):
+    # Claude Code writes each session's scratchpad path into that session's transcript; nothing else links them.
+    found = set()
+    for transcript in (Path.home()/'.claude/projects').glob(f'*/{session}.jsonl'):
+        for value in re.findall(r'"scratchpadDirectory":\s*"([^"]+)"', transcript.read_text(errors='replace')):
+            if CLAUDE_SCRATCHPAD.fullmatch(value):
+                found.add(Path(value))
+    return found
+
+
+def tagged_cache(path):
+    # A directory counts as a cache only with a CACHEDIR.TAG whose first line is the spec signature.
+    tag = path/'CACHEDIR.TAG'
+    if tag.is_symlink() or not tag.is_file():
+        return False
+    with tag.open('rb') as handle:
+        return handle.readline().rstrip(b'\r\n') == CACHEDIR_SIGNATURE
+
+
+def cache_dirs(scratchpad):
+    found = []
+    for dirpath, dirnames, _ in os.walk(scratchpad):
+        keep = []
+        for name in dirnames:
+            path = Path(dirpath, name)
+            if path.is_symlink():
+                continue
+            if tagged_cache(path):
+                found.append(path)  # Its contents are the cache; do not descend.
+            else:
+                keep.append(name)
+        dirnames[:] = keep
+    return found
+
+
+def open_paths():
+    # Paths a running process uses: its working directory, executable, open files and mapped files.
+    held = []
+    for proc in Path('/proc').iterdir():
+        if not proc.name.isdigit():
+            continue
+        try:
+            links = [proc/'cwd', proc/'exe', *(proc/'fd').iterdir()]
+        except OSError:
+            continue  # Another user's process, or one that exited.
+        for link in links:
+            try:
+                held.append(os.readlink(link))
+            except OSError:
+                pass
+        try:
+            for line in (proc/'maps').read_text(errors='replace').splitlines():
+                fields = line.split(None, 5)
+                if len(fields) == 6 and fields[5].startswith('/'):
+                    held.append(fields[5])
+        except OSError:
+            pass
+    return held
+
+
+def remove_scratch_caches(a):
+    removed = []
+    sessions = getattr(a, 'scratch_sessions', ())
+    if not sessions:
+        return removed
+    held = open_paths()
+    for session in sessions:
+        for scratchpad in sorted(session_scratchpads(session)):
+            if not scratchpad.is_dir() or scratchpad.resolve() != scratchpad:
+                continue
+            for cache in cache_dirs(scratchpad):
+                prefix = str(cache) + '/'
+                if any(path == str(cache) or path.startswith(prefix) for path in held):
+                    print(f'keeping {cache}: a running process holds it')
+                    continue
+                shutil.rmtree(cache)
+                removed.append(str(cache))
     return removed
 
 
@@ -3065,7 +3173,7 @@ PLANS = {
     'records': (check_records, records_tree, records_commit, push, pull_request, remove_tree),
     'retire': (check_retire, sync_main, verify_merged, typed_merge_notice, ticket, remove_issue_chats,
                build_previews, try_it_previews,
-               remove_terminals, remove_scratch, remove_tree, remove_branch),
+               remove_terminals, remove_scratch, remove_scratch_caches, remove_tree, remove_branch),
 }
 
 
@@ -3212,6 +3320,7 @@ def execute(a):
             # its own lock; gates and waits must not retain the checkout.
             if effect in (serial_publish, queue, hand_over, documents, gates, gate_tip_merge, regate, install, sync_main, ticket,
                           build_previews, try_it_previews, remove_issue_chats, remove_terminals, remove_scratch,
+                          remove_scratch_caches,
                           pull_request):
                 if checkout_phase:
                     checkout_phase.close()
@@ -3229,9 +3338,9 @@ def execute(a):
                 if not a.close:
                     plan = tuple(f for f in plan if f is not remove_issue_chats)
                 if not a.terminal:
-                    plan = tuple(f for f in plan if f not in (remove_terminals, remove_scratch))
+                    plan = tuple(f for f in plan if f not in (remove_terminals, remove_scratch, remove_scratch_caches))
             result = 'ok'
-            if effect in (remove_issue_chats, remove_terminals, remove_scratch) and detail:
+            if effect in (remove_issue_chats, remove_terminals, remove_scratch, remove_scratch_caches) and detail:
                 result += ' removed ' + ' '.join(detail)
             if effect is ticket and a.mockups and detail:
                 result = 'kept closed' if len(detail) == len(a.tickets) else 'kept closed: ' + ', '.join(detail)

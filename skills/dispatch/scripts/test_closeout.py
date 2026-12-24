@@ -2,6 +2,7 @@ from contextlib import contextmanager
 import json
 import os
 import re
+import runpy
 import shlex
 from pathlib import Path
 import shlex
@@ -4312,6 +4313,63 @@ fi
         self.assertEqual(self.git(self.repo, 'rev-parse', 'HEAD'), self.git(self.remote, 'rev-parse', 'main'))
         self.cli(*RETIRE)
         self.assertEqual(self.calls.read_text().count('docket close'), 1)
+
+    def scratchpad(self, session, path):
+        # Claude Code records each session's scratchpad in its transcript.
+        transcript = self.root/'.claude/projects/-demo'/f'{session}.jsonl'
+        transcript.parent.mkdir(parents=True, exist_ok=True)
+        transcript.write_text(json.dumps({'scratchpadDirectory': str(path)}) + '\n')
+        path.mkdir(parents=True)
+        return path
+
+    def cache(self, path):
+        path.mkdir(parents=True)
+        (path/'CACHEDIR.TAG').write_text('Signature: 8a477f597d28d172789f06886806bc55\n# cargo\n')
+        (path/'blob').write_text('cache')
+        return path
+
+    def test_retire_removes_only_its_sessions_tagged_caches(self):
+        session = '11111111-2222-3333-4444-555555555555'
+        own = self.scratchpad(session, self.root/'tmp/claude-1000/s/1/scratchpad')
+        foreign = self.scratchpad('66666666-7777-8888-9999-000000000000', self.root/'tmp/claude-1000/s/2/scratchpad')
+        cache = self.cache(own/'target')
+        held = self.cache(own/'held')
+        bogus = own/'bogus'
+        bogus.mkdir()
+        (bogus/'CACHEDIR.TAG').write_text('not the signature\n')
+        notes = own/'notes'
+        notes.mkdir()
+        (notes/'log.txt').write_text('keep')
+        foreign_cache = self.cache(foreign/'target')
+        self.terminals[0]['argv'] = ['claude', '--session-id', session]
+        self.terms.write_text(json.dumps(self.terminals))
+        self.publish()
+        self.git(self.tree, 'push', '-q', 'origin', 'HEAD:main')
+        sleeper = subprocess.Popen(['sleep', '60'], cwd=held)
+        self.addCleanup(lambda: (sleeper.kill(), sleeper.wait()))
+        out = self.cli(*RETIRE)
+        self.assertFalse(self.tree.exists())
+        self.assertFalse(cache.exists(), out)
+        self.assertTrue(held.exists(), 'a running process holds this cache')
+        self.assertIn(f'keeping {held}: a running process holds it', out)
+        self.assertTrue(bogus.exists())
+        self.assertEqual((notes/'log.txt').read_text(), 'keep')
+        self.assertTrue(foreign_cache.exists(), "another session's scratch is never touched")
+        self.assertTrue(any(line.startswith('remove_scratch_caches') and str(cache) in line
+                            for line in out.splitlines()), out)
+
+    def test_unsafe_pi_copy_names_the_untracked_copy(self):
+        copy = self.tree/'.pi/ys4/r5-base-src'
+        (copy/'.claude').mkdir(parents=True)
+        (copy/'.claude/skills').symlink_to(self.root)
+        sys.path.insert(0, str(SCRIPT.parent))
+        closeout = runpy.run_path(str(SCRIPT), run_name='closeout_under_test')
+        with self.assertRaises(ValueError) as caught:
+            closeout['safe_path'](self.tree, '.pi/ys4/r5-base-src/.claude/skills/verify-collisions')
+        message = str(caught.exception)
+        self.assertIn('unsafe path', message)
+        self.assertIn('Untracked copy .pi/ys4/r5-base-src', message)
+        self.assertIn('rebuild the "before" copy outside the worktree', message)
 
     def test_retire_and_sweep_distinguish_runtime_from_other_untracked_files(self):
         self.build_without_pr()
