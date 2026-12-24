@@ -4074,6 +4074,56 @@ else:
         self.assertIn('- Harness: agy\n', third_loop)
         self.assertIn('- Model: gemini-4-neon-medium\n', third_loop)
 
+    def claude_build(self):
+        # A Claude Code build on haiku. The next factory entry is claude-sonnet-5-5, listed because the claude stub is on PATH.
+        self.env['MODELS'] = 'provider model context\nopenai-codex gpt-6.2-sol 128K'
+        self.set_builder('claude', 'claude-haiku-5-5')
+        template = (SCRIPT.parents[1]/'brief-template.md').read_text()
+        source = self.root/'fills.md'
+        source.write_text(''.join(f'## {name}\n{NONE if name == "Design" else name}\n'
+                                  for name in re.findall(r'<<FILL: (.*?)>>', template)))
+        self.assertEqual(self.go('--from', source).splitlines()[-1], 't9')
+        self.assertIn('- Harness: claude\n', self.loop.read_text())
+        self.assertIn('- Model: claude-haiku-5-5\n', self.loop.read_text())
+        self.log.write_text('')
+
+    def claude_error(self, msg, screen):
+        self.env.update(
+            GET=json.dumps(dict(state='live', status=dict(app='claude-code', state='error', msg=msg), turn=2,
+                                labels=dict(ticket='demo-1'), cwd=str(self.tree), name='demo-1-build')),
+            SCREEN=screen,
+        )
+
+    def test_fallback_claude_code_limit_marks_claude_model(self):
+        # The limit text is Claude Code's, from /usr/lib/claude-code/claude (its string table has
+        # "You've hit your session limit"). The "·" separator and the reset clock are composed here,
+        # not literal strings in the bundle, so the reset is unparsed and the mark has no reset time.
+        self.claude_build()
+        limit = "You've hit your session limit · resets 3pm (America/Chicago)"
+        self.claude_error(None, f'> Refactor the parser\n⎿  {limit}\n──────────\n>\n──────────\n? for shortcuts')
+        err = self.cli('fallback', 'demo-1', code=2)
+        self.assertIn('marked claude:claude-haiku-5-5 limited', err)
+        self.assertIn('new launches will use claude:claude-sonnet-5-5', err)
+        self.assertIn('cannot switch models in place', err)
+        self.assertFalse(any(c[:2] == ['hc', 'send'] for c in self.calls))
+        loop = self.loop.read_text()
+        self.assertIn(f'- Usage limit: demo-1 t9 claude:claude-haiku-5-5: {limit}', loop)
+        self.assertIn('- Fallback attempt: t9 turn 2', loop)
+        marks = json.loads((self.root/'state/dispatch/limited.json').read_text())
+        self.assertIn('claude:claude-haiku-5-5', marks)
+        self.assertIsNone(marks['claude:claude-haiku-5-5']['until'])
+        # The same turn is never attempted twice.
+        self.assertIn('already attempted', self.cli('fallback', 'demo-1', code=2))
+
+    def test_fallback_claude_code_non_limit_error_says_inspect(self):
+        self.claude_build()
+        self.claude_error('API Error: 500 Internal server error',
+                          '> Refactor the parser\n⎿  API Error: 500 Internal server error\n──────────\n>\n──────────')
+        self.assertIn('inspect stopped build: hc get t9', self.cli('fallback', 'demo-1', code=2))
+        self.assertFalse(any(c[:2] == ['hc', 'send'] for c in self.calls))
+        self.assertFalse((self.root/'state/dispatch/limited.json').exists())
+        self.assertNotIn('- Usage limit:', self.loop.read_text())
+
     def test_agy_launch_refuses_unsafe_or_tracked_worktree_hooks(self):
         # Tracked .agents/hooks.json refuses launch rather than dirtying a tracked file.
         self.prepare('--model', 'agy:gemini-4-neon-medium')
