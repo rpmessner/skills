@@ -2,7 +2,7 @@
 id: sk-xr6.90
 title: "Continue a limit-stopped build on the same model after reset-limit"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-23
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-23
+close_reason: "Merged in PR 351 at ec69d30; approved at 17e0d95"
+stage: "end"
 ---
 
 A Pi build stopped by a usage limit has no supported way to continue on the same model once the limit clears. On 2026-12-23 the foreman coordinator hit this after the owner bought credits and they ran `launch.py reset-limit` for that model. `launch.py fallback <ticket>` still answered `no unlimited fallback; propose once: docket question new …`, and appears to re-mark the model limited from the old error still on screen. They had to log a recovery with evidence `hc kill <addr>`, kill the terminal, run `launch.py resume`, and send the continuation by hand.
