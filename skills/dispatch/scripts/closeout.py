@@ -3114,14 +3114,14 @@ def main():
     gate = commands.add_parser('gate')
     gate.add_argument('ticket')
     gate.add_argument('--gate', action='append', required=True)
-    for runner in (gate, publish):
+    trial = commands.add_parser('regate')
+    trial.add_argument('ticket')
+    trial.add_argument('--gate', action='append')
+    for runner in (gate, publish, trial):
         runner.add_argument('--gate-timeout', default=str(DEFAULT_GATE_TIMEOUT), metavar='SECONDS',
                             help='time per check (default: %(default)s)')
         runner.add_argument('--admission-timeout', default=str(DEFAULT_ADMISSION_TIMEOUT), metavar='SECONDS',
                             help='time per gate waiting for a slot (default: %(default)s)')
-    trial = commands.add_parser('regate')
-    trial.add_argument('ticket')
-    trial.add_argument('--gate', action='append')
     commands.add_parser('install').add_argument('ticket')
     retire = commands.add_parser('retire')
     retire.add_argument('ticket')
@@ -3167,12 +3167,13 @@ def main():
     records.add_argument('--folder', action='append', choices=FOLDERS, help='limit to this folder (repeatable)')
     a = parser.parse_args()
     a.git_lock_timeout = ask.GIT_LOCK_TIMEOUT
-    if a.command in ('gate', 'publish'):
+    if a.command in ('gate', 'publish', 'regate'):
         for name in ('gate_timeout', 'admission_timeout'):
             try:
                 setattr(a, name, positive_seconds(getattr(a, name)))
             except ValueError as exc:
                 parser.exit(2, f"refused: --{name.replace('_', '-')} {exc}\n")
+    if a.command in ('gate', 'publish'):
         try:
             a.git_lock_timeout = positive_seconds(os.getenv('DISPATCH_GIT_LOCK_TIMEOUT', CLOSEOUT_GIT_LOCK_TIMEOUT))
         except ValueError as exc:
