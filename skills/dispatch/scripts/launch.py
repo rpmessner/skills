@@ -761,6 +761,14 @@ def logged_stage(ticket):
     return loop_record.current_stage(loop_record.parse_stage_log(text)), True
 
 
+def refuse_open_hold(ticket):
+    """A round or resume moves the build, so it waits until the coordinator logs the recovery of an open hold.
+    The refusal names the row and the recovery command; nothing is written before it."""
+    refusal = loop_record.hold_refusal(ticket)
+    if refusal:
+        raise ValueError(refusal)
+
+
 def _log_failed(ticket, commands, exc):
     """Print the loop_record.py command for each stage a procedure still had to log, in order.
     Each command's `from` is read from the log when it runs, so running them in order is on-graph."""
@@ -3075,6 +3083,7 @@ def main():
     elif args.command == 'restart':
         return start(args.ticket, restart=True, model=args.model)
     elif args.command == 'resume':
+        refuse_open_hold(args.ticket)
         code, address = resume(args.ticket)
         if address and not code:
             factory_event(args.ticket, 'recovery', outcome='resume', reason='reopened the finished build session',
@@ -3085,6 +3094,7 @@ def main():
     elif args.command == 'review-start':
         return review_start(args.ticket)
     elif args.command == 'round':
+        refuse_open_hold(args.ticket)
         with ask.git_lock():
             reconcile_pending(args.ticket)
             original, brief = prepare_round(args.ticket, args.source)
