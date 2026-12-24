@@ -1,0 +1,33 @@
+---
+id: sk-zss.8
+title: "README: merges follow the project type"
+type: chore
+status: in_progress
+priority: 2
+parent: sk-zss
+blocked_by: []
+related: []
+supersedes: []
+discovered_from: null
+labels: []
+created: 2026-12-24
+closed: null
+close_reason: null
+stage: "review"
+---
+
+## For you
+The README says how a pull request merges in each kind of project:
+- production waits for your Approve;
+- personal and prototyping merge on docket's typed verdict, with an Inbox notice and revert instructions;
+- a records-only PR merges on its own rule.
+
+Today the README says every PR waits for your Approve.
+
+## How to check
+- README's "From idea to merge" Publish row, and the coordinator line, name the three routes.
+- Nothing else in the README changes.
+- `python3 scripts/check.py` passes.
+
+## Visual change
+No
