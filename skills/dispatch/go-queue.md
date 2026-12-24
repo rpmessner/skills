@@ -8,6 +8,7 @@ For `docket ready` and `docket stalled` throughout dispatch, use `--scope <epic>
 
 - `stale_claim: true` in ready or `claimed, nothing running` in check: before launching, confirm nothing else owns the ticket (`hc ls --all --label ticket=<id>`, its `builds/<id>/` documents), then reset it yourself with `docket update <id> --status open` and a `docket note` saying why. Do not ask Ryan to approve or run that edit.
 - For each `stale_holds` entry **this turn**, run the command, preview or check yourself if possible, verify directly (installed version, `hc get`, PR) and act, or file a step or question and release the hold. Never just report waiting. If an open pull request, question or step already covers the ask, release the redundant owner hold without creating another ask.
+- A live `Publish queued behind …` hold needs no action even after an hour. If `go-state.py` lists it as stale and the waiter has exited, release the hold and restart the publish. A `Publishing in Herdr terminal …` hold goes stale after an hour: inspect the named terminal. Do not release a live publish's hold or start a second one. If it has exited, release the leftover hold and inspect the build before retrying (see [Serial publishing](closeout.md#close-out)).
 - `go_outside_queue`: tell Ryan in one line what blocks each ticket or why it’s deferred and what you’ll do. For a stalled `root`, include `why` and place the hold on the root.
   Open tickets docket accounts as `blocked_by` approved work need no line to Ryan and no hold.
 - If the acceptance criteria need a decision (e.g. a dependency no longer exists), in addition to any Go queue hold, propose the way to make it happen, or a rewrite of the acceptance line, as one `docket question new --ticket <id> --kind choice` with a recommendation.
@@ -43,6 +44,14 @@ Hold for facts or tickets: `docket hold <id> --reason "<plain words>"`, never `d
 - `missing` or `incomplete`: keep the `design` label and prepare a design round per `launch.md` (`Design round: mockups only`). Start it on its `design_round` grant. On `[<ticket> images]` follow `closeout.md`. After retirement file the `--kind design` question with its images per `to-tickets`. Wait for Ryan’s pick before the real build.
 - `not_approved`: read Ryan’s answer, revise and re-propose with `--supersedes`.
 - `pending`: wait. The question is the ask; no hold or step.
+
+## Pending abandonments
+
+For each `pending_abandons` entry from `go-state.py`, work from the main checkout:
+
+1. Re-read `docket instruction list <ticket> --json` just before acting. Require the same pending `abandon` ID, ticket, brief, terminal and acceptance as the listed entry, and confirm the brief and effective terminal in the current `loop.md`. Stop if the read fails or anything changed.
+2. Follow [Factory](SKILL.md#factory) to log `end` with the owner reason and question ID as evidence, then run `python3 "$D/closeout.py" retire <ticket> --keep '<reason from the instruction>' --abandon`. If that instruction already logged `end`, verify the evidence instead of logging it again.
+3. Confirm retirement succeeded and the recorded worktree, local branch and build terminal are gone. Then run `python3 "$D/instruct.py" abandon-outcome <ticket> <question-id> --acceptance '<unchanged acceptance>' --detail '<verified retirement evidence>'` and require `state: handled`. If retirement cannot be verified, leave the outcome unwritten.
 
 ## Wake-ups
 

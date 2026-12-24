@@ -787,6 +787,47 @@ else:
         self.assertEqual([json.loads(line) for line in self.log.read_text().splitlines()],
                          [['docket', 'doc', 'path', 'loop', 'demo-1']])
 
+    def test_runner_watch_skipped_round_trips_without_moving_the_stage(self):
+        self.stage_cmd('select')
+        entries = self.logged()
+        self.assert_runner_append('watch_skipped', {
+            'stage_index': 0, 'table_digest': 'a' * 64, 'live_digest': 'b' * 64,
+            'reason': 'factory digest mismatch',
+        })
+        self.assertEqual(self.logged(), entries)
+        self.assertEqual(self.docket_stage(), 'select')
+
+    def test_runner_watch_skipped_requires_both_digests(self):
+        details = {'stage_index': 0, 'table_digest': 'a' * 64, 'live_digest': 'b' * 64,
+                   'reason': 'factory digest mismatch'}
+        before = self.loop.read_bytes()
+        for key in ('table_digest', 'live_digest'):
+            with self.subTest(key=key):
+                missing = {name: value for name, value in details.items() if name != key}
+                self.assertIn(f'requires {key}', self.runner_cmd('watch_skipped', missing, code=2))
+                self.assertEqual(self.loop.read_bytes(), before)
+
+    def test_runner_watch_skipped_refuses_invalid_details_without_appending(self):
+        details = {'stage_index': 0, 'table_digest': 'a' * 64, 'live_digest': 'b' * 64,
+                   'reason': 'factory digest mismatch'}
+        before = self.loop.read_bytes()
+        for changes, message in [
+            ({'live_digest': 'a' * 64}, 'digests must differ'),
+            ({'table_digest': 'A' * 64}, 'table_digest must be 64 lowercase hexadecimal characters'),
+            ({'live_digest': 'b' * 63}, 'live_digest must be 64 lowercase hexadecimal characters'),
+            ({'live_digest': 'g' * 64}, 'live_digest must be 64 lowercase hexadecimal characters'),
+            ({'live_digest': 'b' * 64 + '\n'}, 'live_digest must be 64 lowercase hexadecimal characters'),
+            ({'stage_index': True}, 'stage_index must be int'),
+            ({'stage_index': -1}, 'stage_index must be non-negative'),
+            ({'reason': ' '}, 'reason must be non-empty'),
+            ({'reason': 'first\nsecond'}, 'reason must be single-line'),
+            ({'agree': False}, 'unexpected fields for watch_skipped: agree'),
+        ]:
+            with self.subTest(changes=changes):
+                error = self.runner_cmd('watch_skipped', dict(details, **changes), code=2)
+                self.assertIn(message, error)
+                self.assertEqual(self.loop.read_bytes(), before)
+
     def test_runner_agent_round_trips(self):
         self.assert_runner_append('agent', {
             'worker': 'reviewer', 'harness': 'pi', 'model': 'openai-codex/gpt-6.2-sol',
@@ -798,6 +839,41 @@ else:
         self.assert_runner_append('result', {
             'worker': 'reviewer', 'path': '~/dev/example/builds/demo-1/review.md', 'outcome': 'pass',
         })
+
+    def test_runner_result_round_trips_with_answerer_metadata(self):
+        digest = '0123456789abcdef' * 4
+        question_id = 'demo-q-0123456789abcdef'
+        for fields in (
+            {'outcome': 'owner', 'digest': digest, 'question_id': question_id},
+            {'outcome': 'answered', 'digest': digest},
+            {'outcome': 'owner', 'question_id': question_id},
+        ):
+            with self.subTest(fields=fields):
+                self.assert_runner_append('result', {
+                    'worker': 'answerer', 'path': '/builds/demo-1/evidence/answer.json', **fields,
+                })
+
+    def test_runner_result_still_accepts_legacy_packed_outcome(self):
+        self.assert_runner_append('result', {
+            'worker': 'answerer', 'path': '/builds/demo-1/evidence/answer.json',
+            'outcome': 'owner:demo-q-0123456789abcdef:' + '0123456789abcdef' * 4,
+        })
+
+    def test_runner_result_refuses_malformed_answerer_metadata_without_appending(self):
+        details = {'worker': 'answerer', 'path': '/builds/demo-1/evidence/answer.json', 'outcome': 'owner'}
+        for field, value, message in (
+            ('digest', 42, 'digest must be str'),
+            ('digest', 'a' * 63, 'digest must be 64 lowercase hex digits'),
+            ('digest', 'A' * 64, 'digest must be 64 lowercase hex digits'),
+            ('digest', 'g' * 64, 'digest must be 64 lowercase hex digits'),
+            ('question_id', 42, 'question_id must be str'),
+            ('question_id', 'demo-s-0123456789abcdef', 'question_id must be a Docket question ID'),
+        ):
+            with self.subTest(field=field, value=value):
+                before = self.loop.read_bytes()
+                error = self.runner_cmd('result', dict(details, **{field: value}), code=2)
+                self.assertIn(message, error)
+                self.assertEqual(self.loop.read_bytes(), before)
 
     def test_runner_relay_receipts_accept_only_their_exact_fields(self):
         details = {'relay_id': 'answerer-7', 'terminal': 't2'}
@@ -1169,6 +1245,33 @@ else:
         self.assertEqual(summary, {'agree': 1, 'disagree': 2, 'no_row': [
             {'ticket': 'demo-1', **loop_record.parse_runner_log(self.loop.read_text())[2]},
         ]})
+
+    def test_tally_counts_watch_skipped_without_extending_or_resetting_streak(self):
+        self.write_watched_build('followed', 1)
+        partial = self.write_watched_build('demo-1', 2, skip=(1, 4))
+        partial.write_text(BASE_LOOP + partial.read_text())
+        for index in (1, 4):
+            self.runner_cmd('watch_skipped', {
+                'stage_index': index, 'table_digest': 'a' * 64, 'live_digest': 'b' * 64,
+                'reason': 'factory digest mismatch',
+            })
+
+        summary = json.loads(self.cli('tally', '--json'))
+        self.assertEqual(summary['watch'], {'agree': 16, 'disagree': 0, 'no_row': [], 'not_comparable': 2})
+        self.assertEqual(summary['phase_w']['followed_builds'], 1)
+        self.assertEqual(summary['phase_w']['agreed_streak'], 1)
+        self.assertIn('runner watch skipped: 2 not comparable', self.cli('tally'))
+
+    def test_tally_reports_a_watch_skip_without_comparable_watches(self):
+        self.stage_cmd('select')
+        self.runner_cmd('watch_skipped', {
+            'stage_index': 0, 'table_digest': 'a' * 64, 'live_digest': 'b' * 64,
+            'reason': 'factory digest mismatch',
+        })
+        summary = json.loads(self.cli('tally', '--json'))
+        self.assertEqual(summary['watch'], {'agree': 0, 'disagree': 0, 'no_row': [], 'not_comparable': 1})
+        self.assertNotIn('phase_w', summary)
+        self.assertIn('runner watch skipped: 1 not comparable', self.cli('tally'))
 
     def test_terminal_update_rejects_wrong_label_cwd_or_state(self):
         terminals = {

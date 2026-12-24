@@ -11,7 +11,7 @@ read (which can lift a project pause). stdout is JSON:
                     never work, slot, outside queue or stalled
   unreported        stopped builds whose current report still needs review and has no open PR
   send_back         research reports returned for revision (id, question), if any
-  stale_holds       duplicate asks, owner holds beside a pull in review, closed targets, cleared limit holds, or rescope holds over an hour old
+  stale_holds       duplicate asks, owner holds beside a pull in review, closed targets, abandoned publish waits, cleared limit holds, or rescope holds over an hour old
   limit_holds       holds waiting on an active provider usage limit in limited.json, if any
   ready_to_resume   cleared limit holds or holds whose parked repo has returned, if any
   finished_epics    unclosed epics with at least one child and all descendants closed
@@ -19,9 +19,11 @@ read (which can lift a project pause). stdout is JSON:
   granted          live grant entries from `docket capacity --json`, if any
   waiting_for_slot  slot waits (id, prepared), if any; prepared means an unlaunched
                     build has a filled brief and an existing recorded worktree
+  pending_abandons  accepted typed abandonments for the current build, if any
   needs_attention   stopped builds needing attention, including builds outside Go with no current report
   skipped           stopped builds needing manual PR checks, if any
-  board             work for grants, finished_epics, needs_design, needs_attention, skipped, send_back or unclaimed/unapproved ready tickets, else empty
+  board             work for pending_abandons, grants, finished_epics, needs_design, needs_attention,
+                    skipped, send_back or unclaimed/unapproved ready tickets, else empty
 Exit 1: read failed (unknown). Hidden marks (3) take precedence over empty (4).
 Exit 0: work with no hidden marks.
 """
@@ -120,7 +122,10 @@ def hold_state(tickets, asks, in_review, holds):
                 ready_to_resume.append({'id': key, 'model': model, 'reason': hold['reason']})
             continue
         target = hold['waits_on']
-        if target == 'owner':
+        if publish_wait(hold):
+            if publishing(key):
+                waiting.add(key)
+        elif target == 'owner':
             waiting.add(key)
         elif target in asks or hold.get('ask_text') or re.match(r'^[^-]+-[qs]-', target):
             # Docket retains remote or inconclusive links until it confirms closure.
@@ -225,7 +230,6 @@ def stopped_builds(report):
     if not isinstance(notes, list) or not isinstance(report['tickets'], list):
         raise ValueError('invalid docket stalled report')
     global_skip = next((note for note in notes if note == 'Pull request read skipped.'), None)
-    named = {note['id']: note['reason'] for note in notes if isinstance(note, dict)}
     attention, skipped, accounted = [], [], {}
     for row in report['tickets']:
         state = row['accounted']
@@ -234,9 +238,8 @@ def stopped_builds(report):
             continue
         key = row['id']
         entry = {'id': key, 'kind': state['kind'], 'terminal': state['terminal']}
-        reason = named.get(key, global_skip)
-        if reason:
-            skipped.append({**entry, 'reason': reason})
+        if global_skip:
+            skipped.append({**entry, 'reason': global_skip})
         else:
             attention.append(entry)
     return attention, skipped, accounted
@@ -337,6 +340,30 @@ def publishing(ticket):
         except BlockingIOError:
             return True
     return False
+
+
+def publish_wait(hold):
+    target = hold.get('waits_on')
+    return (isinstance(target, str) and re.fullmatch(r'[a-zA-Z0-9][\w.-]*', target)
+            and hold.get('reason') == f'Publish queued behind {target}')
+
+
+def abandoned_publish_waits(board, stale):
+    seen = {row['id'] for row in stale}
+    candidates = []
+    for row in board.get('tickets', ()):
+        key, state = row['id'], row.get('accounted') or {}
+        reason = state.get('reason')
+        if (key not in seen and state.get('kind') == 'held' and isinstance(reason, str)
+                and reason.startswith('Publish queued behind ') and not publishing(key)):
+            candidates.append(key)
+    if not candidates:
+        return []
+    holds = active_holds()  # Recheck after the lock probe: a normal exit releases its hold.
+    now = datetime.now(timezone.utc)
+    return [dict(id=key, reason=holds[key]['reason'],
+                 age_minutes=(now - docket_time(holds[key]['at'])) // timedelta(minutes=1))
+            for key in candidates if key in holds and publish_wait(holds[key]) and not publishing(key)]
 
 
 def reviewed(ticket):
@@ -485,8 +512,8 @@ def build_prepared(ticket):
 
 def emit(pending, work, outside, needs_design, attention, skipped, reports, stale, finished,
          limit_holds=(), ready_to_resume=(), maps=(), slot_waits=(), grants=(), questions=None,
-         capacity=None):
-    work = work or bool(grants)
+         capacity=None, abandons=()):
+    work = work or bool(grants or abandons)
     reports = [row for row in reports if not publishing(row['id']) and not reviewed(row['id'])]
     send_back = {}
     if reports:
@@ -503,6 +530,7 @@ def emit(pending, work, outside, needs_design, attention, skipped, reports, stal
     work = work or bool(send_back)
     waiting_for_slot = [{'id': key, 'prepared': build_prepared(key)} for key in slot_waits]
     print(json.dumps({"pending_instructions": pending, "go_outside_queue": outside, "board": "work" if work else "empty",
+                      **({'pending_abandons': abandons} if abandons else {}),
                       **({'granted': grants} if grants else {}),
                       **({'waiting_for_slot': waiting_for_slot} if waiting_for_slot else {}),
                       **({'map': list(maps)} if maps else {}),
@@ -535,6 +563,7 @@ def main():
         own, peers = coordinator_scope()
         flags = scope_flags(own, peers)
         pending = instruct.pending_instructions()
+        abandons = instruct.pending_abandons()
         # Background rechecks and Stop hooks are not acknowledgements of lapsed grants.
         capacity = None
         grants = []
@@ -550,12 +579,13 @@ def main():
         if report is None:
             raise ValueError('docket stalled unavailable')
         all_tickets = None
-        if flags and (pending or grants):
+        if flags and (pending or grants or abandons):
             all_tickets = ticket_rows('ls')
-            targets = {row['ticket'] for row in pending + grants}
+            targets = {row['ticket'] for row in pending + grants + abandons}
             owned = owned_ids(own, peers, all_tickets, targets)
             pending = [row for row in pending if row['ticket'] in owned]
             grants = [row for row in grants if row['ticket'] in owned]
+            abandons = [row for row in abandons if row['ticket'] in owned]
         keys = ('go_outside_queue', 'needs_design', 'needs_attention', 'skipped_builds',
                 'unreported', 'stale_holds', 'finished_epics')
         if 'board' in report and all(key in report for key in keys):
@@ -574,6 +604,8 @@ def main():
             reports, stale, limit_holds, ready_to_resume = board_limit_holds(report, parked)
             ready_to_resume.extend({'id': key, 'parked_repo': row['parked_repo']}
                                    for key, row in parked.items() if row.get('ready_to_resume') is True)
+            abandoned = abandoned_publish_waits(report, stale)
+            stale = [*stale, *abandoned]
             if all_tickets is None:
                 all_tickets = ticket_rows('ls')
             tickets = scoped_tickets(all_tickets, own, peers)
@@ -583,13 +615,13 @@ def main():
             extra_attention = stopped_outside_stalled(tickets, accounted)
             extra_ids = {row['id'] for row in extra_attention}
             reports = [row for row in reports if row['id'] not in extra_ids]
-            work = report['board'] == 'work' or bool(ready_to_resume or extra_attention)
+            work = report['board'] == 'work' or bool(ready_to_resume or abandoned or extra_attention)
             slot_waits = (row['id'] for row in stalled_rows
                           if (row.get('accounted') or {}).get('kind') == 'waiting_for_slot')
             return emit(pending, work, report['go_outside_queue'], report['needs_design'],
                         report['needs_attention'] + extra_attention, report['skipped_builds'], reports, stale,
                         report['finished_epics'], limit_holds=limit_holds, ready_to_resume=ready_to_resume,
-                        slot_waits=slot_waits, grants=grants, capacity=capacity)
+                        slot_waits=slot_waits, grants=grants, capacity=capacity, abandons=abandons)
 
         # Legacy docket: reconstruct the board from the original stalled rows.
         if all_tickets is None:
@@ -667,11 +699,13 @@ def main():
         reports = unreported(tickets, excluded | waiting | {row['id'] for row in extra_attention})
         attention.extend(extra_attention)
         finished = finished_epics(tickets)
-        work = work or bool(finished or ready_to_resume or extra_attention)
+        work = work or bool(finished or ready_to_resume or extra_attention
+                            or any(publish_wait(holds.get(row['id'], {})) for row in stale))
         slot_waits = (key for key, pickup in queued.items() if pickup == 'waiting_for_slot')
         return emit(pending, work, outside, needs_design, attention, skipped, reports, stale, finished,
                     limit_holds=limit_holds, ready_to_resume=ready_to_resume, maps=maps,
-                    slot_waits=slot_waits, grants=grants, questions=questions, capacity=capacity)
+                    slot_waits=slot_waits, grants=grants, questions=questions, capacity=capacity,
+                    abandons=abandons)
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
         print(f"go-state: {error}", file=sys.stderr)
         return 1
