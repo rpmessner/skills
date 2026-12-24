@@ -15,3 +15,9 @@
 - The dotfiles merge guard is unchanged. It still checks the pinned head.
 
 Result: pass.
+
+## Coordinator fixture fix (at the merge of 789bf7e)
+- After merging main, `verify-merge-approval/check.py` could not run: sk-xr6.84 had added a passing gates.json fixture with `timing` lines but no `base`, which this branch's rule never accepts. `6f0b4d8` gives that fixture the same base (`'f' * 40`) as the other exact fixtures. Nothing else changes.
+- Evidence: `verify-merge-approval/check.py` finds no rule breaks.
+
+Result: pass.
