@@ -89,7 +89,7 @@ class LaunchTest(unittest.TestCase):
         self.git('init', '-q', '-b', 'main', self.repo, cwd=self.root)
         self.git('-c', 'user.name=Test', '-c', 'user.email=test@example.org',
                  'commit', '-qm', 'base', '--allow-empty')
-        for name in ('hc', 'docket', 'pi', 'gh', 'agy', 'claude'):
+        for name in ('hc', 'docket', 'pi', 'gh', 'agy', 'claude', 'codex'):
             stub = self.root / name
             stub.write_text(f'#!{sys.executable}\n' + '''
 import json, os, signal, sys
@@ -160,6 +160,27 @@ elif name == 'pi' and args[0] == '--list-models':
     print(os.getenv('MODELS', f'provider model context\\n{args[-1]} example 128K'))
 elif name == 'agy' and args == ['models']:
     print(os.getenv('AGY_MODELS', 'gemini-4-neon-medium          Gemini 4 Neon (Medium)\\ngemini-4-neon-low             Gemini 4 Neon (Low)'))
+elif name == 'codex' and args[:2] == ['debug', 'models']:
+    print(json.dumps({'models': [dict(slug=slug, visibility='list') for slug in os.getenv('CODEX_MODELS', 'gpt-6-luna,gpt-6.2-sol').split(',')]}))
+elif name == 'codex' and args[-1:] == ['app-server']:
+    # A fake of Codex's hooks/list: the house hook from -c hooks.PreToolUse is listed as a session-flag hook and is
+    # trusted only when -c hooks.state carries its current hash. CODEX_NO_HOOKS=1 lists no hooks.
+    import re
+    flags = ' '.join(args[:-1])
+    command = re.search(r'command="([^"]+)"', flags)
+    trusted = re.search(r'trusted_hash="([^"]+)"', flags)
+    hash_ = 'sha256:fake-house-hook'
+    for line in sys.stdin:
+        message = json.loads(line)
+        if message.get('method') != 'hooks/list':
+            if 'id' in message:
+                print(json.dumps(dict(jsonrpc='2.0', id=message['id'], result={})), flush=True)
+            continue
+        hooks = [] if os.getenv('CODEX_NO_HOOKS') or not command else [dict(
+            command=command.group(1), source='sessionFlags', currentHash=hash_, matcher='^(Bash|apply_patch)$',
+            trustStatus='modified' if os.getenv('CODEX_UNTRUSTED') else 'trusted' if trusted and trusted.group(1) == hash_ else 'untrusted')]
+        listed = dict(cwd=message['params']['cwds'][0], hooks=hooks, warnings=[], errors=[])
+        print(json.dumps(dict(jsonrpc='2.0', id=message['id'], result=dict(data=[listed]))), flush=True)
 elif name == 'docket' and args == ['branch', '--json']:
     if 'BRANCHES' not in os.environ:
         print("error: unknown command 'branch'. Did you mean 'docket graph'?", file=sys.stderr)
@@ -4328,6 +4349,84 @@ else:
             '? for shortcuts                                  auto · Gemini 4 Neon · medium\n'))
         self.cli('fallback', 'demo-1', code=2)
         self.assertFalse((self.root/'state/dispatch/limited.json').exists())
+
+    def codex_run(self):
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        return run[run.index('codex'):]
+
+    def test_restart_in_codex_starts_guarded_codex_in_the_worktree(self):
+        self.failed_start()
+        self.assertEqual(self.cli('restart', 'demo-1', '--model', 'codex:gpt-6-luna'), 't10')
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertIn('herdr.space=demo-1-build', self.run_labels(run))
+        self.assertEqual(run[run.index('--cwd') + 1], str(self.tree))
+        codex = self.codex_run()
+        hook = str(SCRIPT.parents[3]/'pi/house-guard/codex-hook.py')
+        self.assertEqual(codex[:2], ['codex', '-c'])
+        self.assertIn(f'hooks.PreToolUse=[{{matcher="^(Bash|apply_patch)$",hooks=[{{type="command",command="{hook}",timeout=30}}]}}]', codex)
+        self.assertIn('hooks.state={"/<session-flags>/config.toml:pre_tool_use:0:0"={trusted_hash="sha256:fake-house-hook"}}', codex)
+        self.assertIn(f'projects={{"{self.tree}"={{trust_level="trusted"}}}}', codex)
+        self.assertEqual(codex[codex.index('--model'):], [
+            '--model', 'gpt-6-luna', '--sandbox', 'workspace-write', '--ask-for-approval', 'never',
+            '--cd', str(self.tree), '--add-dir', str(self.repo/'.git'), '--add-dir', str(self.repo/'builds'),
+            self.codex_prompt()])
+        self.assertNotIn('--dangerously-bypass-approvals-and-sandbox', codex)
+        self.assertNotIn('--dangerously-bypass-hook-trust', codex)
+        self.assertEqual(self.git('status', '--porcelain', cwd=self.tree), '')
+        self.assertFalse((self.tree/'.codex').exists())
+        loop_text = self.loop.read_text()
+        self.assertIn('- Restart harness: codex\n', loop_text)
+        self.assertIn('- Restart model: gpt-6-luna\n', loop_text)
+
+    def codex_prompt(self):
+        return self.codex_run()[-1]
+
+    def test_restart_in_codex_refuses_when_codex_does_not_trust_the_hook(self):
+        self.failed_start()
+        self.env['CODEX_NO_HOOKS'] = '1'
+        err = self.cli('restart', 'demo-1', '--model', 'codex:gpt-6-luna', code=2)
+        self.assertIn('refusing unguarded codex launch: codex lists 0 house hooks, expected 1', err)
+        self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
+
+        del self.env['CODEX_NO_HOOKS']
+        self.env['CODEX_UNTRUSTED'] = '1'
+        err = self.cli('restart', 'demo-1', '--model', 'codex:gpt-6-luna', code=2)
+        self.assertIn('refusing unguarded codex launch: codex did not trust the house hook (modified)', err)
+        self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
+
+    def test_codex_worker_launch_uses_guard_and_configured_effort(self):
+        worker = self.factory/'workers/writer/worker.md'
+        worker.write_text(worker.read_text().replace('type: pi', 'type: codex').replace(
+            'model: anthropic/claude-haiku-5-5', 'model: gpt-6-luna'))
+        receipt = json.loads(self.cli('worker', 'writer', 'sk-x'))
+        self.assertEqual(receipt['harness'], 'codex')
+        codex = self.codex_run()
+        self.assertIn('-c', codex)
+        self.assertIn('model_reasoning_effort="medium"', codex)
+        self.assertFalse(any(arg.startswith('projects=') for arg in codex), 'main checkout must get no trust override')
+        self.assertEqual(codex[codex.index('--model'):codex.index('--model') + 2], ['--model', 'gpt-6-luna'])
+        self.assertIn('--add-dir', codex)
+        self.assertFalse((self.repo/'.codex').exists())
+
+    def test_resume_codex_build_finds_its_session_and_resumes_it(self):
+        sid = '01a28f51-ea52-7342-a5db-5bc600bbb7cc'
+        self.prepare('--model', 'codex:gpt-6-luna')
+        self.fill()
+        self.cli('start', 'demo-1')
+        self.env['CODEX_HOME'] = str(self.root/'codex-home')
+        day = self.root/'codex-home/sessions/2026/12/23'
+        day.mkdir(parents=True)
+        (day/f'rollout-2026-12-23T12-20-43-{sid}.jsonl').write_text(json.dumps(dict(
+            type='session_meta', payload=dict(id=sid, cwd=str(self.tree)))) + '\n')
+        row = dict(address='t9', name='demo-1-build', state='finished', cwd=str(self.tree))
+        self.env.update(ADDRESS='t10', TERMINALS=json.dumps([row]),
+                        GET='{"state":"live","status":{"app":"codex","state":"idle"},"turn":0}')
+        self.log.write_text('')
+        self.assertEqual(self.cli('resume', 'demo-1'), 't10')
+        codex = self.codex_run()
+        self.assertEqual(codex[codex.index('--model'):codex.index('--model') + 2], ['--model', 'gpt-6-luna'])
+        self.assertEqual(codex[codex.index('resume'):codex.index('resume') + 2], ['resume', sid])
+        self.assertEqual(self.git('status', '--porcelain', cwd=self.tree), '')
 
     def restart_limited(self, recorded='first/model', models=''):
         self.failed_start()

@@ -195,10 +195,20 @@ def main_checkout(tree):
 def check_model(model):
     harness, name = fallback.parse(model)
     if not fallback.valid(model):
-        raise ValueError('expected --model provider/model, agy:model or claude:model')
+        raise ValueError('expected --model provider/model, agy:model, claude:model or codex:model')
     if harness == 'claude':
         if not shutil.which('claude'):
             raise ValueError(f'cannot verify model {model}: claude is not on PATH')
+        return harness, name
+    if harness == 'codex':
+        if not shutil.which('codex'):
+            raise ValueError(f'cannot verify model {model}: codex is not on PATH')
+        try:
+            listed = fallback.codex_models()
+        except (OSError, subprocess.SubprocessError, ValueError) as exc:
+            raise ValueError(f'cannot verify model {model}: codex debug models failed: {exc}') from exc
+        if name not in listed:
+            raise ValueError(f'codex lists no model {name}; choose another model')
         return harness, name
     if harness == 'agy':
         try:
