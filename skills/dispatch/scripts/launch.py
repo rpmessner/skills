@@ -943,6 +943,21 @@ def factory_event(ticket, event, **fields):
     print(f"event {ticket}: {event} at {entry['stage']}", file=sys.stderr, flush=True)
 
 
+def shell_path(path):
+    # Quote the suffix, not the tilde: the shell must still expand HOME.
+    if path == '~':
+        return path
+    if path.startswith('~/'):
+        return '~/' + shlex.quote(path[2:])
+    return shlex.quote(path)
+
+
+def brief_paths(tree, repo, report):
+    repo = loop_record.home_relative(repo)
+    return dict(worktree=loop_record.home_relative(tree), repo=repo,
+                repo_shell=shell_path(repo), report=loop_record.home_relative(report))
+
+
 def research_send_back(ticket, previous):
     """Find the review that sent back a research build whose resources are gone."""
     if previous is None or loop_record.current_stage(loop_record.parse_stage_log(previous)) != 'review':
@@ -1032,8 +1047,8 @@ def prepare(args, project, *, after_pick_granted=False, permit=None):
         harness, model_name = fallback.parse(model)
         test_model = model_name if harness == 'pi' else header.split(': ', 1)[1]
         text = template.format(tickets=', '.join(tickets), ticket=args.ticket, coordinator=coordinator,
-                               worktree=tree, branch=args.branch, repo=repo, report=report,
-                               base=base, name=args.name, model=test_model)
+                               branch=args.branch, base=base, name=args.name, model=test_model,
+                               **brief_paths(tree, repo, report))
         fields.update({'Harness': harness, 'Model': model_name, 'Brief': brief, 'Report': report, 'Fix rounds': 0})
         if not args.model:
             fields['Model policy'] = 'complex' if args.complex else 'default'
@@ -1046,8 +1061,7 @@ def prepare(args, project, *, after_pick_granted=False, permit=None):
             record.seek(0)
             record.truncate()
         record.write(f'# Loop: {args.ticket}\n\n')
-        for key, value in fields.items():
-            record.write(f'- {key}: {value}\n')
+        record.write(loop_record.format_fields(fields))
         if args.self:
             for line in design:
                 note(record, 'Design', line)
@@ -1322,9 +1336,10 @@ def prepare_round(ticket, source=None):
         harness = fields.get('Harness', 'pi')
         test_model = fields['Model'] if harness == 'pi' else header.split(': ', 1)[1]
         body = template.format(ticket=ticket, tickets=', '.join(fields['Tickets'].split()),
-                               coordinator=coordinator, worktree=fields['Worktree'], branch=fields['Branch'],
-                               repo=Path.cwd(), report=report, previous_report=fields['Report'],
-                               base=fields['Base SHA'], name=fields['Build name'], model=test_model)
+                               coordinator=coordinator, branch=fields['Branch'],
+                               previous_report=loop_record.home_relative(fields['Report']),
+                               base=fields['Base SHA'], name=fields['Build name'], model=test_model,
+                               **brief_paths(fields['Worktree'], Path.cwd(), report))
         if source:
             # The loop's Design lines are the one source of the pick; a fills file may not carry another.
             body = render(body, source, previous, design=fields['Design'] or None)
@@ -1335,7 +1350,7 @@ def prepare_round(ticket, source=None):
         kept = re.sub(r'^- (?:Coordinator|Coordinator scope|Brief|Report|Fix rounds|Round HEAD|Launch|'
                       r'Terminal|Previous terminal): .*\n?', '', text, flags=re.M)
         updates['Previous terminal'] = fields['Terminal'].split()[0]
-        updated = kept.rstrip('\n') + '\n' + ''.join(f'- {key}: {value}\n' for key, value in updates.items())
+        updated = loop_record.shorten_path_lines(kept.rstrip('\n') + '\n') + loop_record.format_fields(updates)
         original = Path(record.name).read_bytes()
         with brief.open('x') as file:
             file.write(body)
@@ -1437,13 +1452,16 @@ def adopt(ticket, source, model=None):
         harness, model_name = fallback.parse(model)
         test_model = model_name if harness == 'pi' else header.split(': ', 1)[1]
         base = fields['Base SHA']
+        paths = brief_paths(tree, Path.cwd(), report)
         filled = render(template.format(tickets=', '.join(tickets), ticket=ticket, coordinator=fields['Coordinator'],
-                                        worktree=tree, branch=fields['Branch'], repo=Path.cwd(), report=report,
-                                        base=base, name=fields['Build name'], model=test_model), source)
+                                        branch=fields['Branch'], base=base, name=fields['Build name'],
+                                        model=test_model, **paths), source)
         # The worktree already holds the coordinator's commits and edits; start checks HEAD against Adopted HEAD.
+        tree_arg = shell_path(paths['worktree'])
         wip = (f'## Worktree state\nThe worktree already holds the coordinator\'s work in progress: commits after {base} '
                f'(if any) and uncommitted changes (if any). Review them before you build on them, and keep them '
-               f'unless your tickets say otherwise. Check with `git -C {tree} log {base}..HEAD` and `git -C {tree} status`.\n')
+               f'unless your tickets say otherwise. Check with `git -C {tree_arg} log {base}..HEAD` '
+               f'and `git -C {tree_arg} status`.\n')
         with brief.open('x') as file:
             file.write(filled.rstrip('\n') + '\n\n' + wip)
         kept = re.sub(r'^- Author: coordinator\n', '', text, flags=re.M)
@@ -1452,7 +1470,7 @@ def adopt(ticket, source, model=None):
                    'Fix rounds': 0, 'Adopted HEAD': head}
         if not explicit:
             updates['Model policy'] = 'default'
-        rewrite(record, kept + ''.join(f'- {key}: {value}\n' for key, value in updates.items()))
+        rewrite(record, loop_record.shorten_path_lines(kept) + loop_record.format_fields(updates))
         print(brief)
 
 
@@ -3099,12 +3117,13 @@ def main():
                 head = loop_record.read(args.ticket, document(args.ticket, 'loop').read_text()).get('Round HEAD')
             except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
                 head = None
+            evidence = loop_record.home_relative(brief)
             if args.sent_back:
                 factory_step(args.ticket, 'round sent back', reason='review sent the work back to build',
-                             evidence=str(brief), head=head, review=('sent-back', brief))
+                             evidence=evidence, head=head, review=('sent-back', evidence))
             else:
-                factory_step(args.ticket, 'round', reason='review findings sent as a fix round', evidence=str(brief),
-                             head=head, review=('findings', brief))
+                factory_step(args.ticket, 'round', reason='review findings sent as a fix round',
+                             evidence=evidence, head=head, review=('findings', evidence))
 
         if not args.source:
             print(brief)

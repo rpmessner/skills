@@ -36,7 +36,7 @@ class GoStateTest(unittest.TestCase):
                    reviewed=(), limits=None, preparations=(), capacity=None, read_grants=False,
                    report_time=None, report_name='report-r2.md', review_files=(), publishing=(),
                    live_builds=(), live_report_times=None, loop_addresses=None, hc_failure=None,
-                   instructions=()):
+                   instructions=(), home_paths=False):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         subprocess.run(['git', 'init', '-q', temp.name], check=True)
@@ -58,8 +58,10 @@ class GoStateTest(unittest.TestCase):
             brief = folder / 'brief.md'
             if state != 'missing brief':
                 brief.write_text('<<FILL: Goal>>\n' if state == 'unfilled' else '## Goal\nRun the build.\n')
+            tree_path = f'~/worktrees/{key}' if home_paths else tree
+            brief_path = f'~/builds/{key}/brief.md' if home_paths else brief
             (folder / 'loop.md').write_text(
-                f'- Tickets: {key}\n- Worktree: {tree}\n- Brief: {brief}\n'
+                f'- Tickets: {key}\n- Worktree: {tree_path}\n- Brief: {brief_path}\n'
                 + ('- Launch: started\n- Terminal: t0\n' if state == 'launched' else ''))
         terminals = []
         for key, status, current in builds:
@@ -67,8 +69,9 @@ class GoStateTest(unittest.TestCase):
             folder.mkdir(parents=True)
             address = f't{len(terminals)}'
             terminals.append({'address': address, 'state': 'live', 'status': status})
+            path = f'~/builds/{key}' if home_paths else folder
             (folder / 'loop.md').write_text(
-                f'- Branch: fix/{key}\n- Terminal: {address}\n- Report: {folder}/{report_name}\n')
+                f'- Branch: fix/{key}\n- Terminal: {address}\n- Report: {path}/{report_name}\n')
             report = folder / (report_name if current else 'report.md')
             report.touch()
             if report_time is not None:
@@ -76,7 +79,7 @@ class GoStateTest(unittest.TestCase):
             with (folder / 'loop.md').open('a') as loop:
                 for ticket_id, name in reviewed:
                     if ticket_id == key:
-                        loop.write(f'- Reviewed: {folder}/{name} at 2026-12-17T01:00:00Z\n')
+                        loop.write(f'- Reviewed: {path}/{name} at 2026-12-17T01:00:00Z\n')
         for key, name, modified, text in review_files:
             review = root / 'builds' / key / name
             review.write_text(text)
@@ -783,12 +786,16 @@ else:
         self.assertNotIn('send_back', out)
 
     def test_legacy_board_skips_only_exact_current_review(self):
-        result, out = self.run_script(
-            [ticket(key, 'in_progress') for key in ('a-1', 'a-2')],
-            builds=[('a-1', 'done', True), ('a-2', 'idle', True)],
-            reviewed=[('a-1', 'report.md'), ('a-1', 'report-r2.md'), ('a-2', 'report-r2.md.old')])
-        self.assertEqual(result.returncode, 4, result.stderr)
-        self.assertEqual([row['id'] for row in out['unreported']], ['a-2'])
+        for home_paths in (False, True):
+            with self.subTest(home_paths=home_paths):
+                result, out = self.run_script(
+                    [ticket(key, 'in_progress') for key in ('a-1', 'a-2')],
+                    builds=[('a-1', 'done', True), ('a-2', 'idle', True)],
+                    reviewed=[('a-1', 'report.md'), ('a-1', 'report-r2.md'), ('a-2', 'report-r2.md.old')],
+                    home_paths=home_paths)
+                self.assertEqual(result.returncode, 4, result.stderr)
+                self.assertEqual([row['id'] for row in out['unreported']], ['a-2'])
+                self.assertEqual(out['unreported'][0]['report'], str(self.root/'builds/a-2/report-r2.md'))
 
     def test_closed_children_do_not_hide_open_descendants(self):
         result, out = self.run_script([
@@ -874,12 +881,12 @@ else:
         ids = [key for key, _ in preparations] + ['a-6']  # No loop for a-6.
         stalled = [{'id': key, 'accounted': {'kind': 'waiting_for_slot', 'why': 'limit_reached'}}
                    for key in ids]
-        for summary in (None, board):
-            with self.subTest(modern_board=summary is not None):
+        for summary, home_paths in ((None, False), (None, True), (board, False), (board, True)):
+            with self.subTest(modern_board=summary is not None, home_paths=home_paths):
                 result, out = self.run_script(
                     [ticket(key, 'open', go=GO) for key in ids], queued=ids if summary is None else None,
                     pickup=dict.fromkeys(ids, 'waiting_for_slot'), stalled=stalled, board=summary,
-                    preparations=preparations)
+                    preparations=preparations, home_paths=home_paths)
                 self.assertEqual(result.returncode, 4, result.stderr)
                 self.assertEqual(out['board'], 'empty')
                 self.assertEqual(out.get('waiting_for_slot'), [

@@ -79,7 +79,7 @@ class LaunchTest(unittest.TestCase):
         self.log = self.root / 'calls'
         self.log.touch()
         self.env = dict(os.environ, PATH=f'{self.root}:{os.environ["PATH"]}',
-                        HOME=temp.name, XDG_CONFIG_HOME=temp.name, XDG_DATA_HOME=temp.name,
+                        HOME=str(self.root), XDG_CONFIG_HOME=temp.name, XDG_DATA_HOME=temp.name,
                         XDG_STATE_HOME=str(self.root/'state'), DISPATCH_SWITCH_WAIT='0',
                         LOG=str(self.log), HC_TERMINAL_ID='t75', STAGES=str(self.root/'stages.json'))
         # Each test edits its own copy of the factory; the real one is never touched.
@@ -620,7 +620,8 @@ else:
         brief = self.docs/'brief-r2.md'
         after = brief.read_text()
         self.assertIn('## This round\nFix the gate.', after)
-        self.assertIn(str(self.docs/'report-r2.md'), after)
+        self.assertIn('- Report: ~/ticket repo/builds/demo-1/report-r2.md\n', after)
+        self.assertNotIn(str(self.root), self.loop.read_text())
         self.assertEqual(after.split('## Read first')[1], before.split('## Read first')[1])
         self.assertEqual(after.split('## Goal')[1].split('## This round')[0],
                          before.split('## Goal')[1].split('## Read first')[0])
@@ -725,7 +726,7 @@ else:
         self.assertEqual([c for c in self.calls if c[:2] in (['hc', 'send'], ['hc', 'run'])],
                          [['hc', 'send', 't9', self.prompt(self.brief)]])
         loop = self.loop.read_text()
-        for line in ('Terminal: t9', 'Fix rounds: 1', f'Report: {self.docs}/report-r2.md',
+        for line in ('Terminal: t9', 'Fix rounds: 1', 'Report: ~/ticket repo/builds/demo-1/report-r2.md',
                      'Startup: state=live status=working turn=4'):
             self.assertIn(f'- {line}\n', loop)
 
@@ -766,8 +767,8 @@ else:
         self.assertEqual(self.cli('round', 'demo-1'), str(self.brief))
         text = self.brief.read_text()
         self.assertIn('- Coordinator: Herdr terminal t76\n', text)
-        self.assertIn(f'## Read first\n- {self.docs}/report.md', text)
-        self.assertIn(str(self.docs/'report-r2.md'), text)
+        self.assertIn('## Read first\n- ~/ticket repo/builds/demo-1/report.md', text)
+        self.assertIn('- Report: ~/ticket repo/builds/demo-1/report-r2.md\n', text)
         self.assertIn('## This round\n<<FILL: This round>>', text)
         self.fill_from(dict(self.sections(), Design=NONE))
         self.assertEqual(self.cli('start', 'demo-1'), 't10')
@@ -784,7 +785,7 @@ else:
         (self.docs/'report-r2.md').write_text('second report')
         self.env.update(BRIEF_SUFFIX='-r3', REPORT_SUFFIX='-r3', TERMINALS='[]')
         third = Path(self.cli('round', 'demo-1'))
-        self.assertIn(str(self.docs/'report-r2.md'), third.read_text())
+        self.assertIn('- ~/ticket repo/builds/demo-1/report-r2.md\n', third.read_text())
         loop = self.loop.read_text()
         self.assertEqual(re.findall('^- Previous terminal: (.*)$', loop, re.M), ['t10'])
         self.assertIn('- Fix rounds: 2\n', loop)
@@ -2420,8 +2421,9 @@ else:
         self.assertTrue(any(str(next_brief) in arg for arg in run))
         self.assertEqual((self.brief.read_bytes(), earlier_report.read_bytes()), before)
         loop = self.loop.read_text()
-        self.assertIn(f'- Brief: {next_brief}\n', loop)
-        self.assertIn(f'- Report: {self.docs / "report-r2.md"}\n', loop)
+        self.assertIn('- Brief: ~/ticket repo/builds/demo-1/brief-r2.md\n', loop)
+        self.assertIn('- Report: ~/ticket repo/builds/demo-1/report-r2.md\n', loop)
+        self.assertNotIn(str(self.root), next_brief.read_text())
 
     def test_brief_refuses_when_docket_names_an_existing_document(self):
         # Guard: if docket ever hands back a name already on disk, nothing is written.
@@ -2496,7 +2498,7 @@ else:
     def test_design_round_brief_names_evidence_path(self):
         self.prepare()
         text = self.brief.read_text()
-        self.assertIn(f'- Main checkout (ticket repo): {self.repo}\n', text)
+        self.assertIn('- Main checkout (ticket repo): ~/ticket repo\n', text)
         self.assertIn('`<main checkout>/builds/<ticket>/evidence/design-pack.md`', self.worker_body())
         self.assertNotIn('under <main checkout>/builds/<ticket>/ ', self.worker_body())
 
@@ -3763,7 +3765,17 @@ else:
         target = self.root / 'another folder'
         self.prepare('--worktree', target)
         self.assertEqual(self.git('branch', '--show-current', cwd=target), 'feat/demo-1-launch')
-        self.assertIn(str(target), self.loop.read_text())
+        self.assertIn('- Worktree: ~/another folder\n', self.loop.read_text())
+
+    def test_explicit_worktree_outside_home_keeps_its_absolute_path(self):
+        home = self.root / 'home'
+        home.mkdir()
+        self.env['HOME'] = str(home)
+        target = self.root / 'another folder'
+        self.prepare('--worktree', target)
+        self.assertEqual(self.git('branch', '--show-current', cwd=target), 'feat/demo-1-launch')
+        self.assertIn(f'- Worktree: {target}\n', self.loop.read_text())
+        self.assertIn(f'- Worktree: {target} on feat/demo-1-launch\n', self.brief.read_text())
 
     def test_shared_loop_cannot_append_to_another_file(self):
         self.prepare()
@@ -3816,8 +3828,8 @@ else:
             code_repo=str(code), work_branch='work', default_branch='main')))
         self.tree = code.parent/'code-worktrees'/'demo-1-build'
         self.assertEqual(self.prepare(), str(self.brief))
-        self.assertIn(str(self.tree), self.loop.read_text())
-        self.assertIn(str(self.repo), self.brief.read_text())
+        self.assertIn('- Worktree: ~/src/code-worktrees/demo-1-build\n', self.loop.read_text())
+        self.assertIn('- Main checkout (ticket repo): ~/ticket repo\n', self.brief.read_text())
         self.assertFalse(self.git('branch', '--list', 'feat/*'))
         self.assertEqual(self.git('rev-parse', 'feat/demo-1-launch', cwd=code),
                          self.git('rev-parse', 'origin/work', cwd=code))
@@ -3867,6 +3879,39 @@ else:
         self.git('worktree', 'add', '-qb', 'other', self.tree)
         self.assertIn('main checkout', self.prepare(cwd=self.tree, code=2))
 
+    def test_launch_keeps_tracked_build_records_free_of_the_home_prefix(self):
+        self.prepare()
+        # The checker looks at tracked records, including locally rewritten ones.
+        self.git('add', self.brief, self.loop)
+        text = self.brief.read_text()
+        self.assertIn('- Worktree: ~/ticket repo-worktrees/demo-1-build on feat/demo-1-launch\n', text)
+        self.assertIn('- Main checkout (ticket repo): ~/ticket repo\n', text)
+        self.assertIn('- Report: ~/ticket repo/builds/demo-1/report.md\n', text)
+        cd = re.search(r'\((cd .+?) && python3 ', text)[1]
+        self.assertEqual(subprocess.check_output(['sh', '-ec', cd + ' && pwd'],
+                                                 cwd=self.tree, env=self.env, text=True).strip(), str(self.repo))
+        self.fill()
+        self.cli('start', 'demo-1')
+        loop = self.loop.read_text()
+        self.assertNotIn(str(self.root), self.brief.read_text())
+        self.assertNotIn(str(self.root), loop)
+        self.assertIn('- Worktree: ~/ticket repo-worktrees/demo-1-build\n', loop)
+        self.assertIn('- Brief: ~/ticket repo/builds/demo-1/brief.md\n', loop)
+        self.assertIn('- Report: ~/ticket repo/builds/demo-1/report.md\n', loop)
+        # A minimal house checkout lets the real gate run without upstream clones.
+        source = SCRIPT.parents[3]
+        (self.repo / 'scripts').mkdir()
+        for name in ('check.py', 'check_factory.py', 'house_toml.py'):
+            shutil.copy(source / 'scripts' / name, self.repo / 'scripts')
+        shutil.copytree(self.factory, self.repo / 'factory')
+        shutil.copytree(source / '.factory', self.repo / '.factory')
+        (self.repo / 'skills').mkdir()
+        (self.repo / 'catalog.toml').write_text('')
+        (self.repo / 'README.md').write_text('# Scratch skills\n')
+        check = subprocess.run([sys.executable, 'scripts/check.py'], cwd=self.repo, env=self.env,
+                               capture_output=True, text=True)
+        self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+
     def test_prepare(self):
         self.assertEqual(self.prepare(), str(self.brief))
         self.assertEqual(self.git('branch', '--show-current', cwd=self.tree), 'feat/demo-1-launch')
@@ -3875,16 +3920,16 @@ else:
         self.assertIn('beyond the Design section, stop', self.worker_body())
         self.assertNotIn('beyond the Design section, stop', text)
         done = text.split('## Done when')[1].split('## Report back')[0]
-        self.assertIn(f'cd "{self.repo}"', done)
+        self.assertIn("cd ~/'ticket repo'", done)
         self.assertIn('closeout.py gate demo-1 --gate', done)
         for rule in ('hc kill', 'guard refuses', 'docket hold', '--tools read --no-mcp --no-skills'):
             self.assertIn(rule, self.worker_body())
             self.assertNotIn(rule, text)
         for item in ('- Coordinator: Herdr terminal t75\n', '<<FILL: Goal>>', '- Test-session model: anthropic/claude-haiku-5-5\n',
-                     str(self.repo), str(self.tree), str(self.docs / 'report.md'), self.git('rev-parse', 'HEAD')):
+                     '~/ticket repo', '~/ticket repo-worktrees/demo-1-build', '~/ticket repo/builds/demo-1/report.md', self.git('rev-parse', 'HEAD')):
             self.assertIn(item, text)
         self.assertNotIn('{model}', text)
-        for item in ('anthropic/claude-haiku-5-5', 'demo-1-build', 'feat/demo-1-launch', str(self.brief),
+        for item in ('anthropic/claude-haiku-5-5', 'demo-1-build', 'feat/demo-1-launch', '~/ticket repo/builds/demo-1/brief.md',
                      'Fix rounds: 0', self.git('rev-parse', 'HEAD')):
             self.assertIn(item, self.loop.read_text())
 
@@ -4077,7 +4122,7 @@ else:
         self.assertTrue((self.tree / '.agents' / 'hooks.json').is_file())
         self.assertEqual(self.git('status', '--porcelain', cwd=self.tree), '')
         self.assertIn('- Fix rounds: 1\n', self.loop.read_text())
-        self.assertIn('- Report: ' + str(self.docs/'report-r2.md'), self.loop.read_text())
+        self.assertIn('- Report: ~/ticket repo/builds/demo-1/report-r2.md', self.loop.read_text())
 
     def test_agy_round_closes_quota_menu_with_escape_before_send(self):
         template = (SCRIPT.parents[1]/'brief-template.md').read_text()
@@ -4967,7 +5012,7 @@ else:
         entry = entries[0]
         entry.pop('at')
         self.assertEqual(entry, dict(kind='check', check='review', head=head, result='findings',
-                                     stage='review', foreman='t76', evidence=str(self.docs/'brief-r2.md')))
+                                     stage='review', foreman='t76', evidence='~/ticket repo/builds/demo-1/brief-r2.md'))
 
     def test_sent_back_round_returns_from_review_to_build(self):
         self.live_build('idle')
@@ -4979,12 +5024,13 @@ else:
         self.cli('round', 'demo-1', '--sent-back', '--from', source)
         self.assertEqual(self.stages()[-2:], [('build', 'review', 'allowed'), ('review', 'build', 'allowed')])
         self.assertEqual(self.docket_stage(), 'build')
+        self.assertIn('"evidence": "~/ticket repo/builds/demo-1/brief-r2.md"', self.loop.read_text())
         checks = [e for e in self.logged() if e['kind'] == 'check']
         self.assertEqual(len(checks), 1)
         entry = checks[0]
         entry.pop('at')
         self.assertEqual(entry, dict(kind='check', check='review', head=head, result='sent-back',
-                                     stage='review', foreman='t76', evidence=str(self.docs/'brief-r2.md')))
+                                     stage='review', foreman='t76', evidence='~/ticket repo/builds/demo-1/brief-r2.md'))
 
     def test_sent_back_round_waits_in_review_until_its_grant(self):
         self.live_build('idle')

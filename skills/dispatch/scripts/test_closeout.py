@@ -1983,7 +1983,7 @@ No'''
         self.launch('fill', 'x-1', '--from', source)
         self.assertNotIn('<<FILL:', Path(next_brief).read_text())
         self.assertEqual(brief.read_text(), NONVISUAL)
-        self.assertIn(f'- Report: {self.docs}/report-r3.md', loop.read_text())
+        self.assertIn('- Report: ~/demo/builds/x-1/report-r3.md', loop.read_text())
 
     def test_report_must_belong_to_ticket(self):
         loop = self.docs/'loop.md'
@@ -2015,7 +2015,7 @@ No'''
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertTrue(json.loads(result.stdout)['valid'])
         self.git(self.repo, 'restore', '--staged', 'builds')
-        self.assertIn(f'- Report: {corrected}', (self.docs/'loop.md').read_text())
+        self.assertIn('- Report: ~/demo/builds/x-1/report-r2.md', (self.docs/'loop.md').read_text())
         self.launch('review-start', 'x-1')
         self.cli(*PUBLISH, '--gate', 'docket check')
         self.assertEqual((self.tree/'builds/x-1/report-r2.md').read_text(), 'second')
@@ -2427,7 +2427,7 @@ No'''
             self.assertIn('failed at push', self.publish(code=1))
             self.assertEqual(unreported(self.report), [])
         self.assertEqual(loop.read_text().count('- Reviewed: '), 1)
-        self.assertIn(f'- Reviewed: {self.report} at ', loop.read_text())
+        self.assertIn('- Reviewed: ~/demo/builds/x-1/report.md at ', loop.read_text())
 
         self.terms.write_text('[]')
         Path(self.launch('round', 'x-1')).write_text(NONVISUAL)
@@ -3336,7 +3336,7 @@ fi
         self.assertEqual(self.tip, self.git(self.tree, 'rev-parse', 'HEAD'))
         self.assertEqual('', self.git(self.tree, 'status', '--short'))
         self.assertEqual(self.worktrees, self.git(self.repo, 'worktree', 'list', '--porcelain'))
-        self.assertIn(f'- Report: {self.docs}/report-r2.md', (self.docs/'loop.md').read_text())
+        self.assertIn('- Report: ~/demo/builds/x-1/report-r2.md\n', (self.docs/'loop.md').read_text())
         return (self.docs/'brief-r2.md').read_text()
 
     def test_tip_merge_conflict_aborts_and_sends_git_output(self):

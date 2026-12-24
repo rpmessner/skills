@@ -38,4 +38,4 @@ Agy test-session model: google-ai-ultra/gemini-4-neon
 
 ## Done when
 <<FILL: Done when>>
-- After the final commit, record the listed gates for the paths you touched: `(cd "{repo}" && python3 ~/dev/utils/skills/skills/dispatch/scripts/closeout.py gate {ticket} --gate '<command>')`. Repeat `--gate` in order, one per command, no secrets. It runs in {worktree}. Report the exact command list and passing HEAD. If a gate fails, fix it and repeat at the new HEAD.
+- After the final commit, record the listed gates for the paths you touched: `(cd {repo_shell} && python3 ~/dev/utils/skills/skills/dispatch/scripts/closeout.py gate {ticket} --gate '<command>')`. Repeat `--gate` in order, one per command, no secrets. It runs in {worktree}. Report the exact command list and passing HEAD. If a gate fails, fix it and repeat at the new HEAD.
