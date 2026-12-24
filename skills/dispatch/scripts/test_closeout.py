@@ -4674,6 +4674,46 @@ class FactoryStageTest(CloseoutTest):
         self.assertEqual(self.stages()[-1][:2], ('prepare', 'build'))
         self.assertFalse(self.git(self.remote, 'branch', '--list', 'feat/demo'))
 
+    def log_by_hand(self, *args):
+        subprocess.run([sys.executable, SCRIPT.with_name('loop_record.py'), 'event', 'x-1', *args],
+                       cwd=self.repo, env=self.env, check=True, capture_output=True)
+
+    def test_publish_refuses_an_open_hold_and_names_the_recovery(self):
+        self.prepare('--self')
+        self.launch('review-start', 'x-1')
+        row = len(self.stage_log()) + 1
+        self.log_by_hand('hold', '--cause', 'owner', '--state', 'review', '--fact', 'waits on docket', '--foreman', 't9')
+        before = self.stage_log()
+        out = self.cli(*PUBLISH, '--gate', 'true', code=2)
+        self.assertIn(f'open hold at Stage log row {row} (held at review)', out)
+        self.assertIn('event x-1 recovery --outcome resume --resume-at review', out)
+        self.assertEqual(self.stage_log(), before)
+        self.assertEqual(self.stages()[-1][1], 'review')
+        self.assertFalse(self.git(self.remote, 'branch', '--list', 'feat/demo'))
+
+    def test_publish_goes_ahead_once_the_recovery_is_logged(self):
+        self.prepare('--self')
+        self.launch('review-start', 'x-1')
+        self.log_by_hand('hold', '--cause', 'owner', '--state', 'review', '--fact', 'waits on docket', '--foreman', 't9')
+        self.cli(*PUBLISH, '--gate', 'true', code=2)
+        self.log_by_hand('recovery', '--outcome', 'resume', '--resume-at', 'review', '--reason', 'docket reads ~/ now',
+                         '--evidence', 'docket show x-1', '--foreman', 't9')
+        self.cli(*PUBLISH, '--gate', 'true')
+        self.assertIn(('review', 'publish', 'allowed'), self.stages())
+        self.assertTrue(self.git(self.remote, 'rev-parse', 'feat/demo'))
+
+    def test_publish_refuses_a_legacy_hold_row_without_cause(self):
+        self.prepare('--self')
+        self.launch('review-start', 'x-1')
+        legacy = dict(at='2026-12-22T18:54:00Z', kind='event', event='hold', stage='review', foreman='t9',
+                      reason='installed docket predates docket-nwi.42', evidence='builds/x-1/review.md Risk')
+        with (self.docs/'loop.md').open('a') as record:
+            record.write('- Stage log: ' + json.dumps(legacy) + '\n')
+        out = self.cli(*PUBLISH, '--gate', 'true', code=2)
+        self.assertIn('event x-1 recovery --outcome resume --resume-at review', out)
+        self.assertEqual(self.stages()[-1][1], 'review')
+        self.assertFalse(self.git(self.remote, 'branch', '--list', 'feat/demo'))
+
     def test_publish_pins_the_pull_and_its_target_base_on_the_merge_approval_row(self):
         self.prepare('--self')
         self.launch('review-start', 'x-1')
