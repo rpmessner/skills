@@ -499,7 +499,8 @@ x-runner:
     # '*' includes interrupts but excludes the initial and end states.
     - from: "*"
       event: abandoned
-      source: owner
+      source: owner # Accepted typed record from `docket instruction list --json`.
+      guard: pending_abandon_for_current_build # Same ticket and current brief/terminal; not already handled.
       to: abandoned
       effects:
         - log_end
@@ -601,6 +602,10 @@ x-house:
         model: anthropic/claude-opus-5-5
       - harness: pi
         model: openai-codex/gpt-6.2-sol
+      - harness: claude
+        model: claude-haiku-5-5
+      - harness: claude
+        model: claude-sonnet-5-5
     complexSlice:
       harness: pi
       model: anthropic/claude-opus-5-5

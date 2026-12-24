@@ -89,7 +89,7 @@ class LaunchTest(unittest.TestCase):
         self.git('init', '-q', '-b', 'main', self.repo, cwd=self.root)
         self.git('-c', 'user.name=Test', '-c', 'user.email=test@example.org',
                  'commit', '-qm', 'base', '--allow-empty')
-        for name in ('hc', 'docket', 'pi', 'gh', 'agy'):
+        for name in ('hc', 'docket', 'pi', 'gh', 'agy', 'claude'):
             stub = self.root / name
             stub.write_text(f'#!{sys.executable}\n' + '''
 import json, os, signal, sys
@@ -412,7 +412,7 @@ else:
                                 capture_output=True, text=True, timeout=10)
         self.calls = [json.loads(line) for line in self.log.read_text().splitlines()]
         self.assertEqual(result.returncode, code, result.stderr)
-        self.stdout = result.stdout
+        self.stdout, self.stderr = result.stdout, result.stderr
         return result.stdout.strip() if not code else result.stderr
 
     def test_worker_launches_reviewer_as_caller_child(self):
@@ -491,6 +491,17 @@ else:
         hooks = json.loads((self.repo/'.agents/hooks.json').read_text())
         command = hooks['house-guard']['PreToolUse'][0]['hooks'][0]['command']
         self.assertEqual(command, str(SCRIPT.parents[3]/'pi/house-guard/agy-hook.py'))
+
+    def test_claude_worker_launch_uses_auto_mode_and_configured_effort(self):
+        worker = self.factory/'workers/writer/worker.md'
+        worker.write_text(worker.read_text().replace('type: pi', 'type: claude').replace(
+            'model: anthropic/claude-haiku-5-5', 'model: claude-haiku-5-5'))
+        receipt = json.loads(self.cli('worker', 'writer', 'sk-x'))
+        self.assertEqual(receipt['harness'], 'claude')
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertEqual(run[run.index('claude'):-1], ['claude', '--model', 'claude-haiku-5-5',
+                                                       '--permission-mode', 'auto', '--effort', 'medium'])
+        self.assertFalse((self.repo/'.agents/hooks.json').exists())
 
     def test_worker_refuses_to_overwrite_local_agy_hooks(self):
         self.set_writer_to_agy()
@@ -1088,6 +1099,50 @@ else:
         self.assertIn('demo-1 t9 openai-codex/gpt-6.3-astra -> anthropic/claude-opus-5-5: Error: 429 Too Many Requests', self.loop.read_text())
         self.assertIn('- Fallback model: anthropic/claude-opus-5-5', self.loop.read_text())
 
+    def test_fallback_limit_cleared_continues_live_pi_on_current_model(self):
+        self.limited_build()
+        self.env['MODELS'] = 'openai-codex gpt-6.3-astra 128K'
+        self.env['GET'] = json.dumps(dict(json.loads(self.env['GET']), status_ms=946684800000))
+        self.env['SCREEN'] = ('Error: 429 Too Many Requests\n───── /tmp ─\n─────\n'
+                              'Current model: openai-codex/gpt-6.3-astra')
+        self.cli('fallback', 'demo-1', code=2)  # It already tried once; no alternate model was listed.
+        self.cli('reset-limit', 'openai-codex/gpt-6.3-astra')
+        self.log.write_text('')
+        self.cli('fallback', 'demo-1')
+        self.assertEqual(self.typed_commands(), [])
+        self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
+        send, = [c for c in self.calls if c[:2] == ['hc', 'send']]
+        redeem, = [c for c in self.calls if c[:3] == ['docket', 'slot', 'redeem']]
+        self.assertLess(self.calls.index(redeem), self.calls.index(send))
+        self.assertEqual(send[2:], ['t9', 'Continue the interrupted build from where you stopped. Follow the same brief.'])
+        self.assertEqual(self.events(), [('recovery', 'build')])
+        self.assertIn('usage limit cleared for openai-codex/gpt-6.3-astra', self.loop.read_text())
+        self.set_builder('pi', 'openai-codex/gpt-6.3-astra')
+        self.env.update(READY='[{"id":"demo-2","pickup":"unclaimed"}]', CAPACITY='{"running":0,"next":["demo-2"]}')
+        self.cli('prepare', 'demo-2', '--name', 'demo-2-next', '--branch', 'feat/next')
+        self.assertIn('- Model: openai-codex/gpt-6.3-astra\n', (self.repo/'builds/demo-2/loop.md').read_text())
+        self.assertIn('already attempted', self.cli('fallback', 'demo-1', code=2))
+        self.assertEqual(sum(c[:2] == ['hc', 'send'] for c in self.calls), 1)
+
+    def test_fallback_limit_cleared_can_mark_a_fresh_native_error(self):
+        self.limited_build()
+        self.cli('reset-limit', 'openai-codex/gpt-6.3-astra')
+        self.native('error', '429 Too Many Requests')
+        self.env['GET'] = json.dumps(dict(json.loads(self.env['GET']), status_ms=4070908800000))
+        self.cli('fallback', 'demo-1')
+        self.assertEqual(self.typed_texts(), ['/model anthropic/claude-opus-5-5', '/bifrost pin'])
+        self.assertEqual(self.events(), [('fallback', 'build')])
+
+    def test_fallback_limit_cleared_refuses_undated_error(self):
+        self.limited_build()
+        self.cli('reset-limit', 'openai-codex/gpt-6.3-astra')
+        marks = self.root/'state/dispatch/limited.json'
+        before = marks.read_text()
+        self.assertIn('cannot date the limit error on openai-codex/gpt-6.3-astra relative to its reset',
+                      self.cli('fallback', 'demo-1', code=2))
+        self.assertEqual(marks.read_text(), before)
+        self.assertFalse(any(c[:2] in (['hc', 'run'], ['hc', 'send'], ['hc', 'keys']) for c in self.calls))
+
     def finished_pi_build_with_saved_error(self, error, *, startup=False):
         self.env['MODELS'] = GPT_LISTING
         self.prepare('--model', 'anthropic/claude-opus-5-5')
@@ -1108,7 +1163,7 @@ else:
         sdir.mkdir(parents=True)
         self.pi_session = sdir/'2026-12-19T00-00-00-000Z_saved-pi-session.jsonl'
         entries = [dict(type='session', version=3, id='saved-pi-session', cwd=str(self.tree)),
-                   dict(type='message', id='error-msg', parentId=None,
+                   dict(type='message', id='error-msg', parentId=None, timestamp='2000-01-01T00:00:00.000Z',
                         message=dict(role='assistant', stopReason='error', errorMessage=error,
                                      provider='anthropic', model='claude-opus-5-5'))]
         self.pi_session.write_text(''.join(json.dumps(entry) + '\n' for entry in entries))
@@ -1145,6 +1200,37 @@ else:
         self.assertEqual(set(marks), {'anthropic/claude-haiku-5-5', 'anthropic/claude-sonnet-5-5',
                                       'anthropic/claude-opus-5-5'})
         self.assertTrue(all(mark['until'] is None for mark in marks.values()))
+
+    def test_fallback_limit_cleared_reopens_saved_pi_session_on_current_model(self):
+        model = 'anthropic/claude-opus-5-5'
+        self.finished_pi_build_with_saved_error(CREDIT_ERROR, startup=True)
+        self.cli('reset-limit', model)
+        marks = self.root/'state/dispatch/limited.json'
+        before = marks.read_text()
+        self.cli('fallback', 'demo-1')
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertIn('docket.launch=42', run)
+        self.assertEqual(run[run.index('pi'):], ['pi', '--model', model, '--session', 'saved-pi-session',
+                                                'Continue the interrupted build from where you stopped. Follow the same brief.'])
+        self.assertFalse(any(c[:2] in (['hc', 'send'], ['hc', 'keys']) for c in self.calls))
+        self.assertEqual(marks.read_text(), before)
+        self.assertIn('- Previous terminal: t9\n- Terminal: t10\n', self.loop.read_text())
+        self.assertIn(f'usage limit cleared for {model}', self.loop.read_text())
+        self.assertEqual(self.events(), [('recovery', 'prepare')])
+        self.assertEqual(self.docket_stage(), 'build')
+
+    def test_fallback_limit_cleared_does_not_renew_old_error_on_reopen(self):
+        model = 'anthropic/claude-opus-5-5'
+        self.finished_pi_build_with_saved_error(CREDIT_ERROR, startup=True)
+        self.cli('reset-limit', model)
+        marks = self.root/'state/dispatch/limited.json'
+        before = marks.read_text()
+        details = json.loads(self.env['DETAILS'])
+        details['t10'].update(status_ms=946684800000, status=dict(app='pi', state='error', msg=CREDIT_ERROR))
+        self.env['DETAILS'] = json.dumps(details)
+        self.assertIn('fallback restart unconfirmed', self.cli('fallback', 'demo-1', code=2))
+        self.assertEqual(marks.read_text(), before)
+        self.assertIn('- Previous terminal: t9\n- Terminal: t10\n', self.loop.read_text())
 
     def test_fallback_after_exited_startup_logs_build_once(self):
         self.finished_pi_build_with_saved_error(CREDIT_ERROR, startup=True)
@@ -1530,7 +1616,9 @@ else:
         (state/'limited.json').write_text(json.dumps({
             'anthropic/claude-haiku-5-5': {'reason': 'Error: 429', 'until': None},
             'anthropic/claude-sonnet-5-5': {'reason': 'Error: 429', 'until': None},
-            'openai-codex/gpt-6.3-astra': {'reason': 'Error: 429', 'until': None}}))
+            'openai-codex/gpt-6.3-astra': {'reason': 'Error: 429', 'until': None},
+            'claude:claude-haiku-5-5': {'reason': 'Error: 429', 'until': None},
+            'claude:claude-sonnet-5-5': {'reason': 'Error: 429', 'until': None}}))
         self.env['MODELS'] = ('provider model context\nanthropic claude-haiku-5-5 1M\nanthropic claude-sonnet-5-5 1M\n'
                               'openai-codex gpt-6.3-astra 128K')
         error = self.prepare(code=2)
@@ -1565,6 +1653,170 @@ else:
         self.assertIn('- Switch model: anthropic/claude-fable-5-2\n', self.loop.read_text())
         import loop_record
         self.assertEqual(loop_record.fields(self.loop.read_text())['Model'], 'anthropic/claude-fable-5-2')
+
+    def test_stuck_round_asks_for_fix_round_when_newest_fable_is_limited(self):
+        self.park('--model', 'openai-codex/gpt-6.2-sol')
+        self.env['MODELS'] = FABLE_LISTING + '\nopenai-codex gpt-6.2-sol 128K'
+        self.set_fix_rounds(3)
+        state = self.root/'state'/'dispatch'
+        state.mkdir(parents=True)
+        (state/'limited.json').write_text(json.dumps({
+            'anthropic/claude-fable-5-2': {'reason': CREDIT_ERROR, 'until': None}}))
+        self.slots()
+        self.env['GRANT_AFTER_ASK'] = json.dumps(dict(running=0, granted=[
+            dict(ticket='demo-1', job='fix_round', expires='2099-01-01T00:00:00Z', id=42)]))
+        source = self.root/'findings.md'
+        source.write_text('## This round\nFix again.')
+        self.log.write_text('')
+        self.cli('round', 'demo-1', '--from', source)
+        self.assertIn('anthropic/claude-fable-5-2 is limited; round stays on openai-codex/gpt-6.2-sol', self.stderr)
+        self.assertEqual(self.slot_calls(), [['ask', 'demo-1', 'fix_round', '--json'],
+                                             ['redeem', 'demo-1', 'fix_round', '42', '--json']])
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertEqual(run[run.index('--model') + 1], 'openai-codex/gpt-6.2-sol')
+
+    def test_stuck_round_uses_first_unlimited_fallback_when_recorded_model_is_limited(self):
+        self.park('--model', 'anthropic/claude-haiku-5-5')
+        self.env['MODELS'] = FABLE_LISTING + '\n' + GPT_LISTING
+        self.set_fix_rounds(3)
+        state = self.root/'state'/'dispatch'
+        state.mkdir(parents=True)
+        (state/'limited.json').write_text(json.dumps({
+            model: {'reason': 'Error: 429', 'until': None}
+            for model in ('anthropic/claude-fable-5-2', 'anthropic/claude-haiku-5-5')}))
+        self.slots()
+        self.grants(('demo-1', 'fix_round', '2099-01-01T00:00:00Z'))
+        source = self.root/'findings.md'
+        source.write_text('## This round\nFix again.')
+        self.log.write_text('')
+        self.cli('round', 'demo-1', '--from', source)
+        self.assertIn('anthropic/claude-fable-5-2 is limited; round uses fallback anthropic/claude-sonnet-5-5',
+                      self.stderr)
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertEqual(run[run.index('--model') + 1], 'anthropic/claude-sonnet-5-5')
+
+    def test_stuck_round_refuses_when_all_candidates_are_limited(self):
+        self.park()
+        self.env['MODELS'] = FABLE_LISTING + '\n' + GPT_LISTING
+        self.set_fix_rounds(3)
+        state = self.root/'state'/'dispatch'
+        state.mkdir(parents=True)
+        (state/'limited.json').write_text(json.dumps({
+            model: {'reason': 'Error: 429', 'until': None} for model in (
+                'anthropic/claude-fable-5-2', 'anthropic/claude-haiku-5-5',
+                'anthropic/claude-sonnet-5-5', 'anthropic/claude-opus-5-5', 'openai-codex/gpt-6.2-sol',
+                'claude:claude-haiku-5-5', 'claude:claude-sonnet-5-5')}))
+        self.slots()
+        source = self.root/'findings.md'
+        source.write_text('## This round\nFix again.')
+        before = self.loop.read_bytes()
+        self.log.write_text('')
+        error = self.cli('round', 'demo-1', '--from', source, code=2)
+        self.assertEqual(error.count('docket question new --ticket demo-1'), 1)
+        self.assertIn('no unlimited fallback', error)
+        self.assertEqual(self.slot_calls(), [])
+        self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
+        self.assertEqual(self.loop.read_bytes(), before)
+
+    def stopped_step_up(self):
+        self.park()
+        self.env['MODELS'] = FABLE_LISTING + '\n' + GPT_LISTING
+        self.set_fix_rounds(3)
+        self.slots()
+        self.grants(('demo-1', 'step_up', '2099-01-01T00:00:00Z'))
+        source = self.root/'findings.md'
+        source.write_text('## This round\nFix again.')
+        self.env['GET'] = json.dumps(dict(state='live', turn=1,
+                                          status=dict(app='pi', state='error', msg=CREDIT_ERROR)))
+        self.assertIn('usage limit on anthropic/claude-fable-5-2 at startup (t10)',
+                      self.cli('round', 'demo-1', '--from', source, code=1))
+
+        self.log.write_text('')
+        self.env.update(ADDRESS='t11', GET='{"state":"live","status":{"state":"working"},"turn":1}',
+                        READY='[{"id":"demo-1","pickup":"granted"}]')
+
+    def test_restart_recovers_a_stopped_step_up_with_its_outstanding_grant(self):
+        self.stopped_step_up()
+        self.assertEqual(self.cli('restart', 'demo-1'), 't11')
+        redeem = ['redeem', 'demo-1', 'step_up', '42', '--json']
+        self.assertEqual(self.slot_calls(), [redeem])
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertLess(self.calls.index(['docket', 'slot', *redeem]), self.calls.index(run))
+        self.assertIn('docket.launch=42', run)
+        self.assertEqual(run[run.index('--model') + 1], 'openai-codex/gpt-6.2-sol')
+        recovery, = [row for row in self.logged() if row.get('event') == 'recovery']
+        self.assertEqual(recovery['outcome'], 'resume')
+        self.assertIn('t10 -> t11', recovery['evidence'])
+        self.assertFalse((self.docs/'brief-r3.md').exists())
+
+    def test_step_up_recovery_redeems_an_enforced_grant_for_its_original_job(self):
+        self.stopped_step_up()
+        self.enforced_grant('step_up')
+        self.assertEqual(self.cli('restart', 'demo-1'), 't11')
+        self.assertIn(['redeem', 'demo-1', 'step_up', '42', '--json'], self.slot_calls())
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertIn('docket.launch=42', run)
+        self.assertEqual(run[run.index('--model') + 1], 'openai-codex/gpt-6.2-sol')
+
+    def stopped_step_up_after_confirmed_startup(self):
+        self.park()
+        self.env['MODELS'] = FABLE_LISTING + '\n' + GPT_LISTING
+        self.set_fix_rounds(3)
+        self.slots()
+        self.grants(('demo-1', 'step_up', '2099-01-01T00:00:00Z'))
+        source = self.root/'findings.md'
+        source.write_text('## This round\nFix again.')
+        self.env['GET'] = '{"state":"live","status":{"app":"pi","state":"working"},"turn":0}'
+        self.assertEqual(self.cli('round', 'demo-1', '--from', source).splitlines()[-1], 't10')
+        loop = self.loop.read_text()
+        self.assertIn('- Startup: state=live status=working turn=0\n', loop)
+        self.assertNotIn('- Check launch:', loop)
+        self.assertFalse((self.docs/'report-r2.md').exists())
+        # Keep a different base pin so recovery must honor the round's switch.
+        self.loop.write_text(loop.replace('- Model: anthropic/claude-fable-5-2\n',
+                                          '- Model: openai-codex/gpt-6.2-sol\n', 1))
+        self.log.write_text('')
+        self.env.update(ADDRESS='t11', GET='{"state":"live","status":{"state":"working"},"turn":1}',
+                        READY='[{"id":"demo-1","pickup":"granted"}]')
+        self.enforced_grant('step_up')
+
+    def test_step_up_recovery_uses_credit_mark_after_confirmed_startup(self):
+        self.stopped_step_up_after_confirmed_startup()
+        state = self.root/'state'/'dispatch'
+        state.mkdir(parents=True)
+        (state/'limited.json').write_text(json.dumps({
+            model: {'reason': CREDIT_ERROR, 'until': None} for model in (
+                'anthropic/claude-fable-5-2', 'anthropic/claude-haiku-5-5',
+                'anthropic/claude-sonnet-5-5', 'anthropic/claude-opus-5-5')}))
+        self.assertEqual(self.cli('restart', 'demo-1'), 't11')
+        self.assertIn(['redeem', 'demo-1', 'step_up', '42', '--json'], self.slot_calls())
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertEqual(run[run.index('--model') + 1], 'openai-codex/gpt-6.2-sol')
+        recovery, = [row for row in self.logged() if row.get('event') == 'recovery']
+        self.assertEqual(recovery['outcome'], 'resume')
+        self.assertIn('t10 -> t11', recovery['evidence'])
+
+    def test_step_up_recovery_refuses_unmarked_model_after_confirmed_startup(self):
+        self.stopped_step_up_after_confirmed_startup()
+        before = self.loop.read_bytes()
+        error = self.cli('restart', 'demo-1', code=2)
+        self.assertIn('slot granted to step_up, not resume', error)
+        self.assertEqual(self.loop.read_bytes(), before)
+        self.assertEqual(self.slot_calls(), [])
+        self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
+        self.assertFalse(any(row.get('event') == 'recovery' for row in self.logged()))
+
+    def test_failed_step_up_recovery_does_not_retry_on_the_same_brief(self):
+        self.stopped_step_up()
+        self.env['GET'] = '{"state":"finished","turn":0}'
+        self.assertIn('startup unconfirmed for t11', self.cli('restart', 'demo-1', code=1))
+        before = self.loop.read_bytes()
+        self.log.write_text('')
+        error = self.cli('restart', 'demo-1', code=2)
+        self.assertIn('step-up recovery already attempted; inspect stopped build: hc get t11', error)
+        self.assertEqual(self.loop.read_bytes(), before)
+        self.assertEqual(self.slot_calls(), [])
+        self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
 
     def test_stuck_round_switches_live_build_to_newest_fable_before_sending(self):
         self.live_build('idle')
@@ -1678,7 +1930,8 @@ else:
         self.env.update(TERMINALS='[]')
         shown = self.cli('model', 'show')
         self.assertIn('Fallback: anthropic/claude-haiku-5-5, anthropic/claude-sonnet-5-5, '
-                      'anthropic/claude-opus-5-5, openai-codex/gpt-6.2-sol\n', shown + '\n')
+                      'anthropic/claude-opus-5-5, openai-codex/gpt-6.2-sol, claude:claude-haiku-5-5, '
+                      'claude:claude-sonnet-5-5\n', shown + '\n')
         self.assertIn('Complex: anthropic/claude-opus-5-5, fallback openai-codex/gpt-6.3-astra', shown)
         self.assertIn('Step-up: openai-codex/gpt-6.2-sol -> openai-codex/gpt-6.3-astra at fix round 2', shown)
 
@@ -4150,6 +4403,24 @@ else:
         loop_text = self.loop.read_text()
         self.assertIn('- Restart harness: agy\n', loop_text)
         self.assertIn('- Restart model: gemini-4-neon-medium\n', loop_text)
+
+    def test_restart_in_claude_code_uses_auto_mode_and_a_named_session(self):
+        self.failed_start()
+        self.assertEqual(self.cli('restart', 'demo-1', '--model', 'claude:claude-haiku-5-5'), 't10')
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertIn('herdr.space=demo-1-build', self.run_labels(run))
+        self.assertEqual(run[run.index('--cwd') + 1], str(self.tree))
+        claude = run[run.index('claude'):]
+        self.assertEqual(claude[:5], ['claude', '--model', 'claude-haiku-5-5', '--permission-mode', 'auto'])
+        self.assertNotIn('--dangerously-skip-permissions', claude)
+        self.assertNotIn('bypassPermissions', claude)
+        self.assertEqual(claude[5], '--session-id')
+        self.assertRegex(claude[6], r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
+        config = json.loads((Path(self.env['HOME']) / '.claude.json').read_text())
+        self.assertEqual(config['projects'][str(self.tree.resolve())], {'hasTrustDialogAccepted': True})
+        loop_text = self.loop.read_text()
+        self.assertIn('- Restart harness: claude\n', loop_text)
+        self.assertIn('- Restart model: claude-haiku-5-5\n', loop_text)
 
     def test_round_launch_sets_herdr_space_label(self):
         self.park()

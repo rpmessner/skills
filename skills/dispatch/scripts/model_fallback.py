@@ -1,4 +1,5 @@
 """Host-local usage limits, harness/model specs and evidence from visible screens."""
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 import fcntl
 import importlib.util
@@ -6,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import shlex
 import subprocess
 import sys
@@ -18,7 +20,8 @@ FACTORY_DIR = Path(__file__).resolve().parents[3] / 'factory'
 CHECK_FACTORY = Path(__file__).resolve().parents[3] / 'scripts' / 'check_factory.py'
 MODEL = r'[\w.-]+/[\w./:+-]+'
 AGY_MODEL = r'[\w][\w.-]*'
-HARNESSES = ('pi', 'agy')
+CLAUDE_MODEL = r'[\w][\w.-]*'
+HARNESSES = ('pi', 'agy', 'claude')
 
 
 def parse(spec):
@@ -27,14 +30,16 @@ def parse(spec):
         return 'pi', ''
     if spec.startswith('agy:'):
         return 'agy', spec[4:]
+    if spec.startswith('claude:'):
+        return 'claude', spec[7:]
     if spec.startswith('pi:'):
         return 'pi', spec[3:]
     return 'pi', spec
 
 
 def format_spec(harness, model):
-    if harness == 'agy':
-        return f'agy:{model}'
+    if harness in ('agy', 'claude'):
+        return f'{harness}:{model}'
     return model
 
 
@@ -42,6 +47,8 @@ def valid(spec):
     harness, model = parse(spec)
     if harness == 'agy':
         return bool(re.fullmatch(AGY_MODEL, model))
+    if harness == 'claude':
+        return bool(re.fullmatch(CLAUDE_MODEL, model))
     return bool(re.fullmatch(MODEL, model))
 
 
@@ -96,6 +103,12 @@ def catalog(harnesses=None):
             listed.update(agy_catalog())
         except (OSError, subprocess.SubprocessError) as exc:
             print(f'launch: cannot run agy models: {exc}; skipping agy fallbacks', file=sys.stderr)
+    if 'claude' in requested:
+        # Claude Code has no model listing; its factory entries count as listed when it is installed.
+        if shutil.which('claude'):
+            listed.update(entry for entry in order() if valid(entry) and parse(entry)[0] == 'claude')
+        else:
+            print('launch: claude not on PATH; skipping claude fallbacks', file=sys.stderr)
     return listed
 
 
@@ -222,21 +235,53 @@ def reset_time(error):
         return reset.isoformat()
 
 
-def limits():
+def limit_state():
     try:
         marks = json.loads((STATE/'limited.json').read_text())
     except FileNotFoundError:
         return {}
-    if not isinstance(marks, dict):
+    if not isinstance(marks, dict) or any(not isinstance(mark, dict) or 'until' not in mark
+                                          for mark in marks.values()):
         raise ValueError('invalid limited.json')
-    now = datetime.now(timezone.utc)
-    active = {}
-    for name, mark in marks.items():
-        if not isinstance(name, str) or not isinstance(mark, dict) or 'until' not in mark:
-            raise ValueError('invalid limited.json')
-        if mark['until'] is None or timestamp(mark['until']) > now:
-            active[name] = mark
-    return active
+    return marks
+
+
+def active_limits(marks, now):
+    return {name: mark for name, mark in marks.items()
+            if mark['until'] is None or timestamp(mark['until']) > now}
+
+
+def limits():
+    return active_limits(limit_state(), datetime.now(timezone.utc))
+
+
+def cleared_at(mark, now):
+    reset = timestamp(mark['reset_at']) if 'reset_at' in mark else None
+    until = timestamp(mark['until']) if mark.get('until') is not None else None
+    if until is not None and until <= now:
+        return max(reset, until) if reset is not None else until
+    return reset
+
+
+def refusal_disposition(mark, observed_at, now):
+    cutoff = cleared_at(mark, now)
+    if cutoff is None or (observed_at is not None and observed_at > cutoff):
+        return 'mark'
+    if mark['until'] is None or timestamp(mark['until']) > now:
+        return 'keep'
+    return 'uncertain' if observed_at is None else 'cleared'
+
+
+def status_time(row):
+    # An unrelated native error or a later idle/done report cannot date a limit on screen.
+    status = row.get('status') or {}
+    ms = row.get('status_ms')
+    if (status.get('state') == 'error' and (not status.get('msg') or native_refusal(status['msg']))
+            and type(ms) is int and ms > 0):
+        try:
+            return datetime.fromtimestamp(ms / 1000, timezone.utc)
+        except (OverflowError, OSError, ValueError):
+            pass
 
 
 def provider(spec):
@@ -268,33 +313,72 @@ def provider_models(spec):
     return sorted(item for item in known if valid(item) and provider(item) == name)
 
 
-def update(model, error=None, *, until=None):
-    key = canonical(model)
-    # Out of credit is the provider's account, not one model: it limits them all until the owner tops up.
-    wide = provider_models(key) if credit_error(error) else None
+@contextmanager
+def edit_limits():
     STATE.mkdir(parents=True, exist_ok=True)
-    # Coordinators in different repos share marks, not their checkout locks.
+    # The mark and its reset must be decided under the same lock and replaced together.
     with (STATE/'limited.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        marks = limits()
+        marks = limit_state()
+        previous = marks.copy()
+        yield marks, datetime.now(timezone.utc)
+        if marks != previous:
+            with tempfile.TemporaryDirectory(dir=STATE) as tmp:
+                path = Path(tmp)/'limited.json'
+                path.write_text(json.dumps(marks, indent=2) + '\n')
+                path.replace(STATE/path.name)
+
+
+def set_limit(marks, key, error, until, now):
+    mark = dict(reason=error, until=until)
+    if cutoff := cleared_at(marks.get(key, {}), now):
+        mark['reset_at'] = cutoff.isoformat()
+    marks[key] = mark
+
+
+def update(model, error=None, *, until=None):
+    """Apply an explicit limit hold or reset, not terminal error evidence."""
+    key = canonical(model)
+    wide = provider_models(key) if credit_error(error) else None
+    with edit_limits() as (marks, now):
         if error is None:
-            cleared = marks.pop(key, None)
-            if cleared and credit_error(cleared.get('reason')) and provider(key):
-                for name in [name for name, mark in marks.items()
-                             if provider(name) == provider(key) and credit_error(mark.get('reason'))]:
-                    marks.pop(name)
-        elif wide:
-            reset = timestamp(until).isoformat() if until is not None else None
-            for name in wide:
-                marks[name] = dict(reason=error, until=reset)
+            active = active_limits(marks, now)
+            cleared = [key]
+            if credit_error(active.get(key, {}).get('reason')) and provider(key):
+                cleared += [name for name, mark in active.items() if name != key
+                            and provider(name) == provider(key) and credit_error(mark.get('reason'))]
+            for name in cleared:
+                marks[name] = dict(until=now.isoformat(), reset_at=now.isoformat())
         else:
-            reset = timestamp(until).isoformat() if until is not None else reset_time(error)
-            marks[key] = dict(reason=error, until=reset)
-        with tempfile.TemporaryDirectory(dir=STATE) as tmp:
-            path = Path(tmp)/'limited.json'
-            path.write_text(json.dumps(marks, indent=2) + '\n')
-            path.replace(STATE/path.name)
-        return marks
+            reset = timestamp(until).isoformat() if until is not None else (None if wide else reset_time(error))
+            for name in wide or [key]:
+                set_limit(marks, name, error, reset, now)
+        return active_limits(marks, now)
+
+
+def check_refusal(model, observed_at, *, recover=False, attempted=False, state=None):
+    marks, now = state if state is not None else (limit_state(), datetime.now(timezone.utc))
+    disposition = refusal_disposition(marks.get(model, {}), observed_at, now)
+    if attempted and disposition != 'cleared':
+        raise ValueError('fallback already attempted; inspect terminal before retrying')
+    if disposition == 'uncertain':
+        raise ValueError(f'cannot date the limit error on {model} relative to its reset; inspect the build')
+    if disposition == 'cleared' and not recover:
+        raise ValueError(f'limit error on {model} predates its reset; inspect the build')
+    return disposition
+
+
+def record_refusal(model, error, observed_at, *, recover=False, attempted=False):
+    key = canonical(model)
+    wide = provider_models(key) if credit_error(error) else None
+    with edit_limits() as (marks, now):
+        disposition = check_refusal(key, observed_at, recover=recover, attempted=attempted, state=(marks, now))
+        if disposition == 'mark':
+            reset = None if wide else reset_time(error)
+            for name in wide or [key]:
+                if refusal_disposition(marks.get(name, {}), observed_at, now) == 'mark':
+                    set_limit(marks, name, error, reset, now)
+        return active_limits(marks, now), disposition == 'cleared'
 
 
 def choose(ticket, listed, marks, current=None, *, harness=None, prefer=None):
