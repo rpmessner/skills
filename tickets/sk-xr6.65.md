@@ -2,7 +2,7 @@
 id: sk-xr6.65
 title: "Runner row 34 fires on docket's typed owner abandonment"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: ["docket-nwi.40"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: sk-xr6.59
 labels: []
 created: 2026-12-21
-closed: null
-close_reason: null
-stage: "merge-approval"
+closed: 2026-12-23
+close_reason: "Merged in PR 342 at f842e27; regated and approved at 01559c7"
+stage: "end"
 ---
 
 ## For you
