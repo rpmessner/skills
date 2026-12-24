@@ -34,6 +34,14 @@ class ClaudeSessionTest(unittest.TestCase):
     def test_resumed_build_names_its_session(self):
         self.assertEqual(self.lookup(launch.claude_command('claude-haiku-5-5', '--resume', SESSION)), SESSION)
 
+    def test_claude_builds_compact_at_150000_tokens(self):
+        # Start, resume and worker commands all come from claude_command, so each one compacts.
+        for args in (('--session-id', SESSION, 'Read brief'), ('--resume', SESSION)):
+            argv = launch.claude_command('claude-haiku-5-5', *args)
+            self.assertEqual(argv[:7], ['claude', '--model', 'claude-haiku-5-5', '--permission-mode', 'auto',
+                                        '--autocompact', '150000'])
+            self.assertEqual(argv[7:], list(args))
+
     def test_no_session_flag_or_bad_value_is_unknown(self):
         self.assertIsNone(self.lookup(['claude', '--model', 'claude-haiku-5-5', 'Read brief']))
         self.assertIsNone(self.lookup(['claude', '--session-id', 'not-a-uuid']))
