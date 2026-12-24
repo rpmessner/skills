@@ -2,7 +2,7 @@
 id: sk-xr6.74
 title: "Redeem every slot grant through docket before a build starts or a turn is sent"
 type: chore
-status: in_progress
+status: closed
 priority: 1
 parent: sk-xr6
 blocked_by: ["docket-nwi.33"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-22
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-23
+close_reason: "Merged in PR 339: every build start redeems its docket grant first."
+stage: "end"
 ---
 
 ## For you

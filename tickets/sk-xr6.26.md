@@ -2,7 +2,7 @@
 id: sk-xr6.26
 title: "Stage log: a research build sent back after early cleanup"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: ["sk-xr6.21"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-20
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-23
+close_reason: "Merged in PR 337: a research build sent back after cleanup stays on the factory graph."
+stage: "end"
 ---
 
 ## For you

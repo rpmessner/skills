@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import shlex
 import subprocess
 import sys
@@ -19,7 +20,8 @@ FACTORY_DIR = Path(__file__).resolve().parents[3] / 'factory'
 CHECK_FACTORY = Path(__file__).resolve().parents[3] / 'scripts' / 'check_factory.py'
 MODEL = r'[\w.-]+/[\w./:+-]+'
 AGY_MODEL = r'[\w][\w.-]*'
-HARNESSES = ('pi', 'agy')
+CLAUDE_MODEL = r'[\w][\w.-]*'
+HARNESSES = ('pi', 'agy', 'claude')
 
 
 def parse(spec):
@@ -28,14 +30,16 @@ def parse(spec):
         return 'pi', ''
     if spec.startswith('agy:'):
         return 'agy', spec[4:]
+    if spec.startswith('claude:'):
+        return 'claude', spec[7:]
     if spec.startswith('pi:'):
         return 'pi', spec[3:]
     return 'pi', spec
 
 
 def format_spec(harness, model):
-    if harness == 'agy':
-        return f'agy:{model}'
+    if harness in ('agy', 'claude'):
+        return f'{harness}:{model}'
     return model
 
 
@@ -43,6 +47,8 @@ def valid(spec):
     harness, model = parse(spec)
     if harness == 'agy':
         return bool(re.fullmatch(AGY_MODEL, model))
+    if harness == 'claude':
+        return bool(re.fullmatch(CLAUDE_MODEL, model))
     return bool(re.fullmatch(MODEL, model))
 
 
@@ -97,6 +103,12 @@ def catalog(harnesses=None):
             listed.update(agy_catalog())
         except (OSError, subprocess.SubprocessError) as exc:
             print(f'launch: cannot run agy models: {exc}; skipping agy fallbacks', file=sys.stderr)
+    if 'claude' in requested:
+        # Claude Code has no model listing; its factory entries count as listed when it is installed.
+        if shutil.which('claude'):
+            listed.update(entry for entry in order() if valid(entry) and parse(entry)[0] == 'claude')
+        else:
+            print('launch: claude not on PATH; skipping claude fallbacks', file=sys.stderr)
     return listed
 
 

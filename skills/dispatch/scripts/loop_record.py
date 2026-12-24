@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -166,7 +167,11 @@ def main_checkout(tree):
 def check_model(model):
     harness, name = fallback.parse(model)
     if not fallback.valid(model):
-        raise ValueError('expected --model provider/model or agy:model')
+        raise ValueError('expected --model provider/model, agy:model or claude:model')
+    if harness == 'claude':
+        if not shutil.which('claude'):
+            raise ValueError(f'cannot verify model {model}: claude is not on PATH')
+        return harness, name
     if harness == 'agy':
         try:
             listed = fallback.agy_models()
@@ -284,7 +289,7 @@ def update(ticket, *, model=None, coordinator=None, recovery=None, terminal=None
         writes = []
         if model_change is not None:
             harness, name = model_change
-            if harness == 'agy' or model.startswith('pi:') or current.get('Harness') == 'agy':
+            if harness != 'pi' or model.startswith('pi:') or current.get('Harness', 'pi') != 'pi':
                 writes.append(('Switch harness', harness))
             writes.append(('Switch model', name))
         writes.extend(additions)
@@ -796,12 +801,15 @@ def record_event(ticket, event, *, foreman, reason=None, evidence=None, legacy=F
 RUNNER_FIELDS = {
     'watch': {'entry_at': str, 'from': str, 'coordinator_to': str, 'runner_to': (str, type(None)),
               'agree': bool, 'facts': list, 'runner_version': str, 'factory_digest': str},
+    'watch_skipped': {'stage_index': int, 'table_digest': str, 'live_digest': str, 'reason': str},
     'agent': {'worker': str, 'harness': str, 'model': str, 'terminal': str, 'round': int,
               'head': str, 'inputs': list},
     'result': {'worker': str, 'path': str, 'outcome': str},
     'relay_attempt': {'relay_id': str, 'terminal': str},
     'relay_delivered': {'relay_id': str, 'terminal': str},
 }
+
+RUNNER_OPTIONAL_FIELDS = {'result': {'digest': str, 'question_id': str}}
 
 RELAY_TRANSITIONS = {
     ('unsent', 'relay_attempt'): 'ambiguous',
@@ -819,13 +827,31 @@ def _check_runner_fields(kind, details):
     missing = schema.keys() - details.keys()
     if missing:
         raise ValueError(f'{kind} runner record requires {", ".join(sorted(missing))}')
-    unexpected = details.keys() - schema.keys()
+    optional = RUNNER_OPTIONAL_FIELDS.get(kind, {})
+    unexpected = details.keys() - schema.keys() - optional.keys()
     if unexpected:
         raise ValueError(f'unexpected fields for {kind}: {", ".join(sorted(unexpected))}')
-    for key, expected in schema.items():
+    present_fields = {**schema, **{key: optional[key] for key in optional.keys() & details.keys()}}
+    for key, expected in present_fields.items():
         types = expected if isinstance(expected, tuple) else (expected,)
         if type(details[key]) not in types:
             raise ValueError(f'{kind} runner field {key} must be {" or ".join(t.__name__ for t in types)}')
+    if kind == 'watch_skipped':
+        if details['stage_index'] < 0:
+            raise ValueError('watch_skipped stage_index must be non-negative')
+        for key in ('table_digest', 'live_digest'):
+            if not re.fullmatch(r'[0-9a-f]{64}', details[key]):
+                raise ValueError(f'watch_skipped {key} must be 64 lowercase hexadecimal characters')
+        if details['table_digest'] == details['live_digest']:
+            raise ValueError('watch_skipped digests must differ')
+        _note('reason', details['reason'])
+    if kind == 'result':
+        if 'digest' in details and not re.fullmatch(r'[0-9a-f]{64}', details['digest']):
+            raise ValueError('result runner field digest must be 64 lowercase hex digits')
+        if 'question_id' in details:
+            from validate_result import DOCKET_QUESTION_ID
+            if not DOCKET_QUESTION_ID.fullmatch(details['question_id']):
+                raise ValueError('result runner field question_id must be a Docket question ID')
 
 
 def _replay_relays(entries):
@@ -1041,12 +1067,19 @@ def tally(paths):
     """Phase-1 progress over loop records, plus Phase W measures when watch rows exist."""
     builds = []
     watch = {'agree': 0, 'disagree': 0, 'no_row': []}
+    not_comparable = 0
     watched = []
     for path in map(Path, paths):
         text = path.read_text(encoding='utf-8')
         ticket = path.parent.name
-        watches = [entry for entry in parse_runner_log(text) if entry['kind'] == 'watch']
-        for entry in watches:
+        watches = []
+        for entry in parse_runner_log(text):
+            if entry['kind'] == 'watch_skipped':
+                not_comparable += 1
+                continue
+            if entry['kind'] != 'watch':
+                continue
+            watches.append(entry)
             watch['agree' if entry['agree'] else 'disagree'] += 1
             if entry['runner_to'] is None:
                 watch['no_row'].append({'ticket': ticket, **entry})
@@ -1074,8 +1107,11 @@ def tally(paths):
         'last5': {'builds': len(last),
                   'clean': len(last) == TALLY_WINDOW and all(b['off_graph'] == 0 for b in last)},
     }
-    if watch['agree'] or watch['disagree']:
+    if not_comparable:
+        watch['not_comparable'] = not_comparable
+    if watch['agree'] or watch['disagree'] or not_comparable:
         summary['watch'] = watch
+    if watch['agree'] or watch['disagree']:
         summary['phase_w'] = _phase_w(watched)
     return summary
 
@@ -1092,6 +1128,9 @@ def tally_text(summary):
         watch = summary['watch']
         lines.append(f"runner watch: {watch['agree']} agree, {watch['disagree']} disagree "
                      f"({len(watch['no_row'])} with no matching row)")
+        if 'not_comparable' in watch:
+            lines.append(f"runner watch skipped: {watch['not_comparable']} not comparable")
+    if 'phase_w' in summary:
         phase = summary['phase_w']
         streak = phase['agreed_streak']
         reviews = phase['last5']['reviews']

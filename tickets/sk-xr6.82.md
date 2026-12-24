@@ -2,7 +2,7 @@
 id: sk-xr6.82
 title: "Gate timeout runs while the gate is queued for a slot, so a long queue fails gates that never ran"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-22
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-23
+close_reason: "Merged in PR 338: a gate timeout starts only once it holds a gate slot."
+stage: "end"
 ---
 
 ## For you
