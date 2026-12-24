@@ -2,7 +2,7 @@
 id: sk-xr6.89
 title: "Record watch comparisons skipped while the watcher's factory table is behind"
 type: chore
-status: in_progress
+status: closed
 priority: 3
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-23
-closed: null
-close_reason: null
-stage: "merge-approval"
+closed: 2026-12-23
+close_reason: "Merged in PR 349 at f8f9146; regated and approved at 43fa5ff"
+stage: "end"
 ---
 
 `loop_record.py runner <ticket> watch …` accepts only a boolean `agree`. The refusals are `watch runner field agree must be bool`, `watch runner record requires agree` and `unknown runner kind watch_skipped`. Foreman's watcher (fm-0v5.25) now skips a comparison while its pinned table is behind the live `factory/factory.yaml`, and writes nothing. So skipped comparisons are neither durable nor countable. Probe commands and output, read-only: `~/dev/utils/foreman/builds/fm-0v5.25/report.md`. Raised by the foreman coordinator, 2026-12-23.
