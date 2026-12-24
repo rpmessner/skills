@@ -937,6 +937,19 @@ def _steps_after(procedure, current, *, skip_review=False):
     return FACTORY_STEPS.get((procedure, current), FACTORY_STEPS.get((procedure, '*'), ()))
 
 
+def restart_resume_at(ticket, design_round):
+    """Where a restarted build's recovery resumes: design for a design round, correct for a fix round, else build.
+    The fix round is read from the stage log. Restart's launch step logs after the recovery, so a design round
+    is named by its brief, not by a stage that is not logged yet."""
+    if design_round:
+        return 'design'
+    try:
+        current, _ = logged_stage(ticket)
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
+        return 'build'  # factory_event reads the same log and reports the failure itself.
+    return 'correct' if current == 'correct' else 'build'
+
+
 def factory_event(ticket, event, **fields):
     """Log an event without moving the stage. Dispatch uses the logged stage as its state."""
     foreman = os.environ.get('HC_TERMINAL_ID', '')
@@ -2297,11 +2310,11 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
             build.close()  # The stage log takes the loop lock itself.
             design_round = design == [DESIGN_ROUND]
             if restart:
-                destination = {} if recovery_grant else {'resume_at': 'design' if design_round else 'build'}
                 reason = ('stopped step-up; reused its outstanding grant' if recovery_grant
                           else 'terminal gone; restarted in the existing worktree')
                 factory_event(ticket, 'recovery', outcome='resume', reason=reason,
-                              evidence=f'launch.py restart: {previous} -> {address}', **destination)
+                              evidence=f'launch.py restart: {previous} -> {address}',
+                              resume_at=restart_resume_at(ticket, design_round))
             if startup_fallback:
                 factory_event(ticket, 'fallback', reason='requested model is limited',
                               evidence=f'{address} {startup_fallback}')

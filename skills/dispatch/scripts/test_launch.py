@@ -3530,9 +3530,13 @@ else:
         self.cli('start', 'demo-1', code=2)
         self.assertEqual(sum(c[:2] == ['hc', 'run'] for c in self.calls), 1)
 
-    def failed_start(self, prep=('--model', 'first/model')):
+    def failed_start(self, prep=('--model', 'first/model'), design=NONE):
         self.prepare(*prep)
-        self.fill()
+        self.fill(design)
+        if design != NONE:
+            self.slots()
+            self.env.update(MARKED='demo-1', READY='[{"id":"demo-1","pickup":"granted"}]')
+            self.grants(('demo-1', 'design_round', '2099-01-01T00:00:00Z'), remaining=0)
         self.env['GET'] = '{"state":"live","turn":0,"status":{"state":"idle"}}'
         self.cli('start', 'demo-1', code=1)
         self.assertIn('status=idle turn=0', self.loop.read_text())
@@ -5189,6 +5193,52 @@ else:
         recovery = self.logged()[-2]
         self.assertEqual((recovery['outcome'], recovery['resume_at']), ('resume', 'build'))
         self.assertEqual(self.stages()[-1][:2], ('prepare', 'build'))
+
+    def move_stages(self, *steps):
+        """Append stage moves as if earlier procedures logged them; the last one is the docket stage."""
+        self.loop.write_text(self.loop.read_text() + ''.join(
+            '- Stage log: ' + json.dumps(dict(at='2026-12-19T10:00:00Z', kind='stage', **{'from': f, 'to': t},
+                                              graph='allowed', reason='r', evidence='e', foreman='t1')) + '\n'
+            for f, t in steps))
+        (self.root/'stages.json').write_text(json.dumps({'demo-1': steps[-1][1]}))
+
+    def last_recovery(self):
+        return [e for e in self.logged() if e['kind'] == 'event' and e['event'] == 'recovery'][-1]
+
+    def test_restart_in_fix_round_resumes_at_correct(self):
+        self.failed_start()
+        self.move_stages(('prepare', 'build'), ('build', 'review'), ('review', 'correct'))
+        self.assertEqual(self.cli('restart', 'demo-1', '--model', 'second/model'), 't10')
+        self.assertEqual(self.last_recovery()['resume_at'], 'correct')
+
+    def test_restart_in_build_resumes_at_build(self):
+        self.failed_start()
+        self.move_stages(('prepare', 'build'))
+        self.assertEqual(self.cli('restart', 'demo-1', '--model', 'second/model'), 't10')
+        self.assertEqual(self.last_recovery()['resume_at'], 'build')
+
+    def test_restart_in_design_round_resumes_at_design(self):
+        self.failed_start(design='Design round: mockups only')
+        self.slots()
+        self.grants(('demo-1', 'resume', '2099-01-01T00:00:00Z'))
+        self.assertEqual(self.cli('restart', 'demo-1', '--model', 'second/model'), 't10')
+        self.assertEqual(self.last_recovery()['resume_at'], 'design')
+
+    def test_resume_in_fix_round_resumes_at_correct(self):
+        self.finished_pi_build()
+        self.move_stages(('build', 'review'), ('review', 'correct'))
+        self.slots()
+        self.grants(('demo-1', 'resume', '2099-01-01T00:00:00Z'))
+        self.assertEqual(self.cli('resume', 'demo-1'), 't10')
+        self.assertEqual(self.events(), [('recovery', 'correct')])
+        self.assertEqual(self.last_recovery()['resume_at'], 'correct')
+
+    def test_fallback_in_fix_round_logs_correct(self):
+        self.limited_build()
+        self.move_stages(('build', 'review'), ('review', 'correct'))
+        self.cli('fallback', 'demo-1')
+        self.assertEqual(self.events(), [('fallback', 'correct')])
+        self.assertEqual(self.docket_stage(), 'correct')
 
     def test_resume_logs_recovery_without_changing_stage(self):
         self.test_resume_pi_build_from_finished_screen()
