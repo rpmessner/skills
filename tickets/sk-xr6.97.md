@@ -2,7 +2,7 @@
 id: sk-xr6.97
 title: "launch.py round takes --model, and a stale step_up grant doesn't block a fix round"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-24
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-24
+close_reason: "Merged in PR 360 at ff0b5170; approved at 8e86a63"
+stage: "end"
 ---
 
 ## For you
