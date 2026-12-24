@@ -29,8 +29,15 @@ A repo's own differences live in its main checkout's `.factory/imports/house.yam
 
 `launch.py` and `closeout.py` log every stage change and event they cause through `loop_record.py`. Log by hand only what no script sees, from the main checkout:
 
-- `python3 "$D/loop_record.py" event <ticket> --event needs-coordinator|hold|recovery --reason '<why>' --evidence '<what shows it>' --foreman "$HC_TERMINAL_ID"` when you raise a stopped build, hold a launched ticket with `docket hold`, or record a coordinator switch.
-- `python3 "$D/loop_record.py" stage <ticket> --to <stage> …` (same flags) for a step you took without the scripts, or `--to end` when Ryan abandons the build.
+### Stage-log commands
+
+- **Hold a launched build:** `python3 "$D/loop_record.py" event TICKET hold --cause CAUSE --state STATE --fact 'what happened and where' --foreman "$HC_TERMINAL_ID"`. Use the interrupted runner state, or the logged factory stage for a coordinator-run build. Causes: `missing-rule`, `timeout`, `result-unknown`, `agent-failed`, `launch-failed`, `install-failed`, `usage-limit`, `rebuild`, `owner`.
+- **Resume after a hold:** `python3 "$D/loop_record.py" event TICKET recovery --outcome resume --resume-at STATE --reason 'why it can resume' --evidence 'what confirms it' --foreman "$HC_TERMINAL_ID"`. Use the hold's interrupted state (or the hold row's stage for an older hold without `state`). The runner clears the hold only if the resume matches its interrupted state.
+- **Other recovery:** `python3 "$D/loop_record.py" event TICKET recovery --outcome OUTCOME --reason 'why' --evidence 'what confirms it' --foreman "$HC_TERMINAL_ID"`. Use `owner` when a question or step is filed, or `abandon` after the owner decides to abandon. Neither takes `--resume-at`.
+- **Link a recovery agent to a hold:** `python3 "$D/loop_record.py" event TICKET hold-recovery --hold-index N --recovery AGENT_ADDRESS --foreman "$HC_TERMINAL_ID"`. Count `- Stage log:` lines from 1 at the top of `loop.md`, including older builds on this ticket. If the agent's address is already known when logging the hold, add `--recovery AGENT_ADDRESS` to `hold` instead.
+- **Switch models by hand:** `python3 "$D/loop_record.py" event TICKET fallback --reason 'why' --evidence 'old and new model' --foreman "$HC_TERMINAL_ID"`.
+- **Raise a stopped build:** `python3 "$D/loop_record.py" event TICKET needs-coordinator --reason 'why' --evidence 'what shows it' --foreman "$HC_TERMINAL_ID"`.
+- **Move a stage by hand:** `python3 "$D/loop_record.py" stage TICKET --to STAGE --reason 'why' --evidence 'what confirms it' --foreman "$HC_TERMINAL_ID"`. Use `--to end` when Ryan abandons the build.
 
 Never set `docket stage` yourself. A step the factory has no edge for is logged `off-graph`, not refused. If a script warns `stage log not written`, the warning names the stage it could not log; the process retries it at its next step. At exit the script prints the commands for stages still unlogged: run the commands it prints, in order, before the next procedure. `loop.md` never rides the build's pull request; it rides the records pull request (`closeout.md` step 9). `python3 "$D/loop_record.py" tally` reports phase-1 progress.
 
