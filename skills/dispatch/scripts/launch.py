@@ -2686,8 +2686,7 @@ def switch(ticket):
                 error = fallback.refusal(fallback.claude_body(address), status.get('msg'), claude=True)
             except ValueError:
                 raise ValueError(f'inspect stopped build: hc get {address}') from None
-            if guard() != snapshot:
-                raise ValueError('build turn changed; inspect before recording a limit')
+            check_snapshot('recording a limit', same_status=True)
             marks = fallback.update(recorded, error)
             if not text.endswith('\n'):
                 record.write('\n')
