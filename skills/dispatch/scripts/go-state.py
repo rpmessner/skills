@@ -230,7 +230,6 @@ def stopped_builds(report):
     if not isinstance(notes, list) or not isinstance(report['tickets'], list):
         raise ValueError('invalid docket stalled report')
     global_skip = next((note for note in notes if note == 'Pull request read skipped.'), None)
-    named = {note['id']: note['reason'] for note in notes if isinstance(note, dict)}
     attention, skipped, accounted = [], [], {}
     for row in report['tickets']:
         state = row['accounted']
@@ -239,9 +238,8 @@ def stopped_builds(report):
             continue
         key = row['id']
         entry = {'id': key, 'kind': state['kind'], 'terminal': state['terminal']}
-        reason = named.get(key, global_skip)
-        if reason:
-            skipped.append({**entry, 'reason': reason})
+        if global_skip:
+            skipped.append({**entry, 'reason': global_skip})
         else:
             attention.append(entry)
     return attention, skipped, accounted

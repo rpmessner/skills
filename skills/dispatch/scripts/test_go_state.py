@@ -1122,15 +1122,13 @@ else:
     def test_skipped_pull_read_requires_manual_check(self):
         reason = 'Pull request read skipped.'
         evidence = {'kind': 'turn_ended', 'terminal': 't7'}
-        for skip in (reason, {'id': 'a-1', 'reason': reason}):
-            with self.subTest(skip=skip):
-                result, out = self.run_script(
-                    [ticket('a-1', 'open', go=GO)], queued=['a-1'], pickup={'a-1': 'turn_ended'},
-                    stalled=[{'id': 'a-1', 'accounted': evidence}], skipped=[skip])
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(out['board'], 'work')
-                self.assertEqual(out['needs_attention'], [])
-                self.assertEqual(out['skipped'], [{'id': 'a-1', **evidence, 'reason': reason}])
+        result, out = self.run_script(
+            [ticket('a-1', 'open', go=GO)], queued=['a-1'], pickup={'a-1': 'turn_ended'},
+            stalled=[{'id': 'a-1', 'accounted': evidence}], skipped=['Terminals were not read.', reason])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(out['board'], 'work')
+        self.assertEqual(out['needs_attention'], [])
+        self.assertEqual(out['skipped'], [{'id': 'a-1', **evidence, 'reason': reason}])
 
     def test_failed_pr_read_cannot_hide_skipped_build_with_report(self):
         result, out = self.run_script(
