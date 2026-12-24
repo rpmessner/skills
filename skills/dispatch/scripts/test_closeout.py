@@ -25,7 +25,7 @@ KEEP = ('retire', 'x-1', '--keep', 'needs review')
 RECORDS = ('records', '--ticket', 'x-1', '--title', 'Records')
 
 FAKE = '''
-import json, os, sys
+import json, os, subprocess, sys
 from pathlib import Path
 root = Path.home()
 tool = Path(sys.argv[0]).name
@@ -129,6 +129,20 @@ elif tool == 'gh':
         (root/'body').write_bytes(Path(args[args.index('--body-file')+1]).read_bytes())
         print(os.environ['URL'])
     elif args[:2] == ['pr','view']:
+        if 'VIEW' in os.environ and args[2].startswith('https://'):
+            # Publish waits for GitHub to show the pushed head: GitHub shows what origin has.
+            pushed = subprocess.run(['git', 'ls-remote', 'origin', 'refs/heads/feat/demo'],
+                                    capture_output=True, text=True, check=True).stdout.split()[0]
+            print(json.dumps(dict(json.loads(os.environ['VIEW']), headRefOid=pushed)))
+            sys.exit(0)
+        if 'VIEWS' in os.environ:
+            assert args[2] == 'https://github.com/test/demo/pull/1'
+            views = json.loads(os.environ['VIEWS'])
+            counter = root / 'view-count'
+            index = int(counter.read_text()) if counter.exists() else 0
+            counter.write_text(str(index + 1))
+            print(json.dumps(views[min(index, len(views) - 1)]))
+            sys.exit(0)
         if 'VIEW' in os.environ:
             assert args[2:5] == ['7', '--repo', 'demo/alpha']
             print(os.environ['VIEW'])
@@ -1263,7 +1277,7 @@ class CloseoutTest(unittest.TestCase):
             f'wait a few minutes; GitHub did not say when. Then rerun: {command}',
         ])
         self.assertEqual([line for line in self.calls.read_text().splitlines() if line.startswith('gh ')], [
-            'gh pr list --head feat/demo --state open --json url,baseRefName',
+            'gh pr list --head feat/demo --state open --json url,baseRefName,headRefOid',
         ])
 
     def test_publish_reports_secondary_limit_delay_from_pr_creation(self):
@@ -1295,7 +1309,7 @@ class CloseoutTest(unittest.TestCase):
         output = self.publish(code=1)
         self.assertEqual(output.splitlines()[-4:], [
             "failed at pull_request feat/demo: Command '('gh', 'pr', 'list', '--head', 'feat/demo', "
-            "'--state', 'open', '--json', 'url,baseRefName')' returned non-zero exit status 1.",
+            "'--state', 'open', '--json', 'url,baseRefName,headRefOid')' returned non-zero exit status 1.",
             self.env['GH_ERROR'],
             'completed: check_publish, merge, documents, gates, push',
             'remaining: pull_request',
@@ -4717,6 +4731,56 @@ with ask.git_lock():
         self.git(self.tree, 'commit', '-qm', 'next', '--allow-empty')
         self.cli(*PUBLISH, '--gate', command, '--gate', 'true')
         self.assertEqual((self.root/'runs').read_text().splitlines(), ['ran'] * 3)
+
+    def await_head(self, views, previous, head):
+        env = dict(self.env, VIEWS=json.dumps(views))
+        (self.root / 'view-count').unlink(missing_ok=True)
+        code = '''
+import json, sys, types
+sys.path.insert(0, sys.argv[1])
+import closeout
+now = [0.0]
+sleeps = []
+def sleep(seconds):
+    sleeps.append(seconds)
+    now[0] += seconds
+a = types.SimpleNamespace(branch='feat/demo', head=sys.argv[2])
+try:
+    closeout.await_pushed_head(a, sys.argv[3], sys.argv[4], sleep=sleep, monotonic=lambda: now[0])
+    result = dict(ok=True, sleeps=sleeps, elapsed=now[0])
+except ValueError as exc:
+    result = dict(ok=False, error=str(exc), sleeps=sleeps, elapsed=now[0])
+print(json.dumps(result))
+'''
+        p = subprocess.run([sys.executable, '-S', '-c', code, str(SCRIPT.parent), head, URL, previous],
+                           cwd=self.repo, env=env, text=True, capture_output=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return json.loads(p.stdout), int((self.root / 'view-count').read_text())
+
+    def test_republish_waits_for_github_to_show_the_pushed_head(self):
+        old, new = '1' * 40, '2' * 40
+        result, reads = self.await_head([dict(headRefName='feat/demo', headRefOid=old),
+                                         dict(headRefName='feat/demo', headRefOid=new)], old, new)
+        self.assertTrue(result['ok'], result)
+        self.assertEqual(reads, 2)
+        self.assertEqual(len(result['sleeps']), 1)
+
+    def test_republish_fails_when_github_never_shows_the_pushed_head(self):
+        old, new = '1' * 40, '2' * 40
+        result, reads = self.await_head([dict(headRefName='feat/demo', headRefOid=old)], old, new)
+        self.assertFalse(result['ok'])
+        self.assertEqual(result['error'], 'wrong PR head')
+        self.assertGreater(reads, 1)
+        self.assertGreaterEqual(result['elapsed'], 28)
+        self.assertLessEqual(result['elapsed'], 30)
+
+    def test_republish_unexpected_head_fails_without_waiting(self):
+        old, new, other = '1' * 40, '2' * 40, '3' * 40
+        result, reads = self.await_head([dict(headRefName='feat/demo', headRefOid=other)], old, new)
+        self.assertFalse(result['ok'])
+        self.assertEqual(result['error'], 'wrong PR head')
+        self.assertEqual(reads, 1)
+        self.assertEqual(result['sleeps'], [])
 
 
 class FactoryStageTest(CloseoutTest):
