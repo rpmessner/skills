@@ -762,8 +762,9 @@ def logged_stage(ticket):
 
 
 def refuse_open_hold(ticket):
-    """A round or resume moves the build, so it waits until the coordinator logs the recovery of an open hold.
-    The refusal names the row and the recovery command; nothing is written before it."""
+    """A round moves the build, so it waits until the coordinator logs the recovery of an open hold.
+    The refusal names the row and the recovery command; nothing is written before it. resume and restart
+    are not guarded: each logs its own recovery when it reopens the build."""
     refusal = loop_record.hold_refusal(ticket)
     if refusal:
         raise ValueError(refusal)
@@ -3083,7 +3084,6 @@ def main():
     elif args.command == 'restart':
         return start(args.ticket, restart=True, model=args.model)
     elif args.command == 'resume':
-        refuse_open_hold(args.ticket)
         code, address = resume(args.ticket)
         if address and not code:
             factory_event(args.ticket, 'recovery', outcome='resume', reason='reopened the finished build session',

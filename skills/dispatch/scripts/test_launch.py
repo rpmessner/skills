@@ -5098,22 +5098,20 @@ else:
         self.assertEqual(self.stages()[-1][:2], ('review', 'correct'))
         self.assertTrue((self.docs/'brief-r2.md').exists())
 
-    def test_resume_refuses_an_open_hold_and_opens_nothing(self):
+    def test_resume_after_a_limit_hold_opens_the_session_and_closes_the_hold(self):
+        # hold-limit logs a usage-limit hold; resume is the way back, and it logs the recovery that closes it.
+        import loop_record
         self.finished_pi_build()
-        self.hold_at('build')
+        self.cli('hold-limit', 'demo-1', 'openai-codex/gpt-6.3-astra', '--reason', 'limit reset pending',
+                 '--until', '2099-01-01T12:00:00Z')
+        self.assertEqual(self.events()[-1], ('hold', 'build'))
+        self.assertIsNotNone(loop_record.open_hold(self.loop.read_text()))
+        self.cli('reset-limit', 'openai-codex/gpt-6.3-astra')  # The limit clears; go-state then lists the ticket.
         self.log.write_text('')
-        out = self.cli('resume', 'demo-1', code=2)
-        self.assertIn('event demo-1 recovery --outcome resume --resume-at build', out)
-        self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
-        self.assertEqual(self.events(), [('hold', 'build')])
-
-    def test_resume_goes_ahead_once_the_recovery_is_logged(self):
-        self.finished_pi_build()
-        self.hold_at('build')
-        self.cli('resume', 'demo-1', code=2)
-        self.recover_at('build')
         self.grants(('demo-1', 'resume', '2099-01-01T00:00:00Z'))
         self.assertEqual(self.cli('resume', 'demo-1'), 't10')
+        self.assertTrue(any(c[:2] == ['hc', 'run'] for c in self.calls))
+        self.assertIsNone(loop_record.open_hold(self.loop.read_text()))
         self.assertEqual(self.events()[-1], ('recovery', 'build'))
 
     def test_restart_is_not_refused_by_an_open_hold(self):
