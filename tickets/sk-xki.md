@@ -2,7 +2,7 @@
 id: sk-xki
 title: "Coordinator docs log holds and recoveries in legacy syntax a runner can't follow"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: sk-xr6.88
 labels: []
 created: 2026-12-23
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-24
+close_reason: "Merged in PR 353 at 789bf7e; approved at 98602f5"
+stage: "end"
 ---
 
 Dispatch's coordinator docs tell the coordinator to log holds and recoveries with `loop_record.py`'s legacy syntax. Rows written that way carry no typed fields, so a runner can't follow them. `skills/dispatch/SKILL.md` → Factory gives `loop_record.py event <ticket> --event needs-coordinator|hold|recovery --reason … --evidence …`. That path (`record_event`, legacy=True) writes holds without cause or state, and recoveries without `outcome` or `resume_at`. The positional form (`event <ticket> recovery …`) refuses a recovery without `--outcome` and `--resume-at`.
