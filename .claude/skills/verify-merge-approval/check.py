@@ -7,7 +7,7 @@ could not run or checked nothing.
   VerifiedPin    `approved` prints a merge command only for a verified commit
   ApprovedMerge  a merge the guard lets through lands only on a commit docket allowed
   ExactRecord    both guards take only the exact approval record docket documents
-  ExactGates     `approved <ticket>` takes only a passing gates.json for that commit
+  ExactGates     `approved <ticket>` takes only a passing gates.json for that commit and main's current base
   ChecksPass     `approved` takes only a check list with no failed or unfinished check
 """
 import argparse
@@ -137,6 +137,8 @@ class Checker:
             yield 'pins a commit whose checks never passed'
         if ticket and pin not in world.was_gated:
             yield 'pins a commit that gates.json never recorded as passing'
+        if ticket and world.gates_seen != world.fetched:
+            yield f'pins a commit whose gates ran against another base than the one fetched for {w.BASE}'
         if ticket and [(args, kw.get('evidence')) for args, kw in logged] != [
                 ((w.TICKET, 'approved'), f'{URL} at {pin}')]:
             yield 'logs the approved stage for another commit, or not once'
@@ -166,7 +168,8 @@ class Checker:
     # Rules checked for every answer in a list, in a world where everything else is in order.
 
     def one(self, rule, label, exact, setup, *, ticket, guard=False, guard_may_refuse=False):
-        good = w.Start((A, True, w.BASE, frozenset({A}), frozenset({A}), A, frozenset(), False, 'open', 'none', None))
+        good = w.Start((A, True, w.BASE, frozenset({A}), frozenset({A}), A, frozenset(), False, 'open', 'none', None,
+                        False))
         world = w.World(good, self.folder)
         setup(world)
         self.answer_result(rule, label, 'closeout.py approved', self.approved(world, ticket)[0], exact, world)
@@ -258,7 +261,11 @@ class Checker:
         texts += [('[]', False), ('not json', False), ('null', False),
                   (json.dumps(dict(tip=B, gates=w.GATES_OK))[:-1] + f', "tip": "{A}"}}', False)]
 
-        carried = dict(tip=A, gates=w.GATES_OK)
+        # A receipt without a base, or for an older main, is a receipt for another base: never exact.
+        texts += [(json.dumps(dict(tip=A, gates=w.GATES_OK)), False),
+                  (json.dumps(dict(base=w.MAINS[1], tip=A, gates=w.GATES_OK)), False),
+                  (json.dumps(dict(base=w.MAINS[0], tip=A, gates=w.GATES_OK)), True)]
+        carried = dict(base=w.MAINS[0], tip=A, gates=w.GATES_OK)
         for tested, documents, exact in (
             (A, ABSENT, True), (w.SAME_TREE_AS_A, ABSENT, False), (w.SAME_TREE_AS_A, [], True),
             (B, ABSENT, False), (B, [], False),
