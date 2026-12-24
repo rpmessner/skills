@@ -38,7 +38,10 @@ if tool == 'docket' and args[:1] == ['slot']:
     if args == ['slot', '--help']:
         sys.exit(0 if os.getenv('SLOT') else 2)
     if args[:3] == ['slot', 'ask', 'x-1'] and args[3:] in (['fix_round', '--json'], ['after_pick', '--json']):
-        print(os.environ['SLOT_REPLY'])
+        reply = os.environ['SLOT_REPLY']
+        (root/'finishing-ask').write_text(json.dumps(dict(ticket=args[2], job=args[3],
+                                                       state=json.loads(reply)['state'])))
+        print(reply)
         sys.exit(0)
     if args[1] == 'release':
         sys.exit(int(os.getenv('SLOT_RELEASE_EXIT', '0')))
@@ -176,7 +179,10 @@ elif tool == 'docket':
         else:
             (root/'checked-asks').touch()
             print(os.environ['ANSWERS'])
-    elif args == ['ready','--go','--json']: print('[{"id":"x-1","pickup":"unclaimed"}]')
+    elif args == ['ready','--go','--json']:
+        holds = root/'holds'
+        held = os.getenv('SLOT_TEST_HOLDS') and holds.exists() and 'x-1' in json.loads(holds.read_text())
+        print(json.dumps([dict(id='x-1', pickup='held' if held else 'unclaimed')]))
     elif args == ['stalled','--json']: print(os.getenv('STALLED', '{"tickets":[],"skipped":[]}'))
     elif args[:3] == ['doc','show','loop'] and args[-1] == '--json' and ('DOCKET_PATH' not in os.environ or 'LEGACY_LOOP' in os.environ):
         if 'LOOP' in os.environ:
@@ -196,13 +202,16 @@ elif tool == 'docket':
         suffix = '-r2' if '--next' in args and args[2] in ('brief','report') and (docs/'report.md').exists() else ''
         print(docs/(args[2]+suffix+'.md'))
     elif args[0] == 'capacity':
-        capacity = dict(running=0, next=['x-1'], granted=[])
-        job = os.getenv('SLOT_JOB', 'new')
-        calls = root/'slot-calls'
-        asked = calls.exists() and f'slot ask x-1 {job} --json' in calls.read_text().splitlines()
-        # A finishing job is granted only after its ask, and only when docket answered granted.
-        if os.getenv('SLOT') and (job == 'new' or (asked and '"granted"' in os.getenv('SLOT_REPLY', ''))):
-            capacity['granted'] = [dict(ticket='x-1', job=job, id=42, expires='2099-01-01T00:00:00Z')]
+        capacity = dict(running=0, next=['x-1'], waiting=[], granted=[])
+        ask = root/'finishing-ask'
+        if os.getenv('SLOT') and os.getenv('SLOT_JOB', 'new') == 'new':
+            capacity['granted'] = [dict(ticket='x-1', job='new', id=42, expires='2099-01-01T00:00:00Z')]
+        elif ask.exists():
+            row = json.loads(ask.read_text())
+            state = row.pop('state')
+            if state == 'granted':
+                row.update(id=42, expires='2099-01-01T00:00:00Z')
+            capacity[state].append(row)
         print(json.dumps(capacity))
     elif args == ['message', 'ls', '--json']:
         path = root/'messages'
@@ -292,6 +301,9 @@ elif tool == 'docket':
                 holds[args[1]] = dict(reason=args[3], waits_on=args[5] if '--waits-on' in args else 'rescope')
                 if args[3].startswith(('Publish queued behind ', 'Publishing in Herdr terminal ')):
                     holds[args[1]].update(by=os.environ['HC_TERMINAL_ID'], at='2026-12-17T00:00:00Z')
+                ask = root/'finishing-ask'
+                if ask.exists() and json.loads(ask.read_text())['ticket'] == args[1]:
+                    ask.unlink()
             pending_holds = path.with_suffix(f'.{os.getpid()}.tmp')
             pending_holds.write_text(json.dumps(holds))
             pending_holds.replace(path)
@@ -3388,6 +3400,94 @@ fi
         self.assertEqual([], json.loads(self.terms.read_text()))
         self.assertFalse((self.docs/'brief-r2.md').exists())
         self.assertEqual(self.tip, self.git(self.remote, 'rev-parse', 'feat/demo'))
+
+    def manually_republish_tip_merge_conflict(self):
+        merge = subprocess.run(['git', 'merge', 'origin/main'], cwd=self.tree, env=self.env, capture_output=True)
+        self.assertEqual(1, merge.returncode, merge.stdout + merge.stderr)
+        (self.tree/'code').write_text('feature')
+        self.git(self.tree, 'add', 'code')
+        self.git(self.tree, 'commit', '-qm', 'resolve the conflict')
+        self.launch('review-start', 'x-1')
+        self.assertIn(PULL, self.cli(*PUBLISH, '--gate', 'test "$(cat code)" = feature'))
+        self.assertNotEqual(self.tip, self.git(self.remote, 'rev-parse', 'feat/demo'))
+
+    def queue_tip_merge_round(self):
+        self.prepare_tip_merge_round(conflict=True)
+        self.tip_merge_view('DIRTY')
+        self.env['SLOT_REPLY'] = '{"state":"waiting"}'
+        out = self.cli('tip-merge', 'x-1', code=1)
+        self.assertIn('waiting for a slot; nothing sent', out)
+        ask = self.root/'finishing-ask'
+        self.assertEqual(dict(ticket='x-1', job='fix_round', state='waiting'), json.loads(ask.read_text()))
+        return ask
+
+    def assert_republish_dropped_ask(self, ask):
+        self.assertFalse(ask.exists(), 'the fix round survived the republish')
+        self.assertEqual(PULL, json.loads((self.root/'holds').read_text())['x-1']['waits_on'])
+        self.assertNotIn('launch-failed', (self.root/'slot-calls').read_text())
+        loop = (self.docs/'loop.md').read_text()
+        self.assertNotIn('hold', [row.get('event') for row in self.stage_log()])
+        head = self.git(self.remote, 'rev-parse', 'feat/demo')
+        note = f'- Dropped finishing slot asks: x-1 fix_round; superseded by {PULL} at {head}'
+        self.assertEqual(1, loop.splitlines().count(note))
+
+    def test_republish_drops_waiting_tip_merge_round(self):
+        ask = self.queue_tip_merge_round()
+        self.manually_republish_tip_merge_conflict()
+        self.assert_republish_dropped_ask(ask)
+
+    def test_republish_drops_granted_round_and_retire_releases_hold(self):
+        ask = self.queue_tip_merge_round()
+        ask.write_text(json.dumps(dict(json.loads(ask.read_text()), state='granted')))
+        self.manually_republish_tip_merge_conflict()
+        self.assert_republish_dropped_ask(ask)
+        head = self.git(self.remote, 'rev-parse', 'feat/demo')
+        self.git(self.remote, 'update-ref', 'refs/heads/main', head)
+        self.git(self.tree, 'branch', '--unset-upstream')
+        del self.env['VIEW']
+        self.env.update(STATE='MERGED', MERGED_SHA=head)
+        self.cli(*RETIRE)
+        self.assertEqual({}, json.loads((self.root/'holds').read_text()))
+        self.assertIn('docket release x-1', self.calls.read_text())
+
+    def test_same_head_republish_leaves_a_waiting_round_alone(self):
+        ask = self.queue_tip_merge_round()
+        before = ask.read_bytes()
+        self.manually_republish_tip_merge_conflict()
+        head = self.git(self.remote, 'rev-parse', 'feat/demo')
+        self.env['SLOT_TEST_HOLDS'] = '1'
+        self.assertIn('waiting for a slot', self.launch('round', 'x-1', '--from', self.round_findings(), code=2))
+        self.assertEqual({}, json.loads((self.root/'holds').read_text()))
+        self.cli(*PUBLISH, '--gate', 'test "$(cat code)" = feature')
+        self.assertEqual(head, self.git(self.remote, 'rev-parse', 'feat/demo'))
+        self.assertTrue(ask.exists(), 'the same-head publish dropped a still-wanted round')
+        self.assertEqual(before, ask.read_bytes())
+        self.assertEqual({}, json.loads((self.root/'holds').read_text()))
+        self.assertEqual(1, (self.docs/'loop.md').read_text().count('- Dropped finishing slot asks:'))
+
+    def test_new_head_leaves_another_tickets_finishing_ask_alone(self):
+        ask = self.queue_tip_merge_round()
+        unrelated = dict(ticket='x-2', job='fix_round', state='waiting')
+        ask.write_text(json.dumps(unrelated))
+        holds = (self.root/'holds').read_bytes()
+        self.manually_republish_tip_merge_conflict()
+        self.assertEqual(unrelated, json.loads(ask.read_text()))
+        self.assertEqual(holds, (self.root/'holds').read_bytes())
+        self.assertNotIn('- Dropped finishing slot asks:', (self.docs/'loop.md').read_text())
+
+    def test_later_round_releases_the_republish_hold_and_asks_fresh(self):
+        self.queue_tip_merge_round()
+        self.manually_republish_tip_merge_conflict()
+        self.env['SLOT_TEST_HOLDS'] = '1'
+        out = self.launch('round', 'x-1', '--from', self.round_findings(), code=2)
+        self.assertIn('waiting for a slot; nothing sent', out)
+        self.assertEqual({}, json.loads((self.root/'holds').read_text()))
+        self.assertEqual(2, (self.root/'slot-calls').read_text().splitlines().count('slot ask x-1 fix_round --json'))
+
+    def round_findings(self):
+        findings = self.root/'findings.md'
+        findings.write_text('## This round\nFix the new review finding.\n')
+        return findings
 
     def test_regate_preserves_approval(self):
         self.advance_base()
