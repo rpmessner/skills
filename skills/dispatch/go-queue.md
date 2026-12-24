@@ -43,6 +43,14 @@ Hold for facts or tickets: `docket hold <id> --reason "<plain words>"`, never `d
 - `not_approved`: read Ryan’s answer, revise and re-propose with `--supersedes`.
 - `pending`: wait. The question is the ask; no hold or step.
 
+## Pending abandonments
+
+For each `pending_abandons` entry from `go-state.py`, work from the main checkout:
+
+1. Re-read `docket instruction list <ticket> --json` just before acting. Require the same pending `abandon` ID, ticket, brief, terminal and acceptance as the listed entry, and confirm the brief and effective terminal in the current `loop.md`. Stop if the read fails or anything changed.
+2. Follow [Factory](SKILL.md#factory) to log `end` with the owner reason and question ID as evidence, then run `python3 "$D/closeout.py" retire <ticket> --keep '<reason from the instruction>' --abandon`. If that instruction already logged `end`, verify the evidence instead of logging it again.
+3. Confirm retirement succeeded and the recorded worktree, local branch and build terminal are gone. Then run `python3 "$D/instruct.py" abandon-outcome <ticket> <question-id> --acceptance '<unchanged acceptance>' --detail '<verified retirement evidence>'` and require `state: handled`. If retirement cannot be verified, leave the outcome unwritten.
+
 ## Wake-ups
 
 - For each `unreported` report, follow [Close out](closeout.md#close-out). A review saved in step 2 keeps the report off this list if it is newer than the report, regardless of round. So does a pending `fix_round` in an already-read capacity snapshot.

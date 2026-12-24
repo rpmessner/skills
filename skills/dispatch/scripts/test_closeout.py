@@ -262,7 +262,7 @@ elif tool == 'docket':
                               body=(root/'notes').read_text() if (root/'notes').exists() else '',
                               **({'stage': json.loads((root/'stages').read_text()).get(args[1])}
                                  if (root/'stages').exists() else {}))))
-    elif args == ['ls', '--json'] and os.getenv('BOARD_TEST'): print('[]')
+    elif args in (['ls', '--json'], ['instruction', 'list', '--json']) and os.getenv('BOARD_TEST'): print('[]')
     elif args == ['ls', '--json'] and 'TICKET_ROWS' in os.environ: print(os.environ['TICKET_ROWS'])
     elif args == ['ls', '--json']:
         if os.getenv('FAIL_LS'): sys.exit(96)

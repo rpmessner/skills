@@ -7,6 +7,8 @@ import tempfile
 import unittest
 
 SCRIPT = Path(__file__).with_name('instruct.py').resolve()
+QUESTION = 'x-q-0123456789abcdef'
+ACCEPTANCE = '2026-12-21T12:00:00Z#1'
 FAKE = r'''
 import json, os, sys
 from pathlib import Path
@@ -23,6 +25,17 @@ if Path(sys.argv[0]).name == 'docket':
     elif a[0] == 'show': print(json.dumps(ticket))
     elif a[0] == 'ls': print(json.dumps([ticket]))
     elif a[:3] == ['doc','path','loop']: print(root/'builds/x-1/loop.md')
+    elif a == ['instruction', 'list', 'x-1', '--json']:
+        print(Path('instructions.json').read_text())
+    elif a[:2] == ['instruction', 'outcome']:
+        assert a[3:5] == ['--acceptance', '2026-12-21T12:00:00Z#1']
+        assert a[5:] == ['--detail', 'Retirement confirmed', '--json']
+        path = Path('instructions.json')
+        row, = json.loads(path.read_text())
+        assert a[2] == row['id'] and row['state'] == 'pending'
+        row['state'] = 'handled'
+        path.write_text(json.dumps([row]))
+        print(json.dumps(row))
     elif a[:2] == ['hold', '--list']: print((root/'holds').read_text())
     elif a[0] == 'hold':
         target = a[a.index('--waits-on')+1] if '--waits-on' in a else 'rescope'
@@ -85,6 +98,40 @@ class Instructions(unittest.TestCase):
         self.loop.parent.mkdir(parents=True)
         self.loop.write_text(f'# Loop: x-1\n- Tickets: x-1\n- Worktree: {self.root}/work\n'
                              '- Fix rounds: 1\n- Terminal: t2\n')
+
+    def typed_abandon(self):
+        self.build()
+        brief = self.loop.parent/'brief.md'
+        with self.loop.open('a') as loop:
+            loop.write(f'- Brief: {brief}\n')
+        return dict(id=QUESTION, kind='abandon', ticket='x-1', reason='Scope changed',
+                    build=dict(brief=str(brief), terminal='t2'), acceptance=ACCEPTANCE, state='pending')
+
+    def abandon_outcome(self, **kwargs):
+        return self.cli('abandon-outcome', 'x-1', QUESTION, '--acceptance', ACCEPTANCE,
+                        '--detail', 'Retirement confirmed', **kwargs)
+
+    def test_abandon_outcome_records_only_the_typed_outcome(self):
+        row = self.typed_abandon()
+        records = self.root/'instructions.json'
+        records.write_text(json.dumps([row]))
+        self.assertEqual(json.loads(self.abandon_outcome()), dict(row, state='handled'))
+        self.assertEqual(json.loads(records.read_text()), [dict(row, state='handled')])
+        self.assertEqual(self.notes.read_text(), '## Notes\n')
+
+    def test_abandon_outcome_refuses_changes_since_the_board_read(self):
+        row = self.typed_abandon()
+        records = self.root/'instructions.json'
+        for rows in ([], [dict(row, id='x-q-fedcba9876543210')], [dict(row, acceptance='new#2')],
+                     [dict(row, state='stale')], [dict(row, state='handled')],
+                     [dict(row, build=dict(row['build'], terminal='t3'))],
+                     [dict(row, build=dict(row['build'], brief=str(self.loop.parent/'brief-r2.md')))]):
+            with self.subTest(rows=rows):
+                records.write_text(json.dumps(rows))
+                self.assertIn('refused: ', self.abandon_outcome(fail=True))
+                self.assertEqual(json.loads(records.read_text()), rows)
+        self.assertNotIn('docket instruction outcome', self.calls.read_text())
+        self.assertEqual(self.notes.read_text(), '## Notes\n')
 
     def test_ticket_status_json_lists_instructions_in_note_order(self):
         self.notes.write_text(
