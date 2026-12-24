@@ -32,8 +32,10 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 import fcntl
 import json
+import os
 from pathlib import Path
 import re
+import shutil
 from stat import S_ISREG
 import subprocess
 import sys
@@ -510,10 +512,58 @@ def build_prepared(ticket):
         return False  # Preparation or retirement can race this read.
 
 
+TMP = Path('/tmp')
+TMP_WARN_FRACTION = 0.70
+TMP_LARGEST = 5
+
+
+def folder_sizes(root):
+    # Bytes under each folder, by one walk that does not follow symlinks; unreadable entries count as zero.
+    sizes = {}
+    for dirpath, dirnames, filenames in os.walk(root, onerror=lambda error: None):
+        total = 0
+        for name in filenames:
+            try:
+                total += os.lstat(os.path.join(dirpath, name)).st_size
+            except OSError:
+                pass
+        sizes[dirpath] = total
+    for dirpath in sorted(sizes, key=lambda path: path.count(os.sep), reverse=True):
+        parent = os.path.dirname(dirpath)
+        if dirpath != str(root) and parent in sizes:
+            sizes[parent] += sizes[dirpath]
+    return sizes
+
+
+def largest_folders(sizes, root, count=TMP_LARGEST):
+    # A folder's bulk sits in its own files when no child holds half of it: those are the caches to name.
+    children = {}
+    for path in sizes:
+        if path != str(root):
+            children.setdefault(os.path.dirname(path), []).append(path)
+    named = [path for path in sizes if path != str(root) and sizes[path] > 0
+             and not any(sizes[child] * 2 >= sizes[path] for child in children.get(path, ()))]
+    named.sort(key=lambda path: sizes[path], reverse=True)
+    return [{'path': path, 'bytes': sizes[path]} for path in named[:count]]
+
+
+def tmp_pressure(root=TMP, fraction=TMP_WARN_FRACTION):
+    # Warn while commands still work: /tmp (tmpfs) filling is how builds hit EDQUOT and every shell guard fails.
+    try:
+        usage = shutil.disk_usage(root)
+    except OSError:
+        return None
+    if usage.total <= 0 or usage.used / usage.total < fraction:
+        return None
+    return {'used_percent': round(100 * usage.used / usage.total), 'path': str(root),
+            'largest': largest_folders(folder_sizes(root), root)}
+
+
 def emit(pending, work, outside, needs_design, attention, skipped, reports, stale, finished,
          limit_holds=(), ready_to_resume=(), maps=(), slot_waits=(), grants=(), questions=None,
          capacity=None, abandons=()):
-    work = work or bool(grants or abandons)
+    tmp = tmp_pressure()
+    work = work or bool(grants or abandons or tmp)
     reports = [row for row in reports if not publishing(row['id']) and not reviewed(row['id'])]
     send_back = {}
     if reports:
@@ -530,6 +580,7 @@ def emit(pending, work, outside, needs_design, attention, skipped, reports, stal
     work = work or bool(send_back)
     waiting_for_slot = [{'id': key, 'prepared': build_prepared(key)} for key in slot_waits]
     print(json.dumps({"pending_instructions": pending, "go_outside_queue": outside, "board": "work" if work else "empty",
+                      **({'tmp_pressure': tmp} if tmp else {}),
                       **({'pending_abandons': abandons} if abandons else {}),
                       **({'granted': grants} if grants else {}),
                       **({'waiting_for_slot': waiting_for_slot} if waiting_for_slot else {}),
