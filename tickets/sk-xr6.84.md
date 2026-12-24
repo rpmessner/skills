@@ -2,7 +2,7 @@
 id: sk-xr6.84
 title: "Passing gates drop their timing lines, so gate time is visible only on failure"
 type: chore
-status: in_progress
+status: closed
 priority: 3
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-22
-closed: null
-close_reason: null
-stage: "merge-approval"
+closed: 2026-12-23
+close_reason: "Merged in PR 341 at e6e2363; regated and approved at 4ba5143"
+stage: "end"
 ---
 
 ## For you
