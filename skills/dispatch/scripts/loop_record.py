@@ -785,6 +785,41 @@ def _existing_hold_recovery(entries, entry):
     return receipts.get(entry['hold_index'])
 
 
+def open_hold(text):
+    """The hold standing open, as (one-based Stage log row, entry), or None.
+
+    A hold is open when the last `hold` event has no `recovery` event after it. A stage move does not
+    close it, a `hold-recovery` receipt does not either (a recovery agent is still working), and a
+    legacy hold row without `cause` counts as a hold."""
+    found = None
+    for row, entry in enumerate(parse_stage_log(text), 1):
+        if not isinstance(entry, dict) or entry.get('kind') != 'event':
+            continue
+        if entry.get('event') == 'hold':
+            found = (row, entry)
+        elif entry.get('event') == 'recovery':
+            found = None
+    return found
+
+
+def hold_refusal(ticket):
+    """Why a stage move must wait: the open hold and the recovery to log first, or None.
+
+    None also when the stage log cannot be read: that keeps each script's behaviour from before this check."""
+    try:
+        text = Path(_docket('doc', 'path', 'loop', ticket).strip()).read_text(encoding='utf-8')
+        found = open_hold(text)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    if found is None:
+        return None
+    row, hold = found
+    stage = hold.get('stage') or '<stage>'  # The stage the build was in when held: the held row's return_to.
+    return (f'refused: {ticket} has an open hold at Stage log row {row} (held at {stage}) with no recovery after it. '
+            f'Log the recovery first: python3 "$D/loop_record.py" event {ticket} recovery --outcome resume '
+            f"--resume-at {stage} --reason '<why the hold cleared>' --evidence '<evidence>'")
+
+
 def record_event(ticket, event, *, foreman, reason=None, evidence=None, **details):
     """Append one event without moving the docket stage."""
     _ticket(ticket)

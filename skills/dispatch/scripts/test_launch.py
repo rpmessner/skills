@@ -4993,6 +4993,20 @@ else:
     def events(self):
         return [(e['event'], e['stage']) for e in self.logged() if e['kind'] == 'event']
 
+    def log_entry(self, entry):
+        self.loop.write_text(self.loop.read_text() + '- Stage log: ' + json.dumps(entry) + '\n')
+
+    def hold_at(self, stage, *, legacy=False):
+        """Log a hold the way the runner does (typed), or a legacy row that has no cause."""
+        fields = dict(reason='docket hold until review', evidence='builds/demo-1/review.md')
+        if not legacy:
+            fields.update(cause='owner', state=stage, fact='waits on docket')
+        self.log_entry(dict(at='2026-12-24T10:00:00Z', kind='event', event='hold', stage=stage, foreman='t1', **fields))
+
+    def recover_at(self, stage):
+        self.log_entry(dict(at='2026-12-24T11:00:00Z', kind='event', event='recovery', stage=stage, foreman='t1',
+                            outcome='resume', resume_at=stage, reason='docket hold cleared', evidence='docket show'))
+
     def docket_stage(self, ticket='demo-1'):
         path = self.root/'stages.json'
         return json.loads(path.read_text()).get(ticket) if path.exists() else None
@@ -5247,6 +5261,60 @@ else:
         self.assertEqual((recovery['outcome'], recovery['resume_at']), ('resume', 'build'))
         self.assertEqual(self.stages()[-1][1], 'build')
         self.assertEqual(self.docket_stage(), 'build')
+
+    def review_with_findings(self):
+        # A build in review: its round sends findings back as review -> correct.
+        self.live_build('idle')
+        self.log_entry(dict(at='2026-12-19T10:00:00Z', kind='stage', **{'from': 'build', 'to': 'review'},
+                            graph='allowed', reason='r', evidence='e', foreman='t1'))
+        (self.root/'stages.json').write_text(json.dumps({'demo-1': 'review'}))
+        source = self.root/'findings.md'
+        source.write_text('## This round\nFix the gate.')
+        return source
+
+    def test_round_refuses_a_legacy_open_hold_and_names_the_recovery(self):
+        source = self.review_with_findings()
+        self.hold_at('review', legacy=True)
+        before = self.loop.read_bytes()
+        self.log.write_text('')
+        out = self.cli('round', 'demo-1', '--from', source, code=2)
+        self.assertIn(f'open hold at Stage log row {len(self.logged())} (held at review)', out)
+        self.assertIn('event demo-1 recovery --outcome resume --resume-at review', out)
+        self.assertEqual(self.loop.read_bytes(), before)
+        self.assertFalse((self.docs/'brief-r2.md').exists())
+        self.assertFalse(any(c[:2] == ['hc', 'send'] for c in self.calls))
+
+    def test_round_goes_ahead_once_the_recovery_is_logged(self):
+        source = self.review_with_findings()
+        self.hold_at('review')
+        self.cli('round', 'demo-1', '--from', source, code=2)
+        self.recover_at('review')
+        self.assertEqual(self.cli('round', 'demo-1', '--from', source).splitlines()[-1], 't9')
+        self.assertEqual(self.stages()[-1][:2], ('review', 'correct'))
+        self.assertTrue((self.docs/'brief-r2.md').exists())
+
+    def test_resume_after_a_limit_hold_opens_the_session_and_closes_the_hold(self):
+        # hold-limit logs a usage-limit hold; resume is the way back, and it logs the recovery that closes it.
+        import loop_record
+        self.finished_pi_build()
+        self.cli('hold-limit', 'demo-1', 'openai-codex/gpt-6.3-astra', '--reason', 'limit reset pending',
+                 '--until', '2099-01-01T12:00:00Z')
+        self.assertEqual(self.events()[-1], ('hold', 'build'))
+        self.assertIsNotNone(loop_record.open_hold(self.loop.read_text()))
+        self.cli('reset-limit', 'openai-codex/gpt-6.3-astra')  # The limit clears; go-state then lists the ticket.
+        self.log.write_text('')
+        self.grants(('demo-1', 'resume', '2099-01-01T00:00:00Z'))
+        self.assertEqual(self.cli('resume', 'demo-1'), 't10')
+        self.assertTrue(any(c[:2] == ['hc', 'run'] for c in self.calls))
+        self.assertIsNone(loop_record.open_hold(self.loop.read_text()))
+        self.assertEqual(self.events()[-1], ('recovery', 'build'))
+
+    def test_restart_is_not_refused_by_an_open_hold(self):
+        self.failed_start()
+        self.hold_at('prepare')
+        self.cli('restart', 'demo-1', '--model', 'second/model')
+        self.assertEqual(self.events(), [('hold', 'prepare'), ('recovery', 'prepare')])
+        self.assertEqual(self.stages()[-1][:2], ('prepare', 'build'))
 
     def test_fallback_logs_event_without_changing_stage(self):
         self.limited_build()

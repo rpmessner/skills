@@ -3167,6 +3167,12 @@ def main():
             parser.exit(2, f'refused: DISPATCH_GIT_LOCK_TIMEOUT {exc}\n')
     if a.command == 'publish' and a.max_base_moves < 0:
         publish.error('--max-base-moves must be nonnegative')
+    if a.command == 'publish':
+        # Before any lock or effect: an open hold in the stage log refuses the publish, nothing merges or pushes.
+        refusal = loop_record.hold_refusal(a.ticket)
+        if refusal:
+            print(refusal, file=sys.stderr)
+            return 2
     if a.command == 'records' and not a.list and not (a.ticket and a.title):
         records.error('--ticket and --title are required unless listing')
     if a.command == 'retire':
