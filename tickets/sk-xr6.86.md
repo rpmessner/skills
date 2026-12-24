@@ -2,7 +2,7 @@
 id: sk-xr6.86
 title: "instruct.py status --json can't show whether a resume came after its stop finished"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-23
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-23
+close_reason: "Merged in PR 345 at dd8a04d; regated and approved at 512cad6"
+stage: "end"
 ---
 
 ## For you

@@ -89,7 +89,7 @@ class LaunchTest(unittest.TestCase):
         self.git('init', '-q', '-b', 'main', self.repo, cwd=self.root)
         self.git('-c', 'user.name=Test', '-c', 'user.email=test@example.org',
                  'commit', '-qm', 'base', '--allow-empty')
-        for name in ('hc', 'docket', 'pi', 'gh', 'agy'):
+        for name in ('hc', 'docket', 'pi', 'gh', 'agy', 'claude'):
             stub = self.root / name
             stub.write_text(f'#!{sys.executable}\n' + '''
 import json, os, signal, sys
@@ -491,6 +491,17 @@ else:
         hooks = json.loads((self.repo/'.agents/hooks.json').read_text())
         command = hooks['house-guard']['PreToolUse'][0]['hooks'][0]['command']
         self.assertEqual(command, str(SCRIPT.parents[3]/'pi/house-guard/agy-hook.py'))
+
+    def test_claude_worker_launch_uses_auto_mode_and_configured_effort(self):
+        worker = self.factory/'workers/writer/worker.md'
+        worker.write_text(worker.read_text().replace('type: pi', 'type: claude').replace(
+            'model: anthropic/claude-haiku-5-5', 'model: claude-haiku-5-5'))
+        receipt = json.loads(self.cli('worker', 'writer', 'sk-x'))
+        self.assertEqual(receipt['harness'], 'claude')
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertEqual(run[run.index('claude'):-1], ['claude', '--model', 'claude-haiku-5-5',
+                                                       '--permission-mode', 'auto', '--effort', 'medium'])
+        self.assertFalse((self.repo/'.agents/hooks.json').exists())
 
     def test_worker_refuses_to_overwrite_local_agy_hooks(self):
         self.set_writer_to_agy()
@@ -1530,7 +1541,9 @@ else:
         (state/'limited.json').write_text(json.dumps({
             'anthropic/claude-haiku-5-5': {'reason': 'Error: 429', 'until': None},
             'anthropic/claude-sonnet-5-5': {'reason': 'Error: 429', 'until': None},
-            'openai-codex/gpt-6.3-astra': {'reason': 'Error: 429', 'until': None}}))
+            'openai-codex/gpt-6.3-astra': {'reason': 'Error: 429', 'until': None},
+            'claude:claude-haiku-5-5': {'reason': 'Error: 429', 'until': None},
+            'claude:claude-sonnet-5-5': {'reason': 'Error: 429', 'until': None}}))
         self.env['MODELS'] = ('provider model context\nanthropic claude-haiku-5-5 1M\nanthropic claude-sonnet-5-5 1M\n'
                               'openai-codex gpt-6.3-astra 128K')
         error = self.prepare(code=2)
@@ -1616,7 +1629,8 @@ else:
         (state/'limited.json').write_text(json.dumps({
             model: {'reason': 'Error: 429', 'until': None} for model in (
                 'anthropic/claude-fable-5-2', 'anthropic/claude-haiku-5-5',
-                'anthropic/claude-sonnet-5-5', 'anthropic/claude-opus-5-5', 'openai-codex/gpt-6.2-sol')}))
+                'anthropic/claude-sonnet-5-5', 'anthropic/claude-opus-5-5', 'openai-codex/gpt-6.2-sol',
+                'claude:claude-haiku-5-5', 'claude:claude-sonnet-5-5')}))
         self.slots()
         source = self.root/'findings.md'
         source.write_text('## This round\nFix again.')
@@ -1841,7 +1855,8 @@ else:
         self.env.update(TERMINALS='[]')
         shown = self.cli('model', 'show')
         self.assertIn('Fallback: anthropic/claude-haiku-5-5, anthropic/claude-sonnet-5-5, '
-                      'anthropic/claude-opus-5-5, openai-codex/gpt-6.2-sol\n', shown + '\n')
+                      'anthropic/claude-opus-5-5, openai-codex/gpt-6.2-sol, claude:claude-haiku-5-5, '
+                      'claude:claude-sonnet-5-5\n', shown + '\n')
         self.assertIn('Complex: anthropic/claude-opus-5-5, fallback openai-codex/gpt-6.3-astra', shown)
         self.assertIn('Step-up: openai-codex/gpt-6.2-sol -> openai-codex/gpt-6.3-astra at fix round 2', shown)
 
@@ -4313,6 +4328,24 @@ else:
         loop_text = self.loop.read_text()
         self.assertIn('- Restart harness: agy\n', loop_text)
         self.assertIn('- Restart model: gemini-4-neon-medium\n', loop_text)
+
+    def test_restart_in_claude_code_uses_auto_mode_and_a_named_session(self):
+        self.failed_start()
+        self.assertEqual(self.cli('restart', 'demo-1', '--model', 'claude:claude-haiku-5-5'), 't10')
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertIn('herdr.space=demo-1-build', self.run_labels(run))
+        self.assertEqual(run[run.index('--cwd') + 1], str(self.tree))
+        claude = run[run.index('claude'):]
+        self.assertEqual(claude[:5], ['claude', '--model', 'claude-haiku-5-5', '--permission-mode', 'auto'])
+        self.assertNotIn('--dangerously-skip-permissions', claude)
+        self.assertNotIn('bypassPermissions', claude)
+        self.assertEqual(claude[5], '--session-id')
+        self.assertRegex(claude[6], r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
+        config = json.loads((Path(self.env['HOME']) / '.claude.json').read_text())
+        self.assertEqual(config['projects'][str(self.tree.resolve())], {'hasTrustDialogAccepted': True})
+        loop_text = self.loop.read_text()
+        self.assertIn('- Restart harness: claude\n', loop_text)
+        self.assertIn('- Restart model: claude-haiku-5-5\n', loop_text)
 
     def test_round_launch_sets_herdr_space_label(self):
         self.park()

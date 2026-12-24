@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -166,7 +167,11 @@ def main_checkout(tree):
 def check_model(model):
     harness, name = fallback.parse(model)
     if not fallback.valid(model):
-        raise ValueError('expected --model provider/model or agy:model')
+        raise ValueError('expected --model provider/model, agy:model or claude:model')
+    if harness == 'claude':
+        if not shutil.which('claude'):
+            raise ValueError(f'cannot verify model {model}: claude is not on PATH')
+        return harness, name
     if harness == 'agy':
         try:
             listed = fallback.agy_models()
@@ -284,7 +289,7 @@ def update(ticket, *, model=None, coordinator=None, recovery=None, terminal=None
         writes = []
         if model_change is not None:
             harness, name = model_change
-            if harness == 'agy' or model.startswith('pi:') or current.get('Harness') == 'agy':
+            if harness != 'pi' or model.startswith('pi:') or current.get('Harness', 'pi') != 'pi':
                 writes.append(('Switch harness', harness))
             writes.append(('Switch model', name))
         writes.extend(additions)

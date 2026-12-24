@@ -601,6 +601,10 @@ x-house:
         model: anthropic/claude-opus-5-5
       - harness: pi
         model: openai-codex/gpt-6.2-sol
+      - harness: claude
+        model: claude-haiku-5-5
+      - harness: claude
+        model: claude-sonnet-5-5
     complexSlice:
       harness: pi
       model: anthropic/claude-opus-5-5

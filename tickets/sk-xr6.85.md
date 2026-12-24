@@ -2,7 +2,7 @@
 id: sk-xr6.85
 title: "Answer relay packs its digest, question and relay target into free text"
 type: chore
-status: in_progress
+status: closed
 priority: 3
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-22
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-23
+close_reason: "Merged in PR 344 at 496b456; regated and approved at c5f7de2"
+stage: "end"
 ---
 
 ## For you
