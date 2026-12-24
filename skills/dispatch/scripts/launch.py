@@ -2399,11 +2399,15 @@ def codex_hook_command():
 
 
 def codex_overrides(tree, command, trusted_hash=None):
-    """Session-only -c overrides: trust the build worktree, load the house hook as the one PreToolUse hook,
-    and trust that hook by its hash once Codex has reported it. Nothing is written to CODEX_HOME."""
+    """Session-only -c overrides: load the house hook as the one PreToolUse hook, trust that hook by its hash once
+    Codex has reported it, and trust a build worktree's folder. A main checkout is never trusted this way, so a
+    factory worker in it gets no projects override (owner rule sk-q-c504017e06f09b25). Nothing is written to
+    CODEX_HOME."""
     hooks = (f'[{{matcher="{CODEX_HOOK_MATCHER}",hooks=[{{type="command",command="{command}",'
              f'timeout={CODEX_HOOK_TIMEOUT}}}]}}]')
-    args = ['-c', f'projects={{"{tree}"={{trust_level="trusted"}}}}', '-c', f'hooks.PreToolUse={hooks}']
+    args = ['-c', f'hooks.PreToolUse={hooks}']
+    if Path(tree).resolve() != main_checkout(tree).resolve():
+        args = ['-c', f'projects={{"{tree}"={{trust_level="trusted"}}}}', *args]
     if trusted_hash is not None:
         args += ['-c', f'hooks.state={{"{CODEX_HOOK_KEY}"={{trusted_hash="{trusted_hash}"}}}}']
     return args

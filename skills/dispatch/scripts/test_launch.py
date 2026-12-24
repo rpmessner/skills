@@ -4245,6 +4245,7 @@ else:
         self.assertEqual(codex[:2], ['codex', '-c'])
         self.assertIn(f'hooks.PreToolUse=[{{matcher="^(Bash|apply_patch)$",hooks=[{{type="command",command="{hook}",timeout=30}}]}}]', codex)
         self.assertIn('hooks.state={"/<session-flags>/config.toml:pre_tool_use:0:0"={trusted_hash="sha256:fake-house-hook"}}', codex)
+        self.assertIn(f'projects={{"{self.tree}"={{trust_level="trusted"}}}}', codex)
         self.assertEqual(codex[codex.index('--model'):], [
             '--model', 'gpt-6-luna', '--sandbox', 'workspace-write', '--ask-for-approval', 'never',
             '--cd', str(self.tree), '--add-dir', str(self.repo/'.git'), '--add-dir', str(self.repo/'builds'),
@@ -4282,6 +4283,7 @@ else:
         codex = self.codex_run()
         self.assertIn('-c', codex)
         self.assertIn('model_reasoning_effort="medium"', codex)
+        self.assertFalse(any(arg.startswith('projects=') for arg in codex), 'main checkout must get no trust override')
         self.assertEqual(codex[codex.index('--model'):codex.index('--model') + 2], ['--model', 'gpt-6-luna'])
         self.assertIn('--add-dir', codex)
         self.assertFalse((self.repo/'.codex').exists())

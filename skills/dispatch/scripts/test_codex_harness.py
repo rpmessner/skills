@@ -57,6 +57,15 @@ class CodexCommandTest(unittest.TestCase):
         self.assertNotIn(str(self.main), command)
         self.assertNotIn(str(self.main / 'factory'), command)
 
+    def test_build_worktree_gets_a_projects_trust_override_and_main_checkout_does_not(self):
+        command = 'house-hook'
+        build = launch.codex_overrides(self.tree, command, 'sha256:x')
+        self.assertIn(f'projects={{"{self.tree}"={{trust_level="trusted"}}}}', build)
+        worker = launch.codex_overrides(self.main, command, 'sha256:x')
+        self.assertFalse(any(arg.startswith('projects=') for arg in worker))
+        self.assertIn('hooks.PreToolUse=[{matcher="^(Bash|apply_patch)$",hooks=[{type="command",command="house-hook",timeout=30}]}]', worker)
+        self.assertIn('hooks.state={"/<session-flags>/config.toml:pre_tool_use:0:0"={trusted_hash="sha256:x"}}', worker)
+
     def test_effort_is_optional(self):
         command = launch.codex_command('gpt-6-luna', self.tree, self.guard, 'Read brief')
         self.assertNotIn('model_reasoning_effort="medium"', command)
