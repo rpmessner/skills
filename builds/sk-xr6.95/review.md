@@ -21,3 +21,8 @@ Result: pass.
 - Evidence: `verify-merge-approval/check.py` finds no rule breaks.
 
 Result: pass.
+
+## Round 2: merge of main d4bdb0a (at 19e68bb)
+- The only conflict was `test_closeout.py`: both sides added tests at the same spot. Both were kept: this branch's early-regate test and main's tip-merge republish tests. No code path changed. All eight gates pass.
+
+Result: pass.
