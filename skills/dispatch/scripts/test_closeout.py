@@ -3204,6 +3204,13 @@ fi
         self.receipt.write_text(json.dumps(dict(base=base, tip=HEAD, gates=[
             dict(command='true', exit=0, time='2026-12-15T12:00:00+00:00')])))
 
+    def move_main(self, name='later'):
+        (self.repo/name).write_text('base')
+        self.git(self.repo, 'add', name)
+        self.git(self.repo, 'commit', '-qm', f'{name} change')
+        self.git(self.repo, 'push', '-q', 'origin', 'main')
+        return self.git(self.repo, 'rev-parse', 'HEAD')
+
     def advance_base(self, conflict=False, *, review=False):
         (self.tree/'code').write_text('feature')
         self.git(self.tree, 'commit', '-qam', 'feature')
@@ -3376,10 +3383,28 @@ fi
         self.assertFalse((self.docs/'brief-r2.md').exists())
         self.assertEqual(self.tip, self.git(self.remote, 'rev-parse', 'feat/demo'))
 
+    def test_early_regate_is_reused_by_approval_until_main_moves_again(self):
+        self.advance_base()
+        self.cli('regate', 'x-1')  # Main moved while the PR waited: regate once for this base.
+        regated = self.base
+        self.assertEqual(json.loads(self.receipt.read_text())['base'], regated)
+        (self.root/'gated').unlink()
+        self.assertIn(f'--match-head-commit {self.tip}', self.cli('approved', 'x-1'))
+        self.assertFalse((self.root/'gated').exists())  # Approval with main unchanged runs no gate.
+        later = self.move_main()
+        self.assertNotEqual(later, regated)
+        out = self.cli('approved', 'x-1', code=2)
+        self.assertIn('another base', out)  # A receipt for an older base is never accepted.
+        self.assertIn('closeout.py regate x-1', out)
+        self.assertNotIn('gh pr merge', out)
+        self.cli('regate', 'x-1')
+        self.assertEqual(json.loads(self.receipt.read_text())['base'], later)
+        self.assertIn(f'--match-head-commit {self.tip}', self.cli('approved', 'x-1'))
+
     def test_regate_preserves_approval(self):
         self.advance_base()
         (self.root/'gated').unlink()
-        self.assertIn(f'--match-head-commit {self.tip}', self.cli('approved', 'x-1'))
+        self.assertIn('another base', self.cli('approved', 'x-1', code=2))
         self.assertFalse((self.root/'gated').exists())
         self.cli('regate', 'x-1')  # Explicit retry after an external merge failure.
         record = json.loads(self.receipt.read_text())
@@ -3469,6 +3494,8 @@ fi
         self.env['VIEW'] = json.dumps(self.view)
         good = self.receipt.read_text()
         self.receipt.write_text(json.dumps(dict(json.loads(good), base='b'*40)))
+        self.assertIn('another base', self.cli('approved', 'x-1', code=2))
+        self.receipt.write_text(json.dumps(dict(json.loads(good), base=self.view['baseRefOid'])))
         self.assertIn('gh pr merge', self.cli('approved', 'x-1'))
         self.receipt.write_text(json.dumps(dict(base=self.view['baseRefOid'], tip='b'*40, gates=[
             dict(command='true', exit=0, time='2026-12-15T12:00:00+00:00')])))
@@ -3484,7 +3511,7 @@ fi
         self.advance_base()
         tested = self.git(self.tree, 'rev-parse', 'HEAD^')  # Before the publish documents commit.
         record = json.loads(self.receipt.read_text())
-        carried = dict(record, tested=tested, documents=['builds/x-1/pr.md', 'builds/x-1/report.md'])
+        carried = dict(record, base=self.base, tested=tested, documents=['builds/x-1/pr.md', 'builds/x-1/report.md'])
         self.receipt.write_text(json.dumps(carried))
         self.assertIn(f'--match-head-commit {self.tip}', self.cli('approved', 'x-1'))
         tree = self.git(self.tree, 'rev-parse', f'{tested}^{{tree}}')
@@ -5114,9 +5141,10 @@ class FactoryStageTest(CloseoutTest):
         self.assertIn(head, notice['body'])
 
     def test_retire_does_not_notify_for_a_later_owner_verdict(self):
-        head, view = self.typed_retire_fixture('type_prototyping')
+        head, view = self.typed_retire_fixture('type_prototyping', merged=False)
         self.env.update(VIEW=json.dumps(view), RECORD=json.dumps(dict(json.loads(RECORD), head=head)))
-        self.cli('approved', 'x-1')
+        self.cli('approved', 'x-1')  # The owner's verdict lands before main moves.
+        self.git(self.remote, 'update-ref', 'refs/heads/main', 'feat/demo')
         del self.env['VIEW']
         self.cli(*RETIRE)
         self.assertFalse((self.root/'messages').exists())
