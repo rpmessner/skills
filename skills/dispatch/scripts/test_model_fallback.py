@@ -432,6 +432,37 @@ class ModelFallbackTest(unittest.TestCase):
         marks = fb.update('anthropic/claude-haiku-5-5')
         self.assertEqual(sorted(marks), ['openai-codex/gpt-6-luna'])
 
+    def test_pi_and_agy_refusal_do_not_take_claude_code_wording_as_a_limit(self):
+        # Base behaviour: the shared LIMIT does not match Claude Code's "You've hit your session limit" line,
+        # so a Pi or agy error that only quotes it is not provider limit evidence.
+        quoted = "You've hit your session limit · resets 3pm (America/Chicago)"
+        self.assertIsNone(fb.native_refusal(quoted.split(' · ')[0]))
+        with self.assertRaises(ValueError):
+            fb.refusal(['> ask', quoted], None)
+        with self.assertRaises(ValueError):
+            fb.refusal(['> ask', f'Error: {quoted}'], None)
+        with self.assertRaises(ValueError):
+            fb.refusal(['> ask'], quoted.split(' · ')[0])
+
+    def test_claude_code_limit_refusal_reads_native_or_last_screen_line(self):
+        # Text from /usr/lib/claude-code/claude's string table: "You've hit your session limit", "Usage limit reached".
+        # The "·" separator and the reset clock after it are composed, not literal bundle strings.
+        limit = "You've hit your session limit · resets 3pm (America/Chicago)"
+        self.assertEqual(fb.refusal(['> refactor', limit], None, claude=True), limit)
+        self.assertEqual(fb.refusal([], "You've hit your session limit", claude=True), "You've hit your session limit")
+        self.assertEqual(fb.refusal(['> ask', '⎿  Usage limit reached'], None, claude=True), 'Usage limit reached')
+        # Pi's screen reading does not take a bare Claude Code line as a provider error.
+        with self.assertRaises(ValueError):
+            fb.refusal(['> refactor', limit], None)
+        # Not a limit: an error with no limit text, an old limit above the last lines, a quoted example, or no screen.
+        for body, native in [(['> refactor', 'API Error: 500 Internal server error'], None),
+                             ([limit, '> ok', 'working', 'done'], None),
+                             (['> quote', f'Example: {limit}'], None),
+                             (['> refactor'], 'API Error: 500 Internal server error'),
+                             ([], None)]:
+            with self.subTest(body=body, native=native), self.assertRaises(ValueError):
+                fb.refusal(body, native, claude=True)
+
     def test_provider_reset_retires_old_credit_evidence_on_other_models(self):
         self.set_fallback('anthropic/claude-haiku-5-5', 'anthropic/claude-sonnet-5-5')
         haiku, sonnet, opus = ('anthropic/claude-haiku-5-5', 'anthropic/claude-sonnet-5-5',

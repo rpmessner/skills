@@ -96,7 +96,7 @@ class Instructions(unittest.TestCase):
 
     def build(self):
         self.loop.parent.mkdir(parents=True)
-        self.loop.write_text(f'# Loop: x-1\n- Tickets: x-1\n- Worktree: {self.root}/work\n'
+        self.loop.write_text('# Loop: x-1\n- Tickets: x-1\n- Worktree: ~/work\n'
                              '- Fix rounds: 1\n- Terminal: t2\n')
 
     def typed_abandon(self):

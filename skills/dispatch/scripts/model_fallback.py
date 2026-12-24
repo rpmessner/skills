@@ -21,7 +21,8 @@ CHECK_FACTORY = Path(__file__).resolve().parents[3] / 'scripts' / 'check_factory
 MODEL = r'[\w.-]+/[\w./:+-]+'
 AGY_MODEL = r'[\w][\w.-]*'
 CLAUDE_MODEL = r'[\w][\w.-]*'
-HARNESSES = ('pi', 'agy', 'claude')
+CODEX_MODEL = r'[\w][\w.-]*'
+HARNESSES = ('pi', 'agy', 'claude', 'codex')
 
 
 def parse(spec):
@@ -32,13 +33,15 @@ def parse(spec):
         return 'agy', spec[4:]
     if spec.startswith('claude:'):
         return 'claude', spec[7:]
+    if spec.startswith('codex:'):
+        return 'codex', spec[6:]
     if spec.startswith('pi:'):
         return 'pi', spec[3:]
     return 'pi', spec
 
 
 def format_spec(harness, model):
-    if harness in ('agy', 'claude'):
+    if harness in ('agy', 'claude', 'codex'):
         return f'{harness}:{model}'
     return model
 
@@ -49,6 +52,8 @@ def valid(spec):
         return bool(re.fullmatch(AGY_MODEL, model))
     if harness == 'claude':
         return bool(re.fullmatch(CLAUDE_MODEL, model))
+    if harness == 'codex':
+        return bool(re.fullmatch(CODEX_MODEL, model))
     return bool(re.fullmatch(MODEL, model))
 
 
@@ -93,6 +98,18 @@ def agy_catalog():
     return {f'agy:{name}' for name in agy_models()}
 
 
+def codex_models():
+    """Model slugs `codex debug models` lists as selectable. No model call; it reads Codex's catalog."""
+    listing = json.loads(subprocess.run(['codex', 'debug', 'models'], capture_output=True, text=True,
+                                        timeout=30, check=True).stdout)
+    return {row['slug'] for row in listing.get('models', [])
+            if isinstance(row, dict) and row.get('visibility') == 'list' and isinstance(row.get('slug'), str)}
+
+
+def codex_catalog():
+    return {f'codex:{name}' for name in codex_models()}
+
+
 def catalog(harnesses=None):
     requested = ('pi',) if harnesses is None else tuple(dict.fromkeys(harnesses))
     listed = set()
@@ -109,6 +126,11 @@ def catalog(harnesses=None):
             listed.update(entry for entry in order() if valid(entry) and parse(entry)[0] == 'claude')
         else:
             print('launch: claude not on PATH; skipping claude fallbacks', file=sys.stderr)
+    if 'codex' in requested:
+        try:
+            listed.update(codex_catalog())
+        except (OSError, subprocess.SubprocessError, ValueError) as exc:
+            print(f'launch: cannot run codex debug models: {exc}; skipping codex fallbacks', file=sys.stderr)
     return listed
 
 
@@ -417,6 +439,10 @@ AGY_FOOTER = re.compile(r'^(?:Current model: agy:(\S+)|(?:.*\s{2,})?(?:auto|plan
 # Anthropic's out-of-credit refusal: HTTP 400 invalid_request_error. Pi renders the SDK message as
 # Error: 400 {"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low ..."},...}
 CREDIT = re.compile(r'credit balance is too low', re.I)
+# Claude Code's limit lines, from the string table of /usr/lib/claude-code/claude: "You've hit your session limit",
+# "You've hit your limit", "Usage limit reached". The reset clock follows on the same line.
+CLAUDE_LIMIT = re.compile(r"you(?:'ve| have) hit your (?:session |weekly |opus |sonnet |usage )?limit\b|"
+                          r"usage limit reached\b", re.I)
 LIMIT = re.compile(r"credit balance is too low|(?:HTTP(?:/\d[.\d]*)? )?429\b|(?:rate[ _-]?limit(?:ed|_error)?|too many requests)\b|"
                    r"(?:you(?:'ve| have)? (?:hit|reached|exceeded) (?:your |the |a )?)?(?:extra[ -])?usage[ _-]limit\b|"
                    r"extra[ -]usage (?:is )?(?:disabled|exhausted|not enabled)|"
@@ -560,8 +586,29 @@ def native_refusal(native):
         return f'Error: {native.strip()}'
 
 
-def refusal(body, native=None):
+def claude_body(address):
+    """The visible Claude Code screen above its editor box; the box and the status line below it are not error text."""
+    view = subprocess.check_output(['hc', 'read', '--lines', '0', address], text=True, timeout=10)
+    lines = [line.strip() for line in view.splitlines() if line.strip()]
+    rules = [i for i, line in enumerate(lines) if line.startswith('────')]
+    return lines[:rules[-2]] if len(rules) >= 2 else lines
+
+
+def claude_refusal(body, native=None):
+    """Claude Code prints its limit as plain text above the editor, so only the last lines count; older ones are scrollback."""
+    if isinstance(native, str) and (CLAUDE_LIMIT.search(native) or LIMIT.search(native)):
+        return native.strip()
+    for at in range(len(body) - 1, max(len(body) - 4, -1), -1):
+        # The "⎿" gutter marks a tool or error result; it is not part of the message.
+        if CLAUDE_LIMIT.search(body[at]) and not (at and EXAMPLE.search(body[at - 1])):
+            return body[at].lstrip('⎿ \t')
+    raise ValueError('no current Claude Code usage limit; inspect terminal')
+
+
+def refusal(body, native=None, *, claude=False):
     """Return the limit error from hc's native error message, else from the screen's last line."""
+    if claude:
+        return claude_refusal(body, native)
     # Pi's own error text is not screen prose, and a wrapped screen error is split across lines.
     if error := native_refusal(native):
         return error

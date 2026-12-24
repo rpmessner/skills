@@ -9,6 +9,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import queue
 import re
 import shutil
 import uuid
@@ -18,6 +19,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 # Isolated Python omits the script directory from the import path.
@@ -311,7 +313,7 @@ def send_to_build(address, message, *, harness=None, before_send=None):
     if harness is None:
         row = json.loads(output('hc', 'get', address, '--json', timeout=10))
         app = (row.get('status') or {}).get('app')
-        is_agy, is_pi = app == 'antigravity', app not in ('antigravity', 'claude-code')
+        is_agy, is_pi = app == 'antigravity', app not in ('antigravity', 'claude-code', 'codex')
     if is_pi and isinstance(message, str) and message.startswith('/'):
         if before_send is not None:
             raise ValueError('a finishing turn requires a message, not a Pi slash command')
@@ -508,6 +510,12 @@ def show_models():
                 idx = args.index('--model')
                 if idx + 1 < len(args):
                     print(labels['ticket'], address, f'agy:{args[idx + 1]}')
+        elif 'codex' in argv:
+            args = argv[argv.index('codex') + 1:]
+            if '--model' in args:
+                idx = args.index('--model')
+                if idx + 1 < len(args):
+                    print(labels['ticket'], address, f'codex:{args[idx + 1]}')
 
 
 
@@ -564,6 +572,19 @@ def check_provider(model):
             raise ValueError('invalid claude model')
         if not shutil.which('claude'):
             raise ValueError('claude is not on PATH; choose another model')
+        return
+    if harness == 'codex':
+        if not fallback.valid(model):
+            raise ValueError('invalid codex model')
+        if not shutil.which('codex'):
+            raise ValueError('codex is not on PATH; choose another model')
+        try:
+            listed = fallback.codex_models()
+        except (OSError, subprocess.SubprocessError, ValueError) as exc:
+            print(f'launch: cannot run codex debug models: {exc}; skipping provider check', file=sys.stderr)
+            return
+        if name not in listed:
+            raise ValueError(f'codex lists no model {name}; choose another model')
         return
     if harness == 'agy':
         if not fallback.valid(model):
@@ -670,6 +691,8 @@ def launch_worker(name, ticket, round_number, packet, *, scratch):
                '--dangerously-skip-permissions', '-i', prompt]
     elif harness == 'claude':
         run = claude_command(model, '--effort', effort, prompt)
+    elif harness == 'codex':
+        run = codex_command(model, tree, install_codex_guard(tree), prompt, effort=effort)
     else:
         guard = AGY_HOOK.with_name('index.ts')
         if not guard.is_file():
@@ -759,6 +782,15 @@ def logged_stage(ticket):
     except FileNotFoundError:
         return None, False
     return loop_record.current_stage(loop_record.parse_stage_log(text)), True
+
+
+def refuse_open_hold(ticket):
+    """A round moves the build, so it waits until the coordinator logs the recovery of an open hold.
+    The refusal names the row and the recovery command; nothing is written before it. resume and restart
+    are not guarded: each logs its own recovery when it reopens the build."""
+    refusal = loop_record.hold_refusal(ticket)
+    if refusal:
+        raise ValueError(refusal)
 
 
 def _log_failed(ticket, commands, exc):
@@ -914,6 +946,19 @@ def _steps_after(procedure, current, *, skip_review=False):
     return FACTORY_STEPS.get((procedure, current), FACTORY_STEPS.get((procedure, '*'), ()))
 
 
+def restart_resume_at(ticket, design_round):
+    """Where a restarted build's recovery resumes: design for a design round, correct for a fix round, else build.
+    The fix round is read from the stage log. Restart's launch step logs after the recovery, so a design round
+    is named by its brief, not by a stage that is not logged yet."""
+    if design_round:
+        return 'design'
+    try:
+        current, _ = logged_stage(ticket)
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
+        return 'build'  # factory_event reads the same log and reports the failure itself.
+    return 'correct' if current == 'correct' else 'build'
+
+
 def factory_event(ticket, event, **fields):
     """Log an event without moving the stage. Dispatch uses the logged stage as its state."""
     foreman = os.environ.get('HC_TERMINAL_ID', '')
@@ -941,6 +986,21 @@ def factory_event(ticket, event, **fields):
         _log_failed(ticket, [args], exc)
         return
     print(f"event {ticket}: {event} at {entry['stage']}", file=sys.stderr, flush=True)
+
+
+def shell_path(path):
+    # Quote the suffix, not the tilde: the shell must still expand HOME.
+    if path == '~':
+        return path
+    if path.startswith('~/'):
+        return '~/' + shlex.quote(path[2:])
+    return shlex.quote(path)
+
+
+def brief_paths(tree, repo, report):
+    repo = loop_record.home_relative(repo)
+    return dict(worktree=loop_record.home_relative(tree), repo=repo,
+                repo_shell=shell_path(repo), report=loop_record.home_relative(report))
 
 
 def research_send_back(ticket, previous):
@@ -1032,8 +1092,8 @@ def prepare(args, project, *, after_pick_granted=False, permit=None):
         harness, model_name = fallback.parse(model)
         test_model = model_name if harness == 'pi' else header.split(': ', 1)[1]
         text = template.format(tickets=', '.join(tickets), ticket=args.ticket, coordinator=coordinator,
-                               worktree=tree, branch=args.branch, repo=repo, report=report,
-                               base=base, name=args.name, model=test_model)
+                               branch=args.branch, base=base, name=args.name, model=test_model,
+                               **brief_paths(tree, repo, report))
         fields.update({'Harness': harness, 'Model': model_name, 'Brief': brief, 'Report': report, 'Fix rounds': 0})
         if not args.model:
             fields['Model policy'] = 'complex' if args.complex else 'default'
@@ -1046,8 +1106,7 @@ def prepare(args, project, *, after_pick_granted=False, permit=None):
             record.seek(0)
             record.truncate()
         record.write(f'# Loop: {args.ticket}\n\n')
-        for key, value in fields.items():
-            record.write(f'- {key}: {value}\n')
+        record.write(loop_record.format_fields(fields))
         if args.self:
             for line in design:
                 note(record, 'Design', line)
@@ -1322,9 +1381,10 @@ def prepare_round(ticket, source=None):
         harness = fields.get('Harness', 'pi')
         test_model = fields['Model'] if harness == 'pi' else header.split(': ', 1)[1]
         body = template.format(ticket=ticket, tickets=', '.join(fields['Tickets'].split()),
-                               coordinator=coordinator, worktree=fields['Worktree'], branch=fields['Branch'],
-                               repo=Path.cwd(), report=report, previous_report=fields['Report'],
-                               base=fields['Base SHA'], name=fields['Build name'], model=test_model)
+                               coordinator=coordinator, branch=fields['Branch'],
+                               previous_report=loop_record.home_relative(fields['Report']),
+                               base=fields['Base SHA'], name=fields['Build name'], model=test_model,
+                               **brief_paths(fields['Worktree'], Path.cwd(), report))
         if source:
             # The loop's Design lines are the one source of the pick; a fills file may not carry another.
             body = render(body, source, previous, design=fields['Design'] or None)
@@ -1335,7 +1395,7 @@ def prepare_round(ticket, source=None):
         kept = re.sub(r'^- (?:Coordinator|Coordinator scope|Brief|Report|Fix rounds|Round HEAD|Launch|'
                       r'Terminal|Previous terminal): .*\n?', '', text, flags=re.M)
         updates['Previous terminal'] = fields['Terminal'].split()[0]
-        updated = kept.rstrip('\n') + '\n' + ''.join(f'- {key}: {value}\n' for key, value in updates.items())
+        updated = loop_record.shorten_path_lines(kept.rstrip('\n') + '\n') + loop_record.format_fields(updates)
         original = Path(record.name).read_bytes()
         with brief.open('x') as file:
             file.write(body)
@@ -1437,13 +1497,16 @@ def adopt(ticket, source, model=None):
         harness, model_name = fallback.parse(model)
         test_model = model_name if harness == 'pi' else header.split(': ', 1)[1]
         base = fields['Base SHA']
+        paths = brief_paths(tree, Path.cwd(), report)
         filled = render(template.format(tickets=', '.join(tickets), ticket=ticket, coordinator=fields['Coordinator'],
-                                        worktree=tree, branch=fields['Branch'], repo=Path.cwd(), report=report,
-                                        base=base, name=fields['Build name'], model=test_model), source)
+                                        branch=fields['Branch'], base=base, name=fields['Build name'],
+                                        model=test_model, **paths), source)
         # The worktree already holds the coordinator's commits and edits; start checks HEAD against Adopted HEAD.
+        tree_arg = shell_path(paths['worktree'])
         wip = (f'## Worktree state\nThe worktree already holds the coordinator\'s work in progress: commits after {base} '
                f'(if any) and uncommitted changes (if any). Review them before you build on them, and keep them '
-               f'unless your tickets say otherwise. Check with `git -C {tree} log {base}..HEAD` and `git -C {tree} status`.\n')
+               f'unless your tickets say otherwise. Check with `git -C {tree_arg} log {base}..HEAD` '
+               f'and `git -C {tree_arg} status`.\n')
         with brief.open('x') as file:
             file.write(filled.rstrip('\n') + '\n\n' + wip)
         kept = re.sub(r'^- Author: coordinator\n', '', text, flags=re.M)
@@ -1452,7 +1515,7 @@ def adopt(ticket, source, model=None):
                    'Fix rounds': 0, 'Adopted HEAD': head}
         if not explicit:
             updates['Model policy'] = 'default'
-        rewrite(record, kept + ''.join(f'- {key}: {value}\n' for key, value in updates.items()))
+        rewrite(record, loop_record.shorten_path_lines(kept) + loop_record.format_fields(updates))
         print(brief)
 
 
@@ -1491,6 +1554,7 @@ def slots_supported():
 
 
 SLOT_RETRY = 'wait for the [docket] Slot granted notice and rerun the same command'
+REPUBLISHED_SLOT_HOLD = 'The new pull request head superseded the finishing slot request'
 
 
 def capacity_snapshot():
@@ -1964,7 +2028,7 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
             if report != document(ticket, 'report'):
                 raise ValueError(f'unexpected report path: {report}')
             if model is not None and not fallback.valid(model):
-                raise ValueError('expected --model provider/model, agy:model or claude:model')
+                raise ValueError('expected --model provider/model, agy:model, claude:model or codex:model')
         else:
             registration.enter_context(instruct.checkout_lock())
             if head != (fields.get('Round HEAD') or adopted or fields['Base SHA']):
@@ -1979,6 +2043,12 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
         policy = raw_fields.get('Model policy')
         house = fallback.house()
         startup_fallback = None
+        if resuming:
+            hold = json.loads(output('docket', 'hold', '--list', '--json')).get(ticket, {})
+            if hold.get('reason') == REPUBLISHED_SLOT_HOLD and re.fullmatch(
+                    r'https://github.com/[\w.-]+/[\w.-]+/pull/[1-9][0-9]*', hold.get('waits_on') or ''):
+                instruct.check_stops(tickets)
+                output('docket', 'release', ticket)
         capacity = read_capacity(ticket, permit=permit.identity)
         ranked_slots = slots_supported()
         recovery_grant = None
@@ -2038,6 +2108,7 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
         harness, model_name = fallback.parse(selected)
         if harness == 'agy':
             install_agy_guard(tree)
+        codex_guard = install_codex_guard(tree) if harness == 'codex' else None
         if type(capacity['running']) is not int or capacity['running'] < 0:
             raise ValueError('Herdr unreadable; cannot check capacity')
         ready = json.loads(output('docket', 'ready', '--go', *flags, '--json'))
@@ -2102,6 +2173,8 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
         elif harness == 'claude':
             trust_claude_worktree(tree)
             run_cmd = claude_command(model_name, '--session-id', str(uuid.uuid4()), prompt)
+        elif harness == 'codex':
+            run_cmd = codex_command(model_name, tree, codex_guard, prompt)
         else:
             run_cmd = ['pi', '--model', model_name, prompt]
         approved = check_approval(design, tickets, launching=not resuming or fields['Design'] == [DESIGN_ROUND],
@@ -2253,11 +2326,11 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
             build.close()  # The stage log takes the loop lock itself.
             design_round = design == [DESIGN_ROUND]
             if restart:
-                destination = {} if recovery_grant else {'resume_at': 'design' if design_round else 'build'}
                 reason = ('stopped step-up; reused its outstanding grant' if recovery_grant
                           else 'terminal gone; restarted in the existing worktree')
                 factory_event(ticket, 'recovery', outcome='resume', reason=reason,
-                              evidence=f'launch.py restart: {previous} -> {address}', **destination)
+                              evidence=f'launch.py restart: {previous} -> {address}',
+                              resume_at=restart_resume_at(ticket, design_round))
             if startup_fallback:
                 factory_event(ticket, 'fallback', reason='requested model is limited',
                               evidence=f'{address} {startup_fallback}')
@@ -2358,6 +2431,141 @@ def claude_session_id(previous):
     return None
 
 
+CODEX_HOOK = AGY_HOOK.with_name('codex-hook.py')
+CODEX_HOOK_MATCHER = '^(Bash|apply_patch)$'
+CODEX_HOOK_TIMEOUT = 30
+CODEX_HOOK_KEY = '/<session-flags>/config.toml:pre_tool_use:0:0'  # Codex's key for a hook passed with -c
+
+
+def codex_hook_command():
+    if not CODEX_HOOK.is_file() or not os.access(CODEX_HOOK, os.X_OK):
+        raise ValueError(f'refusing unguarded codex launch: missing executable house-guard hook at {CODEX_HOOK}')
+    command = str(CODEX_HOOK.resolve())
+    if re.search(r'["\\\s]', command):  # the command goes into a TOML string on the Codex command line
+        raise ValueError(f'refusing unguarded codex launch: house-guard path needs quoting: {command}')
+    return command
+
+
+def codex_overrides(tree, command, trusted_hash=None):
+    """Session-only -c overrides: load the house hook as the one PreToolUse hook, trust that hook by its hash once
+    Codex has reported it, and trust a build worktree's folder. A main checkout is never trusted this way, so a
+    factory worker in it gets no projects override (owner rule sk-q-c504017e06f09b25). Nothing is written to
+    CODEX_HOME."""
+    hooks = (f'[{{matcher="{CODEX_HOOK_MATCHER}",hooks=[{{type="command",command="{command}",'
+             f'timeout={CODEX_HOOK_TIMEOUT}}}]}}]')
+    args = ['-c', f'hooks.PreToolUse={hooks}']
+    if Path(tree).resolve() != main_checkout(tree).resolve():
+        args = ['-c', f'projects={{"{tree}"={{trust_level="trusted"}}}}', *args]
+    if trusted_hash is not None:
+        args += ['-c', f'hooks.state={{"{CODEX_HOOK_KEY}"={{trusted_hash="{trusted_hash}"}}}}']
+    return args
+
+
+def codex_house_hooks(tree, overrides, command):
+    """Ask Codex's app server which house hooks it loads for this worktree (no model call)."""
+    requests = [
+        {'jsonrpc': '2.0', 'id': 1, 'method': 'initialize',
+         'params': {'clientInfo': {'name': 'dispatch-launch', 'version': '1'}, 'capabilities': {}}},
+        {'jsonrpc': '2.0', 'method': 'initialized', 'params': {}},
+        {'jsonrpc': '2.0', 'id': 2, 'method': 'hooks/list', 'params': {'cwds': [str(tree)]}},
+    ]
+    # The app server exits when its stdin closes, so keep stdin open until the hooks/list response arrives.
+    # It runs with an empty CODEX_HOME: the session-flag hook needs no user config, and the owner's
+    # ~/.codex is never written by this check.
+    home = tempfile.TemporaryDirectory(prefix='codex-hooks-')
+    try:
+        server = subprocess.Popen(['codex', *overrides, 'app-server'], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL, text=True, cwd=tree,
+                                  env=dict(os.environ, CODEX_HOME=home.name))
+    except OSError as exc:
+        home.cleanup()
+        raise ValueError(f'refusing unguarded codex launch: cannot ask codex for its hooks: {exc}') from exc
+    lines = queue.Queue()
+
+    def pump():
+        for line in server.stdout:
+            lines.put(line)
+    threading.Thread(target=pump, daemon=True).start()
+    try:
+        server.stdin.write(''.join(json.dumps(r) + '\n' for r in requests))
+        server.stdin.flush()
+        deadline = time.monotonic() + 60
+        while True:
+            try:
+                line = lines.get(timeout=max(0.0, deadline - time.monotonic()))
+            except queue.Empty:
+                raise ValueError('refusing unguarded codex launch: codex did not answer hooks/list in time') from None
+            try:
+                message = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(message, dict) and message.get('id') == 2:
+                break
+    finally:
+        server.stdin.close()
+        server.kill()
+        server.wait()
+        home.cleanup()
+    if 'error' in message or not isinstance(message.get('result'), dict):
+        raise ValueError(f'refusing unguarded codex launch: hooks/list failed: {message.get("error")}')
+    found = []
+    for entry in message['result'].get('data') or []:
+        if entry.get('errors'):
+            raise ValueError(f'refusing unguarded codex launch: codex hook errors: {entry["errors"]}')
+        found += [hook for hook in entry.get('hooks') or []
+                  if hook.get('command') == command and hook.get('source') == 'sessionFlags']
+    return found
+
+
+def install_codex_guard(tree):
+    """Load the house hook for one Codex build session in its worktree and return the -c overrides that do it.
+    Refuses unless Codex itself reports the hook as trusted (the hook is not run by an untrusted hook)."""
+    command = codex_hook_command()
+    if any(char in str(tree) for char in '"\\\n'):
+        raise ValueError(f'refusing unguarded codex launch: worktree path needs quoting: {tree}')
+    found = codex_house_hooks(tree, codex_overrides(tree, command), command)
+    if len(found) != 1:
+        raise ValueError(f'refusing unguarded codex launch: codex lists {len(found)} house hooks, expected 1')
+    trusted = codex_overrides(tree, command, found[0]['currentHash'])
+    checked = codex_house_hooks(tree, trusted, command)
+    if len(checked) != 1 or checked[0].get('trustStatus') != 'trusted':
+        status = checked[0].get('trustStatus') if len(checked) == 1 else len(checked)
+        raise ValueError(f'refusing unguarded codex launch: codex did not trust the house hook ({status})')
+    return trusted
+
+
+def codex_command(model, tree, guard, *args, effort=None):
+    # Approvals are never prompted: the house hook is the review, and a refused action comes back to the model.
+    # The sandbox is workspace-write; the worktree plus only the main checkout's git metadata and builds/ are
+    # writable, so the report and commits work without opening the rest of the checkout.
+    main = main_checkout(tree)
+    writable = [item for path in (main / '.git', main / 'builds') if path.exists()
+                for item in ('--add-dir', str(path))]
+    effort_args = ['-c', f'model_reasoning_effort="{effort}"'] if effort else []
+    return ['codex', *guard, '--model', model, '--sandbox', 'workspace-write', '--ask-for-approval', 'never',
+            '--cd', str(tree), *writable, *effort_args, *args]
+
+
+def codex_session_id(tree):
+    """The newest Codex session recorded for this worktree (its rollout's session_meta), or None."""
+    home = Path(os.environ.get('CODEX_HOME') or Path.home() / '.codex')
+    for path in sorted((home / 'sessions').glob('*/*/*/rollout-*.jsonl'),
+                       key=lambda p: (p.stat().st_mtime, p.name), reverse=True):
+        try:
+            with path.open() as handle:
+                header = json.loads(handle.readline())
+        except (OSError, ValueError):
+            continue
+        payload = header.get('payload') if isinstance(header, dict) else None
+        if not isinstance(payload, dict) or header.get('type') != 'session_meta':
+            continue
+        sid, cwd = payload.get('id'), payload.get('cwd')
+        if (isinstance(sid, str) and re.fullmatch(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}', sid)
+                and isinstance(cwd, str) and Path(cwd).resolve() == tree.resolve()):
+            return sid
+    return None
+
+
 def terminal_session_id(harness, previous, *, exit_hint=False):
     if harness == 'claude':
         return claude_session_id(previous)
@@ -2433,6 +2641,10 @@ def finished_pi_limit(address, tree):
 
 
 def find_session_id(harness, previous, tree):
+    if harness == 'codex':
+        if session_id := codex_session_id(tree):
+            return session_id
+        raise ValueError(f'no codex session id found for {previous}')
     if session_id := terminal_session_id(harness, previous):
         return session_id
     if harness == 'agy':
@@ -2506,6 +2718,9 @@ def resume_session(record, fields, text, scope, model_name, registration, permit
         trust_claude_worktree(tree)
         run_cmd = claude_command(model_name, '--resume', session_id,
                                  *([continuation] if continuation is not None else []))
+    elif harness == 'codex':
+        run_cmd = codex_command(model_name, tree, install_codex_guard(tree), 'resume', session_id,
+                                *([continuation] if continuation is not None else []))
     else:
         run_cmd = ['pi', '--model', model_name, '--session', session_id]
         if continuation is not None:
@@ -2627,6 +2842,7 @@ def switch(ticket):
                 action = {
                     'pi': dict.fromkeys(('error', 'idle', 'done'), 'switch'),
                     'antigravity': dict.fromkeys(('error', 'blocked', 'idle', 'done'), 'mark'),
+                    'claude-code': dict.fromkeys(('error',), 'claude-limit'),
                 }.get(app, {}).get(status.get('state'))
             else:
                 action = None
@@ -2673,8 +2889,30 @@ def switch(ticket):
         event = f'{address} turn {turn}'
         attempted = f'- Fallback attempt: {event}\n' in text
         already_attempted = 'fallback already attempted; inspect terminal before retrying'
-        if f'- Cleared limit attempt: {event}\n' in text or (attempted and action == 'mark'):
+        if f'- Cleared limit attempt: {event}\n' in text or (attempted and action in ('mark', 'claude-limit')):
             raise ValueError(already_attempted)
+        if action == 'claude-limit':
+            # A running Claude Code session can't change model in place, so the limit is recorded for new launches.
+            if fields.get('Harness', 'pi') != 'claude':
+                raise ValueError(f'inspect stopped build: hc get {address}')
+            recorded = fallback.format_spec('claude', fields['Model'])
+            status = json.loads(output('hc', 'get', address, '--json')).get('status') or {}
+            try:
+                error = fallback.refusal(fallback.claude_body(address), status.get('msg'), claude=True)
+            except ValueError:
+                raise ValueError(f'inspect stopped build: hc get {address}') from None
+            check_snapshot('recording a limit', same_status=True)
+            marks = fallback.update(recorded, error)
+            if not text.endswith('\n'):
+                record.write('\n')
+            note(record, 'Usage limit', f'{ticket} {address} {recorded}: {error}')
+            note(record, 'Fallback attempt', event)
+            harnesses = {fallback.parse(entry)[0] for entry in fallback.order() if fallback.valid(entry)} | {'pi'}
+            target = fallback.choose(ticket, fallback.catalog(harnesses), marks, recorded)
+            events.callback(factory_event, ticket, 'fallback', reason='provider usage limit',
+                            evidence=f'{address} {recorded} marked limited: {error}')
+            raise ValueError(f'marked {recorded} limited; new launches will use {target}; running claude build '
+                             f'{address} cannot switch models in place, so the coordinator restarts it')
         if action == 'mark':
             model_map = fallback.agy_models()
             old, body = fallback.agy_screen(address, model_map)
@@ -3085,6 +3323,7 @@ def main():
     elif args.command == 'review-start':
         return review_start(args.ticket)
     elif args.command == 'round':
+        refuse_open_hold(args.ticket)
         with ask.git_lock():
             reconcile_pending(args.ticket)
             original, brief = prepare_round(args.ticket, args.source)
@@ -3099,12 +3338,13 @@ def main():
                 head = loop_record.read(args.ticket, document(args.ticket, 'loop').read_text()).get('Round HEAD')
             except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
                 head = None
+            evidence = loop_record.home_relative(brief)
             if args.sent_back:
                 factory_step(args.ticket, 'round sent back', reason='review sent the work back to build',
-                             evidence=str(brief), head=head, review=('sent-back', brief))
+                             evidence=evidence, head=head, review=('sent-back', evidence))
             else:
-                factory_step(args.ticket, 'round', reason='review findings sent as a fix round', evidence=str(brief),
-                             head=head, review=('findings', brief))
+                factory_step(args.ticket, 'round', reason='review findings sent as a fix round',
+                             evidence=evidence, head=head, review=('findings', evidence))
 
         if not args.source:
             print(brief)

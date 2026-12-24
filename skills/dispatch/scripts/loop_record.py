@@ -30,10 +30,37 @@ LABELS = ('Build name', 'Worktree', 'Branch', 'Base SHA', 'Coordinator', 'Author
           'Brief', 'Report', 'Round HEAD', 'Previous terminal', 'Terminal', 'Retiring design tip')
 
 
+PATH_FIELDS = ('Worktree', 'Report', 'Brief')
+PATH_LINE = re.compile(r'^(- (?:' + '|'.join(PATH_FIELDS) + r'): )(.+)$', re.M)
+REVIEW_LINE = re.compile(r'^(- Reviewed: )(.+)( at \S+)$', re.M)
+
+
+def home_relative(path):
+    """Render a path under HOME for a record without touching other paths."""
+    path = str(path)
+    home = str(Path.home())
+    if home != '/':
+        if path == home:
+            return '~'
+        if path.startswith(home + '/'):
+            return '~' + path[len(home):]
+    return path
+
+
+def format_fields(fields):
+    return ''.join(f'- {key}: {home_relative(value) if key in PATH_FIELDS else value}\n'
+                   for key, value in fields.items())
+
+
+def shorten_path_lines(text):
+    text = PATH_LINE.sub(lambda m: m[1] + home_relative(m[2]), text)
+    return REVIEW_LINE.sub(lambda m: m[1] + home_relative(m[2]) + m[3], text)
+
+
 def read(ticket, text):
     result = read_record(ticket, text)
-    for key in ('Worktree', 'Report', 'Brief'):
-        if result.get(key, '').startswith('~/'):
+    for key in PATH_FIELDS:
+        if key in result:
             result[key] = os.path.expanduser(result[key])
     return result
 
@@ -122,7 +149,8 @@ def current_report(text):
 
 def reviewed(text, report):
     # Docket keeps repeated Reviewed lines in unknown, including earlier rounds.
-    return any(path == str(report) for path in re.findall(r'^- Reviewed: (.+) at \S+$', text, re.M))
+    return any(os.path.expanduser(match[2]) == os.path.expanduser(report)
+               for match in REVIEW_LINE.finditer(text))
 
 
 def apply_restarts(result, text):
@@ -167,10 +195,20 @@ def main_checkout(tree):
 def check_model(model):
     harness, name = fallback.parse(model)
     if not fallback.valid(model):
-        raise ValueError('expected --model provider/model, agy:model or claude:model')
+        raise ValueError('expected --model provider/model, agy:model, claude:model or codex:model')
     if harness == 'claude':
         if not shutil.which('claude'):
             raise ValueError(f'cannot verify model {model}: claude is not on PATH')
+        return harness, name
+    if harness == 'codex':
+        if not shutil.which('codex'):
+            raise ValueError(f'cannot verify model {model}: codex is not on PATH')
+        try:
+            listed = fallback.codex_models()
+        except (OSError, subprocess.SubprocessError, ValueError) as exc:
+            raise ValueError(f'cannot verify model {model}: codex debug models failed: {exc}') from exc
+        if name not in listed:
+            raise ValueError(f'codex lists no model {name}; choose another model')
         return harness, name
     if harness == 'agy':
         try:
@@ -278,7 +316,7 @@ def update(ticket, *, model=None, coordinator=None, recovery=None, terminal=None
         raise ValueError(f'no build recorded for {ticket}')
     with loop.open('r+') as record:
         fcntl.flock(record, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        text = record.read()
+        original = text = record.read()
         current = read(ticket, text)
         if os.fstat(record.fileno()).st_nlink != 1 or current.get('Tickets', '').split()[:1] != [ticket]:
             raise ValueError(f'inspect existing build: {loop}')
@@ -299,16 +337,15 @@ def update(ticket, *, model=None, coordinator=None, recovery=None, terminal=None
             if old_addr == terminal:
                 old_addr = current.get('Previous terminal')
             text = replace_terminal(text, old_addr, terminal)
-            extra = ''.join(f'- {key}: {value}\n' for key, value in writes)
+        text = shorten_path_lines(text)
+        extra = ('\n' if text and not text.endswith('\n') else '') + ''.join(
+            f'- {key}: {value}\n' for key, value in writes)
+        if text == original:
+            record.write(extra)
+        else:
             record.seek(0)
             record.write(text + extra)
             record.truncate()
-            record.flush()
-            return
-        if text and not text.endswith('\n'):
-            record.write('\n')
-        for key, value in writes:
-            record.write(f'- {key}: {value}\n')
         record.flush()
 
 
@@ -748,6 +785,41 @@ def _existing_hold_recovery(entries, entry):
     return receipts.get(entry['hold_index'])
 
 
+def open_hold(text):
+    """The hold standing open, as (one-based Stage log row, entry), or None.
+
+    A hold is open when the last `hold` event has no `recovery` event after it. A stage move does not
+    close it, a `hold-recovery` receipt does not either (a recovery agent is still working), and a
+    legacy hold row without `cause` counts as a hold."""
+    found = None
+    for row, entry in enumerate(parse_stage_log(text), 1):
+        if not isinstance(entry, dict) or entry.get('kind') != 'event':
+            continue
+        if entry.get('event') == 'hold':
+            found = (row, entry)
+        elif entry.get('event') == 'recovery':
+            found = None
+    return found
+
+
+def hold_refusal(ticket):
+    """Why a stage move must wait: the open hold and the recovery to log first, or None.
+
+    None also when the stage log cannot be read: that keeps each script's behaviour from before this check."""
+    try:
+        text = Path(_docket('doc', 'path', 'loop', ticket).strip()).read_text(encoding='utf-8')
+        found = open_hold(text)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    if found is None:
+        return None
+    row, hold = found
+    stage = hold.get('stage') or '<stage>'  # The stage the build was in when held: the held row's return_to.
+    return (f'refused: {ticket} has an open hold at Stage log row {row} (held at {stage}) with no recovery after it. '
+            f'Log the recovery first: python3 "$D/loop_record.py" event {ticket} recovery --outcome resume '
+            f"--resume-at {stage} --reason '<why the hold cleared>' --evidence '<evidence>'")
+
+
 def record_event(ticket, event, *, foreman, reason=None, evidence=None, **details):
     """Append one event without moving the docket stage."""
     _ticket(ticket)
@@ -884,6 +956,11 @@ def record_runner(ticket, kind, details):
     """Append one runner fact without reading or updating the docket stage."""
     _ticket(ticket)
     _check_runner_fields(kind, details)
+    if kind == 'result':
+        details = dict(details, path=home_relative(details['path']))
+    elif kind == 'agent':
+        details = dict(details, inputs=[home_relative(path) if isinstance(path, str) else path
+                                        for path in details['inputs']])
     relay = kind in RELAY_KINDS
     with _locked_loop(ticket) as (record, text):
         entry = {'at': utc_now(), 'kind': kind, **details}

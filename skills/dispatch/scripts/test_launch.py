@@ -79,7 +79,7 @@ class LaunchTest(unittest.TestCase):
         self.log = self.root / 'calls'
         self.log.touch()
         self.env = dict(os.environ, PATH=f'{self.root}:{os.environ["PATH"]}',
-                        HOME=temp.name, XDG_CONFIG_HOME=temp.name, XDG_DATA_HOME=temp.name,
+                        HOME=str(self.root), XDG_CONFIG_HOME=temp.name, XDG_DATA_HOME=temp.name,
                         XDG_STATE_HOME=str(self.root/'state'), DISPATCH_SWITCH_WAIT='0',
                         LOG=str(self.log), HC_TERMINAL_ID='t75', STAGES=str(self.root/'stages.json'))
         # Each test edits its own copy of the factory; the real one is never touched.
@@ -89,7 +89,7 @@ class LaunchTest(unittest.TestCase):
         self.git('init', '-q', '-b', 'main', self.repo, cwd=self.root)
         self.git('-c', 'user.name=Test', '-c', 'user.email=test@example.org',
                  'commit', '-qm', 'base', '--allow-empty')
-        for name in ('hc', 'docket', 'pi', 'gh', 'agy', 'claude'):
+        for name in ('hc', 'docket', 'pi', 'gh', 'agy', 'claude', 'codex'):
             stub = self.root / name
             stub.write_text(f'#!{sys.executable}\n' + '''
 import json, os, signal, sys
@@ -160,6 +160,27 @@ elif name == 'pi' and args[0] == '--list-models':
     print(os.getenv('MODELS', f'provider model context\\n{args[-1]} example 128K'))
 elif name == 'agy' and args == ['models']:
     print(os.getenv('AGY_MODELS', 'gemini-4-neon-medium          Gemini 4 Neon (Medium)\\ngemini-4-neon-low             Gemini 4 Neon (Low)'))
+elif name == 'codex' and args[:2] == ['debug', 'models']:
+    print(json.dumps({'models': [dict(slug=slug, visibility='list') for slug in os.getenv('CODEX_MODELS', 'gpt-6-luna,gpt-6.2-sol').split(',')]}))
+elif name == 'codex' and args[-1:] == ['app-server']:
+    # A fake of Codex's hooks/list: the house hook from -c hooks.PreToolUse is listed as a session-flag hook and is
+    # trusted only when -c hooks.state carries its current hash. CODEX_NO_HOOKS=1 lists no hooks.
+    import re
+    flags = ' '.join(args[:-1])
+    command = re.search(r'command="([^"]+)"', flags)
+    trusted = re.search(r'trusted_hash="([^"]+)"', flags)
+    hash_ = 'sha256:fake-house-hook'
+    for line in sys.stdin:
+        message = json.loads(line)
+        if message.get('method') != 'hooks/list':
+            if 'id' in message:
+                print(json.dumps(dict(jsonrpc='2.0', id=message['id'], result={})), flush=True)
+            continue
+        hooks = [] if os.getenv('CODEX_NO_HOOKS') or not command else [dict(
+            command=command.group(1), source='sessionFlags', currentHash=hash_, matcher='^(Bash|apply_patch)$',
+            trustStatus='modified' if os.getenv('CODEX_UNTRUSTED') else 'trusted' if trusted and trusted.group(1) == hash_ else 'untrusted')]
+        listed = dict(cwd=message['params']['cwds'][0], hooks=hooks, warnings=[], errors=[])
+        print(json.dumps(dict(jsonrpc='2.0', id=message['id'], result=dict(data=[listed]))), flush=True)
 elif name == 'docket' and args == ['branch', '--json']:
     if 'BRANCHES' not in os.environ:
         print("error: unknown command 'branch'. Did you mean 'docket graph'?", file=sys.stderr)
@@ -620,7 +641,8 @@ else:
         brief = self.docs/'brief-r2.md'
         after = brief.read_text()
         self.assertIn('## This round\nFix the gate.', after)
-        self.assertIn(str(self.docs/'report-r2.md'), after)
+        self.assertIn('- Report: ~/ticket repo/builds/demo-1/report-r2.md\n', after)
+        self.assertNotIn(str(self.root), self.loop.read_text())
         self.assertEqual(after.split('## Read first')[1], before.split('## Read first')[1])
         self.assertEqual(after.split('## Goal')[1].split('## This round')[0],
                          before.split('## Goal')[1].split('## Read first')[0])
@@ -725,7 +747,7 @@ else:
         self.assertEqual([c for c in self.calls if c[:2] in (['hc', 'send'], ['hc', 'run'])],
                          [['hc', 'send', 't9', self.prompt(self.brief)]])
         loop = self.loop.read_text()
-        for line in ('Terminal: t9', 'Fix rounds: 1', f'Report: {self.docs}/report-r2.md',
+        for line in ('Terminal: t9', 'Fix rounds: 1', 'Report: ~/ticket repo/builds/demo-1/report-r2.md',
                      'Startup: state=live status=working turn=4'):
             self.assertIn(f'- {line}\n', loop)
 
@@ -766,8 +788,8 @@ else:
         self.assertEqual(self.cli('round', 'demo-1'), str(self.brief))
         text = self.brief.read_text()
         self.assertIn('- Coordinator: Herdr terminal t76\n', text)
-        self.assertIn(f'## Read first\n- {self.docs}/report.md', text)
-        self.assertIn(str(self.docs/'report-r2.md'), text)
+        self.assertIn('## Read first\n- ~/ticket repo/builds/demo-1/report.md', text)
+        self.assertIn('- Report: ~/ticket repo/builds/demo-1/report-r2.md\n', text)
         self.assertIn('## This round\n<<FILL: This round>>', text)
         self.fill_from(dict(self.sections(), Design=NONE))
         self.assertEqual(self.cli('start', 'demo-1'), 't10')
@@ -784,7 +806,7 @@ else:
         (self.docs/'report-r2.md').write_text('second report')
         self.env.update(BRIEF_SUFFIX='-r3', REPORT_SUFFIX='-r3', TERMINALS='[]')
         third = Path(self.cli('round', 'demo-1'))
-        self.assertIn(str(self.docs/'report-r2.md'), third.read_text())
+        self.assertIn('- ~/ticket repo/builds/demo-1/report-r2.md\n', third.read_text())
         loop = self.loop.read_text()
         self.assertEqual(re.findall('^- Previous terminal: (.*)$', loop, re.M), ['t10'])
         self.assertIn('- Fix rounds: 2\n', loop)
@@ -2420,8 +2442,9 @@ else:
         self.assertTrue(any(str(next_brief) in arg for arg in run))
         self.assertEqual((self.brief.read_bytes(), earlier_report.read_bytes()), before)
         loop = self.loop.read_text()
-        self.assertIn(f'- Brief: {next_brief}\n', loop)
-        self.assertIn(f'- Report: {self.docs / "report-r2.md"}\n', loop)
+        self.assertIn('- Brief: ~/ticket repo/builds/demo-1/brief-r2.md\n', loop)
+        self.assertIn('- Report: ~/ticket repo/builds/demo-1/report-r2.md\n', loop)
+        self.assertNotIn(str(self.root), next_brief.read_text())
 
     def test_brief_refuses_when_docket_names_an_existing_document(self):
         # Guard: if docket ever hands back a name already on disk, nothing is written.
@@ -2496,7 +2519,7 @@ else:
     def test_design_round_brief_names_evidence_path(self):
         self.prepare()
         text = self.brief.read_text()
-        self.assertIn(f'- Main checkout (ticket repo): {self.repo}\n', text)
+        self.assertIn('- Main checkout (ticket repo): ~/ticket repo\n', text)
         self.assertIn('`<main checkout>/builds/<ticket>/evidence/design-pack.md`', self.worker_body())
         self.assertNotIn('under <main checkout>/builds/<ticket>/ ', self.worker_body())
 
@@ -3507,9 +3530,13 @@ else:
         self.cli('start', 'demo-1', code=2)
         self.assertEqual(sum(c[:2] == ['hc', 'run'] for c in self.calls), 1)
 
-    def failed_start(self, prep=('--model', 'first/model')):
+    def failed_start(self, prep=('--model', 'first/model'), design=NONE):
         self.prepare(*prep)
-        self.fill()
+        self.fill(design)
+        if design != NONE:
+            self.slots()
+            self.env.update(MARKED='demo-1', READY='[{"id":"demo-1","pickup":"granted"}]')
+            self.grants(('demo-1', 'design_round', '2099-01-01T00:00:00Z'), remaining=0)
         self.env['GET'] = '{"state":"live","turn":0,"status":{"state":"idle"}}'
         self.cli('start', 'demo-1', code=1)
         self.assertIn('status=idle turn=0', self.loop.read_text())
@@ -3763,7 +3790,17 @@ else:
         target = self.root / 'another folder'
         self.prepare('--worktree', target)
         self.assertEqual(self.git('branch', '--show-current', cwd=target), 'feat/demo-1-launch')
-        self.assertIn(str(target), self.loop.read_text())
+        self.assertIn('- Worktree: ~/another folder\n', self.loop.read_text())
+
+    def test_explicit_worktree_outside_home_keeps_its_absolute_path(self):
+        home = self.root / 'home'
+        home.mkdir()
+        self.env['HOME'] = str(home)
+        target = self.root / 'another folder'
+        self.prepare('--worktree', target)
+        self.assertEqual(self.git('branch', '--show-current', cwd=target), 'feat/demo-1-launch')
+        self.assertIn(f'- Worktree: {target}\n', self.loop.read_text())
+        self.assertIn(f'- Worktree: {target} on feat/demo-1-launch\n', self.brief.read_text())
 
     def test_shared_loop_cannot_append_to_another_file(self):
         self.prepare()
@@ -3816,8 +3853,8 @@ else:
             code_repo=str(code), work_branch='work', default_branch='main')))
         self.tree = code.parent/'code-worktrees'/'demo-1-build'
         self.assertEqual(self.prepare(), str(self.brief))
-        self.assertIn(str(self.tree), self.loop.read_text())
-        self.assertIn(str(self.repo), self.brief.read_text())
+        self.assertIn('- Worktree: ~/src/code-worktrees/demo-1-build\n', self.loop.read_text())
+        self.assertIn('- Main checkout (ticket repo): ~/ticket repo\n', self.brief.read_text())
         self.assertFalse(self.git('branch', '--list', 'feat/*'))
         self.assertEqual(self.git('rev-parse', 'feat/demo-1-launch', cwd=code),
                          self.git('rev-parse', 'origin/work', cwd=code))
@@ -3867,6 +3904,39 @@ else:
         self.git('worktree', 'add', '-qb', 'other', self.tree)
         self.assertIn('main checkout', self.prepare(cwd=self.tree, code=2))
 
+    def test_launch_keeps_tracked_build_records_free_of_the_home_prefix(self):
+        self.prepare()
+        # The checker looks at tracked records, including locally rewritten ones.
+        self.git('add', self.brief, self.loop)
+        text = self.brief.read_text()
+        self.assertIn('- Worktree: ~/ticket repo-worktrees/demo-1-build on feat/demo-1-launch\n', text)
+        self.assertIn('- Main checkout (ticket repo): ~/ticket repo\n', text)
+        self.assertIn('- Report: ~/ticket repo/builds/demo-1/report.md\n', text)
+        cd = re.search(r'\((cd .+?) && python3 ', text)[1]
+        self.assertEqual(subprocess.check_output(['sh', '-ec', cd + ' && pwd'],
+                                                 cwd=self.tree, env=self.env, text=True).strip(), str(self.repo))
+        self.fill()
+        self.cli('start', 'demo-1')
+        loop = self.loop.read_text()
+        self.assertNotIn(str(self.root), self.brief.read_text())
+        self.assertNotIn(str(self.root), loop)
+        self.assertIn('- Worktree: ~/ticket repo-worktrees/demo-1-build\n', loop)
+        self.assertIn('- Brief: ~/ticket repo/builds/demo-1/brief.md\n', loop)
+        self.assertIn('- Report: ~/ticket repo/builds/demo-1/report.md\n', loop)
+        # A minimal house checkout lets the real gate run without upstream clones.
+        source = SCRIPT.parents[3]
+        (self.repo / 'scripts').mkdir()
+        for name in ('check.py', 'check_factory.py', 'house_toml.py'):
+            shutil.copy(source / 'scripts' / name, self.repo / 'scripts')
+        shutil.copytree(self.factory, self.repo / 'factory')
+        shutil.copytree(source / '.factory', self.repo / '.factory')
+        (self.repo / 'skills').mkdir()
+        (self.repo / 'catalog.toml').write_text('')
+        (self.repo / 'README.md').write_text('# Scratch skills\n')
+        check = subprocess.run([sys.executable, 'scripts/check.py'], cwd=self.repo, env=self.env,
+                               capture_output=True, text=True)
+        self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+
     def test_prepare(self):
         self.assertEqual(self.prepare(), str(self.brief))
         self.assertEqual(self.git('branch', '--show-current', cwd=self.tree), 'feat/demo-1-launch')
@@ -3875,16 +3945,16 @@ else:
         self.assertIn('beyond the Design section, stop', self.worker_body())
         self.assertNotIn('beyond the Design section, stop', text)
         done = text.split('## Done when')[1].split('## Report back')[0]
-        self.assertIn(f'cd "{self.repo}"', done)
+        self.assertIn("cd ~/'ticket repo'", done)
         self.assertIn('closeout.py gate demo-1 --gate', done)
         for rule in ('hc kill', 'guard refuses', 'docket hold', '--tools read --no-mcp --no-skills'):
             self.assertIn(rule, self.worker_body())
             self.assertNotIn(rule, text)
         for item in ('- Coordinator: Herdr terminal t75\n', '<<FILL: Goal>>', '- Test-session model: anthropic/claude-haiku-5-5\n',
-                     str(self.repo), str(self.tree), str(self.docs / 'report.md'), self.git('rev-parse', 'HEAD')):
+                     '~/ticket repo', '~/ticket repo-worktrees/demo-1-build', '~/ticket repo/builds/demo-1/report.md', self.git('rev-parse', 'HEAD')):
             self.assertIn(item, text)
         self.assertNotIn('{model}', text)
-        for item in ('anthropic/claude-haiku-5-5', 'demo-1-build', 'feat/demo-1-launch', str(self.brief),
+        for item in ('anthropic/claude-haiku-5-5', 'demo-1-build', 'feat/demo-1-launch', '~/ticket repo/builds/demo-1/brief.md',
                      'Fix rounds: 0', self.git('rev-parse', 'HEAD')):
             self.assertIn(item, self.loop.read_text())
 
@@ -4004,6 +4074,56 @@ else:
         self.assertIn('- Harness: agy\n', third_loop)
         self.assertIn('- Model: gemini-4-neon-medium\n', third_loop)
 
+    def claude_build(self):
+        # A Claude Code build on haiku. The next factory entry is claude-sonnet-5-5, listed because the claude stub is on PATH.
+        self.env['MODELS'] = 'provider model context\nopenai-codex gpt-6.2-sol 128K'
+        self.set_builder('claude', 'claude-haiku-5-5')
+        template = (SCRIPT.parents[1]/'brief-template.md').read_text()
+        source = self.root/'fills.md'
+        source.write_text(''.join(f'## {name}\n{NONE if name == "Design" else name}\n'
+                                  for name in re.findall(r'<<FILL: (.*?)>>', template)))
+        self.assertEqual(self.go('--from', source).splitlines()[-1], 't9')
+        self.assertIn('- Harness: claude\n', self.loop.read_text())
+        self.assertIn('- Model: claude-haiku-5-5\n', self.loop.read_text())
+        self.log.write_text('')
+
+    def claude_error(self, msg, screen):
+        self.env.update(
+            GET=json.dumps(dict(state='live', status=dict(app='claude-code', state='error', msg=msg), turn=2,
+                                labels=dict(ticket='demo-1'), cwd=str(self.tree), name='demo-1-build')),
+            SCREEN=screen,
+        )
+
+    def test_fallback_claude_code_limit_marks_claude_model(self):
+        # The limit text is Claude Code's, from /usr/lib/claude-code/claude (its string table has
+        # "You've hit your session limit"). The "·" separator and the reset clock are composed here,
+        # not literal strings in the bundle, so the reset is unparsed and the mark has no reset time.
+        self.claude_build()
+        limit = "You've hit your session limit · resets 3pm (America/Chicago)"
+        self.claude_error(None, f'> Refactor the parser\n⎿  {limit}\n──────────\n>\n──────────\n? for shortcuts')
+        err = self.cli('fallback', 'demo-1', code=2)
+        self.assertIn('marked claude:claude-haiku-5-5 limited', err)
+        self.assertIn('new launches will use claude:claude-sonnet-5-5', err)
+        self.assertIn('cannot switch models in place', err)
+        self.assertFalse(any(c[:2] == ['hc', 'send'] for c in self.calls))
+        loop = self.loop.read_text()
+        self.assertIn(f'- Usage limit: demo-1 t9 claude:claude-haiku-5-5: {limit}', loop)
+        self.assertIn('- Fallback attempt: t9 turn 2', loop)
+        marks = json.loads((self.root/'state/dispatch/limited.json').read_text())
+        self.assertIn('claude:claude-haiku-5-5', marks)
+        self.assertIsNone(marks['claude:claude-haiku-5-5']['until'])
+        # The same turn is never attempted twice.
+        self.assertIn('already attempted', self.cli('fallback', 'demo-1', code=2))
+
+    def test_fallback_claude_code_non_limit_error_says_inspect(self):
+        self.claude_build()
+        self.claude_error('API Error: 500 Internal server error',
+                          '> Refactor the parser\n⎿  API Error: 500 Internal server error\n──────────\n>\n──────────')
+        self.assertIn('inspect stopped build: hc get t9', self.cli('fallback', 'demo-1', code=2))
+        self.assertFalse(any(c[:2] == ['hc', 'send'] for c in self.calls))
+        self.assertFalse((self.root/'state/dispatch/limited.json').exists())
+        self.assertNotIn('- Usage limit:', self.loop.read_text())
+
     def test_agy_launch_refuses_unsafe_or_tracked_worktree_hooks(self):
         # Tracked .agents/hooks.json refuses launch rather than dirtying a tracked file.
         self.prepare('--model', 'agy:gemini-4-neon-medium')
@@ -4077,7 +4197,7 @@ else:
         self.assertTrue((self.tree / '.agents' / 'hooks.json').is_file())
         self.assertEqual(self.git('status', '--porcelain', cwd=self.tree), '')
         self.assertIn('- Fix rounds: 1\n', self.loop.read_text())
-        self.assertIn('- Report: ' + str(self.docs/'report-r2.md'), self.loop.read_text())
+        self.assertIn('- Report: ~/ticket repo/builds/demo-1/report-r2.md', self.loop.read_text())
 
     def test_agy_round_closes_quota_menu_with_escape_before_send(self):
         template = (SCRIPT.parents[1]/'brief-template.md').read_text()
@@ -4283,6 +4403,84 @@ else:
             '? for shortcuts                                  auto · Gemini 4 Neon · medium\n'))
         self.cli('fallback', 'demo-1', code=2)
         self.assertFalse((self.root/'state/dispatch/limited.json').exists())
+
+    def codex_run(self):
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        return run[run.index('codex'):]
+
+    def test_restart_in_codex_starts_guarded_codex_in_the_worktree(self):
+        self.failed_start()
+        self.assertEqual(self.cli('restart', 'demo-1', '--model', 'codex:gpt-6-luna'), 't10')
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertIn('herdr.space=demo-1-build', self.run_labels(run))
+        self.assertEqual(run[run.index('--cwd') + 1], str(self.tree))
+        codex = self.codex_run()
+        hook = str(SCRIPT.parents[3]/'pi/house-guard/codex-hook.py')
+        self.assertEqual(codex[:2], ['codex', '-c'])
+        self.assertIn(f'hooks.PreToolUse=[{{matcher="^(Bash|apply_patch)$",hooks=[{{type="command",command="{hook}",timeout=30}}]}}]', codex)
+        self.assertIn('hooks.state={"/<session-flags>/config.toml:pre_tool_use:0:0"={trusted_hash="sha256:fake-house-hook"}}', codex)
+        self.assertIn(f'projects={{"{self.tree}"={{trust_level="trusted"}}}}', codex)
+        self.assertEqual(codex[codex.index('--model'):], [
+            '--model', 'gpt-6-luna', '--sandbox', 'workspace-write', '--ask-for-approval', 'never',
+            '--cd', str(self.tree), '--add-dir', str(self.repo/'.git'), '--add-dir', str(self.repo/'builds'),
+            self.codex_prompt()])
+        self.assertNotIn('--dangerously-bypass-approvals-and-sandbox', codex)
+        self.assertNotIn('--dangerously-bypass-hook-trust', codex)
+        self.assertEqual(self.git('status', '--porcelain', cwd=self.tree), '')
+        self.assertFalse((self.tree/'.codex').exists())
+        loop_text = self.loop.read_text()
+        self.assertIn('- Restart harness: codex\n', loop_text)
+        self.assertIn('- Restart model: gpt-6-luna\n', loop_text)
+
+    def codex_prompt(self):
+        return self.codex_run()[-1]
+
+    def test_restart_in_codex_refuses_when_codex_does_not_trust_the_hook(self):
+        self.failed_start()
+        self.env['CODEX_NO_HOOKS'] = '1'
+        err = self.cli('restart', 'demo-1', '--model', 'codex:gpt-6-luna', code=2)
+        self.assertIn('refusing unguarded codex launch: codex lists 0 house hooks, expected 1', err)
+        self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
+
+        del self.env['CODEX_NO_HOOKS']
+        self.env['CODEX_UNTRUSTED'] = '1'
+        err = self.cli('restart', 'demo-1', '--model', 'codex:gpt-6-luna', code=2)
+        self.assertIn('refusing unguarded codex launch: codex did not trust the house hook (modified)', err)
+        self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
+
+    def test_codex_worker_launch_uses_guard_and_configured_effort(self):
+        worker = self.factory/'workers/writer/worker.md'
+        worker.write_text(worker.read_text().replace('type: pi', 'type: codex').replace(
+            'model: anthropic/claude-haiku-5-5', 'model: gpt-6-luna'))
+        receipt = json.loads(self.cli('worker', 'writer', 'sk-x'))
+        self.assertEqual(receipt['harness'], 'codex')
+        codex = self.codex_run()
+        self.assertIn('-c', codex)
+        self.assertIn('model_reasoning_effort="medium"', codex)
+        self.assertFalse(any(arg.startswith('projects=') for arg in codex), 'main checkout must get no trust override')
+        self.assertEqual(codex[codex.index('--model'):codex.index('--model') + 2], ['--model', 'gpt-6-luna'])
+        self.assertIn('--add-dir', codex)
+        self.assertFalse((self.repo/'.codex').exists())
+
+    def test_resume_codex_build_finds_its_session_and_resumes_it(self):
+        sid = '01a28f51-ea52-7342-a5db-5bc600bbb7cc'
+        self.prepare('--model', 'codex:gpt-6-luna')
+        self.fill()
+        self.cli('start', 'demo-1')
+        self.env['CODEX_HOME'] = str(self.root/'codex-home')
+        day = self.root/'codex-home/sessions/2026/12/23'
+        day.mkdir(parents=True)
+        (day/f'rollout-2026-12-23T12-20-43-{sid}.jsonl').write_text(json.dumps(dict(
+            type='session_meta', payload=dict(id=sid, cwd=str(self.tree)))) + '\n')
+        row = dict(address='t9', name='demo-1-build', state='finished', cwd=str(self.tree))
+        self.env.update(ADDRESS='t10', TERMINALS=json.dumps([row]),
+                        GET='{"state":"live","status":{"app":"codex","state":"idle"},"turn":0}')
+        self.log.write_text('')
+        self.assertEqual(self.cli('resume', 'demo-1'), 't10')
+        codex = self.codex_run()
+        self.assertEqual(codex[codex.index('--model'):codex.index('--model') + 2], ['--model', 'gpt-6-luna'])
+        self.assertEqual(codex[codex.index('resume'):codex.index('resume') + 2], ['resume', sid])
+        self.assertEqual(self.git('status', '--porcelain', cwd=self.tree), '')
 
     def restart_limited(self, recorded='first/model', models=''):
         self.failed_start()
@@ -4845,6 +5043,20 @@ else:
     def events(self):
         return [(e['event'], e['stage']) for e in self.logged() if e['kind'] == 'event']
 
+    def log_entry(self, entry):
+        self.loop.write_text(self.loop.read_text() + '- Stage log: ' + json.dumps(entry) + '\n')
+
+    def hold_at(self, stage, *, legacy=False):
+        """Log a hold the way the runner does (typed), or a legacy row that has no cause."""
+        fields = dict(reason='docket hold until review', evidence='builds/demo-1/review.md')
+        if not legacy:
+            fields.update(cause='owner', state=stage, fact='waits on docket')
+        self.log_entry(dict(at='2026-12-24T10:00:00Z', kind='event', event='hold', stage=stage, foreman='t1', **fields))
+
+    def recover_at(self, stage):
+        self.log_entry(dict(at='2026-12-24T11:00:00Z', kind='event', event='recovery', stage=stage, foreman='t1',
+                            outcome='resume', resume_at=stage, reason='docket hold cleared', evidence='docket show'))
+
     def docket_stage(self, ticket='demo-1'):
         path = self.root/'stages.json'
         return json.loads(path.read_text()).get(ticket) if path.exists() else None
@@ -4967,7 +5179,7 @@ else:
         entry = entries[0]
         entry.pop('at')
         self.assertEqual(entry, dict(kind='check', check='review', head=head, result='findings',
-                                     stage='review', foreman='t76', evidence=str(self.docs/'brief-r2.md')))
+                                     stage='review', foreman='t76', evidence='~/ticket repo/builds/demo-1/brief-r2.md'))
 
     def test_sent_back_round_returns_from_review_to_build(self):
         self.live_build('idle')
@@ -4979,12 +5191,13 @@ else:
         self.cli('round', 'demo-1', '--sent-back', '--from', source)
         self.assertEqual(self.stages()[-2:], [('build', 'review', 'allowed'), ('review', 'build', 'allowed')])
         self.assertEqual(self.docket_stage(), 'build')
+        self.assertIn('"evidence": "~/ticket repo/builds/demo-1/brief-r2.md"', self.loop.read_text())
         checks = [e for e in self.logged() if e['kind'] == 'check']
         self.assertEqual(len(checks), 1)
         entry = checks[0]
         entry.pop('at')
         self.assertEqual(entry, dict(kind='check', check='review', head=head, result='sent-back',
-                                     stage='review', foreman='t76', evidence=str(self.docs/'brief-r2.md')))
+                                     stage='review', foreman='t76', evidence='~/ticket repo/builds/demo-1/brief-r2.md'))
 
     def test_sent_back_round_waits_in_review_until_its_grant(self):
         self.live_build('idle')
@@ -5045,6 +5258,52 @@ else:
         self.assertEqual((recovery['outcome'], recovery['resume_at']), ('resume', 'build'))
         self.assertEqual(self.stages()[-1][:2], ('prepare', 'build'))
 
+    def move_stages(self, *steps):
+        """Append stage moves as if earlier procedures logged them; the last one is the docket stage."""
+        self.loop.write_text(self.loop.read_text() + ''.join(
+            '- Stage log: ' + json.dumps(dict(at='2026-12-19T10:00:00Z', kind='stage', **{'from': f, 'to': t},
+                                              graph='allowed', reason='r', evidence='e', foreman='t1')) + '\n'
+            for f, t in steps))
+        (self.root/'stages.json').write_text(json.dumps({'demo-1': steps[-1][1]}))
+
+    def last_recovery(self):
+        return [e for e in self.logged() if e['kind'] == 'event' and e['event'] == 'recovery'][-1]
+
+    def test_restart_in_fix_round_resumes_at_correct(self):
+        self.failed_start()
+        self.move_stages(('prepare', 'build'), ('build', 'review'), ('review', 'correct'))
+        self.assertEqual(self.cli('restart', 'demo-1', '--model', 'second/model'), 't10')
+        self.assertEqual(self.last_recovery()['resume_at'], 'correct')
+
+    def test_restart_in_build_resumes_at_build(self):
+        self.failed_start()
+        self.move_stages(('prepare', 'build'))
+        self.assertEqual(self.cli('restart', 'demo-1', '--model', 'second/model'), 't10')
+        self.assertEqual(self.last_recovery()['resume_at'], 'build')
+
+    def test_restart_in_design_round_resumes_at_design(self):
+        self.failed_start(design='Design round: mockups only')
+        self.slots()
+        self.grants(('demo-1', 'resume', '2099-01-01T00:00:00Z'))
+        self.assertEqual(self.cli('restart', 'demo-1', '--model', 'second/model'), 't10')
+        self.assertEqual(self.last_recovery()['resume_at'], 'design')
+
+    def test_resume_in_fix_round_resumes_at_correct(self):
+        self.finished_pi_build()
+        self.move_stages(('build', 'review'), ('review', 'correct'))
+        self.slots()
+        self.grants(('demo-1', 'resume', '2099-01-01T00:00:00Z'))
+        self.assertEqual(self.cli('resume', 'demo-1'), 't10')
+        self.assertEqual(self.events(), [('recovery', 'correct')])
+        self.assertEqual(self.last_recovery()['resume_at'], 'correct')
+
+    def test_fallback_in_fix_round_logs_correct(self):
+        self.limited_build()
+        self.move_stages(('build', 'review'), ('review', 'correct'))
+        self.cli('fallback', 'demo-1')
+        self.assertEqual(self.events(), [('fallback', 'correct')])
+        self.assertEqual(self.docket_stage(), 'correct')
+
     def test_resume_logs_recovery_without_changing_stage(self):
         self.test_resume_pi_build_from_finished_screen()
         self.assertEqual(self.events(), [('recovery', 'build')])
@@ -5052,6 +5311,60 @@ else:
         self.assertEqual((recovery['outcome'], recovery['resume_at']), ('resume', 'build'))
         self.assertEqual(self.stages()[-1][1], 'build')
         self.assertEqual(self.docket_stage(), 'build')
+
+    def review_with_findings(self):
+        # A build in review: its round sends findings back as review -> correct.
+        self.live_build('idle')
+        self.log_entry(dict(at='2026-12-19T10:00:00Z', kind='stage', **{'from': 'build', 'to': 'review'},
+                            graph='allowed', reason='r', evidence='e', foreman='t1'))
+        (self.root/'stages.json').write_text(json.dumps({'demo-1': 'review'}))
+        source = self.root/'findings.md'
+        source.write_text('## This round\nFix the gate.')
+        return source
+
+    def test_round_refuses_a_legacy_open_hold_and_names_the_recovery(self):
+        source = self.review_with_findings()
+        self.hold_at('review', legacy=True)
+        before = self.loop.read_bytes()
+        self.log.write_text('')
+        out = self.cli('round', 'demo-1', '--from', source, code=2)
+        self.assertIn(f'open hold at Stage log row {len(self.logged())} (held at review)', out)
+        self.assertIn('event demo-1 recovery --outcome resume --resume-at review', out)
+        self.assertEqual(self.loop.read_bytes(), before)
+        self.assertFalse((self.docs/'brief-r2.md').exists())
+        self.assertFalse(any(c[:2] == ['hc', 'send'] for c in self.calls))
+
+    def test_round_goes_ahead_once_the_recovery_is_logged(self):
+        source = self.review_with_findings()
+        self.hold_at('review')
+        self.cli('round', 'demo-1', '--from', source, code=2)
+        self.recover_at('review')
+        self.assertEqual(self.cli('round', 'demo-1', '--from', source).splitlines()[-1], 't9')
+        self.assertEqual(self.stages()[-1][:2], ('review', 'correct'))
+        self.assertTrue((self.docs/'brief-r2.md').exists())
+
+    def test_resume_after_a_limit_hold_opens_the_session_and_closes_the_hold(self):
+        # hold-limit logs a usage-limit hold; resume is the way back, and it logs the recovery that closes it.
+        import loop_record
+        self.finished_pi_build()
+        self.cli('hold-limit', 'demo-1', 'openai-codex/gpt-6.3-astra', '--reason', 'limit reset pending',
+                 '--until', '2099-01-01T12:00:00Z')
+        self.assertEqual(self.events()[-1], ('hold', 'build'))
+        self.assertIsNotNone(loop_record.open_hold(self.loop.read_text()))
+        self.cli('reset-limit', 'openai-codex/gpt-6.3-astra')  # The limit clears; go-state then lists the ticket.
+        self.log.write_text('')
+        self.grants(('demo-1', 'resume', '2099-01-01T00:00:00Z'))
+        self.assertEqual(self.cli('resume', 'demo-1'), 't10')
+        self.assertTrue(any(c[:2] == ['hc', 'run'] for c in self.calls))
+        self.assertIsNone(loop_record.open_hold(self.loop.read_text()))
+        self.assertEqual(self.events()[-1], ('recovery', 'build'))
+
+    def test_restart_is_not_refused_by_an_open_hold(self):
+        self.failed_start()
+        self.hold_at('prepare')
+        self.cli('restart', 'demo-1', '--model', 'second/model')
+        self.assertEqual(self.events(), [('hold', 'prepare'), ('recovery', 'prepare')])
+        self.assertEqual(self.stages()[-1][:2], ('prepare', 'build'))
 
     def test_fallback_logs_event_without_changing_stage(self):
         self.limited_build()
