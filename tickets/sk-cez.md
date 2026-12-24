@@ -2,7 +2,7 @@
 id: sk-cez
 title: "launch.py and loop_record write ~ paths in build records, so the home-path check passes in the main checkout"
 type: bug
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: sk-3du
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-24
+close_reason: "Merged in PR 256 at 2ad1e69; approved at e1a0c02"
+stage: "end"
 ---
 
 ## For you
@@ -50,3 +50,4 @@ No
 - 2026-12-22 user: [instruction c1f0a5b2d55a done] stop hold released; review verdict still blocks publish until the installed docket reads ~/ records (docket-nwi.42 merged in PR 508, not yet installed); now held on sk-xr6.73, which docket installs wait on
 - 2026-12-23 user: [instruction 76d99383a67f] Owner (2026-12-23, owner-chat) about pull request 256: "256 is still hanging out not being tracked by docket for skills". Please recheck the hold on sk-cez: its reason looks out of date. It says the installed docket predates docket-nwi.42. The desktop install receipt is now 12579cc5, which contains pull request 508, and docket contract runs. If you agree the review risk is cleared, stop waiting on sk-xr6.73 and move this forward. What it still needs: the round 3 head f11dede9 was never pushed (256 is still at c475028d), and it conflicts with main in launch.py, test_closeout.py and test_go_state.py, checked with git merge-tree. Pull request 350 also changes launch.py, so do the merge round after 350 merges, in slot order. The recorded owner approval covers c475028d only, so the new head needs a fresh Approve. If the hold should stay, correct its reason.
 - 2026-12-23 user: [instruction 76d99383a67f acting] rechecking sk-cez hold; merge round after PR 350 merges
+- 2026-12-24 user: [instruction 76d99383a67f done] merge round committed a76f002 (conflicts in launch.py, test_closeout.py, test_go_state.py resolved; 3 stale worktree-path test expectations updated); republished PR 256, gated on main 789bf7e; the new head needs a fresh owner Approve
