@@ -40,7 +40,7 @@ description: Use when implementing any feature or bugfix, before writing impleme
 
 ## Files and cross-references
 
-- One flat namespace: `skills/<name>/SKILL.md`. Extra files only for heavy reference (100+ lines) or reusable scripts and templates.
+- One flat namespace: `skills/<name>/SKILL.md`. Extra files only for heavy reference (100+ lines) or templates. A bundled script needs a reason from the script rule in `principles` → `build-the-lever`.
 - Invoke bundled scripts through their interpreter (`bash scripts/x.sh`, `python3 scripts/x.py`), never by bare path: packagers can strip executable bits.
 - Point at another skill by name with an explicit marker ("REQUIRED: use the `tdd` skill"). Never `@`-include a file: it force-loads into context.
 - Move flag lists to the tool's `--help`; reference the other skill instead of repeating its steps; one excellent example beats several mediocre ones.

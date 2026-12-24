@@ -9,11 +9,11 @@ Textual instructions are easy to miss. Structural mechanisms enforce the rule wi
 
 **Pattern:**
 When you catch yourself writing the same instruction a second time:
-1. Ask: can this be a lint rule, a metadata flag, a runtime check, or a script?
+1. Ask: can this be a lint rule, a metadata flag, a runtime check, or a script? A new script or script check must pass the script rule in [Build the Lever](build-the-lever.md); hooks, tests and tooling you already have do not.
 2. If yes, encode it. Delete the instruction
 3. If no (requires judgment), make the instruction more prominent and add an example of the failure mode
 
-**Pick the strongest mechanism.** When more than one mechanism would work, choose the strongest the situation allows (an unrepresentable state that cannot compile, then a lint or banned API that fails CI, then a canonical helper, then a runtime check), because agents copy whatever the surrounding code already does and a weaker guard becomes the next template.
+**Pick the strongest mechanism** among those the script rule admits. When more than one would work, choose the strongest the situation allows (an unrepresentable state that cannot compile, then a lint or banned API that fails CI, then a canonical helper, then a runtime check), because agents copy whatever the surrounding code already does and a weaker guard becomes the next template.
 
 **Corollary:** If the fix is structural, only use the structural fix. The instruction is the symptom.
 
