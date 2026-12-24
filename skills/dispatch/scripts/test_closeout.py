@@ -4315,10 +4315,11 @@ fi
         self.assertEqual(self.calls.read_text().count('docket close'), 1)
 
     def scratchpad(self, session, path):
-        # Claude Code records each session's scratchpad in its transcript.
+        # Claude Code records each session's scratchpad as a structured field in its transcript.
         transcript = self.root/'.claude/projects/-demo'/f'{session}.jsonl'
         transcript.parent.mkdir(parents=True, exist_ok=True)
-        transcript.write_text(json.dumps({'scratchpadDirectory': str(path)}) + '\n')
+        record = {'sessionId': session, 'attachment': {'snapshot': {'scratchpadDirectory': str(path)}}}
+        transcript.write_text(json.dumps(record) + '\n')
         path.mkdir(parents=True)
         return path
 
@@ -4357,6 +4358,47 @@ fi
         self.assertTrue(foreign_cache.exists(), "another session's scratch is never touched")
         self.assertTrue(any(line.startswith('remove_scratch_caches') and str(cache) in line
                             for line in out.splitlines()), out)
+
+    def test_quoted_scratchpad_text_never_names_another_session(self):
+        session = '11111111-2222-3333-4444-555555555555'
+        own = self.scratchpad(session, self.root/'tmp/claude-1000/s/1/scratchpad')
+        foreign = self.root/'tmp/claude-1000/s/2/scratchpad'
+        foreign.mkdir(parents=True)
+        foreign_cache = self.cache(foreign/'target')
+        quoted = f'"scratchpadDirectory": "{foreign}"'
+        transcript = self.root/'.claude/projects/-demo'/f'{session}.jsonl'
+        with transcript.open('a') as handle:
+            # A tool result that printed another session's path, a plain-text mention, and a foreign session's record.
+            handle.write(json.dumps({'sessionId': session, 'message': {'content': f'printed {quoted}'}}) + '\n')
+            handle.write(quoted + '\n')
+            handle.write(json.dumps({'sessionId': 'other', 'attachment': {'snapshot': {
+                'scratchpadDirectory': str(foreign)}}}) + '\n')
+        cache = self.cache(own/'target')
+        self.terminals[0]['argv'] = ['claude', '--session-id', session]
+        self.terms.write_text(json.dumps(self.terminals))
+        self.publish()
+        self.git(self.tree, 'push', '-q', 'origin', 'HEAD:main')
+        self.cli(*RETIRE)
+        self.assertFalse(cache.exists(), 'the structured scratchpad is still cleaned')
+        self.assertTrue(foreign_cache.exists(), 'quoted text never names another scratchpad')
+
+    def test_open_paths_counts_executables_and_mapped_files(self):
+        sys.path.insert(0, str(SCRIPT.parent))
+        closeout = runpy.run_path(str(SCRIPT), run_name='closeout_under_test')
+        proc_root = self.root/'proc'
+        cache = self.root/'cache/bin'
+        cache.mkdir(parents=True)
+        (proc_root/'42'/'fd').mkdir(parents=True)
+        (proc_root/'42'/'exe').symlink_to(cache/'test-binary')
+        (proc_root/'42'/'cwd').symlink_to(self.root)
+        (proc_root/'42'/'maps').write_text(
+            f'7f00-7f01 r-xp 00000000 08:01 1234  {cache}/libx.so\n7f02-7f03 rw-p 00000000 00:00 0 \n')
+        (proc_root/'43').mkdir()  # No fd or cwd readable: skipped, not an error.
+        (proc_root/'notes').mkdir()  # Not a process.
+        held = closeout['open_paths'](proc_root)
+        self.assertIn(str(cache/'test-binary'), held)
+        self.assertIn(f'{cache}/libx.so', held)
+        self.assertIn(str(self.root), held)
 
     def test_unsafe_pi_copy_names_the_untracked_copy(self):
         copy = self.tree/'.pi/ys4/r5-base-src'

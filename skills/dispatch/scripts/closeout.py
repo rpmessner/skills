@@ -2557,11 +2557,21 @@ def build_sessions(a):
 
 
 def session_scratchpads(session):
-    # Claude Code writes each session's scratchpad path into that session's transcript; nothing else links them.
+    # Claude Code stores each session's scratchpad as a structured attachment field. Quoted text in tool results,
+    # messages or other transcripts does not count, so read whole records and skip anything else.
     found = set()
     for transcript in (Path.home()/'.claude/projects').glob(f'*/{session}.jsonl'):
-        for value in re.findall(r'"scratchpadDirectory":\s*"([^"]+)"', transcript.read_text(errors='replace')):
-            if CLAUDE_SCRATCHPAD.fullmatch(value):
+        for line in transcript.read_text(errors='replace').splitlines():
+            try:
+                record = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(record, dict) or record.get('sessionId', session) != session:
+                continue
+            attachment = record.get('attachment')
+            snapshot = attachment.get('snapshot') if isinstance(attachment, dict) else None
+            value = snapshot.get('scratchpadDirectory') if isinstance(snapshot, dict) else None
+            if isinstance(value, str) and CLAUDE_SCRATCHPAD.fullmatch(value):
                 found.add(Path(value))
     return found
 
@@ -2591,10 +2601,10 @@ def cache_dirs(scratchpad):
     return found
 
 
-def open_paths():
+def open_paths(proc_root=Path('/proc')):
     # Paths a running process uses: its working directory, executable, open files and mapped files.
     held = []
-    for proc in Path('/proc').iterdir():
+    for proc in proc_root.iterdir():
         if not proc.name.isdigit():
             continue
         try:
