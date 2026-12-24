@@ -352,7 +352,7 @@ CLAUDE_LIMIT = re.compile(r"you(?:'ve| have) hit your (?:session |weekly |opus |
 LIMIT = re.compile(r"credit balance is too low|(?:HTTP(?:/\d[.\d]*)? )?429\b|(?:rate[ _-]?limit(?:ed|_error)?|too many requests)\b|"
                    r"(?:you(?:'ve| have)? (?:hit|reached|exceeded) (?:your |the |a )?)?(?:extra[ -])?usage[ _-]limit\b|"
                    r"extra[ -]usage (?:is )?(?:disabled|exhausted|not enabled)|"
-                   r"(?:individual )?quota (?:reached|exceeded)\b|" + CLAUDE_LIMIT.pattern, re.I)
+                   r"(?:individual )?quota (?:reached|exceeded)\b", re.I)
 
 
 def screen(address, listed):
@@ -502,7 +502,7 @@ def claude_body(address):
 
 def claude_refusal(body, native=None):
     """Claude Code prints its limit as plain text above the editor, so only the last lines count; older ones are scrollback."""
-    if isinstance(native, str) and LIMIT.search(native):
+    if isinstance(native, str) and (CLAUDE_LIMIT.search(native) or LIMIT.search(native)):
         return native.strip()
     for at in range(len(body) - 1, max(len(body) - 4, -1), -1):
         # The "⎿" gutter marks a tool or error result; it is not part of the message.

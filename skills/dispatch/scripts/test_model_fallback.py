@@ -432,6 +432,18 @@ class ModelFallbackTest(unittest.TestCase):
         marks = fb.update('anthropic/claude-haiku-5-5')
         self.assertEqual(sorted(marks), ['openai-codex/gpt-6-luna'])
 
+    def test_pi_and_agy_refusal_do_not_take_claude_code_wording_as_a_limit(self):
+        # Base behaviour: the shared LIMIT does not match Claude Code's "You've hit your session limit" line,
+        # so a Pi or agy error that only quotes it is not provider limit evidence.
+        quoted = "You've hit your session limit · resets 3pm (America/Chicago)"
+        self.assertIsNone(fb.native_refusal(quoted.split(' · ')[0]))
+        with self.assertRaises(ValueError):
+            fb.refusal(['> ask', quoted], None)
+        with self.assertRaises(ValueError):
+            fb.refusal(['> ask', f'Error: {quoted}'], None)
+        with self.assertRaises(ValueError):
+            fb.refusal(['> ask'], quoted.split(' · ')[0])
+
     def test_claude_code_limit_refusal_reads_native_or_last_screen_line(self):
         # Text from /usr/lib/claude-code/claude's string table: "You've hit your session limit", "Usage limit reached".
         # The "·" separator and the reset clock after it are composed, not literal bundle strings.
