@@ -27,7 +27,7 @@ Build without asking again. Use [Slots](#slots) to start the jobs docket grants 
 
 ### Hold
 
-Hold for facts or tickets: `docket hold <id> --reason "<plain words>"`, never `docket stage` (the stage log sets it). Keeps Go; no owner flag. Recheck each wake; release ended holds (`docket release <id>`) before launch even if a slot has been granted. For a launched build, log the `hold` and the confirmed resume using [Factory → Stage-log commands](SKILL.md#stage-log-commands) if the scripts did not log them.
+Hold for facts or tickets: `docket hold <id> --reason "<plain words>"`, never `docket stage` (the stage log sets it). Keeps Go; no owner flag. Recheck each wake; release ended holds (`docket release <id>`) before launch even if a slot has been granted. For a launched build, log the `hold` and the confirmed resume using [Factory → Stage-log commands](SKILL.md#stage-log-commands) if the scripts did not log them. `launch.py round`, `launch.py resume` and `closeout.py publish` refuse while a stage-log hold has no recovery after it; log the recovery the refusal prints, then rerun.
 
 - An open pull request, question or step on that ticket already counts as waiting on Ryan: never add another ask or an owner hold.
 - Model or harness question: hold only each ticket whose launch depends on the answer with `docket hold <id> --reason "<plain words>" --waits-on <question id>` (never `--waits-on owner` or an unlinked reason), so docket releases it when the question is answered. Never hold unrelated Go tickets or the whole queue; launch other approved work on the next available model per `launch_model()`.
