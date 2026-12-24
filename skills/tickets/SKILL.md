@@ -45,7 +45,9 @@ The coordinator may batch small chores in one area into one ticket and PR if the
 
 Describe visible changes under `## Touches`. Put supporting material under `## Details` after the answers, before Notes.
 
-`update` and `reopen` require the same parts. Before `docket update "$id" --body "$proposal"`, read `docket show "$id"`. Preserve Notes and existing labels: `--body` and `--labels` replace rather than append. On refusal fix every named gap together before retrying.
+For a bug about how the product looks, set `## Visual change` and capture the defect when possible. Repeat `--picture REF` on `docket new` in viewing order; a path in prose is not an attachment. If no capture is ready, file the bug and run `docket attach ID --picture REF` later. In local mode, use a relative PNG in the host checkout's git-ignored evidence; never upload it. In pr-assets mode, use a same-project PNG URL pinned to a full commit.
+
+`update` and `reopen` require the same parts. Before `docket update "$id" --body "$proposal"`, read `docket show "$id"`. Preserve `## Pictures`, Notes and existing labels: `--body` and `--labels` replace rather than append. On refusal fix every named gap together before retrying.
 
 ### Onboard a repo to docket
 

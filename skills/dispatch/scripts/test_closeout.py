@@ -262,7 +262,7 @@ elif tool == 'docket':
                               body=(root/'notes').read_text() if (root/'notes').exists() else '',
                               **({'stage': json.loads((root/'stages').read_text()).get(args[1])}
                                  if (root/'stages').exists() else {}))))
-    elif args == ['ls', '--json'] and os.getenv('BOARD_TEST'): print('[]')
+    elif args in (['ls', '--json'], ['instruction', 'list', '--json']) and os.getenv('BOARD_TEST'): print('[]')
     elif args == ['ls', '--json'] and 'TICKET_ROWS' in os.environ: print(os.environ['TICKET_ROWS'])
     elif args == ['ls', '--json']:
         if os.getenv('FAIL_LS'): sys.exit(96)
@@ -289,8 +289,12 @@ elif tool == 'docket':
                 if args[1] == 'x-1' and os.getenv('PRIMARY_TYPE') == 'epic':
                     sys.exit('hold requires a ready approved ticket')
                 if os.getenv('HOLD_ERROR'): sys.exit(os.environ['HOLD_ERROR'])
-                holds[args[1]] = dict(reason=args[3], waits_on=args[5])
-            path.write_text(json.dumps(holds))
+                holds[args[1]] = dict(reason=args[3], waits_on=args[5] if '--waits-on' in args else 'rescope')
+                if args[3].startswith(('Publish queued behind ', 'Publishing in Herdr terminal ')):
+                    holds[args[1]].update(by=os.environ['HC_TERMINAL_ID'], at='2026-12-17T00:00:00Z')
+            pending_holds = path.with_suffix(f'.{os.getpid()}.tmp')
+            pending_holds.write_text(json.dumps(holds))
+            pending_holds.replace(path)
     elif args[0] == 'note' and os.getenv('SAVE_NOTES'):
         with (root/'notes').open('a') as notes:
             print('- 2026-12-17 docket:', args[2], file=notes)
@@ -1106,6 +1110,89 @@ class CloseoutTest(unittest.TestCase):
         self.assertEqual((self.root/'at-push').read_text(), 'x-3\nx-1\n')
         self.assertEqual(pending.read_text(), 'x-1\n')
 
+    def assert_serial_publish(self, first_exit, *, cancel=False):
+        second_tree = self.root/'second'
+        self.git(self.repo, 'worktree', 'add', '-qb', 'feat/second', second_tree)
+        second_docs = self.repo/'builds/x-2'
+        second_docs.mkdir()
+        for file in self.docs.iterdir():
+            text = file.read_text().replace('x-1', 'x-2').replace('feat/demo', 'feat/second')
+            (second_docs/file.name).write_text(text.replace(str(self.tree), str(second_tree)))
+        second_head = self.git(second_tree, 'rev-parse', 'HEAD')
+        self.terminals[1].update(state='live', labels={'publish': 'x-2'})
+        self.terminals.append(dict(address='t3', state='live', labels={'publish': 'x-1'}))
+        self.terms.write_text(json.dumps(self.terminals))
+        holds = self.root/'holds'
+        entered = self.root/'entered'
+        second_gate = self.root/'second-gate'
+        first = [sys.executable, '-S', SCRIPT, *PUBLISH, '--serial', '--gate',
+                 f'touch "$HOME/entered"; read go; exit {first_exit}']
+        second = [sys.executable, '-S', SCRIPT, 'publish', 'x-2', '--title', 'Second',
+                  '--after', 'x-1', '--gate', 'touch "$HOME/second-gate"; read go']
+
+        def holds_now():
+            return json.loads(holds.read_text())
+
+        def wait_for(predicate, process):
+            deadline = time.monotonic() + 10
+            while not predicate():
+                if process.poll() is not None:
+                    self.fail(process.communicate()[0])
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(.02)
+
+        with subprocess.Popen(first, cwd=self.repo, env=dict(self.env, HC_TERMINAL_ID='t3'), stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as ahead:
+            try:
+                wait_for(entered.exists, ahead)
+                self.assertEqual(holds_now()['x-1']['reason'], 'Publishing in Herdr terminal t3')
+                self.assertEqual(holds_now()['x-1']['waits_on'], 'rescope')
+                with subprocess.Popen(second, cwd=self.repo, env=dict(self.env, HC_TERMINAL_ID='t2'),
+                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                      stderr=subprocess.STDOUT, text=True) as queued:
+                    try:
+                        wait_for(lambda: 'x-2' in holds_now(), queued)
+                        self.assertEqual(holds_now()['x-2']['waits_on'], 'x-1')
+                        self.assertFalse(second_gate.exists())
+                        self.assertEqual(self.git(second_tree, 'rev-parse', 'HEAD'), second_head)
+                        if cancel:
+                            queued.terminate()
+                            second_out = queued.communicate(timeout=10)[0]
+                            self.assertEqual(queued.returncode, 143, second_out)
+                            self.assertNotIn('x-2', json.loads(holds.read_text()))
+                            self.assertFalse(second_gate.exists())
+                            return
+                        first_out = ahead.communicate('go\n', timeout=10)[0]
+                        self.assertEqual(ahead.returncode, 1 if first_exit else 0, first_out)
+                        wait_for(second_gate.exists, queued)
+                        remaining = holds_now()
+                        if first_exit:
+                            self.assertNotIn('x-1', remaining)
+                        else:
+                            self.assertEqual(remaining['x-1']['waits_on'], URL)
+                        self.assertEqual(remaining['x-2']['reason'], 'Publishing in Herdr terminal t2')
+                        self.assertEqual(remaining['x-2']['waits_on'], 'rescope')
+                        second_out = queued.communicate('go\n', timeout=10)[0]
+                        self.assertEqual(queued.returncode, 0, second_out)
+                        self.assertEqual(holds_now()['x-2']['waits_on'], URL)
+                        self.assertNotIn('ticket', json.loads(self.terms.read_text())[1]['labels'])
+                    finally:
+                        if queued.poll() is None:
+                            queued.terminate()
+                            queued.communicate(timeout=10)
+            finally:
+                if ahead.poll() is None:
+                    ahead.communicate('go\n', timeout=10)
+
+    def test_serial_publish_waits_for_success(self):
+        self.assert_serial_publish(0)
+
+    def test_serial_publish_starts_after_failure(self):
+        self.assert_serial_publish(7)
+
+    def test_cancelled_serial_publish_releases_its_hold(self):
+        self.assert_serial_publish(0, cancel=True)
+
     def test_publish_carries_pending_once(self):
         self.work_branch()
         (self.repo/'tickets').mkdir()
@@ -1436,6 +1523,46 @@ class CloseoutTest(unittest.TestCase):
         (folder/'unreviewed.png').write_bytes(b'\x89PNG\r\n\x1a\nother')
         self.env['DISPATCH_OWNER_NAMES'] = 'Alex'
         return 'design-images', 'x-1', '--png', name
+
+    def start_nonvisual_for_design_images(self):
+        Path(self.prepare()).write_text(NONVISUAL)
+        self.launch('start', 'x-1')
+        self.report.write_text('Draft report\n')
+        return self.design_image_args()
+
+    def test_design_images_publishes_untracked_png_before_live_pick(self):
+        args = self.start_nonvisual_for_design_images()
+        self.env['DESIGN'] = '{}'  # Labelled, with no approved design question yet.
+
+        out = self.cli(*args)
+
+        pin = self.git(self.remote, 'rev-parse', 'pr-assets')
+        self.assertIn(f'Image: https://github.com/test/demo/blob/{pin}/x-1/badge/plan.png?raw=true', out)
+        data = subprocess.check_output(['git', 'show', f'{pin}:x-1/badge/plan.png'], cwd=self.remote, env=self.env)
+        self.assertEqual(data, b'\x89PNG\r\n\x1a\nplan')
+        self.assertEqual(self.git(self.remote, 'ls-tree', '-r', '--name-only', pin), 'x-1/badge/plan.png')
+        self.assertFalse(self.git(self.remote, 'branch', '--list', 'feat/demo'))
+
+    def test_design_images_refuses_unlabelled_live_build(self):
+        args = self.start_nonvisual_for_design_images()
+
+        self.assertIn('x-1 needs the design label', self.cli(*args, code=2))
+        self.assertFalse(self.git(self.remote, 'branch', '--list', 'pr-assets'))
+
+    def test_design_images_refuses_tracked_png_for_labelled_live_build(self):
+        args = self.start_nonvisual_for_design_images()
+        self.env['DESIGN'] = '{}'
+        image = '.pi/design/x-1/badge/plan.png'
+        self.git(self.tree, 'add', '-f', image)
+        with self.subTest(tracked_in='index only'):
+            self.assertIn('keep mockups out of the build branch', self.cli(*args, code=2))
+        self.git(self.tree, 'commit', '-qm', 'mockup accidentally committed')
+        with self.subTest(tracked_in='index and HEAD'):
+            self.assertIn('keep mockups out of the build branch', self.cli(*args, code=2))
+        self.git(self.tree, 'rm', '--cached', image)
+        with self.subTest(tracked_in='HEAD only'):
+            self.assertIn('keep mockups out of the build branch', self.cli(*args, code=2))
+        self.assertFalse(self.git(self.remote, 'branch', '--list', 'pr-assets'))
 
     def test_design_images_ignores_base_mention_but_refuses_new_line(self):
         guide = self.base_with_existing_owner_mention()
@@ -2226,10 +2353,10 @@ No'''
 
     def test_gate_logs_survive_retry(self):
         command = 'cat "$HOME/stdout"; cat "$HOME/stderr" >&2; exit 7'
-        stdout = b'first\n' + b'progress\n' * 100 + b'last\xff\n'
+        stdout = b'first\ngate: build 12s\n' + b'progress\n' * 100 + b'last\xff\n'
         (self.root/'stdout').write_bytes(stdout)
         for n in (1, 2):
-            stderr = f'problem {n}\n'.encode()
+            stderr = f'problem {n}\ngate: total 30s (including slot wait)\n'.encode()
             (self.root/'stderr').write_bytes(stderr)
             out = self.cli(*PUBLISH, '--gate', command, code=1)
             path = self.docs/f'gate-fail-{n}.log'
@@ -2421,7 +2548,7 @@ No'''
         self.assertEqual((self.root/'runs').read_text().splitlines(), [start])
 
     def test_publish_reuses_builder_pass_after_no_op_base_merge(self):
-        command = 'git rev-parse HEAD >> "$HOME/runs"'
+        command = 'git rev-parse HEAD >> "$HOME/runs"; echo "gate: build 12s" >&2'
         (self.tree/'code').write_text('feature')
         self.git(self.tree, 'commit', '-qam', 'feature')
         tested = self.git(self.tree, 'rev-parse', 'HEAD')
@@ -2440,8 +2567,11 @@ No'''
         record = json.loads((self.docs/'gates.json').read_text())
         self.assertEqual((record['tested'], record['tip']), (tested, tip))
         self.assertEqual(record['documents'], ['builds/x-1/pr.md', 'builds/x-1/report.md'])
+        self.assertEqual(record['gates'][0]['timing'], ['gate: build 12s'])
         self.cli('regate', 'x-1')
         self.assertEqual((self.root/'runs').read_text().splitlines(), [tested, tip])
+        record = json.loads((self.docs/'gates.json').read_text())
+        self.assertEqual(record['gates'][0]['timing'], ['gate: build 12s'])
 
     def test_document_retry_keeps_pass_after_clean_merge(self):
         command = 'echo ran >> "$HOME/runs"'
@@ -2510,6 +2640,16 @@ No'''
         self.assertEqual(output.count('waiting for main checkout lock'), 1)
         self.assertIn('main checkout lock busy after 0.2s; retry', output)
         self.assertFalse((self.root/'ran').exists())
+
+    def test_gate_records_only_timing_lines_from_successful_output(self):
+        command = ("printf '%s\\n' 'gate: setup 2s' noise 'not gate: build 12s'; "
+                   "printf '%s\\n' 'gate: build 12s' warning 'gate: total 30s (including slot wait)' >&2")
+        self.cli('gate', 'x-1', '--gate', 'echo quiet', '--gate', command)
+        receipt = json.loads((self.docs/'gates.json').read_text())
+        self.assertEqual([(g['command'], g.get('timing', [])) for g in receipt['gates']], [
+            ('echo quiet', []),
+            (command, ['gate: setup 2s', 'gate: build 12s', 'gate: total 30s (including slot wait)']),
+        ])
 
     def test_gate_uses_local_tracking_ref_when_origin_is_unreachable(self):
         base = self.work_branch()
