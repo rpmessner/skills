@@ -2,7 +2,7 @@
 id: sk-mlw
 title: "launch.py restart logs recovery resume_at build for a build in correct, so Foreman still reads it as held"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: sk-xr6.91
 labels: []
 created: 2026-12-23
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-24
+close_reason: "Merged in PR 355 at f41b933; approved at b632a50"
+stage: "end"
 ---
 
 ## For you

@@ -15,7 +15,7 @@ Start with `flow` if you don't know which step comes next. For a bug, start with
 | Build one slice | `dispatch`, `implement`, `tdd` | The Claude Code coordinator gives a pi session a brief and its own worktree. The builder tests the change and reports back. |
 | Check the result | `verify-before-claiming`, `code-review` | The coordinator reruns the checks and compares the diff with the brief. |
 | Try it | `devserve`, `walkthrough` | For user-facing work, try the preview and review the recording before publication. |
-| Publish | `dispatch`, `pr` | The coordinator pushes the feature branch and opens a PR. Ryan approves that specific PR on docket's Pull requests screen before merge. |
+| Publish | `dispatch`, `pr` | The coordinator pushes the feature branch and opens a PR. Docket picks the merge route from the project's type. In a production project Ryan approves that specific PR on docket's Pull requests screen before merge. A personal or prototyping project, or a PR that carries only ticket records, merges without review on docket's verdict for the pushed head. Retire then posts an Inbox notice with the link, head and revert steps. |
 
 ## Find a skill
 
@@ -167,7 +167,7 @@ Use it to compare two versions of the skill on the same fixtures before you chan
 Each repo runs two sessions in its Herdr space. `coordinator-start --pair <repo>` starts or focuses both; add `--chat-agent pi` to run chat on Pi.
 
 - **Chat** (tab `chat`) is where Ryan talks. It answers from the records: tickets, questions, pull requests and build reports. It files work he asks for in his own words, and passes instructions such as "stop that build" to the coordinator. It never launches, steers or merges.
-- **Coordinator** (tab `coordinator`) runs the loop: it launches builds, reviews reports, publishes, merges approved PRs and retires builds. A build's question reaches docket's Questions screen through the coordinator whether or not chat is open.
+- **Coordinator** (tab `coordinator`) runs the loop: it launches builds, reviews reports, publishes, merges PRs once Ryan approves them or docket's project rule allows it, and retires builds. A build's question reaches docket's Questions screen through the coordinator whether or not chat is open.
 
 Either session can be closed and started again without losing work, because instructions and asks live in docket. `coordinator-start <repo> --issue <ticket>` opens a chat about one ticket; it ends when the ticket closes. [The trial](skills/dispatch/trial.md) records what has been checked and what is still unproven.
 

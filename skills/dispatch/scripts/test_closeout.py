@@ -4934,6 +4934,24 @@ class FactoryStageTest(CloseoutTest):
         self.assertEqual([(e['check'], e['head'], e['result'], e['stage'], e['evidence'])
                           for e in self.checks()], [('gate', head, 'pass', 'build', 'builds/x-1/gates.json')])
 
+    def test_no_review_publish_prints_no_approve_line(self):
+        self.prepare('--self')
+        self.env['REVIEW_ROUTING'] = '{"project_type":"prototyping","needs_review":false}'
+        out = self.cli(*PUBLISH, '--gate', 'true')
+        self.assertIn(URL, out)
+        self.assertIn('merges on the project’s rule', out)
+        self.assertNotIn('Approve', out)
+        self.assertNotIn('Review in docket', out)
+        publish, = [row for row in self.stage_log() if row['kind'] == 'stage' and row['to'] == 'publish']
+        self.assertNotIn('Approve', publish['reason'])
+
+    def test_review_publish_still_prints_the_owner_line(self):
+        self.prepare('--self')
+        self.launch('review-start', 'x-1')
+        out = self.cli(*PUBLISH, '--gate', 'true')
+        self.assertIn(f'Review in docket’s Pull requests screen: {URL}', out)
+        self.assertNotIn('merges on the project’s rule', out)
+
     def test_publish_stops_when_routing_changes_during_gates(self):
         self.prepare('--self')
         self.env['REVIEW_ROUTING'] = '{"project_type":"prototyping","needs_review":false}'
@@ -5327,8 +5345,16 @@ class FactoryStageTest(CloseoutTest):
         head, _ = self.typed_retire_fixture('type_prototyping')
         self.cli(*RETIRE)
         notice, = json.loads((self.root/'messages').read_text())
-        self.assertEqual(notice['title'], 'Merged by the personal rule')
+        self.assertEqual(notice['title'], 'Merged by the prototyping rule')
         self.assertIn(head, notice['body'])
+
+    def test_retire_does_not_repost_a_notice_filed_under_an_old_title(self):
+        self.typed_retire_fixture('type_prototyping')
+        messages = self.root/'messages'
+        old = dict(author='dispatch', ticket='x-1', title='Merged by the personal rule', body='old', evidence=[PULL])
+        messages.write_text(json.dumps([old]))
+        self.cli(*RETIRE)
+        self.assertEqual(json.loads(messages.read_text()), [old])
 
     def test_retire_does_not_notify_for_a_later_owner_verdict(self):
         head, view = self.typed_retire_fixture('type_prototyping')

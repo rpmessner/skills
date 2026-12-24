@@ -1553,6 +1553,7 @@ def slots_supported():
     return result.returncode == 0
 
 
+MODEL_SPEC_ERROR = 'expected --model provider/model, agy:model, claude:model or codex:model'
 SLOT_RETRY = 'wait for the [docket] Slot granted notice and rerun the same command'
 REPUBLISHED_SLOT_HOLD = 'The new pull request head superseded the finishing slot request'
 
@@ -1598,6 +1599,13 @@ def require_grant(ticket, job, grant):
         ask_hint = (f'run docket slot ask {ticket} {job}, then '
                     if job in ('resume', 'fix_round', 'step_up', 'after_pick') else '')
         raise ValueError(f'{ticket}: slot granted to {grant["job"]}, not {job}; {ask_hint}{SLOT_RETRY}')
+
+
+def inherited_finishing_grant(ticket, job, capacity):
+    """A live step_up grant (asked when a step-up was expected) or resume grant (asked to reopen a
+    build) covers a fix round that does not step up. Only that pair: any other job keeps asking for its own grant."""
+    grant = grant_for(capacity, ticket)
+    return job == 'fix_round' and grant is not None and grant['job'] in ('step_up', 'resume')
 
 
 def slot_ask(ticket, kind, capacity):
@@ -2028,7 +2036,7 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
             if report != document(ticket, 'report'):
                 raise ValueError(f'unexpected report path: {report}')
             if model is not None and not fallback.valid(model):
-                raise ValueError('expected --model provider/model, agy:model, claude:model or codex:model')
+                raise ValueError(MODEL_SPEC_ERROR)
         else:
             registration.enter_context(instruct.checkout_lock())
             if head != (fields.get('Round HEAD') or adopted or fields['Base SHA']):
@@ -2102,7 +2110,10 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
             step_up = False
         if step_up:
             selected = house['step_to']
-        switch_round_model = step_up or (stuck and (recorded_harness == 'pi' or selected != recorded_spec))
+        # An explicit --model on a resumed round switches the model as stuck-review does.
+        requested_switch = resuming and model is not None and selected != recorded_spec
+        switch_round_model = step_up or requested_switch or (
+            stuck and (recorded_harness == 'pi' or selected != recorded_spec))
         if selected != checked_model:
             check_provider(selected)
         harness, model_name = fallback.parse(selected)
@@ -2186,8 +2197,8 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
         live_model = None
         if effect == 'send' and switch_round_model:
             if recorded_harness != 'pi' or harness != 'pi':
-                kind = 'stuck' if stuck else 'step-up'
-                raise ValueError(f'{ticket}: {kind} round needs {selected}; a {recorded_harness} build cannot '
+                kind = 'stuck round' if stuck else 'step-up round' if step_up else 'round --model'
+                raise ValueError(f'{ticket}: {kind} needs {selected}; a {recorded_harness} build cannot '
                                  'switch harness in place; ask Ryan')
             live_model = fallback.screen(live, fallback.catalog())[0]
         instruct.check_stops(tickets)  # Do not change Design on a refused start.
@@ -2212,6 +2223,11 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
                     require_grant(ticket, job, grant)
                     if recovery_grant and grant != recovery_grant:
                         raise ValueError(f'{ticket}: step-up grant changed; inspect docket capacity before retrying')
+                elif inherited_finishing_grant(ticket, job, capacity):
+                    grant = grant_for(capacity, ticket)
+                    require_grant(ticket, grant['job'], grant)
+                    print(f'launch: {ticket}: redeeming the {grant["job"]} grant for this fix round; '
+                          'it does not step up', file=sys.stderr)
                 else:
                     grant = slot_ask(ticket, job, capacity)
                 permit.redeem(grant)
@@ -3260,6 +3276,8 @@ def main():
     round_cmd = commands.add_parser('round', help='prepare a fix round, or fill and start it with --from')
     round_cmd.add_argument('--from', dest='source', type=Path, help='findings under ## This round; other fills optional')
     round_cmd.add_argument('--sent-back', action='store_true', help='return to build instead of correcting review findings')
+    round_cmd.add_argument('--model', help='run this round on provider/model, agy:model, claude:model or codex:model; '
+                                           'wins over stuck-review and step-up for this round')
     fallback_cmd = commands.add_parser('fallback', help='switch a stopped Pi build on provider limit evidence')
     hold_limit_cmd = commands.add_parser('hold-limit', help='hold a ticket until a limited model resets')
     hold_limit_cmd.add_argument('ticket')
@@ -3325,6 +3343,13 @@ def main():
         return review_start(args.ticket)
     elif args.command == 'round':
         refuse_open_hold(args.ticket)
+        if args.model is not None:
+            # Refuse before the round is written: an explicit model is never silently swapped.
+            if not fallback.valid(args.model):
+                raise ValueError(MODEL_SPEC_ERROR)
+            spec = fallback.canonical(args.model)
+            if spec in fallback.limits():
+                raise ValueError(f'{args.ticket}: {spec} is limited; choose another model')
         with ask.git_lock():
             reconcile_pending(args.ticket)
             original, brief = prepare_round(args.ticket, args.source)
@@ -3354,7 +3379,7 @@ def main():
         # Log only once the round is committed. A refusal before that restores loop.md
         # byte for byte, which would drop the entry after the docket stage had moved.
         try:
-            code = start(args.ticket, round_guard=guard)
+            code = start(args.ticket, model=args.model, round_guard=guard)
         except BaseException as exc:
             if guard['committed']:
                 log_round()

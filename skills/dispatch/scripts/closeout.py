@@ -1716,14 +1716,23 @@ def post_pull_request(a):
         if prs and a.pending.exists():
             submit(a, 'gh', 'pr', 'edit', url, '--body-file', a.body)
         a.pending.unlink(missing_ok=True)
-        LAUNCH['factory_step'](a.ticket, 'published', reason='pull request open for the owner\'s Approve',
+        reason = ('pull request open; the project\'s rule merges it' if merges_on_rule(a)
+                  else 'pull request open for the owner\'s Approve')
+        LAUNCH['factory_step'](a.ticket, 'published', reason=reason,
                                evidence=f'{url} at {a.head}',
                                pull_pin=dict(pull=url, head=a.head, target=a.base, base=a.target))
 
 
+def merges_on_rule(a):
+    # Publish sets skipped_review in gates(), before pull_request runs. Records never has it.
+    return a.command == 'publish' and a.skipped_review
+
+
 def owner_line(a):
     print(a.url)
-    if a.configured:
+    if merges_on_rule(a):
+        print('The pull request merges on the project’s rule instead.')
+    elif a.configured:
         print(f'Review in docket’s Pull requests screen: {a.url}')
     else:
         print(f'Outside docket config: add this repo to docket, then press Approve on its Pull requests tab. {a.url}')
@@ -1816,6 +1825,8 @@ def passing(check):
 RECORDS_ONLY = 'records_only'
 APPROVAL_CARRIED = 'approval_carried'
 TYPED_REASONS = ('type_personal', 'type_prototyping')
+MERGE_NOTICE_TITLES = {'type_personal': 'Merged by the personal rule',
+                       'type_prototyping': 'Merged by the prototyping rule'}
 WITHOUT_APPROVE = (RECORDS_ONLY, *TYPED_REASONS)
 
 
@@ -2269,16 +2280,17 @@ def typed_merge_notice(a):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
             raise ValueError('a merge notice is still being filed; retry retire') from exc
-        file_merge_notice(a.ticket, a.merged_url, head, lock.fileno())
+        file_merge_notice(a.ticket, a.merged_url, head, verdict['reason'], lock.fileno())
         receipt.unlink()
     return True
 
 
-def file_merge_notice(ticket_id, url, head, lock_fd):
-    title = 'Merged by the personal rule'
+def file_merge_notice(ticket_id, url, head, reason, lock_fd):
+    title = MERGE_NOTICE_TITLES[reason]
     author = 'dispatch'
     messages = ask.rows(ask.docket('message', 'ls'))
-    if any(row.get('author') == author and row.get('title') == title
+    # Match the merge, not the title: a notice filed under an earlier title still counts.
+    if any(row.get('author') == author and row.get('ticket') == ticket_id
            and row.get('evidence') == [url] for row in messages):
         return
     body = (f'{url}\n\nHead: `{head}`\n\n'
