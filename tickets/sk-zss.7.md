@@ -2,7 +2,7 @@
 id: sk-zss.7
 title: "Merge notice names the rule that allowed it; no Approve wording on a no-review publish"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: sk-zss
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: sk-zss.5
 labels: []
 created: 2026-12-24
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-24
+close_reason: "Merged in PR 361 at e4abf7f0; approved at fa02183"
+stage: "end"
 ---
 
 ## For you
