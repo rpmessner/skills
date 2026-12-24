@@ -2,7 +2,7 @@
 id: sk-xr6.91
 title: "Dispatch withdraws a slot ask it no longer needs, instead of letting grants lapse or launch-failing them"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-23
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-24
+close_reason: "Merged in PR 356 at 298d25e; approved at 877ff40"
+stage: "end"
 ---
 
 ## For you

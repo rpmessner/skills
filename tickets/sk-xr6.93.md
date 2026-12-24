@@ -2,7 +2,7 @@
 id: sk-xr6.93
 title: "Run builds in the Codex CLI as a dispatch harness, alongside Claude Code and agy"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: ["sk-xr6.92"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-23
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-24
+close_reason: "Merged in PR 354 at 65aa909; approved at 149f51b. Open: confirm the apply_patch guard on the first real Codex build (owner, sk-q-6e41da8b1bd81dc6)."
+stage: "end"
 ---
 
 ## For you
