@@ -2621,6 +2621,7 @@ def switch(ticket):
                 action = {
                     'pi': dict.fromkeys(('error', 'idle', 'done'), 'switch'),
                     'antigravity': dict.fromkeys(('error', 'blocked', 'idle', 'done'), 'mark'),
+                    'claude-code': dict.fromkeys(('error',), 'claude-limit'),
                 }.get(app, {}).get(status.get('state'))
             else:
                 action = None
@@ -2658,6 +2659,29 @@ def switch(ticket):
         event = f'{address} turn {turn}'
         if f'- Fallback attempt: {event}\n' in text:
             raise ValueError('fallback already attempted; inspect terminal before retrying')
+        if action == 'claude-limit':
+            # A running Claude Code session can't change model in place, so the limit is recorded for new launches.
+            if fields.get('Harness', 'pi') != 'claude':
+                raise ValueError(f'inspect stopped build: hc get {address}')
+            recorded = fallback.format_spec('claude', fields['Model'])
+            status = json.loads(output('hc', 'get', address, '--json')).get('status') or {}
+            try:
+                error = fallback.refusal(fallback.claude_body(address), status.get('msg'), claude=True)
+            except ValueError:
+                raise ValueError(f'inspect stopped build: hc get {address}') from None
+            if guard() != snapshot:
+                raise ValueError('build turn changed; inspect before recording a limit')
+            marks = fallback.update(recorded, error)
+            if not text.endswith('\n'):
+                record.write('\n')
+            note(record, 'Usage limit', f'{ticket} {address} {recorded}: {error}')
+            note(record, 'Fallback attempt', event)
+            harnesses = {fallback.parse(entry)[0] for entry in fallback.order() if fallback.valid(entry)} | {'pi'}
+            target = fallback.choose(ticket, fallback.catalog(harnesses), marks, recorded)
+            events.callback(factory_event, ticket, 'fallback', reason='provider usage limit',
+                            evidence=f'{address} {recorded} marked limited: {error}')
+            raise ValueError(f'marked {recorded} limited; new launches will use {target}; running claude build '
+                             f'{address} cannot switch models in place, so the coordinator restarts it')
         if action == 'mark':
             model_map = fallback.agy_models()
             old, body = fallback.agy_screen(address, model_map)

@@ -432,6 +432,25 @@ class ModelFallbackTest(unittest.TestCase):
         marks = fb.update('anthropic/claude-haiku-5-5')
         self.assertEqual(sorted(marks), ['openai-codex/gpt-6-luna'])
 
+    def test_claude_code_limit_refusal_reads_native_or_last_screen_line(self):
+        # Text from /usr/lib/claude-code/claude's string table: "You've hit your session limit", "Usage limit reached".
+        # The "·" separator and the reset clock after it are composed, not literal bundle strings.
+        limit = "You've hit your session limit · resets 3pm (America/Chicago)"
+        self.assertEqual(fb.refusal(['> refactor', limit], None, claude=True), limit)
+        self.assertEqual(fb.refusal([], "You've hit your session limit", claude=True), "You've hit your session limit")
+        self.assertEqual(fb.refusal(['> ask', '⎿  Usage limit reached'], None, claude=True), 'Usage limit reached')
+        # Pi's screen reading does not take a bare Claude Code line as a provider error.
+        with self.assertRaises(ValueError):
+            fb.refusal(['> refactor', limit], None)
+        # Not a limit: an error with no limit text, an old limit above the last lines, a quoted example, or no screen.
+        for body, native in [(['> refactor', 'API Error: 500 Internal server error'], None),
+                             ([limit, '> ok', 'working', 'done'], None),
+                             (['> quote', f'Example: {limit}'], None),
+                             (['> refactor'], 'API Error: 500 Internal server error'),
+                             ([], None)]:
+            with self.subTest(body=body, native=native), self.assertRaises(ValueError):
+                fb.refusal(body, native, claude=True)
+
     def test_credit_error_from_native_status_needs_no_screen(self):
         native = CREDIT_ERROR.removeprefix('Error: ')
         with patch.object(fb.subprocess, 'check_output', side_effect=AssertionError('should not read screen')):
