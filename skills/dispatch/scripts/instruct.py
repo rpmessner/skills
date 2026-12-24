@@ -8,6 +8,8 @@ index of the latest instruction note), created_order (index of the creation
 note in the same numbering), and binding (boolean).
 Round, terminal and binding are null for non-stops. A ticket with no
 instructions returns [].
+abandon-outcome <ticket> <question-id>: record verified retirement for a
+still-pending typed abandonment. Returns the handled Docket row as JSON.
 """
 import argparse
 from dataclasses import dataclass, replace
@@ -21,6 +23,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ask import checkout_lock, docket
+from docket_query import unique_keys
 from handoff_model import State, always, step
 import loop_record
 
@@ -99,6 +102,55 @@ def pending_instructions():
     for items in instruction_groups():
         pending.extend(dict(id=i.id, ticket=i.ticket, kind=i.kind) for i in items if i.status != 'done')
     return pending
+
+
+def nonempty_text(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def pending_abandons(ticket=None):
+    args = ['docket', 'instruction', 'list', *([ticket] if ticket is not None else []), '--json']
+    result = subprocess.run(args, capture_output=True, text=True, timeout=30)
+    unknown_instruction = r"^error: unknown command (?:'instruction'|instruction)(?:\.|[ \t\n]|$)"
+    if result.returncode == 2 and re.match(unknown_instruction, result.stderr):
+        return []  # Docket predates typed instructions.
+    if result.returncode:
+        raise ValueError(result.stderr.strip() or f"{' '.join(args)} exited {result.returncode}")
+    rows = json.loads(result.stdout, object_pairs_hook=unique_keys)
+    if not isinstance(rows, list):
+        raise ValueError('invalid docket instruction list')
+    pending = []
+    seen = set()
+    for row in rows:
+        if not isinstance(row, dict) or not nonempty_text(row.get('kind')):
+            raise ValueError('invalid docket instruction row')
+        if row['kind'] != 'abandon':
+            continue
+        build = row.get('build')
+        if (not all(nonempty_text(row.get(k)) for k in ('id', 'ticket', 'reason', 'acceptance'))
+                or not re.fullmatch(r'[a-zA-Z0-9][\w.-]*', row['ticket'])
+                or row.get('state') not in ('pending', 'stale', 'handled')
+                or not isinstance(build, dict) or not nonempty_text(build.get('brief'))
+                or not Path(build['brief']).is_absolute() or not nonempty_text(build.get('terminal'))
+                or row['id'] in seen or (ticket is not None and row['ticket'] != ticket)):
+            raise ValueError('invalid docket abandonment row')
+        seen.add(row['id'])
+        if row['state'] == 'pending' and matches_abandon_build(row['ticket'], build):
+            pending.append(row)
+    return pending
+
+
+def matches_abandon_build(ticket, build):
+    loop = Path.cwd() / 'builds' / ticket / 'loop.md'
+    if loop.resolve() != loop:
+        raise ValueError(f'unsafe loop path for {ticket}')
+    try:
+        fields = loop_record.fields(loop.read_text())
+    except FileNotFoundError:
+        return False  # The build is no longer current.
+    brief = Path(fields.get('Brief', '')).expanduser()
+    terminal = fields.get('Terminal', '').split()
+    return str(brief) == build['brief'] and terminal[:1] == [build['terminal']]
 
 
 def show(ticket):
@@ -280,6 +332,18 @@ def outcome(args):
         print(status, item.id)
 
 
+def abandon_outcome(args):
+    rows = pending_abandons(args.ticket)
+    row = next((row for row in rows if row['id'] == args.id and row['acceptance'] == args.acceptance), None)
+    if row is None:
+        raise ValueError(f'{args.id}: no matching pending abandonment for the current build and acceptance')
+    saved = docket('instruction', 'outcome', args.id, '--acceptance', args.acceptance,
+                   '--detail', args.detail)
+    if saved != dict(row, state='handled'):
+        raise ValueError(f'{args.id}: abandonment outcome readback mismatch')
+    print(json.dumps(saved))
+
+
 def stop(args):
     with checkout_lock():
         item = notes(show(args.ticket))[args.id]
@@ -345,6 +409,11 @@ def main():
         sub.add_argument('id')
     record.add_argument('status', choices=('seen', 'acting', 'paused', 'done'))
     record.add_argument('--evidence', required=True)
+    abandon = commands.add_parser('abandon-outcome', help='record a verified typed abandonment outcome')
+    abandon.add_argument('ticket')
+    abandon.add_argument('id', metavar='QUESTION_ID')
+    abandon.add_argument('--acceptance', required=True)
+    abandon.add_argument('--detail', required=True)
     args = parser.parse_args()
     try:
         if args.command == 'pending':
@@ -360,7 +429,7 @@ def main():
             item, = (i for group in instruction_groups(args.id) for i in group if i.id == args.id)
             print(item.status, item.id, item.ticket, item.evidence or item.address or '')
         else:
-            {'new': new, 'outcome': outcome, 'stop': stop}[args.command](args)
+            {'new': new, 'outcome': outcome, 'stop': stop, 'abandon-outcome': abandon_outcome}[args.command](args)
     except ERRORS as exc:
         parser.exit(2, ('unsaved: ' if args.command == 'new' else 'refused: ') + str(exc) + '\n')
 

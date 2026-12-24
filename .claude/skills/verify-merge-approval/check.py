@@ -258,6 +258,9 @@ class Checker:
         for tip, gate in itertools.product(tips, gates):
             record = {k: v for k, v in (('base', 'f' * 40), ('tip', tip), ('gates', gate)) if v is not ABSENT}
             texts.append((json.dumps(record), tip == A and gate is w.GATES_OK))
+        timing = ['gate: build 12s', 'gate: total 30s (including slot wait)']
+        texts.extend((json.dumps(dict(tip=A, gates=[dict(good, exit=status, timing=timing)])), status == 0)
+                     for status in (0, 1))
         texts += [('[]', False), ('not json', False), ('null', False),
                   (json.dumps(dict(tip=B, gates=w.GATES_OK))[:-1] + f', "tip": "{A}"}}', False)]
 

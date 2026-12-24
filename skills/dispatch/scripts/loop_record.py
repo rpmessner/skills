@@ -748,8 +748,8 @@ def _existing_hold_recovery(entries, entry):
     return receipts.get(entry['hold_index'])
 
 
-def record_event(ticket, event, *, foreman, reason=None, evidence=None, legacy=False, **details):
-    """Append one event without moving the docket stage. Legacy --event rows lack decision-22 fields."""
+def record_event(ticket, event, *, foreman, reason=None, evidence=None, **details):
+    """Append one event without moving the docket stage."""
     _ticket(ticket)
     graph = stage_graph()
     if event not in graph.events:
@@ -759,12 +759,12 @@ def record_event(ticket, event, *, foreman, reason=None, evidence=None, legacy=F
         raise ValueError(f'unexpected fields for {event}: {", ".join(sorted(unexpected))}')
     fields = {key: _note(key, value) for key, value in details.items()}
     required = ['reason', 'evidence']
-    if event == 'hold' and not legacy:
+    if event == 'hold':
         cause = fields.get('cause')
         if cause is not None and cause not in HOLD_CAUSES:
             raise ValueError(f'unknown hold cause {cause!r}; expected one of {", ".join(HOLD_CAUSES)}')
         required = ['cause', 'state', 'fact']
-    if event == 'recovery' and not legacy:
+    if event == 'recovery':
         outcome = fields.get('outcome')
         if outcome is not None and outcome not in RECOVERY_OUTCOMES:
             raise ValueError(f'unknown recovery outcome {outcome!r}; expected one of {", ".join(RECOVERY_OUTCOMES)}')
@@ -801,6 +801,7 @@ def record_event(ticket, event, *, foreman, reason=None, evidence=None, legacy=F
 RUNNER_FIELDS = {
     'watch': {'entry_at': str, 'from': str, 'coordinator_to': str, 'runner_to': (str, type(None)),
               'agree': bool, 'facts': list, 'runner_version': str, 'factory_digest': str},
+    'watch_skipped': {'stage_index': int, 'table_digest': str, 'live_digest': str, 'reason': str},
     'agent': {'worker': str, 'harness': str, 'model': str, 'terminal': str, 'round': int,
               'head': str, 'inputs': list},
     'result': {'worker': str, 'path': str, 'outcome': str},
@@ -835,6 +836,15 @@ def _check_runner_fields(kind, details):
         types = expected if isinstance(expected, tuple) else (expected,)
         if type(details[key]) not in types:
             raise ValueError(f'{kind} runner field {key} must be {" or ".join(t.__name__ for t in types)}')
+    if kind == 'watch_skipped':
+        if details['stage_index'] < 0:
+            raise ValueError('watch_skipped stage_index must be non-negative')
+        for key in ('table_digest', 'live_digest'):
+            if not re.fullmatch(r'[0-9a-f]{64}', details[key]):
+                raise ValueError(f'watch_skipped {key} must be 64 lowercase hexadecimal characters')
+        if details['table_digest'] == details['live_digest']:
+            raise ValueError('watch_skipped digests must differ')
+        _note('reason', details['reason'])
     if kind == 'result':
         if 'digest' in details and not re.fullmatch(r'[0-9a-f]{64}', details['digest']):
             raise ValueError('result runner field digest must be 64 lowercase hex digits')
@@ -1057,12 +1067,19 @@ def tally(paths):
     """Phase-1 progress over loop records, plus Phase W measures when watch rows exist."""
     builds = []
     watch = {'agree': 0, 'disagree': 0, 'no_row': []}
+    not_comparable = 0
     watched = []
     for path in map(Path, paths):
         text = path.read_text(encoding='utf-8')
         ticket = path.parent.name
-        watches = [entry for entry in parse_runner_log(text) if entry['kind'] == 'watch']
-        for entry in watches:
+        watches = []
+        for entry in parse_runner_log(text):
+            if entry['kind'] == 'watch_skipped':
+                not_comparable += 1
+                continue
+            if entry['kind'] != 'watch':
+                continue
+            watches.append(entry)
             watch['agree' if entry['agree'] else 'disagree'] += 1
             if entry['runner_to'] is None:
                 watch['no_row'].append({'ticket': ticket, **entry})
@@ -1090,8 +1107,11 @@ def tally(paths):
         'last5': {'builds': len(last),
                   'clean': len(last) == TALLY_WINDOW and all(b['off_graph'] == 0 for b in last)},
     }
-    if watch['agree'] or watch['disagree']:
+    if not_comparable:
+        watch['not_comparable'] = not_comparable
+    if watch['agree'] or watch['disagree'] or not_comparable:
         summary['watch'] = watch
+    if watch['agree'] or watch['disagree']:
         summary['phase_w'] = _phase_w(watched)
     return summary
 
@@ -1108,6 +1128,9 @@ def tally_text(summary):
         watch = summary['watch']
         lines.append(f"runner watch: {watch['agree']} agree, {watch['disagree']} disagree "
                      f"({len(watch['no_row'])} with no matching row)")
+        if 'not_comparable' in watch:
+            lines.append(f"runner watch skipped: {watch['not_comparable']} not comparable")
+    if 'phase_w' in summary:
         phase = summary['phase_w']
         streak = phase['agreed_streak']
         reviews = phase['last5']['reviews']
@@ -1148,7 +1171,7 @@ def main():
     evt = commands.add_parser('event', help='append a stage-log event')
     evt.add_argument('ticket')
     evt.add_argument('event', nargs='?', help='hold, hold-recovery, recovery, fallback or needs-coordinator')
-    evt.add_argument('--event', dest='legacy_event', help='legacy event syntax')
+    evt.add_argument('--event', dest='legacy_event', help=argparse.SUPPRESS)
     evt.add_argument('--reason')
     evt.add_argument('--evidence')
     evt.add_argument('--foreman', default=os.environ.get('HC_TERMINAL_ID', ''),
@@ -1180,12 +1203,14 @@ def main():
         print(f"{args.ticket}: {entry['from']} -> {entry['to']} ({entry['graph']})")
     elif args.command == 'event':
         if bool(args.event) == bool(args.legacy_event):
-            evt.error('specify an event name, either positional or with --event')
+            evt.error('specify one positional event name')
+        if args.legacy_event in ('hold', 'recovery'):
+            evt.error(f'--event {args.legacy_event} is no longer accepted; use '
+                      f'loop_record.py event {args.ticket} {args.legacy_event}')
         details = {key: getattr(args, key) for keys in EVENT_DETAILS.values() for key in keys
                    if getattr(args, key) is not None}
         entry = record_event(args.ticket, args.event or args.legacy_event, reason=args.reason,
-                             evidence=args.evidence, foreman=args.foreman,
-                             legacy=bool(args.legacy_event) and not details, **details)
+                             evidence=args.evidence, foreman=args.foreman, **details)
         print(f"{args.ticket}: {entry['event']} at {entry['stage']}")
     elif args.command == 'runner':
         entry = record_runner(args.ticket, args.kind, args.fields)
