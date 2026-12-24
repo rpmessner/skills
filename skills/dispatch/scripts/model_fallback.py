@@ -20,7 +20,8 @@ CHECK_FACTORY = Path(__file__).resolve().parents[3] / 'scripts' / 'check_factory
 MODEL = r'[\w.-]+/[\w./:+-]+'
 AGY_MODEL = r'[\w][\w.-]*'
 CLAUDE_MODEL = r'[\w][\w.-]*'
-HARNESSES = ('pi', 'agy', 'claude')
+CODEX_MODEL = r'[\w][\w.-]*'
+HARNESSES = ('pi', 'agy', 'claude', 'codex')
 
 
 def parse(spec):
@@ -31,13 +32,15 @@ def parse(spec):
         return 'agy', spec[4:]
     if spec.startswith('claude:'):
         return 'claude', spec[7:]
+    if spec.startswith('codex:'):
+        return 'codex', spec[6:]
     if spec.startswith('pi:'):
         return 'pi', spec[3:]
     return 'pi', spec
 
 
 def format_spec(harness, model):
-    if harness in ('agy', 'claude'):
+    if harness in ('agy', 'claude', 'codex'):
         return f'{harness}:{model}'
     return model
 
@@ -48,6 +51,8 @@ def valid(spec):
         return bool(re.fullmatch(AGY_MODEL, model))
     if harness == 'claude':
         return bool(re.fullmatch(CLAUDE_MODEL, model))
+    if harness == 'codex':
+        return bool(re.fullmatch(CODEX_MODEL, model))
     return bool(re.fullmatch(MODEL, model))
 
 
@@ -92,6 +97,18 @@ def agy_catalog():
     return {f'agy:{name}' for name in agy_models()}
 
 
+def codex_models():
+    """Model slugs `codex debug models` lists as selectable. No model call; it reads Codex's catalog."""
+    listing = json.loads(subprocess.run(['codex', 'debug', 'models'], capture_output=True, text=True,
+                                        timeout=30, check=True).stdout)
+    return {row['slug'] for row in listing.get('models', [])
+            if isinstance(row, dict) and row.get('visibility') == 'list' and isinstance(row.get('slug'), str)}
+
+
+def codex_catalog():
+    return {f'codex:{name}' for name in codex_models()}
+
+
 def catalog(harnesses=None):
     requested = ('pi',) if harnesses is None else tuple(dict.fromkeys(harnesses))
     listed = set()
@@ -108,6 +125,11 @@ def catalog(harnesses=None):
             listed.update(entry for entry in order() if valid(entry) and parse(entry)[0] == 'claude')
         else:
             print('launch: claude not on PATH; skipping claude fallbacks', file=sys.stderr)
+    if 'codex' in requested:
+        try:
+            listed.update(codex_catalog())
+        except (OSError, subprocess.SubprocessError, ValueError) as exc:
+            print(f'launch: cannot run codex debug models: {exc}; skipping codex fallbacks', file=sys.stderr)
     return listed
 
 

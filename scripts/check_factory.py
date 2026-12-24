@@ -40,6 +40,8 @@ RUNNER_REASONING = {
     'pi': frozenset({'off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'}),
     'agy': frozenset({'none', 'low', 'medium', 'high', 'xhigh', 'max'}),
     'claude': frozenset({'low', 'medium', 'high', 'xhigh', 'max'}),
+    # Levels every Codex catalog model supports (`codex debug models`); ultra and persistent are model-specific.
+    'codex': frozenset({'low', 'medium', 'high', 'xhigh', 'max'}),
 }
 WORKER_NAME = re.compile(r'[a-z0-9]+(?:-[a-z0-9]+)*')
 WORKER_ROLES = frozenset({"foreman", "triage", "spec", "implement", "review", "verify", "custom", None})

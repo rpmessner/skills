@@ -9,6 +9,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import queue
 import re
 import shutil
 import uuid
@@ -18,6 +19,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 # Isolated Python omits the script directory from the import path.
@@ -311,7 +313,7 @@ def send_to_build(address, message, *, harness=None, before_send=None):
     if harness is None:
         row = json.loads(output('hc', 'get', address, '--json', timeout=10))
         app = (row.get('status') or {}).get('app')
-        is_agy, is_pi = app == 'antigravity', app not in ('antigravity', 'claude-code')
+        is_agy, is_pi = app == 'antigravity', app not in ('antigravity', 'claude-code', 'codex')
     if is_pi and isinstance(message, str) and message.startswith('/'):
         if before_send is not None:
             raise ValueError('a finishing turn requires a message, not a Pi slash command')
@@ -508,6 +510,12 @@ def show_models():
                 idx = args.index('--model')
                 if idx + 1 < len(args):
                     print(labels['ticket'], address, f'agy:{args[idx + 1]}')
+        elif 'codex' in argv:
+            args = argv[argv.index('codex') + 1:]
+            if '--model' in args:
+                idx = args.index('--model')
+                if idx + 1 < len(args):
+                    print(labels['ticket'], address, f'codex:{args[idx + 1]}')
 
 
 
@@ -564,6 +572,19 @@ def check_provider(model):
             raise ValueError('invalid claude model')
         if not shutil.which('claude'):
             raise ValueError('claude is not on PATH; choose another model')
+        return
+    if harness == 'codex':
+        if not fallback.valid(model):
+            raise ValueError('invalid codex model')
+        if not shutil.which('codex'):
+            raise ValueError('codex is not on PATH; choose another model')
+        try:
+            listed = fallback.codex_models()
+        except (OSError, subprocess.SubprocessError, ValueError) as exc:
+            print(f'launch: cannot run codex debug models: {exc}; skipping provider check', file=sys.stderr)
+            return
+        if name not in listed:
+            raise ValueError(f'codex lists no model {name}; choose another model')
         return
     if harness == 'agy':
         if not fallback.valid(model):
@@ -670,6 +691,8 @@ def launch_worker(name, ticket, round_number, packet, *, scratch):
                '--dangerously-skip-permissions', '-i', prompt]
     elif harness == 'claude':
         run = claude_command(model, '--effort', effort, prompt)
+    elif harness == 'codex':
+        run = codex_command(model, tree, install_codex_guard(tree), prompt, effort=effort)
     else:
         guard = AGY_HOOK.with_name('index.ts')
         if not guard.is_file():
@@ -1963,7 +1986,7 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
             if report != document(ticket, 'report'):
                 raise ValueError(f'unexpected report path: {report}')
             if model is not None and not fallback.valid(model):
-                raise ValueError('expected --model provider/model, agy:model or claude:model')
+                raise ValueError('expected --model provider/model, agy:model, claude:model or codex:model')
         else:
             registration.enter_context(instruct.checkout_lock())
             if head != (fields.get('Round HEAD') or adopted or fields['Base SHA']):
@@ -2037,6 +2060,7 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
         harness, model_name = fallback.parse(selected)
         if harness == 'agy':
             install_agy_guard(tree)
+        codex_guard = install_codex_guard(tree) if harness == 'codex' else None
         if type(capacity['running']) is not int or capacity['running'] < 0:
             raise ValueError('Herdr unreadable; cannot check capacity')
         ready = json.loads(output('docket', 'ready', '--go', *flags, '--json'))
@@ -2101,6 +2125,8 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
         elif harness == 'claude':
             trust_claude_worktree(tree)
             run_cmd = claude_command(model_name, '--session-id', str(uuid.uuid4()), prompt)
+        elif harness == 'codex':
+            run_cmd = codex_command(model_name, tree, codex_guard, prompt)
         else:
             run_cmd = ['pi', '--model', model_name, prompt]
         approved = check_approval(design, tickets, launching=not resuming or fields['Design'] == [DESIGN_ROUND],
@@ -2357,6 +2383,137 @@ def claude_session_id(previous):
     return None
 
 
+CODEX_HOOK = AGY_HOOK.with_name('codex-hook.py')
+CODEX_HOOK_MATCHER = '^(Bash|apply_patch)$'
+CODEX_HOOK_TIMEOUT = 30
+CODEX_HOOK_KEY = '/<session-flags>/config.toml:pre_tool_use:0:0'  # Codex's key for a hook passed with -c
+
+
+def codex_hook_command():
+    if not CODEX_HOOK.is_file() or not os.access(CODEX_HOOK, os.X_OK):
+        raise ValueError(f'refusing unguarded codex launch: missing executable house-guard hook at {CODEX_HOOK}')
+    command = str(CODEX_HOOK.resolve())
+    if re.search(r'["\\\s]', command):  # the command goes into a TOML string on the Codex command line
+        raise ValueError(f'refusing unguarded codex launch: house-guard path needs quoting: {command}')
+    return command
+
+
+def codex_overrides(tree, command, trusted_hash=None):
+    """Session-only -c overrides: trust the build worktree, load the house hook as the one PreToolUse hook,
+    and trust that hook by its hash once Codex has reported it. Nothing is written to CODEX_HOME."""
+    hooks = (f'[{{matcher="{CODEX_HOOK_MATCHER}",hooks=[{{type="command",command="{command}",'
+             f'timeout={CODEX_HOOK_TIMEOUT}}}]}}]')
+    args = ['-c', f'projects={{"{tree}"={{trust_level="trusted"}}}}', '-c', f'hooks.PreToolUse={hooks}']
+    if trusted_hash is not None:
+        args += ['-c', f'hooks.state={{"{CODEX_HOOK_KEY}"={{trusted_hash="{trusted_hash}"}}}}']
+    return args
+
+
+def codex_house_hooks(tree, overrides, command):
+    """Ask Codex's app server which house hooks it loads for this worktree (no model call)."""
+    requests = [
+        {'jsonrpc': '2.0', 'id': 1, 'method': 'initialize',
+         'params': {'clientInfo': {'name': 'dispatch-launch', 'version': '1'}, 'capabilities': {}}},
+        {'jsonrpc': '2.0', 'method': 'initialized', 'params': {}},
+        {'jsonrpc': '2.0', 'id': 2, 'method': 'hooks/list', 'params': {'cwds': [str(tree)]}},
+    ]
+    # The app server exits when its stdin closes, so keep stdin open until the hooks/list response arrives.
+    # It runs with an empty CODEX_HOME: the session-flag hook needs no user config, and the owner's
+    # ~/.codex is never written by this check.
+    home = tempfile.TemporaryDirectory(prefix='codex-hooks-')
+    try:
+        server = subprocess.Popen(['codex', *overrides, 'app-server'], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL, text=True, cwd=tree,
+                                  env=dict(os.environ, CODEX_HOME=home.name))
+    except OSError as exc:
+        home.cleanup()
+        raise ValueError(f'refusing unguarded codex launch: cannot ask codex for its hooks: {exc}') from exc
+    lines = queue.Queue()
+
+    def pump():
+        for line in server.stdout:
+            lines.put(line)
+    threading.Thread(target=pump, daemon=True).start()
+    try:
+        server.stdin.write(''.join(json.dumps(r) + '\n' for r in requests))
+        server.stdin.flush()
+        deadline = time.monotonic() + 60
+        while True:
+            try:
+                line = lines.get(timeout=max(0.0, deadline - time.monotonic()))
+            except queue.Empty:
+                raise ValueError('refusing unguarded codex launch: codex did not answer hooks/list in time') from None
+            try:
+                message = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(message, dict) and message.get('id') == 2:
+                break
+    finally:
+        server.stdin.close()
+        server.kill()
+        server.wait()
+        home.cleanup()
+    if 'error' in message or not isinstance(message.get('result'), dict):
+        raise ValueError(f'refusing unguarded codex launch: hooks/list failed: {message.get("error")}')
+    found = []
+    for entry in message['result'].get('data') or []:
+        if entry.get('errors'):
+            raise ValueError(f'refusing unguarded codex launch: codex hook errors: {entry["errors"]}')
+        found += [hook for hook in entry.get('hooks') or []
+                  if hook.get('command') == command and hook.get('source') == 'sessionFlags']
+    return found
+
+
+def install_codex_guard(tree):
+    """Load the house hook for one Codex build session in its worktree and return the -c overrides that do it.
+    Refuses unless Codex itself reports the hook as trusted (the hook is not run by an untrusted hook)."""
+    command = codex_hook_command()
+    if any(char in str(tree) for char in '"\\\n'):
+        raise ValueError(f'refusing unguarded codex launch: worktree path needs quoting: {tree}')
+    found = codex_house_hooks(tree, codex_overrides(tree, command), command)
+    if len(found) != 1:
+        raise ValueError(f'refusing unguarded codex launch: codex lists {len(found)} house hooks, expected 1')
+    trusted = codex_overrides(tree, command, found[0]['currentHash'])
+    checked = codex_house_hooks(tree, trusted, command)
+    if len(checked) != 1 or checked[0].get('trustStatus') != 'trusted':
+        status = checked[0].get('trustStatus') if len(checked) == 1 else len(checked)
+        raise ValueError(f'refusing unguarded codex launch: codex did not trust the house hook ({status})')
+    return trusted
+
+
+def codex_command(model, tree, guard, *args, effort=None):
+    # Approvals are never prompted: the house hook is the review, and a refused action comes back to the model.
+    # The sandbox is workspace-write; the worktree plus only the main checkout's git metadata and builds/ are
+    # writable, so the report and commits work without opening the rest of the checkout.
+    main = main_checkout(tree)
+    writable = [item for path in (main / '.git', main / 'builds') if path.exists()
+                for item in ('--add-dir', str(path))]
+    effort_args = ['-c', f'model_reasoning_effort="{effort}"'] if effort else []
+    return ['codex', *guard, '--model', model, '--sandbox', 'workspace-write', '--ask-for-approval', 'never',
+            '--cd', str(tree), *writable, *effort_args, *args]
+
+
+def codex_session_id(tree):
+    """The newest Codex session recorded for this worktree (its rollout's session_meta), or None."""
+    home = Path(os.environ.get('CODEX_HOME') or Path.home() / '.codex')
+    for path in sorted((home / 'sessions').glob('*/*/*/rollout-*.jsonl'),
+                       key=lambda p: (p.stat().st_mtime, p.name), reverse=True):
+        try:
+            with path.open() as handle:
+                header = json.loads(handle.readline())
+        except (OSError, ValueError):
+            continue
+        payload = header.get('payload') if isinstance(header, dict) else None
+        if not isinstance(payload, dict) or header.get('type') != 'session_meta':
+            continue
+        sid, cwd = payload.get('id'), payload.get('cwd')
+        if (isinstance(sid, str) and re.fullmatch(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}', sid)
+                and isinstance(cwd, str) and Path(cwd).resolve() == tree.resolve()):
+            return sid
+    return None
+
+
 def terminal_session_id(harness, previous, *, exit_hint=False):
     if harness == 'claude':
         return claude_session_id(previous)
@@ -2426,6 +2583,10 @@ def finished_pi_limit(address, tree):
 
 
 def find_session_id(harness, previous, tree):
+    if harness == 'codex':
+        if session_id := codex_session_id(tree):
+            return session_id
+        raise ValueError(f'no codex session id found for {previous}')
     if session_id := terminal_session_id(harness, previous):
         return session_id
     if harness == 'agy':
@@ -2499,6 +2660,9 @@ def resume_session(record, fields, text, scope, model_name, registration, permit
         trust_claude_worktree(tree)
         run_cmd = claude_command(model_name, '--resume', session_id,
                                  *([continuation] if continuation is not None else []))
+    elif harness == 'codex':
+        run_cmd = codex_command(model_name, tree, install_codex_guard(tree), 'resume', session_id,
+                                *([continuation] if continuation is not None else []))
     else:
         run_cmd = ['pi', '--model', model_name, '--session', session_id]
         if continuation is not None:
