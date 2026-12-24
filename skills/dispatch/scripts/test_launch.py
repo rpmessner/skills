@@ -3375,6 +3375,73 @@ else:
         self.assertEqual(self.cli('round', 'demo-1', '--from', source).splitlines()[-1], 't9')
         self.assertEqual(self.slot_calls(), [])
 
+    def test_round_model_starts_claude_on_a_gone_pi_build(self):
+        self.park()
+        self.env['MODELS'] = GPT_LISTING
+        source = self.root/'findings.md'
+        source.write_text('## This round\nFix again.')
+        self.log.write_text('')
+        self.assertEqual(self.cli('round', 'demo-1', '--model', 'claude:claude-sonnet-5-5',
+                                  '--from', source).splitlines()[-1], 't10')
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        argv = run[run.index('claude'):]
+        self.assertEqual(argv[:5], ['claude', '--model', 'claude-sonnet-5-5', '--permission-mode', 'auto'])
+        self.assertEqual(argv[5], '--session-id')
+        self.assertEqual(argv[-1], self.prompt(self.docs/'brief-r2.md'))
+        self.assertEqual(run[run.index('--cwd') + 1], str(self.tree))
+        text = self.loop.read_text()
+        self.assertIn('- Harness: claude\n', text)
+        self.assertIn('- Switch model: claude:claude-sonnet-5-5\n', text)
+        self.assertFalse(any(c[:2] == ['hc', 'send'] for c in self.calls))
+
+    def test_round_model_switches_a_live_pi_build_in_place(self):
+        source = self.sol_round(0)
+        self.assertEqual(self.cli('round', 'demo-1', '--model', 'openai-codex/gpt-6.3-astra',
+                                  '--from', source).splitlines()[-1], 't9')
+        self.assertEqual(self.typed_texts(), ['/model openai-codex/gpt-6.3-astra'])
+        self.assertIn(['hc', 'send', 't9', self.prompt(self.docs/'brief-r2.md')], self.calls)
+        self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
+        self.assertIn('- Switch model: openai-codex/gpt-6.3-astra\n', self.loop.read_text())
+
+    def test_round_model_refuses_a_limited_model_without_writing(self):
+        self.live_build('idle')
+        state = self.root/'state'/'dispatch'
+        state.mkdir(parents=True)
+        (state/'limited.json').write_text(json.dumps({
+            'claude:claude-sonnet-5-5': {'reason': 'Error: 429', 'until': None}}))
+        source = self.root/'findings.md'
+        source.write_text('## This round\nFix again.')
+        before = self.loop.read_bytes()
+        error = self.cli('round', 'demo-1', '--model', 'claude:claude-sonnet-5-5', '--from', source, code=2)
+        self.assertIn('claude:claude-sonnet-5-5 is limited; choose another model', error)
+        self.assertEqual(self.loop.read_bytes(), before)
+        self.assertFalse((self.docs/'brief-r2.md').exists())
+        self.assertFalse(any(c[:2] in (['hc', 'send'], ['hc', 'run'], ['hc', 'keys']) for c in self.calls))
+
+    def test_round_model_refuses_a_malformed_spec_like_restart(self):
+        self.live_build('idle')
+        source = self.root/'findings.md'
+        source.write_text('## This round\nFix again.')
+        error = self.cli('round', 'demo-1', '--model', 'not a model', '--from', source, code=2)
+        self.assertIn('expected --model provider/model, agy:model, claude:model or codex:model', error)
+        self.assertFalse((self.docs/'brief-r2.md').exists())
+
+    def test_stale_step_up_grant_covers_a_fix_round_that_does_not_step_up(self):
+        source = self.sol_round(0)
+        self.slots()
+        self.grants(('demo-1', 'step_up', '2099-01-01T00:00:00Z'))
+        self.assertEqual(self.cli('round', 'demo-1', '--from', source).splitlines()[-1], 't9')
+        self.assertEqual(self.slot_calls(), [['redeem', 'demo-1', 'step_up', '42', '--json']])
+        self.assertIn('redeeming the step_up grant for this fix round', self.stderr)
+        self.assertEqual(self.typed_texts(), [])
+        self.assertIn(['hc', 'send', 't9', self.prompt(self.docs/'brief-r2.md')], self.calls)
+
+    def test_round_model_wins_over_stuck_review_on_a_live_build(self):
+        source = self.sol_round(3)
+        self.env['MODELS'] = FABLE_LISTING + '\n' + GPT_LISTING
+        self.cli('round', 'demo-1', '--model', 'openai-codex/gpt-6.3-astra', '--from', source)
+        self.assertEqual(self.typed_texts(), ['/model openai-codex/gpt-6.3-astra'])
+
     def test_real_build_after_design_pick_asks_before_prepare(self):
         self.park()
         with self.loop.open('a') as loop:
