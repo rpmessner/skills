@@ -18,3 +18,10 @@ No findings.
 Merge dependency: docket's installer reader (`scripts/consumer_contract.py` `declaration_version`) accepts only a one-key `{version}` file, so it would count this file as missing. docket-1ph.15 fixes that. Don't merge or run `link.py --apply` until an installed docket reads the full shape.
 
 Findings: Standards 0/0/0, Spec 0/0/0, Risk 0/1 fixed/0, plus one merge dependency. Verdict: publish; hold the merge for docket-1ph.15.
+
+## Rounds 4 (5edc46e, e22e068, 184bbe8)
+- The publish gate caught drift after PR 339: the declared list now covers `slot redeem` and `slot redeem --self`, the capacity `id` fields and the `stalled` fields.
+- At docket's word, go-state's dead dict read on `stalled.skipped[]` was removed; the drift test still catches it if it comes back.
+- Live check refuses only the four row `id` fields docket-nwi.54 adds.
+
+No findings. Verdict: publish. Hold the merge until docket-nwi.54 and docket-1ph.15 are installed.
