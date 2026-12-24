@@ -180,6 +180,62 @@ class StageGraphTest(unittest.TestCase):
             loop_record.stage_graph(copy)
 
 
+class OpenHoldTest(unittest.TestCase):
+    """A hold stands open until a recovery event follows the last one; stage moves do not close it."""
+
+    def log(self, *entries):
+        return ''.join(loop_record.STAGE_LOG_PREFIX + json.dumps(entry) + '\n' for entry in entries)
+
+    def stage(self, to, frm='build'):
+        return dict(at='2026-12-24T10:00:00Z', kind='stage', **{'from': frm, 'to': to}, graph='allowed',
+                    reason='r', evidence='e', foreman='t1')
+
+    def event(self, event, **fields):
+        return dict(at='2026-12-24T10:05:00Z', kind='event', event=event, foreman='t1', **fields)
+
+    def hold(self, stage='review'):
+        return self.event('hold', stage=stage, cause='owner', state=stage, fact='waiting', reason='r', evidence='e')
+
+    def recovery(self, stage='review'):
+        return self.event('recovery', stage=stage, outcome='resume', resume_at=stage, reason='r', evidence='e')
+
+    def test_no_hold_is_not_open(self):
+        self.assertIsNone(loop_record.open_hold(self.log(self.stage('review'))))
+        self.assertIsNone(loop_record.open_hold(''))
+
+    def test_hold_without_recovery_is_open_at_its_stage_log_row(self):
+        row, hold = loop_record.open_hold(self.log(self.stage('review'), self.hold()))
+        self.assertEqual(row, 2)
+        self.assertEqual((hold['cause'], hold['stage']), ('owner', 'review'))
+
+    def test_recovery_after_the_hold_closes_it(self):
+        self.assertIsNone(loop_record.open_hold(self.log(self.stage('review'), self.hold(), self.recovery())))
+
+    def test_stage_move_after_the_hold_does_not_close_it(self):
+        text = self.log(self.stage('review'), self.hold(), self.stage('publish', frm='review'))
+        self.assertEqual(loop_record.open_hold(text)[0], 2)
+
+    def test_last_hold_decides_after_an_earlier_recovery(self):
+        text = self.log(self.hold(), self.recovery(), self.stage('publish', frm='review'), self.hold('publish'))
+        row, hold = loop_record.open_hold(text)
+        self.assertEqual((row, hold['stage']), (4, 'publish'))
+        self.assertIsNone(loop_record.open_hold(self.log(self.hold(), self.hold(), self.recovery())))
+
+    def test_legacy_hold_row_without_cause_counts(self):
+        legacy = dict(at='2026-12-22T18:54:00Z', kind='event', event='hold', stage='review', foreman='t5c8',
+                      reason='installed docket predates docket-nwi.42', evidence='builds/sk-cez/review.md Risk')
+        row, hold = loop_record.open_hold(self.log(self.stage('review'), legacy))
+        self.assertEqual((row, hold['stage']), (2, 'review'))
+
+    def test_hold_recovery_receipt_does_not_close_the_hold(self):
+        receipt = self.event('hold-recovery', hold_index=2, recovery='t99', reason='r', evidence='e')
+        self.assertEqual(loop_record.open_hold(self.log(self.stage('review'), self.hold(), receipt))[0], 2)
+
+    def test_a_non_event_line_does_not_count(self):
+        text = self.log(self.stage('review'), self.stage('publish', frm='review'))
+        self.assertIsNone(loop_record.open_hold(text))
+
+
 class StageLogTallyTest(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
