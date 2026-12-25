@@ -56,3 +56,5 @@ An open loop protects a worktree from removal, not from an explicit `--move`. Af
 Preview recorded moves with `--move`. The listing names each loop, current brief and Pi session it would rewrite. `--apply --move` locks the loop records while Git moves the worktree and the paths are updated. Finished Herdr terminals keep their original cwd; `Moved from` records that exact path for recovery and retire. The sweep leaves worktrees with stored Agy conversations in place.
 
 A record in another configured ticket checkout is read-only. If the preview labels a record `read-only checkout`, apply keeps that worktree. Run from the checkout that owns its loop, not the linked code checkout. If more than one checkout names it, apply still refuses the move.
+
+Build records written before records stored `~` show as modified though only the home folder differs. Preview with `python3 "$D/tilde_records.py" --repo <checkout>`; add `--apply` to rewrite local records whose sole difference from the committed copy is the home folder. It lists every other changed record untouched.

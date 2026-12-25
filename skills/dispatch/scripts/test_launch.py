@@ -1840,6 +1840,37 @@ else:
         self.assertEqual(self.slot_calls(), [])
         self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
 
+    def test_build_records_never_hold_the_full_home_folder(self):
+        # The fake HOME is the test root, which holds the repo and worktree.
+        home = str(self.root)
+        self.stopped_step_up()
+        self.env['GET'] = '{"state":"finished","turn":0}'
+        self.cli('restart', 'demo-1', code=1)
+        files = [path for path in self.docs.rglob('*') if path.is_file() and path.name != 'gates.json']
+        self.assertTrue(files)
+        for path in files:
+            with self.subTest(path=path.name):
+                text = path.read_text()
+                self.assertNotRegex(text, re.escape(home) + r'(?=/|\s|$|["\'`])')
+
+    def test_step_up_recovery_is_recorded_with_tilde_and_read_in_either_form(self):
+        self.stopped_step_up()
+        self.env['GET'] = '{"state":"finished","turn":0}'
+        self.assertIn('startup unconfirmed for t11', self.cli('restart', 'demo-1', code=1))
+        text = self.loop.read_text()
+        home = str(self.root)
+        recovery, = re.findall(r'^- Step up recovery: (.+)$', text, re.M)
+        self.assertTrue(recovery.startswith('~/'), recovery)
+        self.assertNotIn(home + '/', ''.join(re.findall(r'^- (?:Step up recovery|Restart[^:]*): .*$', text, re.M)))
+        # A record on disk from before this change holds the full path.
+        self.loop.write_text(text.replace(f'- Step up recovery: {recovery}',
+                                          f'- Step up recovery: {home}{recovery[1:]}'))
+        for form in (recovery, home + recovery[1:]):
+            self.loop.write_text(re.sub(r'^- Step up recovery: .+$', lambda _: f'- Step up recovery: {form}',
+                                        self.loop.read_text(), flags=re.M))
+            self.log.write_text('')
+            self.assertIn('step-up recovery already attempted', self.cli('restart', 'demo-1', code=2))
+
     def test_stuck_round_switches_live_build_to_newest_fable_before_sending(self):
         self.live_build('idle')
         self.env.update(MODELS=FABLE_LISTING,
