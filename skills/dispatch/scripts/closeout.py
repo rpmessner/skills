@@ -457,6 +457,18 @@ def untracked_copy_hint(root, relative):
             'outside the worktree, under /var/tmp or the build\'s own scratch folder.')
 
 
+def latest_build_stages(text):
+    """Only the latest build: prepare keeps old stage logs but replaces the build fields."""
+    entries = loop_record.parse_stage_log(text)
+    if not all(isinstance(entry, dict) for entry in entries):
+        raise ValueError('Stage log entries must be JSON objects')
+    stages = [entry for entry in entries if entry.get('kind') == 'stage']
+    for index in range(len(stages) - 2, -1, -1):
+        if stages[index].get('to') == 'end':
+            return stages[index + 1:]
+    return stages
+
+
 def build(a):
     checkout(a)
     read_build(a)
@@ -478,7 +490,7 @@ def read_build(a):
     if a.command == 'retire':
         stage = None
         if a.abandon:
-            stages = loop_record.build_stages(loop)
+            stages = latest_build_stages(loop)
             require(stages and stages[-1]['to'] == 'end', '--abandon needs an already logged end')
             stage = loop_record.current_stage(stages[:-1])
         if not coordinator and 'Terminal' not in fields and not re.search(r'^- Terminal:', loop, re.M):
@@ -2705,10 +2717,6 @@ def remove_branch(a):
         LAUNCH['factory_step'](a.ticket, 'abandoned' if a.unchanged else 'retired',
                                reason='retired without a pull request' if a.unchanged else 'build retired',
                                evidence=evidence)
-    try:
-        loop_record.append_scores(document(a.ticket, 'loop'), a.ticket, a.branch)
-    except (OSError, ValueError, subprocess.SubprocessError) as exc:
-        print(f'scores not written for {a.ticket}: {exc}', file=sys.stderr)
 
 
 def archive_design_branch(a):
