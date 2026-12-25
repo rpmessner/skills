@@ -594,7 +594,11 @@ MERGE_TYPE_KEYS = frozenset({"owner_approve", "review", "gate"})
 MERGE_GATES = frozenset({"full", "builds-and-tests"})
 MERGE_TYPES_KEYS = frozenset({"types", "protectedPaths"})
 # Always production, whatever the type (docs/specs/merge-types.md, decision 6).
-REQUIRED_PROTECTED_PATHS = ("agents/claude-hooks/", "pi/house-guard/", "factory/", ".factory/")
+REQUIRED_PROTECTED_PATHS = (
+    "agents/claude-hooks/", "pi/house-guard/", "factory/", ".factory/",
+    "docket.toml",  # release_branches: what stops agents merging into a release branch
+    ".agents/closeout.toml",  # install: run with sh after the merge
+)
 
 
 def _check_merge_types(manifest, errors):
