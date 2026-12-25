@@ -20,3 +20,6 @@
 - The Mermaid check needs a Mermaid bundle (`--mermaid` / `MERMAID_JS`) and a Playwright browser; without them it says what's missing.
 
 Result: pass.
+
+## Round note (coordinator, dbecf2c)
+- Publish gates failed on main's `test_round_model_starts_claude_on_a_gone_pi_build` (sk-xr6.97), which checked `argv[5] == "--session-id"`. This branch puts `--autocompact` there. The test now asserts `--session-id` follows the harness flags. The round-model and autocompact tests pass. Pass.
