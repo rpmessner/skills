@@ -3398,7 +3398,7 @@ else:
         run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
         argv = run[run.index('claude'):]
         self.assertEqual(argv[:5], ['claude', '--model', 'claude-sonnet-5-5', '--permission-mode', 'auto'])
-        self.assertEqual(argv[5], '--session-id')
+        self.assertIn('--session-id', argv[5:])  # After the harness flags, such as --autocompact.
         self.assertEqual(argv[-1], self.prompt(self.docs/'brief-r2.md'))
         self.assertEqual(run[run.index('--cwd') + 1], str(self.tree))
         text = self.loop.read_text()
