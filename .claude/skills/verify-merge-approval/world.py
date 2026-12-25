@@ -34,6 +34,8 @@ GREEN = [{'status': 'COMPLETED', 'conclusion': 'SUCCESS'}, {'state': 'SUCCESS'}]
 RED = [{'status': 'COMPLETED', 'conclusion': 'SUCCESS'}, {'status': 'IN_PROGRESS', 'conclusion': ''}]
 GATES_OK = [{'command': 'python3 scripts/check.py', 'exit': 0, 'time': '1s'}]
 TYPED_REASONS = ('type_personal', 'type_prototyping')
+MAINS = ('f' * 40, '6' * 40, '7' * 40)  # main's SHA over time; a gates.json receipt names the one it ran against
+NAME_MAIN = {MAINS[0]: 'main 1', MAINS[1]: 'main 2', MAINS[2]: 'main 3'}
 
 
 class Unmodelled(Exception):
@@ -42,11 +44,12 @@ class Unmodelled(Exception):
 
 class Start(tuple):
     """Live head, state, base, receipts, green heads, gated tip, records-only heads, whether B
-    can carry A on BASE, the checkout policy, blocker state, and typed permission for A (if any).
+    can carry A on BASE, the checkout policy, blocker state, typed permission for A (if any), and
+    whether main has already moved past the SHA the gates.json receipt ran against.
     Commit facts never change on push."""
     __slots__ = ()
-    live, open, base, receipts, green, gates, records, clean_merge, policy, blockers, typed = (
-        property(lambda s, i=i: s[i]) for i in range(11))
+    live, open, base, receipts, green, gates, records, clean_merge, policy, blockers, typed, main_moved = (
+        property(lambda s, i=i: s[i]) for i in range(12))
 
     def words(self):
         def names(heads):
@@ -64,11 +67,14 @@ def starts():
     shapes = [(A, empty, False, 'open', 'none'), (A, subsets[1], False, 'recorded', 'open'),
               (A, subsets[2], False, 'unrecorded', 'none'), (B, empty, True, 'open', 'none'),
               (B, empty, True, 'recorded', 'unreadable')]
-    ordinary = [Start((head, is_open, base, receipts, green, gates, records, clean_merge, policy, blockers, None))
+    ordinary = [Start((head, is_open, base, receipts, green, gates, records, clean_merge, policy, blockers, None,
+                       main_moved))
                 for is_open in (True, False) for base in (BASE, 'release')
                 for receipts in subsets for green in subsets for gates in (None, A, B)
+                for main_moved in (False, True) if gates or not main_moved
                 for head, records, clean_merge, policy, blockers in shapes]
-    typed = [Start((head, True, BASE, empty, frozenset(HEADS), gate, empty, False, 'recorded', blockers, reason))
+    typed = [Start((head, True, BASE, empty, frozenset(HEADS), gate, empty, False, 'recorded', blockers, reason,
+                    False))
              for reason in TYPED_REASONS for head in HEADS for gate in (A, B) for blockers in ('none', 'open')]
     return ordinary + typed
 
@@ -90,7 +96,14 @@ class World:
         # Facts that were true at some moment. A pin is judged against these.
         self.was_green, self.was_gated, self.was_head = set(), set(), set()
         self.docket_answer = self.gates_text = self.view_edit = None
-        self.set_gates(start.gates)
+        self.main_index = 0
+        self.main = MAINS[0]
+        self.set_gates(start.gates)  # a receipt records the base it ran against: MAINS[0] here
+        if start.main_moved:
+            self.main_index = 1
+            self.main = MAINS[1]
+        # What approved's code last saw: its fetched base, and the gates.json base at its gate read.
+        self.fetched = self.gates_seen = None
         self.note()
 
     def note(self):
@@ -104,12 +117,13 @@ class World:
 
     def set_gates(self, tip):
         self.gates = tip
+        self.gates_base = None if tip is None else self.main
         if self.gates_text is not None:
             text = self.gates_text
         elif tip is None:
             text = None
         else:
-            text = json.dumps(dict(base='f' * 40, tip=tip, tree='e' * 40, gates=GATES_OK))
+            text = json.dumps(dict(base=self.main, tip=tip, tree='e' * 40, gates=GATES_OK))
         if World.on_disk == (self.folder, text):
             return
         path = self.folder / 'builds' / TICKET / 'gates.json'
@@ -133,6 +147,8 @@ class World:
                 acts.append((f'regate records passing gates at {NAME[h]}', lambda h=h: self.set_gates(h)))
         if self.gates:
             acts.append(('gates.json is removed', lambda: self.set_gates(None)))
+        if self.main_index < len(MAINS) - 1:
+            acts.append(('main moves to a new commit', self.move_main))
         if self.merged is None:
             acts.append((f"the pull request is {'closed' if self.open else 'reopened'}",
                          lambda: setattr(self, 'open', not self.open)))
@@ -143,6 +159,10 @@ class World:
         new_base = 'release' if self.base == BASE else BASE
         acts.append((f'the pull request is retargeted to {new_base}', lambda: setattr(self, 'base', new_base)))
         return acts
+
+    def move_main(self):
+        self.main_index += 1
+        self.main = MAINS[self.main_index]
 
     def read(self, what):
         """A yield point. The start states cover every change before the first read."""
@@ -258,18 +278,21 @@ class World:
 
 
 class Patched:
-    """Route subprocess to the current world while a guard runs."""
+    """Route subprocess to the current world while a guard runs. The model owns no disk: fsync is a no-op,
+    because the loop record is written thousands of times and a real fsync on a busy disk (TMPDIR=/var/tmp
+    under the gate runner) stalled the check for over 30 minutes."""
     world = None
 
     def __enter__(self):
-        self.saved = subprocess.check_output, subprocess.run
+        self.saved = subprocess.check_output, subprocess.run, os.fsync
+        os.fsync = lambda fd: None
         subprocess.check_output = lambda args, **kw: Patched.world.call(args)
         subprocess.run = lambda args, **kw: subprocess.CompletedProcess(
             args, 0, Patched.world.call(args).decode() if kw.get('text') else Patched.world.call(args), '')
         return self
 
     def __exit__(self, *exc):
-        subprocess.check_output, subprocess.run = self.saved
+        subprocess.check_output, subprocess.run, os.fsync = self.saved
 
 
 def load(path, name, edit=None):
@@ -295,7 +318,11 @@ def load_closeout(scripts=SCRIPTS, edit=None):
 
     def build(a):  # stands in for checkout + read_build: the loop record names this branch
         a.default = a.base = BASE
-        a.target, a.branch, a.tickets, a.scope = 'f' * 40, BRANCH, [TICKET], None
+        world = Patched.world
+        say = world.read('git fetch origin main')  # approval reads main's SHA fresh, as checkout does
+        world.fetched = world.main
+        say(f'main is {NAME_MAIN[world.main]}')
+        a.target, a.branch, a.tickets, a.scope = world.main, BRANCH, [TICKET], None
         a.pr = Path('builds') / TICKET / 'pr.md'
     real_gate_record = module.gate_record
 
@@ -303,6 +330,7 @@ def load_closeout(scripts=SCRIPTS, edit=None):
         world = Patched.world
         say = world.read('gates.json')
         say(f'passing at {NAME[world.gates]}' if world.gates else 'absent')
+        world.gates_seen = world.gates_base  # the base the receipt on disk names, as this read sees it
         return real_gate_record(a, head)
     module.build = build
     module.gate_record = gate_record

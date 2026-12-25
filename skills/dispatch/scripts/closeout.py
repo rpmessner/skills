@@ -1816,10 +1816,12 @@ def gate_record(a, head):
     return record
 
 
-def require_gates(a, listed_head):
+def require_gates(a, listed_head, *, base=None):
     record = gate_record(a, listed_head)
     command = f'closeout.py regate {a.ticket}'
     require(record, f"missing gates; run {command} --gate '<command>' for all checks")
+    require(base is None or record.get('base') == base,
+            f'gates ran against another base; run {command} for the current base')
     return [gate['command'] for gate in record['gates']]
 
 
@@ -1881,7 +1883,8 @@ def require_approval(a, url, *, listed_head=None):
         require(view['headRefName'] == a.branch, 'wrong PR branch')
         require(listed_head == view['headRefOid'], 'head changed; review and publish again')
         if a.command != 'queue':
-            require_gates(a, listed_head)
+            # Approval and hand-over need gates run at the base fetched now. Queue re-tests its trial merges.
+            require_gates(a, listed_head, base=a.target)
     checks = view.get('statusCheckRollup')
     checks_pass = isinstance(checks, list) and all(isinstance(c, dict) and passing(c) for c in checks)
     if a.command != 'queue':
