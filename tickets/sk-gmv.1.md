@@ -2,7 +2,7 @@
 id: sk-gmv.1
 title: "Rule: a new script needs one of four reasons"
 type: chore
-status: in_progress
+status: closed
 priority: 2
 parent: sk-gmv
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-24
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-24
+close_reason: "PR 367 merged: a new committed script needs one of four reasons (build-the-lever, The script rule); lessons, principles and writing-for-agents point to it."
+stage: "end"
 ---
 
 ## For you
