@@ -3512,6 +3512,12 @@ fi
         self.cli('regate', 'x-1', '--gate', 'git show -s --format=%s HEAD > "$HOME/trial-subject"')
         self.assertEqual('chore(x-1): merge main into feat/demo', (self.root/'trial-subject').read_text().strip())
 
+    def test_regate_takes_the_gate_timeout(self):
+        # sk-xr6.101: a loaded regate failed on the fixed default; regate takes publish's limit.
+        self.advance_base()
+        out = self.cli('regate', 'x-1', '--gate-timeout', '0.8', '--gate', 'sleep 30', code=1, timeout=20)
+        self.assertIn('timed out after 0.8 seconds', out)
+
     def test_regate_legacy(self):
         self.advance_base()
         self.receipt.unlink()
