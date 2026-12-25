@@ -2,7 +2,7 @@
 id: sk-nrc
 title: "Leftover compile caches in /tmp fill the quota and stop every agent"
 type: bug
-status: in_progress
+status: closed
 priority: 1
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-24
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-25
+close_reason: "PR 366 merged: retire removes the build's own tagged compile caches; go-state warns at 70% of /tmp; second copies are built under /var/tmp."
+stage: "end"
 ---
 
 ## For you
