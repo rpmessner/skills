@@ -2,7 +2,7 @@
 id: sk-xr6.103
 title: "Dispatch tests read the real limit marks when XDG_STATE_HOME is set"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-24
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-25
+close_reason: "Merged PR 378: test_closeout, test_instruct and test_ask isolate XDG_STATE_HOME and XDG_CACHE_HOME."
+stage: "end"
 ---
 
 ## For you
