@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Break the code or model and require a NEW finding for each mutant's rule
-and config. Only the generated FactoryTables.tla is written in the checkout,
-and it is restored. Exit 0 only when every break is caught."""
+and config. Nothing is written in the checkout: each mutant renders its table
+into a temp folder (check.collect), so a killed run leaves the tree clean.
+Exit 0 only when every break is caught."""
 import sys
 
 import check  # noqa: E402  (puts the dispatch scripts on sys.path)
@@ -143,18 +144,15 @@ def main():
     missed = 0
     cases = [('NoFaults', rule, what, apply) for rule, what, apply in MUTANTS]
     cases += [('OneFault', rule, what, apply) for rule, what, apply in FAULT_MUTANTS]
-    try:
-        for config, rule, what, apply in cases:
-            restore = apply()
-            try:
-                seen = check.collect(show=lambda line: None)
-            finally:
-                restore()
-            missed += report_mutant(config, rule, what, seen - known)
-        seen = check.collect(show=lambda line: None, model=old_restart_guard())
-        missed += report_mutant('NoFaults', 'RestartAfterWork', 'Restart requires ~commits again', seen - known)
-    finally:
-        check.collect(show=lambda line: None)  # put FactoryTables.tla back in step with the code
+    for config, rule, what, apply in cases:
+        restore = apply()
+        try:
+            seen = check.collect(show=lambda line: None)
+        finally:
+            restore()
+        missed += report_mutant(config, rule, what, seen - known)
+    seen = check.collect(show=lambda line: None, model=old_restart_guard())
+    missed += report_mutant('NoFaults', 'RestartAfterWork', 'Restart requires ~commits again', seen - known)
     return 1 if missed else 0
 
 

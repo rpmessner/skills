@@ -18,7 +18,7 @@ Harness-private memory is not a place for rules (vendor lock-in). If you encount
    - prose: the repo’s `AGENTS.md` and the skill that applied
 
    A prose rule that existed and did not stop you is a repeat: prose is not enough here, so the output must be a check.
-3. **Propose a check.** This is the default output. Take the first kind that can catch the mistake:
+3. **Propose a check or prose.** A repeat needs a check; a first incident may take prose. A new script, or a new check inside one, must pass the script rule in `principles` → `build-the-lever`. Hooks, tests and `$TICKETS check` are outside it. Take the first kind that can catch the mistake:
    1. **Hook**: a rule in `~/.claude/hooks/` (Bash PreToolUse; pi gets it through house-guard). Add it to `block-workflow-mistakes.sh`, or to `block-sensitive-commit.sh` for commit content. Its refusal names the right next step. Add the planted command and a normal command to `test-hooks.sh`.
    2. **Ryan-only Credo check** in `~/dev/work/tools/verify/credo/` (runs in `verify base`), for a code pattern in ReportSystem.
    3. **`$TICKETS check`, or a relay or verify refusal**, for a ticket, card, report or review that has the wrong shape.
@@ -31,7 +31,7 @@ Harness-private memory is not a place for rules (vendor lock-in). If you encount
    blocks: <the planted mistake, as the exact command, code or text from this incident>
    passes: <one normal input that must still pass>
    ```
-   Prose (in the repo’s `AGENTS.md` or the skill that applied) is allowed only with the line `check rejected: <why none of the five kinds can catch it>`. "Too much work" is not a reason: then file the check as a ticket and write no prose.
+   Prose (in the repo’s `AGENTS.md` or the skill that applied) is the answer when the incident is a first one and no kind passes the script rule; add the line `check rejected: <why>`. On a repeat, prose already failed, so file the check. "Too much work" is not a reason to skip it: file the check as a ticket and write no prose.
 4. **Size the rule to the incident.** A correction from one incident gets a rule only as wide as that incident: the same command, the same file pattern, the same repo. Do not widen it to "all X" from one case. When a second incident shows a wider class, widen the check then.
 5. **Rewrite, do not append.** If the new rule contradicts an existing rule (in a hook, the skill that applied or the repo’s `AGENTS.md`), rewrite the old rule to the current state. Do not add a dated note below it. When the check exists, the old prose becomes one pointer line ("Enforced by <file>") or is deleted.
 6. **Act.** Build the check now if it is in the current task's scope and in files you own. Show it fail on the planted mistake and pass on the normal input. Otherwise file it.

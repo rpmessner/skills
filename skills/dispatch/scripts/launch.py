@@ -1601,11 +1601,11 @@ def require_grant(ticket, job, grant):
         raise ValueError(f'{ticket}: slot granted to {grant["job"]}, not {job}; {ask_hint}{SLOT_RETRY}')
 
 
-def inherited_step_up(ticket, job, capacity):
-    """A live step_up grant (asked when a step-up was expected) covers a fix round that does not step up.
-    Only that pair: any other job keeps asking for its own grant."""
+def inherited_finishing_grant(ticket, job, capacity):
+    """A live step_up grant (asked when a step-up was expected) or resume grant (asked to reopen a
+    build) covers a fix round that does not step up. Only that pair: any other job keeps asking for its own grant."""
     grant = grant_for(capacity, ticket)
-    return job == 'fix_round' and grant is not None and grant['job'] == 'step_up'
+    return job == 'fix_round' and grant is not None and grant['job'] in ('step_up', 'resume')
 
 
 def slot_ask(ticket, kind, capacity):
@@ -2223,11 +2223,11 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
                     require_grant(ticket, job, grant)
                     if recovery_grant and grant != recovery_grant:
                         raise ValueError(f'{ticket}: step-up grant changed; inspect docket capacity before retrying')
-                elif inherited_step_up(ticket, job, capacity):
+                elif inherited_finishing_grant(ticket, job, capacity):
                     grant = grant_for(capacity, ticket)
-                    require_grant(ticket, 'step_up', grant)
-                    print(f'launch: {ticket}: redeeming the step_up grant for this fix round; it does not step up',
-                          file=sys.stderr)
+                    require_grant(ticket, grant['job'], grant)
+                    print(f'launch: {ticket}: redeeming the {grant["job"]} grant for this fix round; '
+                          'it does not step up', file=sys.stderr)
                 else:
                     grant = slot_ask(ticket, job, capacity)
                 permit.redeem(grant)

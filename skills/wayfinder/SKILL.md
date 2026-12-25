@@ -126,6 +126,16 @@ Out-of-scope work never graduates (the frontier stops at the destination), so it
 
 Ruling something out of scope is a scoping act, not a step on the route. When a ticket that already exists turns out to sit past the destination (mis-scoped in while charting, or exposed by a resolution), **close it** (a closed ticket is unambiguously off the frontier) and leave one line in the **Out of scope** section: the gist plus why it's out of scope, linking the closed ticket. It stays out of **Decisions so far**, which records the route actually walked; a scope boundary isn't a step on it.
 
+## Owner step
+
+A HITL ticket (grilling, prototype, or a task whose steps only the owner can do) moves only in a live talk with the owner. The map session files one owner card for it on the map, so docket shows where to go and what to say. Research and AFK tasks file no card.
+
+- **File.** From this session's Herdr terminal, run `python3 ~/.agents/skills/dispatch/scripts/ask.py step <map> '<instruction>' --then '<next>'`. The instruction is one line of 120 characters or fewer, in plain words with no ticket ids: the Herdr space and tab this chat runs in, and the words to type there to start. `--then` says what this session does next.
+- **One card per map.** Before filing, list open steps on the map (`docket step list --json`, `.ticket` equal to the map id). A card for this ticket is reused. A card for another ticket is withdrawn first: `docket step withdraw <id>`. `ask.py` refuses a second open step.
+- **Order.** Withdraw, file, then claim. A claimed ticket leaves `docket ready`, so the card is what records that the owner is needed.
+- **Done.** Only the owner marks a card done, when the conversation starts (`docket step done <id> --owner`). This session never passes `--owner`.
+- **Withdraw.** When the ticket closes, or the next ticket changes (including to research or AFK), withdraw the card if it is still open. A done card needs nothing. Withdrawal works only from the terminal that filed the card; if it is refused, tell the coordinator with `hc send` rather than filing a second card.
+
 ## Invocation
 
 Two modes. Either way, **never resolve more than one ticket per session**, with the exception of research tickets.
@@ -139,16 +149,16 @@ User invokes with a loose idea.
 3. **Create the map** (label `wayfinder:map`): Destination and Notes filled in, Decisions-so-far empty, the fog sketched into **Not yet specified**.
 4. **Create the tickets you can specify now** as child issues of the map, then wire blocking edges in a **second pass** (issues need ids before they can reference each other). Write cross-references in that pass too, with real ids: a placeholder `#<n>` auto-links to an unrelated issue. Wiring sorts them into the frontier and the blocked; everything you can't yet specify stays in the fog: the **Not yet specified** section.
 5. **Fire the research subagents.** For each `research` ticket you just created, spin up a subagent that runs the `research` skill to resolve it in parallel, giving it the resolved absolute report path and linking the findings from the ticket.
-6. Stop: charting is one session's work; it hand-resolves nothing.
+6. Stop: charting is one session's work; it hand-resolves nothing. If the first frontier ticket is HITL, file its card first (see [Owner step](#owner-step)).
 
 ### Work through the map
 
 User invokes with a map (ticket id). A ticket is **optional**: without one, you pick the next decision, not the user.
 
 1. Load the **map**: the low-res view, not every ticket body.
-2. Choose the ticket. If the user named one, use it. Otherwise take the first frontier ticket in order. **Claim it** using the detected tracker's operation before any work.
+2. Choose the ticket. If the user named one, use it. Otherwise take the first frontier ticket in order. If it is HITL, file its card first (see [Owner step](#owner-step)). **Claim it** using the detected tracker's operation before any work.
 3. Resolve it as the type its `wayfinder:<type>` label names (see [Ticket Types](#ticket-types)). Read the label, not just the body: the body never states the type. **Zoom as needed**: fetch the full body of any related or closed ticket on demand; run whichever skills the `## Notes` block names. If in doubt, run the `grilling` and `domain-modeling` skills.
-4. Record the resolution: post the answer as a **resolution note/comment**, **close** the issue, and **append a context pointer** to the map's Decisions-so-far. A research ticket is not closed here: run `docket review report` on its notes and wait for the owner's Accept, which closes it. Its Decisions-so-far line goes in once accepted.
+4. Record the resolution: withdraw the ticket's card if it is still open (see [Owner step](#owner-step)), post the answer as a **resolution note/comment**, **close** the issue, and **append a context pointer** to the map's Decisions-so-far. A research ticket is not closed here: run `docket review report` on its notes and wait for the owner's Accept, which closes it. Its Decisions-so-far line goes in once accepted.
 5. Add newly-surfaced tickets (create-then-wire). Follow-up tickets drawn from accepted research use `--discovered-from <research id>` and cite the note sections as `note#section`; graduate any fog the answer has made specifiable, clearing each graduated patch from **Not yet specified** so it lives only as its new ticket. If the answer reveals that a ticket (this one or another) sits beyond the destination, **rule it out of scope** rather than resolving it on the route. If the decision invalidates other parts of the map, update or close those tickets with the reason.
 
 ### Reaching a spec destination
