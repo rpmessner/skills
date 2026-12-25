@@ -404,6 +404,8 @@ class CheckFactoryCliTest(unittest.TestCase):
               - pi/house-guard/
               - factory/
               - .factory/
+              - docket.toml
+              - .agents/closeout.toml
             types:
               production:
                 owner_approve: true
@@ -426,6 +428,13 @@ class CheckFactoryCliTest(unittest.TestCase):
         text = (ROOT / "factory" / "factory.yaml").read_text(encoding="utf-8")
         for name in ("production", "personal", "prototyping"):
             self.assertIn(f"      {name}:\n", text)
+
+    def test_real_factory_protects_branch_settings_and_install_command(self):
+        result = self.run_cli(str(ROOT / "factory"))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        text = (ROOT / "factory" / "factory.yaml").read_text(encoding="utf-8")
+        for path in ("docket.toml", ".agents/closeout.toml"):
+            self.assertIn(f"      - {path}\n", text)
 
     def test_house_without_merge_types_fails(self):
         result = self.merge_types_result("x-house:\n  stageEvents:\n    - hold\n")
@@ -460,7 +469,9 @@ class CheckFactoryCliTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout)
 
     def test_factory_must_be_protected(self):
-        for path in ("factory/", ".factory/", "agents/claude-hooks/", "pi/house-guard/"):
+        paths = ("factory/", ".factory/", "agents/claude-hooks/", "pi/house-guard/",
+                 "docket.toml", ".agents/closeout.toml")
+        for path in paths:
             with self.subTest(path=path):
                 result = self.merge_types_result(self.MERGE_TYPES.replace(f"      - {path}\n", ""))
                 self.assertEqual(result.returncode, 1, result.stdout)
