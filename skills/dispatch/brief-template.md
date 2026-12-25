@@ -25,6 +25,7 @@ Agy test-session model: google-ai-ultra/gemini-4-neon
 <<FILL: TDD seams and other skills>>
 
 ## Decisions already made
+- A second copy for a "before" comparison is built outside the worktree (under `/var/tmp/<build name>/` or the build's scratch folder), never under its `.pi/`.
 <<FILL: Decisions already made>>
 
 ## Scope and boundaries
