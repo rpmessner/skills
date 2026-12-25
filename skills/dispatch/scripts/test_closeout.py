@@ -368,6 +368,7 @@ class CloseoutTest(unittest.TestCase):
         self.remote = self.root / 'origin.git'
         self.answer = dict(kind='confirm', pull=URL, evidence=[URL], status='answered', answer='accept')
         self.env = dict(os.environ, HOME=str(self.root), XDG_CONFIG_HOME=str(self.root), XDG_DATA_HOME=str(self.root),
+                        XDG_STATE_HOME=str(self.root/'state'), XDG_CACHE_HOME=str(self.root/'cache'),
                         GIT_CONFIG_NOSYSTEM='1', PATH=f'{self.root}:/usr/bin:/bin',
                         URL=URL, ANSWERS=json.dumps([self.answer]))
         self.env.pop('HC_TERMINAL_ID', None)  # Never inherit the runner's real Herdr address.
