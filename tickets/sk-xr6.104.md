@@ -2,7 +2,7 @@
 id: sk-xr6.104
 title: "Skills moves to runner drive: house.yaml runner: drive"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-24
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-25
+close_reason: "Merged PR 375: house.yaml x-house.runner: drive; check_factory accepts watch|drive; repo_factory prints it. Driving starts when no skills coordinator is live."
+stage: "end"
 ---
 
 ## For you
