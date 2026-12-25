@@ -2,7 +2,7 @@
 id: sk-xr6.100
 title: "Dispatch names docket slot withdraw for an unneeded finishing slot"
 type: chore
-status: in_progress
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-24
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-24
+close_reason: "PR 368 merged: go-queue.md Slots names docket slot withdraw for an unneeded finishing ask."
+stage: "end"
 ---
 
 ## For you
