@@ -69,7 +69,7 @@ What moves to the runner, from that evidence:
 
 ## Non-goals
 
-- Porting the dispatch scripts to Elixir. The scripts stay the one implementation of each step (Q4).
+- Porting the dispatch scripts to Elixir. The scripts stay the one implementation of each step (Q4), except read-only pieces: `tally`, `validate_result.py` and `repo_factory.py` may move into foreman (owner, sk-q-a64a6cf1c1e68bb4, 2026-12-25).
 - Any change to the docket window or the ticket format, or to Herdr (Q8, Q10 #9).
 - A database, a web page or a service without a terminal (Q8, Q10 #4).
 - A standing agent of any kind: no per-repo coordinator on call, no long session (Q2).
