@@ -2,7 +2,7 @@
 id: sk-gmv.6
 title: "Decide whether the runner spec still keeps every dispatch script in skills (Q4)"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: sk-gmv
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: sk-gmv.2
 labels: []
 created: 2026-12-24
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-25
+close_reason: "Merged PR 373: runner spec Q4 lets tally, validate_result and repo_factory move into foreman (sk-q-a64a6cf1c1e68bb4)."
+stage: "end"
 ---
 
 ## For you
