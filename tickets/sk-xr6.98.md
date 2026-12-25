@@ -13,7 +13,7 @@ labels: []
 created: 2026-12-24
 closed: 2026-12-24
 close_reason: "PR 362 merged at 2095b3c: a resume grant is redeemed by resume, not left for a fresh build."
-stage: "close-out"
+stage: "end"
 ---
 
 ## For you

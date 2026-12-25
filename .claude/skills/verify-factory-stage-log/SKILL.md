@@ -67,7 +67,7 @@ If that lists commits you did not check with this skill, the pass below may desc
 python3 .claude/skills/verify-factory-stage-log/check.py
 ```
 
-About 2 seconds. It rewrites `V/FactoryTables.tla` from the code, runs TLC 1.7.4 on `NoFaults.cfg` (every stage-log write succeeds) and `OneFault.cfg` (one write fails; the process retries what is left unlogged, and the coordinator runs the commands its exit report prints), and prints one line per state that breaks a rule. The first run installs TLC and Java through `mise` and needs the network; otherwise set `TLA2TOOLS` and `JAVA`.
+About 2 seconds. It rewrites `V/FactoryTables.tla` from the code (the committed file is that render, byte for byte, so a clean run leaves the tree clean), runs TLC 1.7.4 on `NoFaults.cfg` (every stage-log write succeeds) and `OneFault.cfg` (one write fails; the process retries what is left unlogged, and the coordinator runs the commands its exit report prints), and prints one line per state that breaks a rule. The first run installs TLC and Java through `mise` and needs the network; otherwise set `TLA2TOOLS` and `JAVA`.
 
 - `KNOWN`: listed in `V/known-findings.txt`; these are the findings below, already reported.
 - `NEW`: your change, or drift, broke a rule somewhere it held before.
@@ -101,7 +101,8 @@ About 2 seconds. It rewrites `V/FactoryTables.tla` from the code, runs TLC 1.7.4
   python3 .claude/skills/verify-factory-stage-log/mutants.py
   ```
 
-  `mutants.py` (about 20 seconds) breaks the code in memory and requires `check` to catch each break. A `MISSED` line means the model did not catch that mutation: fix the model or the rule, or replace the mutant in `MUTANTS` if the row it removed no longer exists.
+  `mutants.py` (about 20 seconds) breaks the code in memory and requires `check` to catch each break. A `MISSED` line means the model did not catch that mutation: fix the model or the rule, or replace the mutant in `MUTANTS` if the row it removed no longer exists. `mutants.py` writes nothing in the checkout; each mutant renders into its own temp folder, so a killed run leaves the tree clean (sk-xr6.99).
+- `python3 .claude/skills/verify-factory-stage-log/test_generated.py` pins the committed table: it equals the render, the render does not depend on mutant apply order, and a mutant run leaves the file alone. Run it after any change to `check.py`, `mutants.py` or `tables.py`.
 - Move the sync commit above to the new commit only after you have read the diff of the covered files since the old one and confirmed each row of the table still describes the code.
 
 ## Known findings

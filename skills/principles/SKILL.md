@@ -18,7 +18,7 @@ Match the decision to the lines below. Before you apply or cite a principle, rea
 - `minimize-reader-load`: code is hard to trace → count layers and hidden state, collapse one-caller wrappers, shrink mutable scope.
 - `outcome-oriented-execution`: planned rewrite or migration with phase boundaries → converge on the target, no throwaway compat states.
 - `experience-first`: product, UX, or scope tradeoff → user delight over implementation convenience, fewer polished features.
-- `build-the-lever`: any nontrivial edit, migration, analysis, or check → build the script or codemod that does or proves it.
+- `build-the-lever`: any nontrivial edit, migration, analysis, or check → bulk work gets a throwaway lever; a committed script needs one of four reasons (the script rule).
 
 **Architecture**
 
@@ -37,4 +37,4 @@ Match the decision to the lines below. Before you apply or cite a principle, rea
 
 **Meta**
 
-- `encode-lessons-in-structure`: writing the same instruction twice → make it a lint, check, flag, or script instead.
+- `encode-lessons-in-structure`: writing the same instruction twice → make it a lint, check, flag, or (if the script rule allows) script instead.
