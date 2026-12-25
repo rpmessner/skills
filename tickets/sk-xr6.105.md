@@ -2,7 +2,7 @@
 id: sk-xr6.105
 title: "closeout.md names the stage to log when the coordinator fixes a sent-back PR"
 type: chore
-status: in_progress
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: sk-4p5
 labels: []
 created: 2026-12-25
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-25
+close_reason: "Merged PR 374: closeout.md Takeover names --to review for a sent-back fix."
+stage: "end"
 ---
 
 ## For you
