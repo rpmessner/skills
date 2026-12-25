@@ -2,7 +2,7 @@
 id: sk-gmv.3
 title: "Delete dispatch build scores"
 type: chore
-status: in_progress
+status: closed
 priority: 2
 parent: sk-gmv
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: sk-gmv.2
 labels: []
 created: 2026-12-24
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-25
+close_reason: "Merged PR 372 (4c01736): scores.py and the loop_record scores functions are deleted."
+stage: "end"
 ---
 
 ## For you
