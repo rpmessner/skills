@@ -2,7 +2,7 @@
 id: sk-dvd
 title: "Planning maps file an owner step when the next ticket needs the owner"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-24
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-24
+close_reason: "PR 364 merged: a planning map files one owner card for a HITL next ticket; orient flags a map waiting on the owner with no card."
+stage: "end"
 ---
 
 ## For you
