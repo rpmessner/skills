@@ -25,7 +25,7 @@ Build without asking again. Use [Slots](#slots) to start the jobs docket grants 
 2. **If the grant lapses, read again.** After 10 minutes unused, docket's next read records the lapse: it frees the slot, returns the job to the queue, and pauses new grants to the project. Running builds continue. Once the lapse is recorded, run `docket capacity --json` from the project's main checkout to clear the pause. Launch only on a fresh matching grant.
 3. **Prepare while waiting.** For a delegated new build or mockup round without a prepared brief, write and review the fills and run [`launch.py go … --from <fills file>`](launch.md#launch-a-build-or-fix-round). If it stops waiting for a grant, confirm `prepared: true` under `waiting_for_slot` in `go-state.py` and keep the brief and worktree. If it starts, verify the terminal. Docket records slot waits for new builds, mockups and finishing jobs, including sends to live builds. Leave these as slot waits, without a hold or owner step. `global limit unset`: tell Ryan once that nothing can launch until he sets a build limit.
 
-Never use `docket slot launch-failed` for a finishing ask you no longer need; it requeues the ask.
+A finishing ask you no longer need (fix round, resume, step-up, after-pick, design round), still waiting or granted but unredeemed: take it back with `docket slot withdraw <ticket> <job>` in the main checkout. That returns an unused grant without a lapse, and the job does not come back as it can after a hold. Never use `docket slot launch-failed` for it; that requeues the ask. Withdraw refuses a redeemed ask: `launch-failed` is only for a launch that cannot start, and `docket slot release` frees a self build's slot.
 
 ### Hold
 

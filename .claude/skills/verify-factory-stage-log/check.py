@@ -75,17 +75,20 @@ def findings(out, graph):
 
 
 def collect(show=print, *, model=None):
-    """Check every config and return its finding lines. Mutants can supply model text."""
+    """Check every config and return its finding lines. Mutants can supply model text.
+
+    The tables render into each temp folder, never into the checkout: only main() writes the
+    committed FactoryTables.tla, so a run that is killed mid-mutant cannot leave a mutated copy behind."""
     if model is None:
         model = (HERE / f'{SPEC}.tla').read_text(encoding='utf-8')
-    (HERE / 'FactoryTables.tla').write_text(tables.render(), encoding='utf-8')
+    tables_text = tables.render()
     graph = loop_record.stage_graph()
     jar, java = toolchain()
     seen = set()
     for config in CONFIGS:
         with tempfile.TemporaryDirectory() as folder:
-            for name in ('FactoryTables.tla', f'{config}.cfg'):
-                shutil.copy(HERE / name, folder)
+            shutil.copy(HERE / f'{config}.cfg', folder)
+            (Path(folder) / 'FactoryTables.tla').write_text(tables_text, encoding='utf-8')
             (Path(folder) / f'{SPEC}.tla').write_text(model, encoding='utf-8')
             out = run_tlc(jar, java, config, folder)
         done = re.search(r'^(\d+) states generated, (\d+) distinct states found, 0 states left', out, re.M)
@@ -105,6 +108,8 @@ def known_findings():
 
 
 def main():
+    # The committed table is the unmutated render, so it is byte-identical on every run.
+    (HERE / 'FactoryTables.tla').write_text(tables.render(), encoding='utf-8')
     seen, known = collect(), known_findings()
     for line in sorted(seen):
         print(('  KNOWN ' if line in known else '  NEW   ') + line)
