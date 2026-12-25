@@ -31,6 +31,7 @@ class RepoFactory(NamedTuple):
     owner: str
     name: str
     differences: Tuple[Tuple[str, str], ...]  # (stage, note), in file order
+    runner: Optional[str] = None  # x-house.runner, watch or drive; None when unset (means watch)
 
 
 def factory_dir():
@@ -66,7 +67,7 @@ def read(path, *, checkout=None):
         raise ValueError(f'repo factory file {path} names {owner}/{name}, '
                          f'but this checkout\'s GitHub remotes are {", ".join(sorted(remotes))}')
     differences = tuple((item['stage'], item['note']) for item in house['differences'])
-    return RepoFactory(path, owner, name, differences)
+    return RepoFactory(path, owner, name, differences, house.get('runner'))
 
 
 def load(checkout) -> Optional[RepoFactory]:
@@ -79,6 +80,8 @@ def load(checkout) -> Optional[RepoFactory]:
 
 def render(found):
     lines = [f'Repo: {found.owner}/{found.name} ({found.path})']
+    if found.runner:
+        lines.append(f'Runner: {found.runner}')
     if not found.differences:
         lines.append('Differences: none; follow the shared factory.')
     for stage, note in found.differences:

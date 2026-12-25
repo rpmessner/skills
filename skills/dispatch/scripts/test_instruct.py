@@ -68,6 +68,7 @@ class Instructions(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name).resolve()
         self.env = dict(os.environ, HOME=tmp.name, XDG_CONFIG_HOME=tmp.name, XDG_DATA_HOME=tmp.name,
+                        XDG_STATE_HOME=tmp.name+'/state', XDG_CACHE_HOME=tmp.name+'/cache',
                         PATH=tmp.name+os.pathsep+os.environ['PATH'])
         subprocess.run(['git','init','-q'], cwd=self.root, env=self.env, check=True)
         for tool in ('hc','docket'):

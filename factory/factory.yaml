@@ -643,6 +643,8 @@ x-house:
       - pi/house-guard/
       - factory/
       - .factory/
+      - docket.toml
+      - .agents/closeout.toml
     types:
       production:
         owner_approve: true

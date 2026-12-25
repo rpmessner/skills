@@ -166,6 +166,16 @@ class RepoFactoryTest(unittest.TestCase):
         self.assertIn('is invalid', result.stderr)
         self.assertIn("stage 'deploy'", result.stderr)
 
+    def test_runner_mode_is_read_and_printed_only_when_set(self):
+        self.write(VALID)
+        self.assertIsNone(repo_factory.load(self.checkout).runner)
+        self.write(VALID.replace('x-house:\n', 'x-house:\n  runner: drive\n'))
+        self.assertEqual(repo_factory.load(self.checkout).runner, 'drive')
+        result = self.cli()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines()[:2], [f'Repo: rpmessner/demo ({self.file})', 'Runner: drive'])
+        self.refused(VALID.replace('x-house:\n', 'x-house:\n  runner: chase\n'), 'x-house.runner must be watch or drive')
+
     def test_skills_own_file_passes(self):
         found = repo_factory.read(ROOT / '.factory/imports/house.yaml')
         self.assertEqual((found.owner, found.name), ('rpmessner', 'skills'))
