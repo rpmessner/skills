@@ -1,5 +1,8 @@
 from datetime import datetime, timedelta, timezone
+import contextlib
 import fcntl
+import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -1374,6 +1377,57 @@ else:
         self.assertEqual(out['needs_attention'], attention)
         self.assertEqual(out['unreported'], [])
         self.assertEqual(out['stale_holds'], [])
+
+
+def load_go_state():
+    # go-state.py has a hyphen in its name, so load it as a module to reach its functions.
+    spec = importlib.util.spec_from_file_location('go_state', SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class TmpPressureTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()/'tmp'
+        self.go = load_go_state()
+
+    def test_names_the_largest_folders_past_the_threshold(self):
+        cache = self.root/'claude/s/1/scratchpad/target/debug'
+        cache.mkdir(parents=True)
+        (cache/'blob').write_bytes(b'x' * 4096)
+        (self.root/'small').mkdir()
+        (self.root/'small/a').write_bytes(b'x' * 16)
+        pressure = self.go.tmp_pressure(root=self.root, fraction=0.0)
+        paths = [row['path'] for row in pressure['largest']]
+        self.assertEqual(paths[0], str(cache))
+        self.assertIn(str(self.root/'small'), paths)
+        self.assertNotIn(str(self.root/'claude'), paths)
+        self.assertIsNone(self.go.tmp_pressure(root=self.root, fraction=1.0))
+
+    def test_warning_is_a_wake_item_that_reads_and_never_deletes(self):
+        cache = self.root/'claude/s/1/scratchpad/target'
+        cache.mkdir(parents=True)
+        (cache/'blob').write_bytes(b'x' * 64)
+        self.go.tmp_pressure = lambda: {'used_percent': 80, 'path': str(self.root),
+                                        'largest': [{'path': str(cache), 'bytes': 64}]}
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            status = self.go.emit([], False, [], [], [], [], [], [], [])
+        report = json.loads(out.getvalue())
+        self.assertEqual(report['board'], 'work')
+        self.assertEqual(report['tmp_pressure']['largest'][0]['path'], str(cache))
+        self.assertEqual(status, 0)
+        self.assertTrue((cache/'blob').exists())
+
+    def test_no_item_below_the_threshold(self):
+        out = io.StringIO()
+        self.go.tmp_pressure = lambda: None
+        with contextlib.redirect_stdout(out):
+            self.go.emit([], False, [], [], [], [], [], [], [])
+        self.assertNotIn('tmp_pressure', json.loads(out.getvalue()))
 
 
 if __name__ == '__main__':
