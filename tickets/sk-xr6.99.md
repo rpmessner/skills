@@ -2,7 +2,7 @@
 id: sk-xr6.99
 title: "Factory stage-log check leaves FactoryTables.tla dirty on some runs"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: sk-78y
 labels: []
 created: 2026-12-24
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-24
+close_reason: "PR 365 merged: mutants render tables into TLC temp folders; a killed run leaves FactoryTables.tla unchanged."
+stage: "end"
 ---
 
 ## For you
