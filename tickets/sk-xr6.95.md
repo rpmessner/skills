@@ -40,3 +40,8 @@ More machine time: up to one full gate run each time main moves, one at a time. 
 
 ## Visual change
 No
+
+## Notes
+- 2026-12-25 user: [instruction 38a1c8d9f357] Three builds hold slots with no agent in their terminal since the reboot: t7r4 (sk-xr6.95), t7vp (sk-78y) and t7xk (sk-nrc) are bare zsh prompts. Your last summary lists the PR 359 fix round as building, but it is not: your two messages to t7r4 landed at the shell prompt. Please verify, recover the sk-xr6.95 fix round, and free the slots sk-78y and sk-nrc hold if their remaining work is only publish and merge (sk-78y publish is running in t80j now, do not disturb it). sk-gmv.4 is waiting for a slot. Constraint: keep all committed and uncommitted work in the three worktrees.
+- 2026-12-25 user: [instruction 38a1c8d9f357 acting] reading t7r4, t7vp, t7xk; recovering per recovery.md
+- 2026-12-25 user: [instruction 38a1c8d9f357 done] Verified t7r4, t7vp, t7xk were bare zsh shells. sk-xr6.95: recovery logged, t7r4 stopped, resume had no session id, restarted fresh in t80w at 612cabf (worktree kept). sk-78y and sk-nrc: recovery logged, t7vp and t7xk stopped, slots freed; their publish and regate run in t80j. No worktree files touched.

@@ -25,6 +25,7 @@ Tickets: sk-xr6.95
 
   Those are the new `test_closeout` test and three updated ones, which failed `0 != 2` before the fix.
 - **Model check:** `verify-merge-approval/check.py` finds no rule breaks. `mutants.py` catches all 30 mutants, including two new base mutants.
+- **Regate timeout fixed:** two regates timed out at 30 minutes on this check. Its model wrote `loop.md` through `os.fsync` thousands of times, and on the real disk (`TMPDIR=/var/tmp`) each sync waited on I/O. The model now stubs `fsync` while it runs. `test_verify_merge_approval_world.py` fails without the stub. Under the gate runner the check now takes 191 s.
 - **Gates:** `scripts/check.py`, the stage-log check and mutants, the merge-approval check, and the dispatch and `scripts` suites on both Pythons, all pass.
 
 ## Merge Danger

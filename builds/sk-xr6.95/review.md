@@ -26,3 +26,9 @@ Result: pass.
 - The only conflict was `test_closeout.py`: both sides added tests at the same spot. Both were kept: this branch's early-regate test and main's tip-merge republish tests. No code path changed. All eight gates pass.
 
 Result: pass.
+
+## Round 3 (at 56d3332)
+- Conflict resolved by merging main (`612cabf`); sk-xr6.101's regate timeout and the early regate both kept.
+- **Regate "hang" cause:** fsync on the real disk. The check writes `loop.md` through `loop_record._append_approval`, which calls `os.fsync` thousands of times. With `TMPDIR=/var/tmp` (real disk, I/O pressure), that took over 30 minutes; on tmpfs `/tmp` it was free. Reproduced: the process sat in state D on that file.
+- **Fix:** `world.Patched` makes `os.fsync` a no-op while the model runs, and restores it after. `scripts/test_verify_merge_approval_world.py` fails without the fix. Under the gate runner with `/var/tmp`, the check now takes 191 s.
+- Real guards keep their fsync; only the model process changes. Pass.
