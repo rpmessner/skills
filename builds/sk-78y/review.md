@@ -23,3 +23,6 @@ Result: pass.
 
 ## Round note (coordinator, dbecf2c)
 - Publish gates failed on main's `test_round_model_starts_claude_on_a_gone_pi_build` (sk-xr6.97), which checked `argv[5] == "--session-id"`. This branch puts `--autocompact` there. The test now asserts `--session-id` follows the harness flags. The round-model and autocompact tests pass. Pass.
+
+## Round note (coordinator, 284590e)
+- PR 371 conflicted with main in `factory/workers/builder/worker.md`. This branch adds the Savings list, and main (sk-nrc) adds the second-copy rule, at the same spot. Kept both bullets. Pass.
