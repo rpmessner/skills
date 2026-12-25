@@ -54,7 +54,6 @@ Each link opens the instructions. To see which steps you start yourself, look fo
 - [improve-codebase-architecture](skills/improve-codebase-architecture/SKILL.md) Find modules that could hide more complexity.
 - [diagnosing-bugs](skills/diagnosing-bugs/SKILL.md) Reproduce wrong behavior and isolate its cause.
 - [tdd](skills/tdd/SKILL.md) Drive a fix or feature with a failing test.
-- [migrate-to-shoehorn](skills/migrate-to-shoehorn/SKILL.md) Replace TypeScript assertions in tests with partial fixtures.
 - [no-comments](skills/no-comments/SKILL.md) Review comments in a diff and turn constraints into checks.
 
 ### Verify and review
@@ -77,7 +76,6 @@ Each link opens the instructions. To see which steps you start yourself, look fo
 - [ui-patterns](skills/ui-patterns/SKILL.md) Write interface copy and design empty, loading, and error states.
 - [emil-design-eng](skills/emil-design-eng/SKILL.md) Refine component details and interactions.
 - [apple-design](skills/apple-design/SKILL.md) Design gestures, spring motion, and layered interfaces.
-- [ask-sonner](skills/ask-sonner/SKILL.md) Set up or troubleshoot Sonner notifications in React.
 - [break-ui](skills/break-ui/SKILL.md) Render a screen with extreme or missing data.
 - [ux-critique](skills/ux-critique/SKILL.md) Evaluate a rendered screen or a multi-step interaction.
 
@@ -100,13 +98,10 @@ Each link opens the instructions. To see which steps you start yourself, look fo
 - [show-me](skills/show-me/SKILL.md) Explain a topic with a diagram, sketch, or HTML example.
 - [wait-what](skills/wait-what/SKILL.md) Ask for a different explanation of the last message.
 - [teach](skills/teach/SKILL.md) Learn a concept over several sessions.
-- [scaffold-exercises](skills/scaffold-exercises/SKILL.md) Create practice problems, solutions, and explainers.
 - [wizard](skills/wizard/SKILL.md) Build a Bash guide for steps only a person can perform.
 
 ### Maintain the tools and workflow
 
-- [setup-pre-commit](skills/setup-pre-commit/SKILL.md) Set up Husky and lint-staged checks.
-- [git-guardrails-claude-code](skills/git-guardrails-claude-code/SKILL.md) Block dangerous Git commands with Claude Code hooks.
 - [analyze-sessions](skills/analyze-sessions/SKILL.md) Search past agent chats for decisions or recurring problems.
 - [retro](skills/retro/SKILL.md) Review what helped or hindered a session.
 - [lessons](skills/lessons/SKILL.md) Turn a correction into a proposed check and a ticket.

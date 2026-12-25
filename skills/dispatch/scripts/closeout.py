@@ -1551,10 +1551,30 @@ def settle_publish_holds(a, url, republish):
                 LAUNCH['note'](loop, 'Dropped finishing slot asks', f'{jobs}; superseded by {url} at {a.head}')
 
 
+HEAD_WAIT_SECONDS = 30
+HEAD_POLL_SECONDS = 2
+
+
+def await_pushed_head(a, url, previous, *, sleep=time.sleep, monotonic=time.monotonic):
+    # GitHub can keep showing an open PR's previous head for a few seconds after a push.
+    def view():
+        return json.loads(output('gh', 'pr', 'view', url, '--json', 'headRefName,headRefOid'))
+    current = view()
+    deadline = monotonic() + HEAD_WAIT_SECONDS
+    while current['headRefName'] == a.branch and current['headRefOid'] == previous:
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            break
+        sleep(min(HEAD_POLL_SECONDS, remaining))
+        current = view()
+    require(current['headRefName'] == a.branch and current['headRefOid'] == a.head, 'wrong PR head')
+
+
 def post_pull_request(a):
     prs = json.loads(output('gh', 'pr', 'list', '--head', a.branch, '--state', 'open',
-                            '--json', 'url,baseRefName'))
+                            '--json', 'url,baseRefName,headRefOid'))
     require(isinstance(prs, list) and len(prs) <= 1, 'ambiguous pull requests')
+    previous = prs[0].get('headRefOid') if prs else None
     if a.command == 'publish' and a.design:
         LAUNCH['check_approval'](a.design, a.tickets)
     if prs:
@@ -1566,6 +1586,8 @@ def post_pull_request(a):
     a.url = url
     if a.command == 'publish':
         require(re.fullmatch(r'https://github.com/[\w.-]+/[\w.-]+/pull/[1-9][0-9]*', url), 'invalid pull URL')
+        if previous is not None and previous != a.head:
+            await_pushed_head(a, url, previous)
         settle_publish_holds(a, url, republish=bool(prs))
         if prs and a.pending.exists():
             submit(a, 'gh', 'pr', 'edit', url, '--body-file', a.body)

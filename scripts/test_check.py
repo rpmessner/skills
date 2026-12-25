@@ -204,13 +204,13 @@ class RenderedBudgetTest(unittest.TestCase):
         root = self.SCRIPTS.parent
         chars, legacy = self.check.house_always_on(root, Path('/fake/home'))
         self.assertIn('/fake/home/.agents/skills/', self.check.skill_block('x', 'y', '/fake/home/.agents/skills/x/SKILL.md'))
-        self.assertEqual(legacy, 2469)
+        self.assertEqual(legacy, 2130)
         self.assertGreater(chars, 0)
 
     def test_house_set_within_few_percent_of_rendered_size(self):
         root = self.SCRIPTS.parent
         chars, _ = self.check.house_always_on(root, Path.home())
-        self.assertLess(abs(chars - 16480) / 16480, 0.03, chars)
+        self.assertLess(abs(chars - 14294) / 14294, 0.03, chars)
 
     def test_outside_skills_list_only_non_house_folders(self):
         with tempfile.TemporaryDirectory() as home:

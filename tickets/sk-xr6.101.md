@@ -2,7 +2,7 @@
 id: sk-xr6.101
 title: "closeout.py regate takes --gate-timeout like publish"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-24
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-24
+close_reason: "PR 370 merged: closeout.py regate takes --gate-timeout and --admission-timeout like publish."
+stage: "end"
 ---
 
 ## For you

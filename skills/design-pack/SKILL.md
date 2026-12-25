@@ -37,7 +37,13 @@ Do not skip it.
 - **Facts only.** A table, column, state or event that does not exist yet is marked as proposed. If you
   could not read something, say so in the pack; do not draw a guess.
 - Mermaid must parse: put labels with punctuation in double quotes, and keep `;` and `{}` out of labels.
-  Check each block with the Mermaid CLI if it is installed; otherwise read it once more for syntax.
+- **Every Mermaid block must draw in the reader's Mermaid, and you must prove it before the pack is
+  saved, linked or shared.** Run `node <skill dir>/scripts/check-mermaid.cjs --mermaid <mermaid.min.js> <pack.md>`
+  (or set `MERMAID_JS`). It draws each block headless with the Mermaid build you name, in a fresh
+  browser, under a time limit per block. Exit 0 is the only pass. A block that does not parse shows as
+  text for the reader; a block that hangs freezes the reader's tab. The Mermaid CLI is not a
+  substitute: it can run a different Mermaid version from the reader's. If the script reports a missing
+  Playwright or browser, say so and ask before installing one. Never fall back to reading the block.
 
 ## The file
 
@@ -97,5 +103,5 @@ Spec: <spec path> · Drawn at: <repo> <short sha> · Legend: green = added, ambe
 5. Save the file at the resolved pack path and give the user that path.
 6. Present it with the spec: one line per part on what changes, and any spec fix the pack forced.
 
-Done when every part has diagrams or a passed skip test, each "Now" diagram names its source, and the
+Done when every part has diagrams or a passed skip test, `check-mermaid` exits 0 on the pack, each "Now" diagram names its source, and the
 user has the pack in front of them before approving the spec.
