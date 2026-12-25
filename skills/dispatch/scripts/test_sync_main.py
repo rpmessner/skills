@@ -270,6 +270,17 @@ exec {shutil.which('git')} "$@"
         (self.repo / name).write_text('local')
         self.refused(name)
 
+    def test_pictures_are_not_managed_anywhere_under_builds(self):
+        build = Path('builds/t')
+        for name in ('after/shot.png', 'a.PNG', 'x.jpg', 'x.jpeg', 'x.gif', 'x.webp', 'deep/er/x.png'):
+            (self.repo/build/name).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo/build/name).write_bytes(b'x')
+        (self.repo/build/'report.md').write_text('tested')
+        self.addCleanup(os.chdir, Path.cwd())
+        os.chdir(self.repo)
+        files, _ = runpy.run_path(str(SCRIPT))['local_records']()
+        self.assertEqual(files, [build/'report.md'])
+
     def test_rename(self):
         self.git(self.origin, 'mv', 'questions/q', 'questions/new')
         self.publish({})
