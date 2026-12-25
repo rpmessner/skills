@@ -17,7 +17,7 @@ For `docket ready` and `docket stalled` throughout dispatch, use `--scope <epic>
 
 Build without asking again. Use [Slots](#slots) to start the jobs docket grants this coordinator. Never set Go or limits.
 
-- `map` pickups (Go'd `wayfinder:*` tickets and their map epics) are worked by the map session: don't launch, hold or count them. Until docket-pvj ships, hold one with `--waits-on <map id>`, never `--waits-on owner`, which files a meaningless owner step.
+- `map` pickups (Go'd `wayfinder:*` tickets and their map epics) are worked by the map session: don't launch, hold or count them. Its owner card is the map session's to file: see `wayfinder` → Owner step. Until docket-pvj ships, hold one with `--waits-on <map id>`, never `--waits-on owner`, which files a meaningless owner step.
 
 ### Slots
 

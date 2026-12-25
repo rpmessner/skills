@@ -3307,12 +3307,23 @@ else:
     def test_round_cannot_use_another_jobs_grant(self):
         self.live_build('idle')
         self.slots()
-        self.grants(('demo-1', 'resume', '2099-01-01T00:00:00Z'))
+        self.grants(('demo-1', 'after_pick', '2099-01-01T00:00:00Z'))
         source = self.root/'findings.md'
         source.write_text('## This round\nFix the gate.')
         error = self.cli('round', 'demo-1', '--from', source, code=2)
-        self.assertIn('granted to resume, not fix_round', error)
+        self.assertIn('granted to after_pick, not fix_round', error)
         self.assertFalse(any(c[:2] == ['hc', 'send'] for c in self.calls))
+
+    def test_resume_grant_covers_a_fix_round(self):
+        self.live_build('idle')
+        self.slots()
+        self.grants(('demo-1', 'resume', '2099-01-01T00:00:00Z'))
+        source = self.root/'findings.md'
+        source.write_text('## This round\nFix the gate.')
+        self.assertEqual(self.cli('round', 'demo-1', '--from', source).splitlines()[-1], 't9')
+        self.assertEqual(self.slot_calls(), [['redeem', 'demo-1', 'resume', '42', '--json']])
+        self.assertIn('redeeming the resume grant for this fix round', self.stderr)
+        self.assertIn(['hc', 'send', 't9', self.prompt(self.docs/'brief-r2.md')], self.calls)
 
     def test_round_waiting_for_slot_sends_nothing(self):
         self.live_build('idle')
