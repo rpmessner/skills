@@ -2,6 +2,7 @@ from contextlib import contextmanager
 import json
 import os
 import re
+import runpy
 import shlex
 from pathlib import Path
 import shlex
@@ -4318,6 +4319,105 @@ fi
         self.assertEqual(self.git(self.repo, 'rev-parse', 'HEAD'), self.git(self.remote, 'rev-parse', 'main'))
         self.cli(*RETIRE)
         self.assertEqual(self.calls.read_text().count('docket close'), 1)
+
+    def scratchpad(self, session, path):
+        # Claude Code records each session's scratchpad as a structured field in its transcript.
+        transcript = self.root/'.claude/projects/-demo'/f'{session}.jsonl'
+        transcript.parent.mkdir(parents=True, exist_ok=True)
+        record = {'sessionId': session, 'attachment': {'snapshot': {'scratchpadDirectory': str(path)}}}
+        transcript.write_text(json.dumps(record) + '\n')
+        path.mkdir(parents=True)
+        return path
+
+    def cache(self, path):
+        path.mkdir(parents=True)
+        (path/'CACHEDIR.TAG').write_text('Signature: 8a477f597d28d172789f06886806bc55\n# cargo\n')
+        (path/'blob').write_text('cache')
+        return path
+
+    def test_retire_removes_only_its_sessions_tagged_caches(self):
+        session = '11111111-2222-3333-4444-555555555555'
+        own = self.scratchpad(session, self.root/'tmp/claude-1000/s/1/scratchpad')
+        foreign = self.scratchpad('66666666-7777-8888-9999-000000000000', self.root/'tmp/claude-1000/s/2/scratchpad')
+        cache = self.cache(own/'target')
+        held = self.cache(own/'held')
+        bogus = own/'bogus'
+        bogus.mkdir()
+        (bogus/'CACHEDIR.TAG').write_text('not the signature\n')
+        notes = own/'notes'
+        notes.mkdir()
+        (notes/'log.txt').write_text('keep')
+        foreign_cache = self.cache(foreign/'target')
+        self.terminals[0]['argv'] = ['claude', '--session-id', session]
+        self.terms.write_text(json.dumps(self.terminals))
+        self.publish()
+        self.git(self.tree, 'push', '-q', 'origin', 'HEAD:main')
+        sleeper = subprocess.Popen(['sleep', '60'], cwd=held)
+        self.addCleanup(lambda: (sleeper.kill(), sleeper.wait()))
+        out = self.cli(*RETIRE)
+        self.assertFalse(self.tree.exists())
+        self.assertFalse(cache.exists(), out)
+        self.assertTrue(held.exists(), 'a running process holds this cache')
+        self.assertIn(f'keeping {held}: a running process holds it', out)
+        self.assertTrue(bogus.exists())
+        self.assertEqual((notes/'log.txt').read_text(), 'keep')
+        self.assertTrue(foreign_cache.exists(), "another session's scratch is never touched")
+        self.assertTrue(any(line.startswith('remove_scratch_caches') and str(cache) in line
+                            for line in out.splitlines()), out)
+
+    def test_quoted_scratchpad_text_never_names_another_session(self):
+        session = '11111111-2222-3333-4444-555555555555'
+        own = self.scratchpad(session, self.root/'tmp/claude-1000/s/1/scratchpad')
+        foreign = self.root/'tmp/claude-1000/s/2/scratchpad'
+        foreign.mkdir(parents=True)
+        foreign_cache = self.cache(foreign/'target')
+        quoted = f'"scratchpadDirectory": "{foreign}"'
+        transcript = self.root/'.claude/projects/-demo'/f'{session}.jsonl'
+        with transcript.open('a') as handle:
+            # A tool result that printed another session's path, a plain-text mention, and a foreign session's record.
+            handle.write(json.dumps({'sessionId': session, 'message': {'content': f'printed {quoted}'}}) + '\n')
+            handle.write(quoted + '\n')
+            handle.write(json.dumps({'sessionId': 'other', 'attachment': {'snapshot': {
+                'scratchpadDirectory': str(foreign)}}}) + '\n')
+        cache = self.cache(own/'target')
+        self.terminals[0]['argv'] = ['claude', '--session-id', session]
+        self.terms.write_text(json.dumps(self.terminals))
+        self.publish()
+        self.git(self.tree, 'push', '-q', 'origin', 'HEAD:main')
+        self.cli(*RETIRE)
+        self.assertFalse(cache.exists(), 'the structured scratchpad is still cleaned')
+        self.assertTrue(foreign_cache.exists(), 'quoted text never names another scratchpad')
+
+    def test_open_paths_counts_executables_and_mapped_files(self):
+        sys.path.insert(0, str(SCRIPT.parent))
+        closeout = runpy.run_path(str(SCRIPT), run_name='closeout_under_test')
+        proc_root = self.root/'proc'
+        cache = self.root/'cache/bin'
+        cache.mkdir(parents=True)
+        (proc_root/'42'/'fd').mkdir(parents=True)
+        (proc_root/'42'/'exe').symlink_to(cache/'test-binary')
+        (proc_root/'42'/'cwd').symlink_to(self.root)
+        (proc_root/'42'/'maps').write_text(
+            f'7f00-7f01 r-xp 00000000 08:01 1234  {cache}/libx.so\n7f02-7f03 rw-p 00000000 00:00 0 \n')
+        (proc_root/'43').mkdir()  # No fd or cwd readable: skipped, not an error.
+        (proc_root/'notes').mkdir()  # Not a process.
+        held = closeout['open_paths'](proc_root)
+        self.assertIn(str(cache/'test-binary'), held)
+        self.assertIn(f'{cache}/libx.so', held)
+        self.assertIn(str(self.root), held)
+
+    def test_unsafe_pi_copy_names_the_untracked_copy(self):
+        copy = self.tree/'.pi/ys4/r5-base-src'
+        (copy/'.claude').mkdir(parents=True)
+        (copy/'.claude/skills').symlink_to(self.root)
+        sys.path.insert(0, str(SCRIPT.parent))
+        closeout = runpy.run_path(str(SCRIPT), run_name='closeout_under_test')
+        with self.assertRaises(ValueError) as caught:
+            closeout['safe_path'](self.tree, '.pi/ys4/r5-base-src/.claude/skills/verify-collisions')
+        message = str(caught.exception)
+        self.assertIn('unsafe path', message)
+        self.assertIn('Untracked copy .pi/ys4/r5-base-src', message)
+        self.assertIn('rebuild the "before" copy outside the worktree', message)
 
     def test_retire_and_sweep_distinguish_runtime_from_other_untracked_files(self):
         self.build_without_pr()
