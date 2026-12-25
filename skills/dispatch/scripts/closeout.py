@@ -329,35 +329,83 @@ def rate_limit_wait(stderr, headers, exhausted):
     return 'wait a few minutes; GitHub did not say when'
 
 
-def check_gh_rate_limit(error):
+GH_BACKOFF = (30, 60, 120, 240)
+GH_RETRY_BUDGET = 600
+# Tests replace this; CLOSEOUT_GH_SLEEP_SCALE=0 skips real waiting in a child process.
+SLEEP = time.sleep
+
+
+def gh_rate_limit(error):
+    """Return (kind, wait text, headers) for a gh rate-limit refusal, else None.
+    kind is 'burst' when retrying can help, 'quota' when only the reset helps."""
     if error.cmd[0] != 'gh':
-        return
+        return None
     stderr = os.fsdecode(error.stderr or b'')
     if not re.search(r'\brate limit(?: already)? exceeded\b|\bexceeded (?:the |a |your )?'
                      r'(?:(?:primary|secondary|API) )?rate limit\b', stderr, re.I):
-        return
+        return None
     response = os.fsdecode(error.stdout or b'') + '\n' + stderr
     headers = {name.lower(): int(value) for name, value in re.findall(
         r'^(retry-after|x-ratelimit-(?:reset|remaining)):[ \t]*([0-9]{1,12})[ \t\r]*$', response, re.I | re.M)}
     exhausted = headers.get('x-ratelimit-remaining') == 0
+    stated = re.search(r'\brate limit resets? at \d{4}-\d\d-\d\dT', stderr, re.I)
     if re.search(r'\bsecondary rate limit\b', stderr, re.I):
         limit = 'secondary rate limit'
     elif exhausted or re.search(r'\bprimary rate limit\b', stderr, re.I):
         limit = 'primary rate limit'
     else:
         limit = 'API rate limit'
+    # The hourly quota is spent only when GitHub says so; a bare "API rate limit
+    # exceeded" with quota left is the short-burst limit.
+    quota = limit == 'primary rate limit' or bool(stated)
     api = ' GraphQL' if re.search(r'\bGraphQL:', stderr, re.I) else ''
     wait = rate_limit_wait(stderr, headers, exhausted or limit == 'primary rate limit')
-    command = shlex.join([sys.executable, *sys.argv])
-    raise ValueError(f'GitHub{api} {limit} exceeded; {wait}. Then rerun: {command}') from error
+    return ('quota' if quota else 'burst'), f'GitHub{api} {limit} exceeded; {wait}.', headers
+
+
+def check_gh_rate_limit(error):
+    found = gh_rate_limit(error)
+    if found:
+        command = shlex.join([sys.executable, *sys.argv])
+        raise ValueError(f'{found[1]} Then rerun: {command}') from error
+
+
+def burst_delay(error, attempt, spent):
+    """Seconds to wait before retrying a burst refusal, or None to refuse."""
+    found = gh_rate_limit(error)
+    if not found or found[0] != 'burst' or attempt >= len(GH_BACKOFF):
+        return None
+    headers = found[2]
+    if 'retry-after' in headers:
+        delay = headers['retry-after']
+    elif 'x-ratelimit-reset' in headers and headers.get('x-ratelimit-remaining') != 0:
+        delay = headers['x-ratelimit-reset'] - time.time()
+        delay = delay if 0 < delay <= GH_RETRY_BUDGET else GH_BACKOFF[attempt]
+    else:
+        delay = GH_BACKOFF[attempt]
+    delay = max(delay, 1)
+    return delay if spent + delay <= GH_RETRY_BUDGET else None
+
+
+def gh_retry(call, args):
+    """Call a gh command, waiting out the short-burst rate limit for a bounded time."""
+    spent = 0
+    for attempt in range(len(GH_BACKOFF) + 1):
+        try:
+            return call()
+        except subprocess.CalledProcessError as error:
+            delay = burst_delay(error, attempt, spent) if args[0] == 'gh' else None
+            if delay is None:
+                check_gh_rate_limit(error)
+                raise
+            spent += delay
+            print(f'GitHub burst rate limit; retrying in {delay:g}s ({spent:g}s of {GH_RETRY_BUDGET}s)',
+                  file=sys.stderr, flush=True)
+            SLEEP(delay * float(os.environ.get('CLOSEOUT_GH_SLEEP_SCALE', '1')))
 
 
 def output(*args, cwd=None):
-    try:
-        data = subprocess.check_output(args, cwd=command_dir(args, cwd), stderr=subprocess.PIPE)
-    except subprocess.CalledProcessError as error:
-        check_gh_rate_limit(error)
-        raise
+    data = gh_retry(lambda: subprocess.check_output(args, cwd=command_dir(args, cwd), stderr=subprocess.PIPE), args)
     return os.fsdecode(data).removesuffix('\n')
 
 
@@ -1582,16 +1630,18 @@ def submit(a, *args, cwd=None):
         return output(*args, cwd=cwd)
     # Serialize only submission. A gate, network wait or installer must not
     # prevent chat from saving a stop against the next operation.
-    with ask.checkout_lock():
-        instruct.check_stops(a.tickets)
-        child = subprocess.Popen(args, cwd=command_dir(args, cwd), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    with child:
-        stdout, stderr = child.communicate()
-        if child.returncode:
-            error = subprocess.CalledProcessError(child.returncode, args, stdout, stderr)
-            check_gh_rate_limit(error)
-            raise error
-        return os.fsdecode(stdout).removesuffix('\n')
+
+    def attempt():
+        with ask.checkout_lock():
+            instruct.check_stops(a.tickets)
+            child = subprocess.Popen(args, cwd=command_dir(args, cwd),
+                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        with child:
+            stdout, stderr = child.communicate()
+            if child.returncode:
+                raise subprocess.CalledProcessError(child.returncode, args, stdout, stderr)
+            return os.fsdecode(stdout).removesuffix('\n')
+    return gh_retry(attempt, args)
 
 
 def push_pictures(a, pin, files):
