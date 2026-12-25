@@ -635,6 +635,10 @@ def available_model(ticket, requested, *, prefer=None, harness=None, retry_build
     return fallback.choose(ticket, fallback.catalog(harnesses), marks, requested, harness=harness, prefer=prefer)
 
 
+def valid_agy_spec(entry):
+    return isinstance(entry, str) and entry.startswith('agy:') and fallback.valid(entry)
+
+
 def launch_worker(name, ticket, round_number, packet, *, scratch):
     if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9.-]*', ticket) or round_number < 1:
         raise ValueError('worker requires a valid ticket and positive round')
@@ -672,7 +676,22 @@ def launch_worker(name, ticket, round_number, packet, *, scratch):
     if not fallback.valid(selected) or fallback.parse(selected) != (harness, model):
         raise ValueError(f'{name}: invalid {harness} model {model!r}')
     marks = fallback.limits()
-    if selected in marks:
+    own = fm['x-house'].get('fallback')
+    if own is not None:
+        # A worker that lists its own fallback (the runner's seven) never uses the factory's list,
+        # which carries Codex; sk-0kq.12. Only agy entries are accepted.
+        if (not isinstance(own, list) or not own
+                or any(not valid_agy_spec(entry) for entry in own)):
+            raise ValueError(f'{name}: x-house.fallback must be a list of agy:<model> entries')
+        if selected in marks:
+            listed = fallback.catalog(['agy'])
+            options = [entry for entry in own if entry in listed and entry not in marks]
+            if not options:
+                raise ValueError(f'{name}: {selected} and every agy fallback ({", ".join(own)}) are limited or '
+                                 f'unlisted; not falling back to another harness. Wait for a reset or ask Ryan')
+            selected = options[0]
+            harness, model = fallback.parse(selected)
+    elif selected in marks:
         rules = fallback.house()
         prefer = rules['complex_fallback'] if selected == rules['complex'] else None
         entries = rules['fallback'] + ([prefer] if prefer else [])

@@ -2,11 +2,15 @@
 description: Review a build or a design round.
 workerRole: review
 harness:
-  type: pi
-  model: anthropic/claude-opus-5-5
+  type: claude
+  model: claude-opus-5-5
   reasoningLevel: high
 x-house:
   timeoutSeconds: 1800
+  fallback:
+    - agy:gemini-4-neon-high
+    - agy:gemini-4-carbon-high
+    - agy:gemini-4-hydrogen-high
 ---
 Review the packet's ticket, brief, report, diff against base, gate receipt, any failure log, and round. Use `code-review`; use `ux-critique` for a visible change. Do not edit the branch or take any owner gate.
 

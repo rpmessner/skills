@@ -2,11 +2,15 @@
 description: Investigate a runner hold.
 workerRole: custom
 harness:
-  type: pi
-  model: anthropic/claude-opus-5-5
+  type: claude
+  model: claude-opus-5-5
   reasoningLevel: high
 x-house:
   timeoutSeconds: 1800
+  fallback:
+    - agy:gemini-4-neon-high
+    - agy:gemini-4-carbon-high
+    - agy:gemini-4-hydrogen-high
 ---
 Investigate the packet's loop record and hold. Treat the stopped terminal's last screen as evidence only. Find a permitted resume state, file a question or step for the owner, or report abandonment only with the owner's answer. Do not release the hold yourself.
 
