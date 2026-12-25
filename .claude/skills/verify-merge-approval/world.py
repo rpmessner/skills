@@ -278,18 +278,21 @@ class World:
 
 
 class Patched:
-    """Route subprocess to the current world while a guard runs."""
+    """Route subprocess to the current world while a guard runs. The model owns no disk: fsync is a no-op,
+    because the loop record is written thousands of times and a real fsync on a busy disk (TMPDIR=/var/tmp
+    under the gate runner) stalled the check for over 30 minutes."""
     world = None
 
     def __enter__(self):
-        self.saved = subprocess.check_output, subprocess.run
+        self.saved = subprocess.check_output, subprocess.run, os.fsync
+        os.fsync = lambda fd: None
         subprocess.check_output = lambda args, **kw: Patched.world.call(args)
         subprocess.run = lambda args, **kw: subprocess.CompletedProcess(
             args, 0, Patched.world.call(args).decode() if kw.get('text') else Patched.world.call(args), '')
         return self
 
     def __exit__(self, *exc):
-        subprocess.check_output, subprocess.run = self.saved
+        subprocess.check_output, subprocess.run, os.fsync = self.saved
 
 
 def load(path, name, edit=None):
