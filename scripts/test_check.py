@@ -162,6 +162,18 @@ from = ["example:{name}"]
         result = self.check()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_repo_factory_file_accepts_runner_mode(self):
+        self.sources_present()
+        for mode, ok in (('drive', True), ('watch', True), ('chase', False)):
+            with self.subTest(mode=mode):
+                self.repo_file.write_text(REPO_FILE.replace('x-house:\n', f'x-house:\n  runner: {mode}\n'))
+                result = self.check()
+                if ok:
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                else:
+                    self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                    self.assertIn('x-house.runner must be watch or drive', result.stdout)
+
     def test_repo_factory_file_must_name_skills(self):
         self.sources_present()
         self.repo_file.write_text(REPO_FILE.replace('name: skills', 'name: docket'))

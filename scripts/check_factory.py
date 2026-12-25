@@ -63,7 +63,8 @@ IMPORT_SELECTORS = frozenset({
 IMPORT_KEYS = frozenset({"source", "path", "bundles"}) | IMPORT_SELECTORS
 IMPORT_SOURCE_KEYS = frozenset({"owner", "repo", "codeForge", "ref"})
 SELECTOR_KEYS = frozenset({"include", "exclude"})
-HOUSE_REPO_FILE_KEYS = frozenset({"repo", "differences"})
+HOUSE_REPO_FILE_KEYS = frozenset({"repo", "differences", "runner"})
+RUNNER_MODES = ("watch", "drive")  # factory-runner decision 35; a missing key means watch
 HOUSE_REPO_KEYS = frozenset({"owner", "name"})
 DIFFERENCE_KEYS = frozenset({"stage", "note"})
 SOURCE_SHORTHAND_RE = re.compile(r"^\s*([^\s:@/]+\s*:\s*)?[^@/:\s][^@:]*/[^@/:]+(@[^@]+)?$")
@@ -1023,6 +1024,8 @@ def check_repo_file(path, factory_dir):
         errors.append(f"{label}: x-house mapping is required (repo and differences)")
         return data, errors
     _check_unknown_keys(house, HOUSE_REPO_FILE_KEYS, f"{path}: x-house", errors)
+    if "runner" in house and house["runner"] not in RUNNER_MODES:
+        errors.append(f"{label}: x-house.runner must be watch or drive")
     repo = house.get("repo")
     if not isinstance(repo, dict) or not all(_nonempty(repo.get(k)) for k in HOUSE_REPO_KEYS):
         errors.append(f"{label}: x-house.repo needs owner and name")
