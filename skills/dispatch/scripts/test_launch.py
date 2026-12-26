@@ -241,6 +241,13 @@ elif name == 'docket' and args[0] == 'show' and args[2:] == ['--json']:
                           visual='specified' if specified else 'yes' if labels else 'no',
                           visual_quote='Align left.\\nKeep it blue.' if specified else None,
                           go=None, blocked_by=['demo-2'], **({'stage': stages[args[1]]} if args[1] in stages else {}))))
+elif name == 'docket' and args[:2] == ['repo', 'rules']:
+    # docket's settings answer. Unset RULES is a docket from before settings.
+    if 'RULES' not in os.environ:
+        print("error: unknown command 'repo'", file=sys.stderr)
+        sys.exit(2)
+    print(os.environ['RULES'])
+    sys.exit(int(os.getenv('RULES_EXIT', '0')))
 elif name == 'docket' and args == ['slot', '--help']:
     if os.getenv('FAIL_RELEASE_PROBE') and Path('self-slot-taken').exists():
         sys.exit(1)
@@ -2688,6 +2695,63 @@ else:
                 if 'Approved:' in section:
                     self.assertIn('TICKET QUESTION PROPOSAL OPTION', error)
         self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
+
+    def design_rules(self, value, applies):
+        """docket's settings answer for demo-1 with only the design stage in it."""
+        row = dict(stage='design', applies=applies, why=dict(setting='design', value=value, risks=[]))
+        return json.dumps(dict(version=1, project_type='personal', ticket='demo-1', pull=None, answer=dict(
+            start='epic_mark', start_why=dict(setting='go', value='epics cover their tickets', risks=[]),
+            design_pick=None, approval=dict(owner_needed=True, because=[], review_needed=True, without_owner=None),
+            stages=[row])))
+
+    def skipped_design_events(self):
+        return [e for e in self.logged() if e['kind'] == 'event' and e['event'] == 'skipped']
+
+    def visible_needs_design(self, rules=None):
+        self.prepare()
+        self.fill()
+        self.env.update(READY=json.dumps([dict(id='demo-1', pickup='needs_design', why='missing')]))
+        self.env.pop('RULES', None)
+        if rules is not None:
+            self.env['RULES'] = rules
+
+    def test_design_never_skips_the_design_round_for_a_visible_ticket(self):
+        self.visible_needs_design(self.design_rules('never', False))
+        self.assertEqual(self.cli('start', 'demo-1'), 't9')
+        self.assertTrue(any(c[:2] == ['hc', 'run'] for c in self.calls))
+        self.assertNotEqual(self.docket_stage(), 'design')
+        event, = self.skipped_design_events()
+        self.assertEqual((event['skipped'], event['setting'], event['value'], event['reason']),
+                         ('design', 'design', 'never', 'skipped by settings'))
+        self.assertEqual(event['evidence'], 'docket repo rules demo-1')
+
+    def test_design_risky_skips_only_when_docket_says_the_change_is_not_risky(self):
+        self.visible_needs_design(self.design_rules('risky', True))
+        self.cli('start', 'demo-1', code=2)
+        self.assertEqual(self.skipped_design_events(), [])
+        self.env['RULES'] = self.design_rules('risky', False)
+        self.assertEqual(self.cli('start', 'demo-1'), 't9')
+        self.assertEqual([e['value'] for e in self.skipped_design_events()], ['risky'])
+
+    def test_design_that_applies_still_requires_the_pictured_pick(self):
+        self.visible_needs_design(self.design_rules('always', True))
+        error = self.cli('start', 'demo-1', code=2)
+        self.assertIn('needs design approval', error)
+        self.assertEqual(self.skipped_design_events(), [])
+
+    def test_unreadable_design_answer_fails_closed_to_applies(self):
+        malformed = json.dumps(dict(version=1, answer=dict(stages=[
+            dict(stage='design', applies='no', why=dict(setting='design', value='never'))])))
+        self.visible_needs_design()
+        for rules in (None, 'not json', '{"version":1,"answer":null}', malformed):
+            with self.subTest(rules=rules):
+                self.env.pop('RULES', None)
+                if rules is not None:
+                    self.env['RULES'] = rules
+                error = self.cli('start', 'demo-1', code=2)
+                self.assertIn('needs design approval', error)
+                self.assertEqual(self.skipped_design_events(), [])
+                self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
 
     def test_design_approval(self):
         self.prepare()
