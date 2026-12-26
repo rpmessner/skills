@@ -4911,6 +4911,8 @@ class FactoryStageTest(CloseoutTest):
             self.assertEqual(start.get('event'), 'check-start', rows)
             self.assertEqual(result['kind'], 'check', rows)
             self.assertEqual((start['check'], start['head']), (result['check'], result['head']))
+            # Stage logs are committed records: no worktree, home or /var/tmp path in any evidence.
+            self.assertFalse([word for word in start['evidence'].split() if word.startswith(('/', '~'))], start)
 
     def test_gate_writes_the_start_before_the_run(self):
         self.prepare('--self')
@@ -4923,7 +4925,8 @@ class FactoryStageTest(CloseoutTest):
         fields = {key: start[key] for key in ('kind', 'event', 'stage', 'foreman', 'check', 'head')}
         self.assertEqual(fields, dict(kind='event', event='check-start', stage='build', foreman='t9',
                                       check='gate', head=head))
-        self.assertTrue(start['evidence'].startswith('gates started in '))
+        self.assertTrue(start['evidence'].startswith('gates started for '))
+        self.assertNotIn(str(self.root), start['evidence'])
         entries = self.stage_log()
         self.assertLess(entries.index(start), entries.index(self.checks()[0]))
 
@@ -4961,7 +4964,7 @@ class FactoryStageTest(CloseoutTest):
         head = self.git(self.tree, 'rev-parse', 'HEAD')
         # What a pass writes before its gate runs; the process is killed before any result row.
         subprocess.run([sys.executable, SCRIPT.with_name('loop_record.py'), 'event', 'x-1', 'check-start',
-                        '--check', 'gate', '--head', head, '--evidence', f'gates started in {self.tree}',
+                        '--check', 'gate', '--head', head, '--evidence', 'gates started for feat/x by t9',
                         '--foreman', 't9'], cwd=self.repo, env=self.env, check=True, capture_output=True)
         self.cli('gate', 'x-1', '--gate', 'true')
         self.assertEqual(len(self.starts()), 2)
