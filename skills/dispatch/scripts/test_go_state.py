@@ -39,7 +39,7 @@ class GoStateTest(unittest.TestCase):
                    reviewed=(), limits=None, preparations=(), capacity=None, read_grants=False,
                    report_time=None, report_name='report-r2.md', review_files=(), publishing=(),
                    live_builds=(), live_report_times=None, loop_addresses=None, hc_failure=None,
-                   instructions=(), home_paths=False):
+                   instructions=(), home_paths=False, tmp_warn='2'):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         subprocess.run(['git', 'init', '-q', temp.name], check=True)
@@ -217,12 +217,20 @@ else:
             text = limits if isinstance(limits, str) else json.dumps(limits)
             (state / 'limited.json').write_text(text)
         command = [sys.executable, str(SCRIPT)] + (['--grants'] if read_grants else [])
+        # A fraction above 1 never warns, so the host's /tmp fill level can't change the board.
         result = subprocess.run(command, capture_output=True, text=True,
                                 cwd=temp.name, env={**env, 'PATH': temp.name, 'HOME': temp.name,
                                                     'XDG_DATA_HOME': temp.name,
                                                     'XDG_STATE_HOME': str(root / 'state'),
-                                                    'XDG_CONFIG_HOME': str(root / 'config')})
+                                                    'XDG_CONFIG_HOME': str(root / 'config'),
+                                                    'GO_STATE_TMP_WARN_FRACTION': tmp_warn})
         return result, (json.loads(result.stdout) if result.stdout else None)
+
+    def test_subprocess_warning_reaches_the_report_when_the_threshold_is_forced(self):
+        result, out = self.run_script([], tmp_warn='0')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(out['board'], 'work')
+        self.assertEqual(out['tmp_pressure']['path'], '/tmp')
 
     def test_session_scope(self):
         repo = dict(role='coordinator')
@@ -717,7 +725,7 @@ else:
             f'    print(json.dumps({{"path": "{root}/builds/" + sys.argv[4] + "/loop.md"}}))\n'
             'else: sys.exit(2)\n')
         docket.chmod(0o755)
-        env = dict(os.environ, PATH=f'{root}:{os.environ["PATH"]}')
+        env = dict(os.environ, PATH=f'{root}:{os.environ["PATH"]}', GO_STATE_TMP_WARN_FRACTION='2')
         env.pop('HC_TERMINAL_ID', None)
         result = subprocess.run([sys.executable, SCRIPT], cwd=root, env=env,
                                 capture_output=True, text=True, timeout=10)
