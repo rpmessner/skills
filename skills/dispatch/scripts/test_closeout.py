@@ -2317,7 +2317,7 @@ No'''
             board = dict(board='empty', stale_holds=[], finished_epics=[], go_outside_queue=[],
                          needs_design=[], needs_attention=[], skipped_builds=[],
                          unreported=[{'id': 'x-1', 'report': str(report)}])
-            env = dict(self.env, BOARD_TEST='1', STALLED=json.dumps(board))
+            env = dict(self.env, BOARD_TEST='1', STALLED=json.dumps(board), GO_STATE_TMP_WARN_FRACTION='2')
             env.pop('HC_TERMINAL_ID')
             result = subprocess.run([sys.executable, SCRIPT.with_name('go-state.py')], cwd=self.repo,
                                     env=env, capture_output=True, text=True)
@@ -2348,7 +2348,7 @@ No'''
         board = dict(board='empty', stale_holds=[], finished_epics=[], go_outside_queue=[], needs_design=[],
                      needs_attention=[], skipped_builds=[], unreported=[{'id': 'x-1'}, {'id': 'x-2'}])
         self.env.pop('HC_TERMINAL_ID', None)
-        self.env.update(BOARD_TEST='1', STALLED=json.dumps(board))
+        self.env.update(BOARD_TEST='1', STALLED=json.dumps(board), GO_STATE_TMP_WARN_FRACTION='2')
         script = SCRIPT.with_name('go-state.py')
         gate = f'cd "$HOME/demo"; {sys.executable} {script} > "$HOME/result" || test $? = 4; exit 9'
         self.cli(*PUBLISH, '--gate', gate, code=1)
