@@ -5338,6 +5338,33 @@ else:
         self.assertEqual(entry, dict(kind='check', check='review', head=head, result='findings',
                                      stage='review', foreman='t76', evidence='~/ticket repo/builds/demo-1/brief-r2.md'))
 
+    def test_review_start_in_review_at_the_same_head_records_nothing(self):
+        self.live_build('idle')
+        self.cli('review-start', 'demo-1')
+        before = self.loop.read_bytes()
+        self.cli('review-start', 'demo-1')
+        self.assertEqual(self.loop.read_bytes(), before)
+
+    def test_review_start_in_review_after_a_fix_commit_records_review_at_the_new_head(self):
+        # Takeover of a sent-back fix: stage logged to review, fix committed, then review-start.
+        self.live_build('idle')
+        self.cli('review-start', 'demo-1')
+        old = self.git('rev-parse', 'HEAD', cwd=self.tree)
+        (self.tree/'fix.txt').write_text('fix')
+        self.git('add', 'fix.txt', cwd=self.tree)
+        self.git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-m', 'fix', cwd=self.tree)
+        new = self.git('rev-parse', 'HEAD', cwd=self.tree)
+        self.assertNotEqual(old, new)
+        self.cli('review-start', 'demo-1')
+        self.assertEqual(self.stages()[-3:], [('build', 'review', 'allowed'), ('review', 'correct', 'allowed'),
+                                              ('correct', 'review', 'allowed')])
+        last = [e for e in self.logged() if e['kind'] == 'stage'][-1]
+        self.assertEqual((last['reason'], last['evidence']), ('coordinator started review', f'branch HEAD {new}'))
+        self.assertEqual(self.docket_stage(), 'review')
+        before = self.loop.read_bytes()
+        self.cli('review-start', 'demo-1')
+        self.assertEqual(self.loop.read_bytes(), before)
+
     def test_sent_back_round_returns_from_review_to_build(self):
         self.live_build('idle')
         head = self.git('rev-parse', 'HEAD', cwd=self.tree)

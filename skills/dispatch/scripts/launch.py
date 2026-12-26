@@ -729,6 +729,8 @@ FACTORY_STEPS = {
     ('review-start', 'publish'): ('review',),
     ('review-start', 'merge-approval'): ('review',),
     ('review-start', 'integrate'): ('review',),
+    # Already in review with the branch head moved (a sent-back fix): close that review, then start it at the new head.
+    ('review-start', 'review'): ('correct', 'review'),
     ('after-pick round', 'design'): ('build',),
     # The coordinator reviews a report before it sends findings, so a round closes that review.
     ('round', 'build'): ('review', 'correct'),
@@ -3109,12 +3111,27 @@ def launch_error(record, exc):
     return 1
 
 
+def _review_head(entries):
+    """The branch head the current review stage was started or recorded at, if the log says."""
+    for entry in reversed(entries):
+        if entry.get('kind') == 'check' and entry.get('check') == 'review':
+            return entry.get('head')
+        if entry.get('kind') != 'stage':
+            continue
+        if entry['to'] != 'review':
+            return None
+        match = re.fullmatch(r'branch HEAD ([0-9a-f]{40})', entry.get('evidence', ''))
+        return entry.get('head') or (match[1] if match else None)
+    return None
+
+
 def review_start(ticket):
     loop = document(ticket, 'loop')
     text = loop.read_text()
-    current = loop_record.current_stage(loop_record.parse_stage_log(text))
-    if current in (None, 'review'):
-        return  # Legacy build with no stage log, or review already started.
+    entries = loop_record.parse_stage_log(text)
+    current = loop_record.current_stage(entries)
+    if current is None:
+        return  # Legacy build with no stage log.
     if not _steps_after('review-start', current):
         raise ValueError(f'{ticket}: cannot start review from {current}')
     fields = loop_record.read(ticket, text)
@@ -3123,6 +3140,8 @@ def review_start(ticket):
     if not tree.is_dir() or tree.resolve() != tree:
         raise ValueError(f'inspect missing or invalid worktree: {tree}')
     head = check_tree(tree, fields['Branch'])
+    if current == 'review' and head == _review_head(entries):
+        return  # Review already started at this head.
     factory_step(ticket, 'review-start', reason='coordinator started review', evidence=f'branch HEAD {head}',
                  head=head)
 
