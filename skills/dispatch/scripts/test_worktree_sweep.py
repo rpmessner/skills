@@ -1,15 +1,10 @@
-import fcntl
 import json
 import os
-import sqlite3
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
-
-import test_closeout
-import test_launch
 
 
 SCRIPT = Path(__file__).with_name('worktree_sweep.py')
@@ -65,8 +60,8 @@ else:
     def git(self, *args, cwd=None):
         return subprocess.check_output(['git', '-C', cwd or self.repo, *args], env=self.env, text=True).strip()
 
-    def tree(self, name, *, legacy=False):
-        path = (self.root if legacy else self.container) / name
+    def tree(self, name):
+        path = self.container / name
         self.git('worktree', 'add', '-qb', name.replace(' ', '-'), path)
         return path
 
@@ -116,7 +111,7 @@ else:
         ignored = self.tree('ignored')
         (self.repo / '.git/info/exclude').write_text('ignored-file\n')
         (ignored / 'ignored-file').touch()
-        unpublished = self.tree('unpublished', legacy=True)
+        unpublished = self.tree('unpublished')
         self.git('commit', '-qm', 'local work', '--allow-empty', cwd=unpublished)
         (unpublished / '.pi').mkdir()
         (unpublished / '.pi/session.json').touch()
@@ -135,7 +130,7 @@ else:
         self.git('update-index', '--assume-unchanged', 'tracked', cwd=hidden)
         (hidden / 'tracked').write_text('not shown in status\n')
 
-        result = self.sweep('--apply', '--move')
+        result = self.sweep('--apply')
         for path, reason in ((self.repo, 'main checkout'), (dirty, 'uncommitted changes'),
                              (untracked, 'untracked or ignored files'), (ignored, 'untracked or ignored files'),
                              (unpublished, 'commits not on any remote branch'),
@@ -145,7 +140,7 @@ else:
                 self.assertIn(f'kept {path}: {reason}', result)
                 self.assertTrue(path.exists())
         self.assertEqual(self.git('rev-parse', 'refs/heads/unpublished'), self.git('rev-parse', 'HEAD', cwd=unpublished))
-        self.assertIn('Summary: remove=0 move=0 keep=9', result)
+        self.assertIn('Summary: remove=0 keep=9', result)
 
     def test_preview_groups_entries_behind_untracked_keep(self):
         tree = self.tree('leftovers')
@@ -275,58 +270,13 @@ else:
         self.assertIn(f'kept {cargo}: untracked or ignored files', self.sweep('--apply'))
         self.assertTrue((cargo / 'target/output').exists())
 
-    def test_migration_preserves_disposable_files(self):
-        tree = self.tree('legacy-with-runtime', legacy=True)
+    def test_published_unmerged_worktree_is_kept(self):
+        tree = self.tree('published')
         self.git('commit', '-qm', 'published work', '--allow-empty', cwd=tree)
-        self.git('update-ref', 'refs/remotes/origin/legacy-with-runtime', self.git('rev-parse', 'HEAD', cwd=tree))
-        (tree / '.pi').mkdir()
-        (tree / '.pi/session.json').write_text('runtime')
-        target = self.container / tree.name
-        self.assertIn(f'moved {tree} -> {target}', self.sweep('--apply', '--move'))
-        self.assertEqual((target / '.pi/session.json').read_text(), 'runtime')
-
-    def test_move_requires_apply_and_rewrites_the_recorded_sibling(self):
-        legacy = self.tree('legacy build', legacy=True)
-        recorded = self.tree('recorded', legacy=True)
-        for tree in (legacy, recorded):
-            self.git('commit', '-qm', 'published work', '--allow-empty', cwd=tree)
-            self.git('update-ref', 'refs/remotes/origin/' + tree.name.replace(' ', '-'), self.git('rev-parse', 'HEAD', cwd=tree))
-        loop = self.repo / 'builds/fixture-1/loop.md'
-        loop.parent.mkdir(parents=True)
-        loop.write_text(f'- Worktree: {recorded}\n')
-
-        preview = self.sweep()
-        target = self.container / legacy.name
-        self.assertIn(f'would move {legacy} -> {target}', preview)
-        self.assertIn(f'kept {recorded}: named by an open loop record', preview)
-        self.assertIn('Summary: remove=0 move=1 keep=2', preview)
-        for options in (('--move',), ('--apply',)):
-            self.sweep(*options)
-            self.assertTrue(legacy.is_dir())
-            self.assertFalse(target.exists())
-        self.assertIn(f'moved {legacy} -> {target}', self.sweep('--move', '--apply'))
-        self.assertTrue(target.is_dir())
-        self.assertFalse(legacy.exists())
-        self.assertFalse(recorded.exists())
-        moved = self.container / recorded.name
-        self.assertIn(f'worktree {moved}', self.git('worktree', 'list', '--porcelain'))
-        self.assertEqual(loop.read_text(), f'- Worktree: {moved}\n- Moved from: {recorded}\n')
-        self.assertEqual(self.git('branch', '--show-current', cwd=target), 'legacy-build')
-
-    def test_move_previews_rewrites_for_an_open_loop(self):
-        tree = self.tree('open-build', legacy=True)
-        self.git('commit', '-qm', 'published work', '--allow-empty', cwd=tree)
-        self.git('update-ref', 'refs/remotes/origin/open-build', self.git('rev-parse', 'HEAD', cwd=tree))
-        loop = self.repo / 'builds/open-build/loop.md'
-        loop.parent.mkdir(parents=True)
-        original = f'- Worktree: {tree}\n- Stage log: {{"kind":"stage","to":"prepare"}}\n'
-        loop.write_text(original)
-
-        preview = self.sweep('--move')
-        self.assertIn(f'would move {tree} -> {self.container / tree.name}', preview)
-        self.assertIn(f'would rewrite {loop}', preview)
-        self.assertEqual(loop.read_text(), original)
+        self.git('update-ref', 'refs/remotes/origin/published', self.git('rev-parse', 'HEAD', cwd=tree))
+        self.assertIn(f'kept {tree}: not merged into the remote base', self.sweep('--apply'))
         self.assertTrue(tree.is_dir())
+        self.assertIn('published', self.git('branch', '--list', 'published'))
 
     def test_prunes_missing_registration_without_deleting_its_branch(self):
         tree = self.tree('missing')
@@ -353,172 +303,24 @@ else:
         self.git('init', '-qb', 'main', tickets, cwd=self.root)
         (tickets / 'docket.toml').touch()
         self.env['DOCKET_BRANCH'] = json.dumps(dict(default_branch='main', work_branch='work', code_repo=str(code)))
-        recorded = self.tree('recorded', legacy=True)
+        recorded = self.tree('recorded')
         self.git('commit', '-qm', 'not landed', '--allow-empty', cwd=recorded)
         self.git('update-ref', 'refs/remotes/origin/recorded', self.git('rev-parse', 'HEAD', cwd=recorded))
         loop = tickets / 'builds/fixture-1/loop.md'
         loop.parent.mkdir(parents=True)
-        loop.write_text(f'- Worktree: {recorded}\n')
+        original = f'- Worktree: {recorded}\n'
+        loop.write_text(original)
 
         self.repo = tickets
-        result = self.sweep('--apply', '--move')
+        result = self.sweep('--apply')
         self.assertIn(f'removed {tree}', result)
-        moved = self.container / recorded.name
-        self.assertIn(f'moved {recorded} -> {moved}', result)
+        self.assertIn(f'kept {recorded}: named by an open loop record', result)
         self.assertFalse(tree.exists())
-        self.assertTrue(moved.exists())
-        self.assertIn(f'- Worktree: {moved}\n', loop.read_text())
-
-    def test_external_record_is_previewed_but_not_rewritten(self):
-        tree = self.tree('external', legacy=True)
-        self.git('commit', '-qm', 'published work', '--allow-empty', cwd=tree)
-        self.git('update-ref', 'refs/remotes/origin/external', self.git('rev-parse', 'HEAD', cwd=tree))
-        tickets = self.root / 'tickets'
-        loop = tickets / 'builds/fixture-1/loop.md'
-        loop.parent.mkdir(parents=True)
-        original = f'- Worktree: {tree}\n'
-        loop.write_text(original)
-        config = Path(self.env['XDG_CONFIG_HOME']) / 'docket/config.toml'
-        config.parent.mkdir(parents=True)
-        config.write_text(f'repos = [{json.dumps(str(tickets))}]\n')
-
-        preview = self.sweep('--move')
-        self.assertIn(f'would move {tree}', preview)
-        self.assertIn(f'would rewrite {loop} (read-only checkout)', preview)
-        result = self.sweep('--apply', '--move')
-        self.assertIn(f'kept {tree}: record outside the supplied checkout: {loop}', result)
-        self.assertTrue(tree.is_dir())
+        self.assertTrue(recorded.is_dir())
         self.assertEqual(loop.read_text(), original)
-
-    def test_recorded_move_refuses_a_live_foreground_or_locked_loop(self):
-        tree = self.tree('busy', legacy=True)
-        loop = self.repo / 'builds/busy/loop.md'
-        loop.parent.mkdir(parents=True)
-        original = f'- Worktree: {tree}\n'
-        loop.write_text(original)
-        self.env['HC_LIST'] = json.dumps([
-            dict(address='t2', state='live', cwd=str(self.repo), foreground={'cwd': str(tree / 'sub')}),
-        ])
-        self.assertIn(f'kept {tree}: live Herdr terminal t2', self.sweep('--apply', '--move'))
-        self.env['HC_LIST'] = '[]'
-        with loop.open('r+') as record:
-            fcntl.flock(record, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            self.assertIn(f'kept {tree}: loop record is locked', self.sweep('--apply', '--move'))
-        self.assertEqual(loop.read_text(), original)
-        self.assertTrue(tree.is_dir())
-        self.assertFalse((self.container / tree.name).exists())
-
-    def test_keeps_recorded_worktree_with_an_agy_conversation(self):
-        tree = self.tree('agy-build', legacy=True)
-        loop = self.repo / 'builds/agy-build/loop.md'
-        loop.parent.mkdir(parents=True)
-        loop.write_text(f'- Worktree: {tree}\n- Harness: agy\n')
-        db = self.root / '.gemini/antigravity-cli/conversation_summaries.db'
-        db.parent.mkdir(parents=True)
-        with sqlite3.connect(str(db)) as conn:
-            conn.execute('CREATE TABLE conversation_summaries (workspace_uris TEXT, parent_conversation_id TEXT)')
-            conn.execute('INSERT INTO conversation_summaries VALUES (?, ?)', (json.dumps([tree.as_uri()]), ''))
-        conn.close()
-
-        for options in (('--move',), ('--apply', '--move')):
-            self.assertIn(f'kept {tree}: stored Agy conversation', self.sweep(*options))
-            self.assertTrue(tree.is_dir())
 
     def test_failed_terminal_listing_keeps_merged_worktree(self):
         tree = self.tree('merged')
         self.env['HC_LIST'] = 'invalid JSON'
         self.assertIn(f'kept {tree}: cannot verify Herdr terminals', self.sweep('--apply'))
         self.assertTrue(tree.exists())
-
-
-class MovedBuildTest(unittest.TestCase):
-    def fixture(self, klass):
-        fixture = klass()
-        self.addCleanup(fixture.doCleanups)
-        fixture.setUp()
-        return fixture
-
-    def test_resume_and_restart_use_the_moved_build(self):
-        f = self.fixture(test_launch.LaunchTest)
-        f.tree = f.root / 'legacy:demo-1'
-        moved = f.root / 'ticket repo-worktrees' / f.tree.name
-        f.failed_start(('--model', 'first/model', '--worktree', f.tree))
-        with f.brief.open('a') as brief:
-            print(f'Run from {f.tree}. Read `{f.tree}/notes`, not `{f.tree}-backup`.', file=brief)
-        f.git('update-ref', 'refs/remotes/origin/main', f.git('rev-parse', 'HEAD'))
-        f.git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
-        f.env.update(DOCKET_LOOP='1', PI_CODING_AGENT_SESSION_DIR=str(f.root / 'sessions'))
-        docket = f.root / 'docket'
-        docket.write_text(docket.read_text().replace("if os.getenv('CHECK_LOCK')", """if args == ['guard', 'paths', '--json']:
-    print('error: unknown command', file=sys.stderr)
-    sys.exit(2)
-if os.getenv('CHECK_LOCK')""", 1))
-        old_terminal = dict(address='t9', state='finished', name='demo-1-build', cwd=str(f.tree),
-                            labels={'ticket': 'demo-1'})
-        f.env['TERMINALS'] = json.dumps([old_terminal])
-        session_id = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
-        base = Path(f.env['PI_CODING_AGENT_SESSION_DIR'])
-        parent_folder = f'--{str(f.root).lstrip("/").replace("/", "-")}'
-        old_session = base / (parent_folder + '-legacy-demo-1--') / f'fixture_{session_id}.jsonl'
-        old_session.parent.mkdir(parents=True)
-        parent_session = old_session.with_name('parent_old-session.jsonl')
-        parent_session.write_text(json.dumps(dict(type='session', id='old-session', cwd=str(f.tree))) + '\n')
-        header = dict(type='session', id=session_id, cwd=str(f.tree), parentSession=str(parent_session))
-        message = '{"type":"message","id":"original"}\n'
-        old_session.write_text(json.dumps(header) + '\n' + message)
-        before = old_session.stat().st_mtime_ns
-        new_session = base / (parent_folder + '-ticket repo-worktrees-legacy-demo-1--') / old_session.name
-
-        preview = sweep_cli(self, f.repo, f.env, '--move')
-        self.assertIn(f'would rewrite {old_session} -> {new_session}', preview)
-        self.assertIn(f'would rewrite {f.brief}', preview)
-        sweep_cli(self, f.repo, f.env, '--apply', '--move')
-        self.assertFalse(old_session.exists())
-        self.assertEqual(new_session.stat().st_mtime_ns, before)
-        new_header, body = new_session.read_text().split('\n', 1)
-        new_parent = new_session.with_name(parent_session.name)
-        self.assertFalse(parent_session.exists())
-        self.assertEqual(json.loads(new_parent.read_text())['cwd'], str(moved))
-        self.assertEqual(json.loads(new_header), dict(header, cwd=str(moved), parentSession=str(new_parent)))
-        self.assertEqual(body, message)
-        brief = f.brief.read_text()
-        self.assertIn(f'- Worktree: {moved} on ', brief)
-        self.assertIn(f'Run from {moved}. Read `{moved}/notes`, not `{f.tree}-backup`.', brief)
-
-        f.env['GET'] = '{"state":"live","status":{"app":"pi","state":"idle"},"turn":0}'
-        self.assertEqual(f.cli('resume', 'demo-1'), 't10')
-        run, = [args for args in f.calls if args[:2] == ['hc', 'run']]
-        self.assertEqual(run[run.index('--cwd') + 1], str(moved))
-        self.assertEqual(run[run.index('--session') + 1], session_id)
-
-        f.log.write_text('')
-        del f.env['GET']
-        resumed = dict(old_terminal, address='t10', cwd=str(moved))
-        f.env.update(ADDRESS='t11', DETAILS=json.dumps({'t9': old_terminal, 't11':
-                     dict(state='live', status={'state': 'working'}, turn=0)}),
-                     TERMINALS=json.dumps([old_terminal, resumed]))
-        self.assertEqual(f.cli('restart', 'demo-1', '--model', 'second/model'), 't11')
-        run, = [args for args in f.calls if args[:2] == ['hc', 'run']]
-        self.assertEqual(run[run.index('--cwd') + 1], str(moved))
-
-    def test_retire_accepts_the_finished_terminal_at_its_exact_old_cwd(self):
-        f = self.fixture(test_closeout.CloseoutTest)
-        f.build_without_pr()
-        f.terminals[0]['state'] = 'finished'
-        scratch = dict(address='t4', name='test', state='finished', cwd=str(f.tree / 'sub'),
-                       labels={'ticket': 'x-1', 'scratch': '1'})
-        unrelated = dict(f.terminals[0], address='t3', cwd=str(f.tree / 'sub'))
-        f.terms.write_text(json.dumps([*f.terminals, unrelated, scratch]))
-        f.env['PI_CODING_AGENT_SESSION_DIR'] = str(f.root / 'sessions')
-        moved = f.root / 'demo-worktrees' / f.tree.name
-        self.assertIn(f'moved {f.tree} -> {moved}', sweep_cli(self, f.repo, f.env, '--apply', '--move'))
-        self.assertTrue(moved.is_dir())
-        f.terminals[0]['state'] = 'live'
-        f.terms.write_text(json.dumps([*f.terminals, unrelated, scratch]))
-        self.assertIn('cannot verify ownership of t1', f.cli(*test_closeout.RETIRE, code=2))
-        self.assertTrue(moved.is_dir())
-        f.terminals[0]['state'] = 'finished'
-        f.terms.write_text(json.dumps([*f.terminals, unrelated, scratch]))
-        self.assertIn('remove_terminals t1: ok removed t2 t1', f.cli(*test_closeout.RETIRE))
-        self.assertFalse(moved.exists())
-        self.assertEqual(json.loads(f.terms.read_text()), [unrelated])
