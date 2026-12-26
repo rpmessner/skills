@@ -1210,9 +1210,9 @@ def prepare(args, project, *, after_pick_granted=False, permit=None):
         if not args.model:
             fields['Model policy'] = 'complex' if args.complex else 'default'
     fields['Rule copy'], steps, unreadable = rule_copy(args.ticket, checkout)
-    record = custom_steps_record(steps, unreadable)
-    if record is not None:
-        fields['Custom steps'] = record
+    custom_record = custom_steps_record(steps, unreadable)
+    if custom_record is not None:
+        fields['Custom steps'] = custom_record
     loop.parent.mkdir(parents=True, exist_ok=True)
     keep_custom_steps(loop.parent, steps)
     with loop.open('r+' if previous is not None else 'x') as record:
