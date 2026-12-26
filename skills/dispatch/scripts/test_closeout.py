@@ -1192,9 +1192,10 @@ class CloseoutTest(unittest.TestCase):
         self.assertEqual((self.root/'body').read_bytes(), self.body.read_bytes())
         self.assertTrue((self.tree/'.pi/log').exists())
         self.assertTrue(nested.exists())
+        # gates() asks docket for the project's rules to decide whether to record the trial's tried paths.
         self.assertFalse(any(line.startswith('docket ') and not line.startswith(('docket doc path ', 'docket doc show loop ',
                                                                  'docket check --all', 'docket guard paths --json',
-                                                                 'docket show x-1 --json',
+                                                                 'docket show x-1 --json', 'docket repo rules x-1 --json',
                                                                  'docket hold --list --json', 'docket hold x-1 --reason '))
                              for line in self.calls.read_text().splitlines()))
 
