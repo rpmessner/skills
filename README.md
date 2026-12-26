@@ -1,6 +1,6 @@
 # House skills for Claude Code, Pi, agy and Codex
 
-A skill is a `SKILL.md` file that tells an agent how to do one job. Claude Code, Pi, agy and Codex all read the same set here. It combines original skills with work from Matt Pocock, Superpowers, pstack, and [other sources](THIRD_PARTY_NOTICES.md). Where two sources cover the same job, we pick one approach or combine them. [catalog.toml](catalog.toml) records the source commits and what we kept or left out.
+A skill is a `SKILL.md` file that tells an agent how to do one job. Claude Code, Pi and Codex read the same set here. agy reads it too but doesn't advertise the skills marked `disable-model-invocation: true` (see [Install](#install-the-skills)). It combines original skills with work from Matt Pocock, Superpowers, pstack, and [other sources](THIRD_PARTY_NOTICES.md). Where two sources cover the same job, we pick one approach or combine them. [catalog.toml](catalog.toml) records the source commits and what we kept or left out.
 
 [Find a skill](#find-a-skill) · [Install](#install-the-skills) · [Make a change](#add-or-change-a-skill) · [Sync upstream](#review-upstream-changes) · [Find a build](#find-a-build)
 
@@ -130,7 +130,7 @@ From the repo root, preview the links with Python 3:
 python scripts/link.py
 ```
 
-Claude Code reads `~/.claude/skills/`. Pi, agy and Codex read `~/.agents/skills/`. A fresh agy session listed the house skills from that folder, and Codex's use of it is from its documentation, not a probe. After checking the preview, add `--apply` to apply the links, then check the installed Docket contract and record launcher compatibility. If the check fails, the links stay installed and the command exits nonzero. The script skips real directories but replaces same-name symlinks. It also removes broken links and stale links into this checkout.
+Claude Code reads `~/.claude/skills/`. Pi, agy and Codex read `~/.agents/skills/`. agy leaves skills marked `disable-model-invocation: true` (26 of them, including `implement`, `tight-spec` and `to-tickets`) out of the list it advertises. It can still read one by path when told to. After checking the preview, add `--apply` to apply the links, then check the installed Docket contract and record launcher compatibility. If the check fails, the links stay installed and the command exits nonzero. The script skips real directories but replaces same-name symlinks. It also removes broken links and stale links into this checkout.
 
 Start a fresh session and ask the agent to use `flow` to pick a skill for a task. The links install instructions, not the tools they call. For example, `dispatch` needs Herdr. The optional [house-guard extension](pi/house-guard/) runs Claude Code's Bash hooks in pi, stops pi's edit and write tools from changing the docket owner's records, and requires separate setup. Dispatch also installs hook adapters in `pi/house-guard/` (`agy-hook.py`, `codex-hook.py`) into agy and Codex builds.
 
