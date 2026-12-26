@@ -66,6 +66,68 @@ exit 2
         self.assertIn(reason, self.sync(code=2))
         self.assertEqual(self.snapshot(), before)
 
+    def old_check_file(self, ticket='sk-a', name='gates.json', days=30):
+        path = self.repo/'builds'/ticket/name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('{}')
+        stamp = path.stat().st_mtime - days*86400
+        os.utime(path, (stamp, stamp))
+        return path
+
+    def stub_lookups(self, ticket='sk-a', *, fail=False):
+        root = self.repo.parent
+        if fail:
+            return
+        (root/'docket').write_text(f'''#!/bin/sh
+if [ "$*" = 'show {ticket} --json' ]; then
+  echo '{{"id":"{ticket}","status":"closed","closed":"2020-01-01"}}'; exit 0; fi
+if [ "$*" = 'branch --json' ]; then
+  echo "error: unknown command 'branch'. Did you mean 'docket graph'?" >&2; exit 2; fi
+exit 99
+''')
+        (root/'gh').write_text(f'''#!/bin/sh
+echo '[{{"headRefName":"feat/{ticket}-x","state":"MERGED","mergedAt":"2020-01-02T00:00:00Z"}}]'
+''')
+
+    def test_sync_excludes_check_results_without_touching_other_lines(self):
+        exclude = self.repo/'.git/info/exclude'
+        exclude.parent.mkdir(exist_ok=True)
+        exclude.write_text('mine\n')
+        gates = self.old_check_file(days=0)
+        self.old_check_file(name='gate-fail-2.log', days=0)
+        self.publish({'code': 'new'})
+        self.sync()
+        self.sync()
+        self.assertEqual(exclude.read_text().splitlines(),
+                         ['mine', 'builds/*/gates.json', 'builds/*/gate-fail-*.log'])
+        self.assertNotIn('builds', self.git(self.repo, 'status', '--short'))
+        self.assertTrue(gates.exists())
+
+    def test_sync_clears_old_check_files_of_finished_tickets(self):
+        old = self.old_check_file()
+        fresh = self.old_check_file('sk-b', days=1)
+        self.stub_lookups()
+        self.publish({'code': 'new'})
+        self.assertIn('cleared check files: 1 tickets', self.sync())
+        self.assertFalse(old.exists())
+        self.assertTrue(fresh.exists())
+
+    def test_dry_run_sync_clears_nothing(self):
+        old = self.old_check_file()
+        self.stub_lookups()
+        self.publish({'code': 'new'})
+        self.sync('--dry-run')
+        self.assertTrue(old.exists())
+        self.assertFalse((self.repo/'.git/info/exclude').exists() and
+                         'gates.json' in (self.repo/'.git/info/exclude').read_text())
+
+    def test_failed_lookup_keeps_files_and_sync_succeeds(self):
+        old = self.old_check_file()
+        self.stub_lookups(fail=True)
+        self.publish({'code': 'new'})
+        self.sync()
+        self.assertTrue(old.exists())
+
     def test_only_home_prefix_differences_drop(self):
         self.publish({'tickets/t.md': 'open', 'builds/t/report.md': 'draft'})
         self.sync()

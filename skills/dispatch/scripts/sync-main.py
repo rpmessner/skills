@@ -159,7 +159,8 @@ def managed(path):
         # Pictures live on pr-assets, never in the records history (sk-4v2.3).
         if path.suffix.lower() in PICTURES:
             return False
-        if len(path.parts) == 3 and re.fullmatch(r'gate-fail-[0-9]+\.log', path.name):
+        # Check results stay on this machine (ignored); closeout.py reads gates.json from disk.
+        if len(path.parts) == 3 and re.fullmatch(r'gate-fail-[0-9]+\.log|gates\.json', path.name):
             return False
     return True
 
@@ -326,12 +327,37 @@ def sync_checkout(args, names, code):
             git('fetch', '-q', '--no-write-fetch-head', '--no-tags', '--refmap=',
                 '--no-auto-maintenance', '--no-recurse-submodules', 'origin', branch)
         sync(target, args.dry_run, scratch, manage_records=not code)
+        if not args.dry_run and not code:
+            keep_check_results_local()
     except RecoveryFailed as error:
         sys.exit(f'rollback failed: {error}; backups retained in {scratch}')
     except BaseException:
         shutil.rmtree(scratch)
         raise
     shutil.rmtree(scratch)
+
+
+CHECK_EXCLUDES = ('builds/*/gates.json', 'builds/*/gate-fail-*.log')
+
+
+def keep_check_results_local():
+    """Ignore check results here, clear old ones, and never fail the sync over either."""
+    try:
+        raw = line('rev-parse', '--git-path', 'info/exclude')
+        exclude = Path(raw) if Path(raw).is_absolute() else Path.cwd()/raw
+        existing = exclude.read_text() if exclude.exists() else ''
+        missing = [row for row in CHECK_EXCLUDES if row not in existing.splitlines()]
+        if missing:
+            exclude.parent.mkdir(parents=True, exist_ok=True)
+            prefix = '' if (not existing or existing.endswith('\n')) else '\n'
+            with exclude.open('a') as handle:
+                handle.write(prefix + ''.join(row + '\n' for row in missing))
+        import clear_checks
+        cleared = clear_checks.run(Path.cwd(), apply=True, quiet=True)
+        if cleared:
+            print(f'cleared check files: {len({p.parent for p in cleared})} tickets')
+    except Exception as error:  # Housekeeping only; a lookup or write problem must not fail a sync.
+        print(f'check files left as they were: {error}', file=sys.stderr)
 
 
 class RecoveryFailed(Exception):
