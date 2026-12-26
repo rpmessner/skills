@@ -227,6 +227,13 @@ elif name == 'docket' and args[:2] == ['pull', 'verify-design']:
         sys.exit(2)
     print(os.environ['VERIFY'])
     sys.exit(int(os.environ['VERIFY_EXIT']))
+elif name == 'docket' and args[:2] == ['repo', 'rules']:
+    # docket-n0r.3: `docket repo rules ID --json`. Unset RULES is a docket without the command.
+    if 'RULES' not in os.environ:
+        print("error: unknown command 'repo rules'", file=sys.stderr)
+        sys.exit(2)
+    print(os.environ['RULES'])
+    sys.exit(int(os.getenv('RULES_EXIT', '0')))
 elif name == 'docket' and args == ['question', 'show', 'demo-q-1', '--json']:
     print(os.environ['QUESTION'])
     sys.exit(int(os.getenv('QUESTION_EXIT', '0')))
@@ -2700,6 +2707,66 @@ else:
         self.prepare(*args)
         self.assertIn(['docket', 'pull', 'verify-design', LINE, '--json'], self.calls)
         self.assertNotIn(['docket', 'question', 'show', 'demo-q-1', '--json'], self.calls)
+
+    def rules(self, design_pick, **extra):
+        return json.dumps(dict(version=1, ticket='demo-1', answer=dict(design_pick=design_pick, **extra)))
+
+    def test_agent_picks_when_docket_says_so(self):
+        line = 'Agent picked: demo-1 Keep colour'
+        self.env.update(MARKED='demo-1', RULES=self.rules('agent'))
+        self.prepare('--self', '--design', line)
+        text = self.loop.read_text()
+        self.assertIn('- Design: ' + line, text)
+        self.assertIn(['docket', 'repo', 'rules', 'demo-1', '--json'], self.calls)
+        # No owner question is read and nothing says the owner approved.
+        self.assertFalse(any(c[:2] in (['question', 'show'], ['pull', 'verify-design']) or c[1:3] == ['question', 'show']
+                             or c[1:3] == ['pull', 'verify-design'] for c in self.calls))
+        self.assertNotRegex(text.lower(), r'owner (approved|picked)|design_approved')
+
+    def test_agent_pick_through_brief_start(self):
+        line = 'Agent picked: demo-1 Keep colour'
+        self.env.update(MARKED='demo-1', RULES=self.rules('agent'))
+        self.prepare()
+        self.fill(line)
+        self.assertIn('t9', self.cli('start', 'demo-1'))
+        self.assertIn('- Design: ' + line, self.loop.read_text())
+
+    def test_owner_pick_setting_keeps_the_owner_question(self):
+        line = 'Agent picked: demo-1 Keep colour'
+        self.env.update(MARKED='demo-1')
+        for rules in (self.rules('owner'), self.rules(None)):
+            self.env['RULES'] = rules
+            self.assertIn('pictured option', self.prepare('--self', '--design', line, code=2))
+        # The owner's own pick still works under "agent picks"; nothing changes for it.
+        self.env.update(RULES=self.rules('agent'), QUESTION=json.dumps(QUESTION))
+        self.prepare('--self', '--design', LINE)
+        self.assertIn('- Design: ' + LINE, self.loop.read_text())
+
+    def test_agent_pick_asks_the_owner_when_docket_cannot_tell(self):
+        line = 'Agent picked: demo-1 Keep colour'
+        self.env.update(MARKED='demo-1')
+        cases = {'unknown command': None, 'unreadable rules': json.dumps(dict(version=1, answer=None)),
+                 'not json': 'garbage', 'exit 1': self.rules('agent'), 'other word': self.rules('maybe'),
+                 'list': '[]'}
+        for name, rules in cases.items():
+            with self.subTest(case=name):
+                self.env.pop('RULES', None)
+                self.env.pop('RULES_EXIT', None)
+                if rules is not None:
+                    self.env['RULES'] = rules
+                if name == 'exit 1':
+                    self.env['RULES_EXIT'] = '1'
+                self.assertIn('pictured option', self.prepare('--self', '--design', line, code=2))
+                self.assertFalse(self.tree.exists())
+
+    def test_agent_pick_needs_the_design_label_and_one_line_per_ticket(self):
+        line = 'Agent picked: demo-1 Keep colour'
+        self.env.update(RULES=self.rules('agent'))
+        self.assertIn('must agree', self.prepare('--self', '--design', line, code=2))  # unlabelled
+        self.env['MARKED'] = 'demo-1'
+        for bad in ('Agent picked: demo-1', 'Agent picked: demo-9 Keep colour', 'Agent picked:  '):
+            with self.subTest(line=bad):
+                self.prepare('--self', '--design', bad, code=2)
 
     def test_named_design(self):
         question = dict(QUESTION, design_options={'Keep colour': {'badge': {'after': IMAGE}}})
