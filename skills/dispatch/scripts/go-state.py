@@ -65,11 +65,15 @@ PICKUPS = {'unclaimed', 'building', 'held', 'waiting_on_you', 'waiting_for_slot'
 START_PICKUPS = ('unclaimed', 'granted', 'waiting_for_slot')
 
 
+def settings_start(row):
+    # Labelled by its source, never as Go: started_by "settings" is not the owner's Go.
+    return {'id': row['id'], 'title': row.get('title'), 'label': 'started by settings'}
+
+
 def settings_starts(rows):
     # docket's own answer: started_by "settings" marks a ticket the project's settings let start alone.
-    # It is never the owner's Go, so it is labelled by its source and never as Go.
-    return [{'id': row['id'], 'title': row.get('title'), 'label': 'started by settings'}
-            for row in rows if row.get('started_by') == 'settings' and row.get('pickup') in START_PICKUPS]
+    return [settings_start(row) for row in rows
+            if row.get('started_by') == 'settings' and row.get('pickup') in START_PICKUPS]
 
 
 def read(command, cwd=None):
@@ -695,9 +699,8 @@ def main():
         queued = {}
         needs_design = []
         maps = []
-        ready_go = ticket_rows("ready", "--go", *flags)
-        startable = settings_starts(ready_go)
-        for row in ready_go:
+        startable = settings_starts(ticket_rows("ready", "--go", *flags))
+        for row in ticket_rows("ready", "--go", *flags):
             key, pickup = row["id"], row["pickup"]
             # Until docket emits `map`, a wayfinder label on an unclaimed or slot-waiting row is the map session's.
             if pickup in ("unclaimed", "waiting_for_slot") and is_map(row):
