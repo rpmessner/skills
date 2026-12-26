@@ -517,8 +517,9 @@ else:
                 receipt = json.loads(self.cli('worker', worker, 'sk-x'))
                 run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
                 self.assertIn(f'runner.worker={worker}', run)
-                self.assertEqual(run[run.index('claude'):run.index('claude') + 7],
-                                 ['claude', '--model', model, '--permission-mode', 'auto', '--effort', effort])
+                self.assertEqual(run[run.index('claude'):run.index('claude') + 9],
+                                 ['claude', '--model', model, '--permission-mode', 'auto',
+                                  '--autocompact', '150000', '--effort', effort])
                 self.assertEqual((receipt['harness'], receipt['model']), ('claude', model))
 
     def test_limited_claude_worker_falls_back_to_agy_at_its_tier(self):
