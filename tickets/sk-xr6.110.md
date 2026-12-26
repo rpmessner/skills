@@ -2,7 +2,7 @@
 id: sk-xr6.110
 title: "Split the slowest skills test files so a full test pass takes about half the time"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-25
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-25
+close_reason: "Merged PR 391: run_tests.py splits modules over 150 tests into every-Nth parts; a full dispatch pass dropped from 656 s to 388 s under load, same test count on both Pythons."
+stage: "end"
 ---
 
 ## For you

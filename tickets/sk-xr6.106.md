@@ -2,7 +2,7 @@
 id: sk-xr6.106
 title: "Factory row: an approved merge whose gates are stale regates, then merges"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-25
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-26
+close_reason: "Merged PR 381: factory rows 27a/27b record approval_gates_stale, so stale gates at approval send the build to regate instead of holding it."
+stage: "end"
 ---
 
 ## For you
