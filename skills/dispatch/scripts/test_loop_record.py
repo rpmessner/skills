@@ -650,6 +650,41 @@ else:
         self.assertRegex(entries[1]['at'], r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$')
         self.assertEqual(self.docket_stage(), 'prepare')
 
+    def test_stage_log_records_the_home_folder_as_tilde(self):
+        home = str(self.repo.parent)
+        env = {'HOME': home}
+        self.stage_cmd('select', env=env)
+        self.stage_cmd('prepare', env=env, reason=f'wrote {home}/dev/brief.md',
+                       evidence=f'{home}/dev/utils/skills/builds/demo-1/brief.md')
+        self.cli('event', 'demo-1', 'fallback', '--reason', f'in {home}', '--evidence',
+                 f'{home}-elsewhere/x and {home}/y', '--foreman', 't88', env=env)
+        entries = self.logged()
+        self.assertEqual(entries[1]['evidence'], '~/dev/utils/skills/builds/demo-1/brief.md')
+        self.assertEqual(entries[1]['reason'], 'wrote ~/dev/brief.md')
+        self.assertEqual(entries[2]['reason'], 'in ~')
+        self.assertEqual(entries[2]['evidence'], f'{home}-elsewhere/x and ~/y')
+        self.assertNotIn(home + '/', self.loop.read_text().replace(f'{home}-elsewhere', ''))
+
+    def test_readers_accept_the_home_folder_as_tilde_or_in_full(self):
+        home = str(self.repo.parent)
+        for form in ('~', home):
+            with self.subTest(form=form), patch.dict(os.environ, {'HOME': home}):
+                text = (f'- Worktree: {form}/demo-build\n- Brief: {form}/b.md\n'
+                        f'- Report: {form}/builds/demo-1/report.md\n'
+                        f'- Reviewed: {form}/builds/demo-1/report.md at 2026-12-25T00:00:00Z\n')
+                data = dict(BASE_DATA, worktree=f'{form}/demo-build')
+                with patch.object(loop_record, 'query', return_value=data):
+                    self.assertEqual(loop_record.read('demo-1', text)['Worktree'], f'{home}/demo-build')
+                self.assertEqual(loop_record.current_report(text), f'{home}/builds/demo-1/report.md')
+                self.assertTrue(loop_record.reviewed(text, f'{home}/builds/demo-1/report.md'))
+                self.assertTrue(loop_record.reviewed(text, '~/builds/demo-1/report.md'))
+                self.assertEqual(loop_record.worktree_path(f'{form}/demo-build'), Path(home) / 'demo-build')
+
+    def test_scrub_home_leaves_other_paths_alone(self):
+        with patch.dict(os.environ, {'HOME': '/home/me'}):
+            self.assertEqual(loop_record.scrub_home('/home/me/a /home/me /home/mex/a "/home/me"'),
+                             '~/a ~ /home/mex/a "~"')
+
     def test_head_is_recorded_on_build_to_review_and_review_to_publish_only(self):
         sha = 'a1b2c3d4e5f6a7b8c9d0a1b2c3d4e5f6a7b8c9d0'
         for to in ('select', 'prepare', 'build'):

@@ -2,7 +2,7 @@
 id: sk-gmv.5
 title: "Delete closeout capture validation"
 type: chore
-status: in_progress
+status: closed
 priority: 2
 parent: sk-gmv
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: sk-gmv.2
 labels: []
 created: 2026-12-24
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-25
+close_reason: "Merged PR 377: closeout capture validation deleted (check_captures and its ancestry, path and base-move refusals)."
+stage: "end"
 ---
 
 ## For you
