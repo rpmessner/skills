@@ -4990,7 +4990,8 @@ class FactoryStageTest(CloseoutTest):
         self.assertEqual(self.stages()[-1][:2], ('prepare', 'build'))
 
     @staticmethod
-    def rules(review, applies, owner_needed=True):
+    def rules(review, applies, owner_needed=True, try_it=('try_it', 'visual only', False)):
+        # try_it is (setting, value, applies); a skip value with applies False is a skip by settings.
         def row(stage, applies, setting, value):
             return dict(stage=stage, applies=applies, why=dict(setting=setting, value=value, risks=[]))
         return json.dumps(dict(version=1, project_type='personal', ticket='x-1', pull=None, answer=dict(
@@ -4999,7 +5000,7 @@ class FactoryStageTest(CloseoutTest):
                                             without_owner=None),
             stages=[row('select', True, 'fixed', 'always'), row('prepare', True, 'fixed', 'always'),
                     row('design', False, 'design', 'visual only'), row('build', True, 'fixed', 'always'),
-                    row('review', applies, 'review', review), row('try-it', False, 'try_it', 'visual only'),
+                    row('review', applies, 'review', review), row('try-it', try_it[2], try_it[0], try_it[1]),
                     row('publish', True, 'fixed', 'always'), row('merge-approval', True, 'approve', 'always'),
                     row('integrate', True, 'fixed', 'always'), row('close-out', True, 'fixed', 'always')])))
 
@@ -5070,6 +5071,41 @@ class FactoryStageTest(CloseoutTest):
         self.assertEqual(self.stages()[3:], [('build', 'review', 'allowed'), ('review', 'try-it', 'allowed'),
                                              ('try-it', 'publish', 'allowed'),
                                              ('publish', 'merge-approval', 'allowed')])
+        self.assertEqual(self.skipped(), [])
+
+    def visible_build(self, rules):
+        self.prepare('--self')
+        loop = self.docs/'loop.md'
+        loop.write_text(loop.read_text().replace('- Design: None: nothing a user sees changes.\n', ''))
+        self.report.write_text('Visible build report')
+        self.env['RULES'] = rules
+        _, _, body, _, _ = self.design_body(self.git(self.repo, 'rev-parse', 'HEAD'))
+        self.body.write_text(body)
+
+    def test_visible_change_skips_try_it_by_settings_after_review(self):
+        self.visible_build(self.rules('always', True, try_it=('try_it', 'never', False)))
+        self.assertIn('no review recorded for this head', self.cli(*PUBLISH, '--gate', 'true', code=1))
+        self.launch('review-start', 'x-1')
+        self.cli(*PUBLISH, '--gate', 'true')
+        self.assertEqual(self.stages()[3:], [('build', 'review', 'allowed'), ('review', 'publish', 'allowed'),
+                                             ('publish', 'merge-approval', 'allowed')])
+        event, = self.skipped()
+        self.assertEqual((event['skipped'], event['stage'], event['setting'], event['value'], event['reason']),
+                         ('try-it', 'review', 'try_it', 'never', 'skipped by settings'))
+
+    def test_visible_change_skipping_review_and_try_it_publishes_straight_from_build(self):
+        self.visible_build(self.rules('never', False, try_it=('try_it', 'never', False)))
+        self.cli(*PUBLISH, '--gate', 'true')
+        self.assertEqual(self.stages()[3:], [('build', 'publish', 'allowed'),
+                                             ('publish', 'merge-approval', 'allowed')])
+        self.assertEqual([(e['skipped'], e['stage']) for e in self.skipped()],
+                         [('review', 'build'), ('try-it', 'build')])
+        self.assertEqual([e['check'] for e in self.checks()], ['gate'])
+
+    def test_visible_change_with_malformed_try_it_answer_keeps_review_and_try_it(self):
+        self.visible_build(self.rules('never', False, try_it=('try_it', 'never', 'no')))
+        self.assertIn('no review recorded for this head', self.cli(*PUBLISH, '--gate', 'true', code=1))
+        self.assertEqual(self.stages()[-1][:2], ('prepare', 'build'))
         self.assertEqual(self.skipped(), [])
 
     def test_publish_rechecks_settings_after_a_moved_base_gate_rerun(self):

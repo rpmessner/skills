@@ -57,10 +57,12 @@ StepRows ==
   (<<"publish", "review">> :> <<"publish">>) @@
   (<<"publish", "try-it">> :> <<"publish">>) @@
   (<<"publish visible", "build">> :> <<"review", "try-it", "publish">>) @@
+  (<<"publish visible", "build", "skip review and skip try it">> :> <<"publish">>) @@
   (<<"publish visible", "correct">> :> <<"review", "try-it", "publish">>) @@
   (<<"publish visible", "integrate">> :> <<"review", "try-it", "publish">>) @@
   (<<"publish visible", "merge-approval">> :> <<"review", "try-it", "publish">>) @@
   (<<"publish visible", "review">> :> <<"try-it", "publish">>) @@
+  (<<"publish visible", "review", "skip try it">> :> <<"publish">>) @@
   (<<"publish visible", "try-it">> :> <<"publish">>) @@
   (<<"published", "publish">> :> <<"merge-approval">>) @@
   (<<"research accepted", "build">> :> <<"review", "close-out", "end">>) @@
