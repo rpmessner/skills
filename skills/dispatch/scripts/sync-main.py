@@ -147,11 +147,17 @@ def checkout_base(names, *, linked, dry_run=False):
 FOLDERS = ('tickets', 'questions', 'steps', 'builds', 'docs/specs')
 
 
+PICTURES = ('.png', '.jpg', '.jpeg', '.gif', '.webp')
+
+
 def managed(path):
     if not any(Path(folder) in path.parents for folder in FOLDERS):
         return False
     if path.parts[0] == 'builds':
         if path.parts[2:3] == ('evidence',):
+            return False
+        # Pictures live on pr-assets, never in the records history (sk-4v2.3).
+        if path.suffix.lower() in PICTURES:
             return False
         # Check results stay on this machine (ignored); closeout.py reads gates.json from disk.
         if len(path.parts) == 3 and re.fullmatch(r'gate-fail-[0-9]+\.log|gates\.json', path.name):
