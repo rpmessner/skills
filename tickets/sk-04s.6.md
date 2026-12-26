@@ -2,7 +2,7 @@
 id: sk-04s.6
 title: "Close-out accepts merges allowed by settings, only with a saved rule copy"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: sk-04s
 blocked_by: ["docket-n0r.3","sk-04s.2"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: sk-04s.2
 labels: []
 created: 2026-12-25
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-26
+close_reason: "Merged in PR 395: close-out accepts a merge allowed by settings only for approved <ticket> with a saved rule copy; verify-merge-approval model extended"
+stage: "end"
 ---
 
 ## For you

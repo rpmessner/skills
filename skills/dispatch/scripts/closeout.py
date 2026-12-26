@@ -2715,8 +2715,18 @@ def check_records(a):
             require(src.is_file(), f'not a record file: {src}')
 
 
+def scratch_parent(env=os.environ, var_tmp='/var/tmp'):
+    """Parent folder for a close-out worktree. An explicit TMPDIR wins; otherwise /var/tmp keeps
+    the checkout off the /tmp RAM disk; None means tempfile's default."""
+    if env.get('TMPDIR'):
+        return env['TMPDIR']
+    if Path(var_tmp).is_dir() and os.access(var_tmp, os.W_OK):
+        return var_tmp
+    return None
+
+
 def records_tree(a):
-    a.tree = Path(tempfile.mkdtemp(prefix='closeout-')).resolve()
+    a.tree = Path(tempfile.mkdtemp(prefix='closeout-', dir=scratch_parent())).resolve()
     run('git', 'worktree', 'add', '-b', a.branch, a.tree, a.target)
 
 
@@ -2815,7 +2825,7 @@ def check_regate(a):
 
 @contextmanager
 def trial_tree(a, start):
-    with tempfile.TemporaryDirectory() as folder:
+    with tempfile.TemporaryDirectory(dir=scratch_parent()) as folder:
         tree = Path(folder).resolve()/'trial'
         try:
             with git_phase(a):
