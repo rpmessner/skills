@@ -14,3 +14,6 @@
 - Not run: `--apply` on real checkouts, as the brief ruled out. The coordinator runs it after merge.
 
 Result: pass.
+
+## Round note (coordinator, merge of main)
+- PR 383 conflicted with main in `recovery.md`: sk-gmv.4 replaced the move paragraphs with a `Moved from` note. Kept main's text plus this branch's `tilde_records.py` paragraph. `check.py` passes. Pass.
