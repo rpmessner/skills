@@ -524,6 +524,8 @@ def read_build(a):
         require(LAUNCH['DESIGN_ROUND'] not in a.design,
                 'a design round never publishes; file the design question with its images')
     a.brief = fields.get('Brief')
+    # Same test launch.py uses when it reads the line back (rule_copy_note writes it).
+    a.rule_copy = RULE_COPY.search(loop) is not None
     require(a.branch not in ('main', 'master', a.default, a.base), 'never operate on a default branch or work branch')
     require(not a.branch.startswith(('-', 'refs/')), 'invalid branch')
     git('.', 'check-ref-format', 'refs/heads/' + a.branch)
@@ -912,6 +914,7 @@ def check_publish(a):
     check_gate(a)
     a.publish_start = a.head
     a.base_moves = 0
+    a.owner_after_skip = True
     a.deletions = set()
     a.files = [a.report] if a.terminal else []
     a.files.append(a.pr)
@@ -1314,14 +1317,34 @@ def review_covers_start(a, reviewed):
     return True
 
 
+def review_skip(ticket):
+    """Why publish may skip review, as (setting, value, owner_needed); None when review must run.
+
+    docket's settings decide when it can answer with them. Otherwise the older review routing
+    does, and its skip is ('', '', False): no setting to log, and the project's rule merges.
+    """
+    rules = LAUNCH['stage_rules'](ticket)
+    if rules is None:
+        return ('', '', False) if review_not_required() else None
+    stages, owner_needed = rules
+    applies, setting, value = stages.get('review', (True, 'review', 'always'))
+    return (setting, value, owner_needed) if not applies and value in loop_record.SKIP_VALUES else None
+
+
 def publish_skips_review(a):
+    """True when publish goes on without review; a skip by settings is logged before the move."""
     entries = loop_record.parse_stage_log(document(a.ticket, 'loop').read_text())
     current = loop_record.current_stage(entries)
     if current is None or review_covers_start(a, reviewed_head(entries, current)):
         return False
-    if current in ('build', 'publish') and a.design and not a.marked and review_not_required():
-        return True
-    raise ValueError(REVIEW_REQUIRED)
+    skip = review_skip(a.ticket) if current in ('build', 'publish') and a.design and not a.marked else None
+    if skip is None:
+        raise ValueError(REVIEW_REQUIRED)
+    a.owner_after_skip = skip[2]
+    if skip[0] and current == 'build':  # A publish retry already logged the skip with its move.
+        LAUNCH['factory_event'](a.ticket, 'skipped', skipped='review', setting=skip[0], value=skip[1],
+                                reason=loop_record.SKIP_REASON, evidence=f'docket repo rules {a.ticket}')
+    return True
 
 
 def gates(a, *, record_path=None):
@@ -1343,7 +1366,7 @@ def gates(a, *, record_path=None):
         return
     if a.base_moves:
         if a.skipped_review:
-            require(review_not_required(), REVIEW_REQUIRED)
+            require(review_skip(a.ticket) is not None, REVIEW_REQUIRED)
         return  # The initial gates already logged publish.
     a.skipped_review = publish_skips_review(a)
     LAUNCH['factory_step'](a.ticket, 'publish visible' if a.marked else 'publish',
@@ -1601,7 +1624,8 @@ def post_pull_request(a):
 
 def merges_on_rule(a):
     # Publish sets skipped_review in gates(), before pull_request runs. Records never has it.
-    return a.command == 'publish' and a.skipped_review
+    # Settings can skip review and still need the owner's Approve.
+    return a.command == 'publish' and a.skipped_review and not a.owner_after_skip
 
 
 def owner_line(a):
@@ -1706,6 +1730,10 @@ TYPED_REASONS = ('type_personal', 'type_prototyping')
 MERGE_NOTICE_TITLES = {'type_personal': 'Merged by the personal rule',
                        'type_prototyping': 'Merged by the prototyping rule'}
 WITHOUT_APPROVE = (RECORDS_ONLY, *TYPED_REASONS)
+# Docket allows a head by the project's settings only for a build with a saved copy of its rules
+# (decision 38). Close-out takes it only from `approved <ticket>` whose loop.md records that copy.
+SETTINGS_ALLOWED = 'settings_allowed'
+RULE_COPY = re.compile(r'^- Rule copy: (?:saved|existing) ', re.M)
 
 
 def pull_target(url):
@@ -1742,7 +1770,8 @@ def report_blockers(record, url, head):
 
 def require_approval(a, url, *, listed_head=None):
     """Return the pinned command and the owner time (parsed for queue), or an approved verdict marker.
-    Only `approved` gets a merge command for RECORDS_ONLY.
+    Only `approved` gets a merge command for RECORDS_ONLY, and only `approved <ticket>` with a saved
+    rule copy takes SETTINGS_ALLOWED.
     """
     repo, number = pull_target(url)
     view = json.loads(output('gh', 'pr', 'view', number, '--repo', repo, '--json',
@@ -1779,6 +1808,8 @@ def require_approval(a, url, *, listed_head=None):
     # Only `approved` prints a merge for them or for a carried approval. hand-over and queue
     # skip a records-only pull (docket-0my) and otherwise need the owner's Approve.
     allowed = ('owner_approved', APPROVAL_CARRIED, *WITHOUT_APPROVE) if a.command == 'approved' else ('owner_approved', RECORDS_ONLY)
+    if a.command == 'approved' and getattr(a, 'rule_copy', False) is True:
+        allowed += (SETTINGS_ALLOWED,)
     carried = isinstance(record, dict) and record.get('reason') == APPROVAL_CARRIED
     optional = {'approved_at', 'approved_head'} if carried else {'approved_at'}
     require(isinstance(record, dict) and record.keys() - optional == required
@@ -1787,9 +1818,9 @@ def require_approval(a, url, *, listed_head=None):
             and record['head'] == view['headRefOid']
             and record['approved'] is True and record['reason'] in allowed, need)
     at = record.get('approved_at')
-    if record['reason'] in WITHOUT_APPROVE:
+    if record['reason'] in (*WITHOUT_APPROVE, SETTINGS_ALLOWED):
         require(at is None, need)
-        if a.command != 'approved':
+        if a.command != 'approved':  # only RECORDS_ONLY gets here: `allowed` holds no other for them
             return None, RECORDS_ONLY
         at = record['reason']
     elif a.command == 'queue' or at is not None:
@@ -1877,7 +1908,8 @@ def approved(a):
         reason = {RECORDS_ONLY: 'docket allowed this head as records only',
                   APPROVAL_CARRIED: 'docket carried owner approval to this head',
                   'type_personal': 'docket allowed this head by the personal rule',
-                  'type_prototyping': 'docket allowed this head by the prototyping rule'}.get(at, 'owner approved this head')
+                  'type_prototyping': 'docket allowed this head by the prototyping rule',
+                  SETTINGS_ALLOWED: 'docket allowed this head by the project settings'}.get(at, 'owner approved this head')
         LAUNCH['factory_step'](a.ticket, 'approved', reason=reason, evidence=f'{url} at {head}')
         loop_record.finish_approval(a.ticket, require_receipt=stage == 'merge-approval')
     print(f'approved {url}')
@@ -2683,8 +2715,18 @@ def check_records(a):
             require(src.is_file(), f'not a record file: {src}')
 
 
+def scratch_parent(env=os.environ, var_tmp='/var/tmp'):
+    """Parent folder for a close-out worktree. An explicit TMPDIR wins; otherwise /var/tmp keeps
+    the checkout off the /tmp RAM disk; None means tempfile's default."""
+    if env.get('TMPDIR'):
+        return env['TMPDIR']
+    if Path(var_tmp).is_dir() and os.access(var_tmp, os.W_OK):
+        return var_tmp
+    return None
+
+
 def records_tree(a):
-    a.tree = Path(tempfile.mkdtemp(prefix='closeout-')).resolve()
+    a.tree = Path(tempfile.mkdtemp(prefix='closeout-', dir=scratch_parent())).resolve()
     run('git', 'worktree', 'add', '-b', a.branch, a.tree, a.target)
 
 
@@ -2783,7 +2825,7 @@ def check_regate(a):
 
 @contextmanager
 def trial_tree(a, start):
-    with tempfile.TemporaryDirectory() as folder:
+    with tempfile.TemporaryDirectory(dir=scratch_parent()) as folder:
         tree = Path(folder).resolve()/'trial'
         try:
             with git_phase(a):

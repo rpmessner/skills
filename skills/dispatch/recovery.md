@@ -56,5 +56,3 @@ For a real run, wait for all coordinators to be idle, fetch the remote and revie
 An open loop protects a worktree from removal. After `end`, a merged, clean, idle worktree is eligible for removal. A live terminal in or below a worktree blocks removal.
 
 Worktrees that the former `--move` migrated keep a `Moved from` line in their loop record. Recovery and retire still read it to find finished Herdr terminals at the old cwd. The sweep no longer writes that line.
-
-Build records written before records stored `~` show as modified though only the home folder differs. Preview with `python3 "$D/tilde_records.py" --repo <checkout>`; add `--apply` to rewrite local records whose sole difference from the committed copy is the home folder. It lists every other changed record untouched.

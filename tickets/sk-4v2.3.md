@@ -2,7 +2,7 @@
 id: sk-4v2.3
 title: "Stop committing pictures with build records"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: sk-4v2
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-25
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-26
+close_reason: "Merged PR 384: pictures under builds/ are unmanaged in sync-main, so records PRs leave them out."
+stage: "end"
 ---
 
 ## For you

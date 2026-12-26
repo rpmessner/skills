@@ -34,6 +34,8 @@ GREEN = [{'status': 'COMPLETED', 'conclusion': 'SUCCESS'}, {'state': 'SUCCESS'}]
 RED = [{'status': 'COMPLETED', 'conclusion': 'SUCCESS'}, {'status': 'IN_PROGRESS', 'conclusion': ''}]
 GATES_OK = [{'command': 'python3 scripts/check.py', 'exit': 0, 'time': '1s'}]
 TYPED_REASONS = ('type_personal', 'type_prototyping')
+SETTINGS = 'settings_allowed'  # docket-n0r.3: a followed project's settings allow the head
+PERMITS = (*TYPED_REASONS, SETTINGS)  # docket's answers for A that replace missing or stale
 MAINS = ('f' * 40, '6' * 40, '7' * 40)  # main's SHA over time; a gates.json receipt names the one it ran against
 NAME_MAIN = {MAINS[0]: 'main 1', MAINS[1]: 'main 2', MAINS[2]: 'main 3'}
 
@@ -44,12 +46,12 @@ class Unmodelled(Exception):
 
 class Start(tuple):
     """Live head, state, base, receipts, green heads, gated tip, records-only heads, whether B
-    can carry A on BASE, the checkout policy, blocker state, typed permission for A (if any), and
-    whether main has already moved past the SHA the gates.json receipt ran against.
-    Commit facts never change on push."""
+    can carry A on BASE, the checkout policy, blocker state, typed or settings permission for A (if any),
+    whether main has already moved past the SHA the gates.json receipt ran against, and whether the
+    build's loop.md records a saved rule copy. Commit facts never change on push."""
     __slots__ = ()
-    live, open, base, receipts, green, gates, records, clean_merge, policy, blockers, typed, main_moved = (
-        property(lambda s, i=i: s[i]) for i in range(12))
+    (live, open, base, receipts, green, gates, records, clean_merge, policy, blockers, typed, main_moved,
+     rule_copy) = (property(lambda s, i=i: s[i]) for i in range(13))
 
     def words(self):
         def names(heads):
@@ -58,7 +60,8 @@ class Start(tuple):
                 f"owner approved: {names(self.receipts)}; checks pass on: {names(self.green)}; "
                 f"gates.json: {'passing at ' + NAME[self.gates] if self.gates else 'absent'}; "
                 f"records only: {names(self.records)}; B can carry A: {self.clean_merge}; "
-                f"{self.policy} checkout; blockers: {self.blockers}; A's typed rule: {self.typed or 'none'}")
+                f"{self.policy} checkout; blockers: {self.blockers}; A's typed rule: {self.typed or 'none'}; "
+                f"rule copy: {'saved' if self.rule_copy else 'none'}")
 
 
 def starts():
@@ -68,14 +71,17 @@ def starts():
               (A, subsets[2], False, 'unrecorded', 'none'), (B, empty, True, 'open', 'none'),
               (B, empty, True, 'recorded', 'unreadable')]
     ordinary = [Start((head, is_open, base, receipts, green, gates, records, clean_merge, policy, blockers, None,
-                       main_moved))
+                       main_moved, False))
                 for is_open in (True, False) for base in (BASE, 'release')
                 for receipts in subsets for green in subsets for gates in (None, A, B)
                 for main_moved in (False, True) if gates or not main_moved
                 for head, records, clean_merge, policy, blockers in shapes]
+    # Docket answers settings_allowed only for a build with its own rule copy (decision 38); close-out
+    # still refuses it when loop.md records none, so both are tried.
     typed = [Start((head, True, BASE, empty, frozenset(HEADS), gate, empty, False, 'recorded', blockers, reason,
-                    False))
-             for reason in TYPED_REASONS for head in HEADS for gate in (A, B) for blockers in ('none', 'open')]
+                    False, copy))
+             for reason in PERMITS for head in HEADS for gate in (A, B) for blockers in ('none', 'open')
+             for copy in ((False, True) if reason == SETTINGS else (False,))]
     return ordinary + typed
 
 
@@ -86,7 +92,8 @@ class World:
         self.live, self.open, self.base = start.live, start.open, start.base
         self.receipts, self.green, self.records = set(start.receipts), set(start.green), start.records
         self.clean_merge, self.policy, self.blockers = start.clean_merge, start.policy, start.blockers
-        self.typed = start.typed
+        self.typed, self.rule_copy = start.typed, start.rule_copy
+        self.allowed_by = {}  # head -> the allowing reasons docket gave for it
         self.was_allowed = set()
         self.gates = None
         self.merged = None
@@ -226,12 +233,12 @@ class World:
         if reason in ('missing', 'stale', 'unrecorded') and base == BASE and head in self.records:
             reason = 'records_only' if green else 'checks_pending'
         say(f'head {NAME[head]}, {reason} before blocker check')
-        if reason in ('owner_approved', 'approval_carried', *TYPED_REASONS):
+        if reason in ('owner_approved', 'approval_carried', *PERMITS):
             say = self.read('docket pull show (blockers)')
             reason = {'open': 'blocked', 'unreadable': 'unavailable'}.get(self.blockers, reason)
             say(reason)
         owner = reason in ('owner_approved', 'approval_carried')
-        record = dict(version=1, pull=URL, head=head, approved=owner or reason in ('records_only', *TYPED_REASONS),
+        record = dict(version=1, pull=URL, head=head, approved=owner or reason in ('records_only', *PERMITS),
                       approved_at=AT if owner else None, reason=reason)
         if reason == 'approval_carried':
             record['approved_head'] = A
@@ -239,6 +246,7 @@ class World:
             record['blockers'] = BLOCKERS
         if record['approved']:
             self.was_allowed.add(head)
+            self.allowed_by.setdefault(head, set()).add(reason)
         encoded = json.dumps(record).encode()
         if reason == 'unavailable':
             raise subprocess.CalledProcessError(1, 'docket', output=encoded)
@@ -323,6 +331,7 @@ def load_closeout(scripts=SCRIPTS, edit=None):
         world.fetched = world.main
         say(f'main is {NAME_MAIN[world.main]}')
         a.target, a.branch, a.tickets, a.scope = world.main, BRANCH, [TICKET], None
+        a.rule_copy = world.rule_copy  # read_build reads loop.md's `- Rule copy: saved|existing` line
         a.pr = Path('builds') / TICKET / 'pr.md'
     real_gate_record = module.gate_record
 
