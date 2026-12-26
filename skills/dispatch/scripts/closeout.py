@@ -1317,6 +1317,23 @@ def review_covers_start(a, reviewed):
     return True
 
 
+def review_due_at_pull(a, url, head):
+    """True when review was skipped as not risky but docket now finds the pull request at head risky.
+
+    Only a risky skip is checked; a skip for any other value, or no skip, never asks docket about the pull.
+    A review pass recorded at head settles it without asking.
+    """
+    loop = document(a.ticket, 'loop')
+    if not loop.is_file():
+        return False  # A legacy build has no stage log, so it has no skip to recheck.
+    entries = loop_record.parse_stage_log(loop.read_text())
+    skipped = [e for e in entries if e.get('kind') == 'event' and e.get('event') == 'skipped'
+               and e.get('skipped') == 'review' and e.get('value') == 'risky']
+    if not skipped or reviewed_head(entries, loop_record.current_stage(entries)) == head:
+        return False
+    return LAUNCH['review_applies_at_pull'](a.ticket, url)
+
+
 def review_skip(ticket):
     """Why publish may skip review, as (setting, value, owner_needed); None when review must run.
 
@@ -1611,6 +1628,10 @@ def post_pull_request(a):
         require(re.fullmatch(r'https://github.com/[\w.-]+/[\w.-]+/pull/[1-9][0-9]*', url), 'invalid pull URL')
         if previous is not None and previous != a.head:
             await_pushed_head(a, url, previous)
+        if review_due_at_pull(a, url, a.head):
+            LAUNCH['review_start'](a.ticket)
+            raise ValueError(f'{url} is risky after review was skipped; it went back to review. '
+                             'Review it, then publish again.')
         settle_publish_holds(a, url, republish=bool(prs))
         if prs and a.pending.exists():
             submit(a, 'gh', 'pr', 'edit', url, '--body-file', a.body)
@@ -1777,6 +1798,9 @@ def require_approval(a, url, *, listed_head=None):
     view = json.loads(output('gh', 'pr', 'view', number, '--repo', repo, '--json',
                              'state,baseRefName,baseRefOid,headRefName,headRefOid,statusCheckRollup'))
     require(view['state'] == 'OPEN' and view['baseRefName'] == a.base, 'need an open PR into ' + a.base)
+    if getattr(a, 'ticket', None) and review_due_at_pull(a, url, view['headRefOid']):
+        raise ValueError(f'{url} is risky after review was skipped; review must run before Approve. '
+                         'Review it, then publish again.')
     if a.pull is None:
         require(view['headRefName'] == a.branch, 'wrong PR branch')
         require(listed_head == view['headRefOid'], 'head changed; review and publish again')
