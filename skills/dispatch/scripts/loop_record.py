@@ -675,7 +675,12 @@ HOLD_CAUSES = ('missing-rule', 'timeout', 'result-unknown', 'agent-failed', 'lau
                'install-failed', 'usage-limit', 'rebuild', 'owner')
 RECOVERY_OUTCOMES = ('resume', 'owner', 'abandon')
 EVENT_DETAILS = {'hold': ('cause', 'state', 'fact', 'recovery'), 'recovery': ('outcome', 'resume_at'),
-                 'hold-recovery': ('hold_index', 'recovery')}
+                 'hold-recovery': ('hold_index', 'recovery'), 'skipped': ('skipped', 'setting', 'value')}
+# docket docs/specs/project-settings.md, decisions 12 and 15: only these stages follow a setting, and a
+# skipped one is its own record ("skipped by settings"), never a passed check.
+SKIPPABLE_STAGES = ('design', 'review', 'try-it')
+SKIP_VALUES = ('risky', 'never')
+SKIP_REASON = 'skipped by settings'
 
 
 def _link_hold(holds, receipt):
@@ -776,6 +781,16 @@ def record_event(ticket, event, *, foreman, reason=None, evidence=None, **detail
             raise ValueError('resume_at is only for recovery outcome resume')
     if event == 'hold-recovery':
         required = ['hold_index', 'recovery']
+    if event == 'skipped':
+        stage = fields.get('skipped')
+        if stage is not None and stage not in SKIPPABLE_STAGES:
+            raise ValueError(f'cannot skip {stage}; only {", ".join(SKIPPABLE_STAGES)} follow a setting')
+        value = fields.get('value')
+        if value is not None and value not in SKIP_VALUES:
+            raise ValueError(f'unknown skip value {value!r}; expected one of {", ".join(SKIP_VALUES)}')
+        if reason is not None and reason != SKIP_REASON:
+            raise ValueError(f'a skipped event gives the reason {SKIP_REASON!r}')
+        required += ['skipped', 'setting', 'value']
     for key, value in (('reason', reason), ('evidence', evidence)):
         if value is not None:
             fields[key] = _note(key, value)
@@ -1176,7 +1191,7 @@ def main():
     stg.add_argument('--pull-pin', type=json.loads, metavar='JSON', help='publication pin for recovery')
     evt = commands.add_parser('event', help='append a stage-log event')
     evt.add_argument('ticket')
-    evt.add_argument('event', nargs='?', help='hold, hold-recovery, recovery, fallback or needs-coordinator')
+    evt.add_argument('event', nargs='?', help='hold, hold-recovery, recovery, fallback, needs-coordinator or skipped')
     evt.add_argument('--event', dest='legacy_event', help=argparse.SUPPRESS)
     evt.add_argument('--reason')
     evt.add_argument('--evidence')

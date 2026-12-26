@@ -168,7 +168,7 @@ class StageGraphTest(unittest.TestCase):
 
     def test_events_come_from_factory_file(self):
         self.assertEqual(loop_record.stage_graph().events,
-                         ('fallback', 'recovery', 'hold', 'needs-coordinator', 'hold-recovery'))
+                         ('fallback', 'recovery', 'hold', 'needs-coordinator', 'hold-recovery', 'skipped'))
 
     def test_refuses_an_invalid_factory(self):
         temp = tempfile.TemporaryDirectory()
@@ -725,6 +725,36 @@ else:
                 self.assertEqual(self.docket_stage(), 'select')
         self.assertEqual([e['kind'] for e in self.logged()], ['stage', 'event', 'event'])
         self.assertEqual(loop_record.current_stage(self.logged()), 'select')
+
+    def test_skipped_event_records_the_setting_without_moving_or_checking(self):
+        self.stage_cmd('select')
+        self.stage_cmd('prepare')
+        self.stage_cmd('build')
+        self.cli('event', 'demo-1', 'skipped', '--skipped', 'review', '--setting', 'review', '--value', 'never',
+                 '--reason', 'skipped by settings', '--evidence', 'docket repo rules demo-1', '--foreman', 't88')
+        entry = self.logged()[-1]
+        self.assertEqual({k: v for k, v in entry.items() if k != 'at'},
+                         dict(kind='event', event='skipped', stage='build', foreman='t88', skipped='review',
+                              setting='review', value='never', reason='skipped by settings',
+                              evidence='docket repo rules demo-1'))
+        self.assertEqual(self.docket_stage(), 'build')
+        self.assertEqual(loop_record.current_stage(self.logged()), 'build')
+        self.assertFalse([e for e in self.logged() if e['kind'] == 'check'])
+
+    def test_skipped_event_refuses_always_run_stages_and_missing_fields(self):
+        self.stage_cmd('select')
+        before = self.loop.read_text()
+        flags = ('--reason', 'skipped by settings', '--evidence', 'rules', '--foreman', 't88')
+        for args, message in (
+                (('--skipped', 'publish', '--setting', 'review', '--value', 'never'), 'cannot skip publish'),
+                (('--skipped', 'review', '--setting', 'review', '--value', 'always'), 'unknown skip value'),
+                (('--skipped', 'review', '--value', 'never'), 'requires setting'),
+                (('--skipped', 'review', '--setting', 'review', '--value', 'never', '--reason', 'tired'),
+                 'skipped by settings')):
+            with self.subTest(args=args):
+                err = self.cli('event', 'demo-1', 'skipped', *flags, *args, code=2)
+                self.assertIn(message, err)
+                self.assertEqual(self.loop.read_text(), before)
 
     def test_legacy_needs_coordinator_records_the_same_event(self):
         flags = ('--reason', 'no report', '--evidence', 'hc get t88', '--foreman', 't88')
