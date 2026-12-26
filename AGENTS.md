@@ -1,6 +1,6 @@
 # House skills
 
-One rationalized agent skill set for Claude Code and pi, built from pinned upstream sources plus my own skills. This repo is the only skill source linked into `~/.claude/skills` and `~/.agents/skills` (pi reads the latter).
+One rationalized agent skill set for Claude Code, Pi, agy and Codex, built from pinned upstream sources plus my own skills. This repo is the only skill source linked into `~/.claude/skills` and `~/.agents/skills` (Pi, agy and Codex read the latter).
 
 ## Layout
 
