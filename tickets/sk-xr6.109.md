@@ -2,7 +2,7 @@
 id: sk-xr6.109
 title: "Merge order puts work that unblocks other tickets first"
 type: chore
-status: in_progress
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-25
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-25
+close_reason: "Merged PR 389: closeout.md states a merge order that puts work unblocking other tickets first."
+stage: "end"
 ---
 
 ## For you
