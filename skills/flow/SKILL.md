@@ -39,10 +39,9 @@ Too big or too foggy for one session: `wayfinder`* first; when its map clears, e
 - Comment cleanup before review → `no-comments`*.
 - Context hand-off to a new session, harness, or person → `handoff`*.
 - Learning a concept over several sessions → `teach`*.
-- A rendered screen to critique, or a heuristic evaluation → `ux-critique` (cite laws from `ux-laws`). Interface copy and empty, loading, error or feedback states → `ui-patterns`. Standalone sitemap, navigation, or labels → `information-architecture`*. Craft and polish while building UI → `emil-design-eng`. Worst-case data in a screen → `break-ui`. Build motion → `animate`; where motion is missing → `find-animation-opportunities`; dropped frames → `animation-performance`; audit or review existing motion → `improve-animations`, `review-animations`*. Name an effect → `animation-vocabulary`. Gesture and spring UI → `apple-design`. Choosing a frontend library → `pick-ui-library`*. Sonner toasts → `ask-sonner`.
-- Patterns in past agent sessions, repeated corrections → `analyze-sessions`.
+- A rendered screen to critique, or a heuristic evaluation → `ux-critique` (cite laws from `ux-laws`). Interface copy and empty, loading, error or feedback states → `ui-patterns`. Standalone sitemap, navigation, or labels → `information-architecture`*. Craft and polish while building UI → `emil-design-eng`. Worst-case data in a screen → `break-ui`. Build motion → `animate`; where motion is missing → `find-animation-opportunities`; dropped frames → `animation-performance`; audit or review existing motion → `improve-animations`, `review-animations`*. Name an effect → `animation-vocabulary`. Gesture and spring UI → `apple-design`. Choosing a frontend library → `pick-ui-library`*.- Patterns in past agent sessions, repeated corrections → `analyze-sessions`.
 
-Setup and one-off skills (`setup-pre-commit`, `git-guardrails-claude-code`, `migrate-to-shoehorn`, `scaffold-exercises`, `wizard`) fire on their own descriptions. `wait-what`* is the user's re-pitch request. Upstream back-import for this skill set → `skills-sync`*.
+The one-off skill `wizard` fires on its own description. `wait-what`* is the user's re-pitch request. Upstream back-import for this skill set → `skills-sync`*.
 
 ## Operating model
 
