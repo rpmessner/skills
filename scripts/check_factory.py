@@ -43,6 +43,17 @@ RUNNER_REASONING = {
     # Levels every Codex catalog model supports (`codex debug models`); ultra and persistent are model-specific.
     'codex': frozenset({'low', 'medium', 'high', 'xhigh', 'max'}),
 }
+# agy model names an `agy:<model>` fallback entry may name. Seeded from `agy models` on this host (sk-0kq.13).
+# Update it when agy adds or renames a model; both the commit-time check and launch.py's valid_agy_spec read it.
+KNOWN_AGY_MODELS = frozenset({
+    'gemini-4-neon-high', 'gemini-4-neon-xhigh', 'gemini-4-neon-medium', 'gemini-4-neon-low',
+    'gemini-4-carbon-medium', 'gemini-4-carbon-high', 'gemini-4-carbon-low',
+    'gemini-helium-high', 'gemini-helium-xhigh', 'gemini-helium-medium', 'gemini-helium-low',
+    'gemini-4-hydrogen-high', 'gemini-4-hydrogen-xhigh', 'gemini-4-hydrogen-medium', 'gemini-4-hydrogen-low',
+    'gemini-pro-orchestrator-neon', 'gemini-pro-orchestrator',
+    'claude-opus-5-5-low', 'claude-opus-5-5-medium', 'claude-opus-5-5-high',
+    'claude-sonnet-5-5-low', 'claude-sonnet-5-5-medium', 'claude-sonnet-5-5-high',
+})
 WORKER_NAME = re.compile(r'[a-z0-9]+(?:-[a-z0-9]+)*')
 WORKER_ROLES = frozenset({"foreman", "triage", "spec", "implement", "review", "verify", "custom", None})
 RESERVED_STAGES = frozenset({"start", "end", "foreman"})
@@ -855,6 +866,36 @@ def check_runner_worker(name, fm):
     return errors
 
 
+def agy_entry_problem(entry):
+    """Why an x-house.fallback entry cannot launch, or None. Shared with launch.py's valid_agy_spec."""
+    if not isinstance(entry, str) or not entry.startswith('agy:'):
+        return f'entry {entry!r} must be an agy:<model> entry'
+    if entry[len('agy:'):] not in KNOWN_AGY_MODELS:
+        return f'entry {entry!r} is not a known agy model'
+    return None
+
+
+def valid_agy_spec(entry):
+    return agy_entry_problem(entry) is None
+
+
+def _check_worker_fallbacks(workers, errors):
+    """A worker that lists x-house.fallback must list agy:<known model> entries, the same rule launch_worker applies."""
+    for name, fm in workers.items():
+        house = fm.get('x-house')
+        if not isinstance(house, dict) or 'fallback' not in house:
+            continue
+        own = house['fallback']
+        label = f'factory: workers/{name}/worker.md'
+        if not isinstance(own, list) or not own:
+            errors.append(f'{label}: x-house.fallback must be a non-empty list of agy:<model> entries')
+            continue
+        for entry in own:
+            problem = agy_entry_problem(entry)
+            if problem:
+                errors.append(f'{label}: x-house.fallback {problem}')
+
+
 def inspect_factory(factory_dir):
     errors = []
     manifest_path = os.path.join(factory_dir, "factory.yaml")
@@ -872,6 +913,7 @@ def inspect_factory(factory_dir):
     _check_merge_types(manifest, errors)
     workers = load_workers(factory_dir, errors)
     _check_runner_workers(manifest, workers, errors)
+    _check_worker_fallbacks(workers, errors)
     scoring_config(manifest, errors, workers)
     blueprint = manifest.get("blueprint")
     if isinstance(blueprint, dict):

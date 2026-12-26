@@ -533,6 +533,57 @@ class CheckFactoryCliTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("schemaVersion", result.stdout)
 
+    def worker_with_fallback(self, fallback_yaml):
+        return textwrap.dedent("""\
+            ---
+            workerRole: custom
+            harness:
+              type: claude
+              model: claude-haiku-5-5
+              reasoningLevel: medium
+            x-house:
+              timeoutSeconds: 600
+            """) + fallback_yaml + "---\nWrite copy.\n"
+
+    def test_worker_fallback_empty_list_fails_by_name(self):
+        root = self.make_factory(workers={
+            'coordinator': COORDINATOR_MD, 'builder': BUILDER_MD,
+            'writer': self.worker_with_fallback('  fallback: []\n'),
+        })
+        result = self.run_cli(str(root))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('workers/writer/worker.md: x-house.fallback must be a non-empty list', result.stdout)
+
+    def test_worker_fallback_non_agy_entry_fails_by_name(self):
+        root = self.make_factory(workers={
+            'coordinator': COORDINATOR_MD, 'builder': BUILDER_MD,
+            'writer': self.worker_with_fallback('  fallback:\n    - codex:gpt-6-luna\n'),
+        })
+        result = self.run_cli(str(root))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("workers/writer/worker.md: x-house.fallback entry 'codex:gpt-6-luna' must be an agy:<model> entry", result.stdout)
+
+    def test_worker_fallback_misspelled_model_fails_by_name(self):
+        root = self.make_factory(workers={
+            'coordinator': COORDINATOR_MD, 'builder': BUILDER_MD,
+            'writer': self.worker_with_fallback('  fallback:\n    - agy:gemini-4-neno-medium\n'),
+        })
+        result = self.run_cli(str(root))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("workers/writer/worker.md: x-house.fallback entry 'agy:gemini-4-neno-medium' is not a known agy model", result.stdout)
+
+    def test_worker_fallback_known_models_pass(self):
+        root = self.make_factory(workers={
+            'coordinator': COORDINATOR_MD, 'builder': BUILDER_MD,
+            'writer': self.worker_with_fallback('  fallback:\n    - agy:gemini-4-neon-medium\n    - agy:claude-sonnet-5-5-medium\n'),
+        })
+        result = self.run_cli(str(root))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_known_agy_models_include_builder_fallbacks(self):
+        for name in ('gemini-4-neon-medium', 'claude-sonnet-5-5-medium'):
+            self.assertIn(name, check_factory.KNOWN_AGY_MODELS)
+
     def test_default_cli_argument_checks_repo_factory(self):
         result = self.run_cli()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

@@ -6,6 +6,7 @@ import atexit
 from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 import fcntl
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -636,7 +637,11 @@ def available_model(ticket, requested, *, prefer=None, harness=None, retry_build
 
 
 def valid_agy_spec(entry):
-    return isinstance(entry, str) and entry.startswith('agy:') and fallback.valid(entry)
+    # The factory checker owns the agy model list (KNOWN_AGY_MODELS), so commit-time and launch-time agree.
+    spec = importlib.util.spec_from_file_location('check_factory', fallback.CHECK_FACTORY)
+    checker = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(checker)
+    return checker.valid_agy_spec(entry)
 
 
 def launch_worker(name, ticket, round_number, packet, *, scratch):
