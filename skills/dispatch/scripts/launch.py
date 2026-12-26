@@ -1020,9 +1020,10 @@ def research_send_back(ticket, previous):
     return None
 
 
-def rule_copy_note(ticket, checkout):
-    """Ask docket to save the build's copy of the project rules; return the loop line for it.
+def rule_copy(ticket, checkout):
+    """Ask docket to save the build's copy of the project rules: (loop line, custom steps or None).
 
+    The steps are the copy's custom_steps; None when there is no copy to read them from.
     docket never replaces a copy, so asking again is safe. Never raises: a docket without
     `settings`, or any failure, is recorded and the launch goes on (such a build has no copy and
     every merge needs the owner's Approve).
@@ -1031,24 +1032,56 @@ def rule_copy_note(ticket, checkout):
         proc = subprocess.run(['docket', 'settings', 'rule-copy', ticket, '--json'], cwd=checkout,
                               capture_output=True, text=True, timeout=30)
     except (OSError, subprocess.SubprocessError) as exc:
-        return f'unavailable: {type(exc).__name__}'
+        return f'unavailable: {type(exc).__name__}', None
     if proc.returncode == 2 and proc.stderr.startswith('error: unknown command'):
-        return 'unavailable: docket has no settings command'
+        return 'unavailable: docket has no settings command', None
     if proc.returncode:
-        return f'unavailable: docket settings rule-copy exited {proc.returncode}'
+        return f'unavailable: docket settings rule-copy exited {proc.returncode}', None
     try:
         data = json.loads(proc.stdout)
         if data.get('saved') or data.get('existing'):
             version, path = data['settings_version'], data['path']
             if not isinstance(version, int) or not isinstance(path, str) or not path.strip():
                 raise ValueError('shape')
-            return f"{'saved' if data['saved'] else 'existing'} settings version {version} {loop_record.home_relative(' '.join(path.split()))}"
+            note = f"{'saved' if data['saved'] else 'existing'} settings version {version} {loop_record.home_relative(' '.join(path.split()))}"
+            return note, copy_custom_steps(path)
         if data.get('needs') == 'approve':
             reason = ' '.join(str(data.get('reason') or 'unreadable').split())
-            return f"none: {reason}; every merge needs the owner's Approve"
+            return f"none: {reason}; every merge needs the owner's Approve", None
     except (ValueError, KeyError, AttributeError):
         pass
-    return 'unavailable: unreadable docket answer'
+    return 'unavailable: unreadable docket answer', None
+
+
+def rule_copy_note(ticket, checkout):
+    """The loop line for the build's rule copy; see rule_copy."""
+    return rule_copy(ticket, checkout)[0]
+
+
+def copy_custom_steps(path):
+    """The custom_steps list in a rule copy file, or None when the file cannot be read as one."""
+    try:
+        steps = json.loads(Path(path).read_text(encoding='utf-8')).get('custom_steps', [])
+    except (OSError, ValueError, AttributeError):
+        return None
+    return steps if isinstance(steps, list) else None
+
+
+def keep_custom_steps(folder, steps):
+    """Save the steps a build starts with beside its loop, once.
+
+    A later round keeps this file, so a changed command in docket counts as looser and only
+    reaches builds launched after it. closeout.py reads the file, never docket.
+    """
+    if steps is None:
+        return
+    try:
+        file = (folder / 'custom-steps.json').open('x', encoding='utf-8')
+    except FileExistsError:
+        return
+    with file:
+        json.dump(dict(custom_steps=steps), file, indent=2)
+        file.write('\n')
 
 
 def stage_rules(ticket):
@@ -1158,8 +1191,9 @@ def prepare(args, project, *, after_pick_granted=False, permit=None):
         fields.update({'Harness': harness, 'Model': model_name, 'Brief': brief, 'Report': report, 'Fix rounds': 0})
         if not args.model:
             fields['Model policy'] = 'complex' if args.complex else 'default'
-    fields['Rule copy'] = rule_copy_note(args.ticket, checkout)
+    fields['Rule copy'], steps = rule_copy(args.ticket, checkout)
     loop.parent.mkdir(parents=True, exist_ok=True)
+    keep_custom_steps(loop.parent, steps)
     with loop.open('r+' if previous is not None else 'x') as record:
         fcntl.flock(record, fcntl.LOCK_EX | fcntl.LOCK_NB)
         if previous is not None:
@@ -1460,7 +1494,8 @@ def prepare_round(ticket, source=None):
         # A build that started before its project moved to settings gets that day's rules here.
         if not re.search(r'^- Rule copy: (?:saved|existing) ', text, re.M):
             kept = re.sub(r'^- Rule copy: .*\n?', '', kept, flags=re.M)
-            updates['Rule copy'] = rule_copy_note(ticket, project[0] or Path.cwd())
+            updates['Rule copy'], steps = rule_copy(ticket, project[0] or Path.cwd())
+            keep_custom_steps(Path(record.name).parent, steps)
         updated = loop_record.shorten_path_lines(kept.rstrip('\n') + '\n') + loop_record.format_fields(updates)
         original = Path(record.name).read_bytes()
         with brief.open('x') as file:
