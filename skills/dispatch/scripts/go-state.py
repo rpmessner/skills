@@ -513,7 +513,8 @@ def build_prepared(ticket):
 
 
 TMP = Path('/tmp')
-TMP_WARN_FRACTION = 0.70
+# GO_STATE_TMP_WARN_FRACTION overrides the warn fraction; tests set it above 1 so the host's /tmp can't decide the board.
+TMP_WARN_FRACTION = float(os.environ.get('GO_STATE_TMP_WARN_FRACTION', '0.70'))
 TMP_LARGEST = 5
 
 
