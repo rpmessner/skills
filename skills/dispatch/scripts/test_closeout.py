@@ -163,6 +163,21 @@ elif tool == 'docket':
         else:
             print(os.getenv('REVIEW_ROUTING', '{"project_type":null,"needs_review":null}'))
         sys.exit(int(os.getenv('REVIEW_ROUTING_EXIT', '0')))
+    if args == ['repo', 'rules', 'x-1', '--json']:
+        # docket's rules answer. Unset RULES is a docket from before settings.
+        assert Path.cwd() == root/'demo'
+        if 'RULES' not in os.environ:
+            print("error: unknown command 'rules'", file=sys.stderr)
+            sys.exit(2)
+        if (root/'review-now-required').exists():
+            rules = json.loads(os.environ['RULES'])
+            for row in rules['answer']['stages']:
+                if row['stage'] == 'review':
+                    row.update(applies=True, why=dict(setting='review', value='always', risks=[]))
+            print(json.dumps(rules))
+        else:
+            print(os.environ['RULES'])
+        sys.exit(0)
     if args == ['guard','paths','--json'] or args == ['pull','checkout',os.environ['URL'],'--json']:
         key = 'GUARD' if args[0] == 'guard' else 'CHECKOUT'
         if key not in os.environ:
@@ -4949,6 +4964,100 @@ class FactoryStageTest(CloseoutTest):
         self.env['REVIEW_ROUTING'] = '{"project_type":"prototyping","needs_review":0}'
         self.assertIn('no review recorded for this head', self.cli(*PUBLISH, '--gate', 'true', code=1))
         self.assertEqual(self.stages()[-1][:2], ('prepare', 'build'))
+
+    @staticmethod
+    def rules(review, applies, owner_needed=True):
+        def row(stage, applies, setting, value):
+            return dict(stage=stage, applies=applies, why=dict(setting=setting, value=value, risks=[]))
+        return json.dumps(dict(version=1, project_type='personal', ticket='x-1', pull=None, answer=dict(
+            start='epic_mark', start_why=dict(setting='go', value='epics cover their tickets', risks=[]),
+            design_pick=None, approval=dict(owner_needed=owner_needed, because=[], review_needed=applies,
+                                            without_owner=None),
+            stages=[row('select', True, 'fixed', 'always'), row('prepare', True, 'fixed', 'always'),
+                    row('design', False, 'design', 'visual only'), row('build', True, 'fixed', 'always'),
+                    row('review', applies, 'review', review), row('try-it', False, 'try_it', 'visual only'),
+                    row('publish', True, 'fixed', 'always'), row('merge-approval', True, 'approve', 'always'),
+                    row('integrate', True, 'fixed', 'always'), row('close-out', True, 'fixed', 'always')])))
+
+    def skipped(self):
+        return [e for e in self.stage_log() if e['kind'] == 'event' and e['event'] == 'skipped']
+
+    def test_review_set_to_never_is_logged_as_skipped_by_settings_not_passed(self):
+        # Spec acceptance check 4: the older routing would require review; the settings answer decides.
+        self.prepare('--self')
+        self.env['RULES'] = self.rules('never', False)
+        out = self.cli(*PUBLISH, '--gate', 'true')
+        self.assertEqual(self.stages()[3:], [('build', 'publish', 'allowed'),
+                                             ('publish', 'merge-approval', 'allowed')])
+        # Skipping review does not skip the owner's Approve the approval setting still asks for.
+        self.assertIn(f'Review in docket’s Pull requests screen: {URL}', out)
+        self.assertNotIn('merges on the project’s rule', out)
+        event, = self.skipped()
+        self.assertRegex(event.pop('at'), r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$')
+        self.assertEqual(event, dict(kind='event', event='skipped', stage='build', foreman='t9', skipped='review',
+                                     setting='review', value='never', reason='skipped by settings',
+                                     evidence='docket repo rules x-1'))
+        order = [e.get('event') or e.get('to') for e in self.stage_log() if e['kind'] in ('event', 'stage')]
+        self.assertLess(order.index('skipped'), order.index('publish'))
+        self.assertEqual([e['check'] for e in self.checks()], ['gate'])
+
+    def test_review_set_to_risky_skips_a_change_docket_finds_not_risky(self):
+        self.prepare('--self')
+        self.env['RULES'] = self.rules('risky', False, owner_needed=False)
+        out = self.cli(*PUBLISH, '--gate', 'true')
+        self.assertIn('merges on the project’s rule', out)
+        self.assertEqual([e['value'] for e in self.skipped()], ['risky'])
+        self.assertEqual(self.stages()[-1][:2], ('publish', 'merge-approval'))
+
+    def test_settings_that_keep_review_win_over_the_older_routing(self):
+        self.prepare('--self')
+        self.env.update(RULES=self.rules('always', True),
+                        REVIEW_ROUTING='{"project_type":"prototyping","needs_review":false}')
+        self.assertIn('no review recorded for this head', self.cli(*PUBLISH, '--gate', 'true', code=1))
+        self.assertEqual(self.stages()[-1][:2], ('prepare', 'build'))
+        self.assertEqual(self.skipped(), [])
+
+    def unreadable_rules_route_as_before_settings(self, answer):
+        self.prepare('--self')
+        self.env.update(RULES=answer, REVIEW_ROUTING='{"project_type":"prototyping","needs_review":false}')
+        self.cli(*PUBLISH, '--gate', 'true')
+        self.assertEqual(self.stages()[3:], [('build', 'publish', 'allowed'),
+                                             ('publish', 'merge-approval', 'allowed')])
+        self.assertEqual(self.skipped(), [])
+
+    def test_unreadable_rules_route_as_before_settings_without_a_skip_event(self):
+        self.unreadable_rules_route_as_before_settings('{"version":1,"answer":null}')
+
+    def test_garbled_rules_route_as_before_settings_without_a_skip_event(self):
+        self.unreadable_rules_route_as_before_settings('not json')
+
+    def test_visible_change_keeps_review_when_settings_skip_it(self):
+        # Skipping review on a visual change also needs a build -> try-it route: split work.
+        self.prepare('--self')
+        loop = self.docs/'loop.md'
+        loop.write_text(loop.read_text().replace('- Design: None: nothing a user sees changes.\n', ''))
+        self.report.write_text('Visible build report')
+        self.env['RULES'] = self.rules('never', False)
+        _, _, body, _, _ = self.design_body(self.git(self.repo, 'rev-parse', 'HEAD'))
+        self.body.write_text(body)
+        self.assertIn('no review recorded for this head', self.cli(*PUBLISH, '--gate', 'true', code=1))
+        self.launch('review-start', 'x-1')
+        self.cli(*PUBLISH, '--gate', 'true')
+        self.assertEqual(self.stages()[3:], [('build', 'review', 'allowed'), ('review', 'try-it', 'allowed'),
+                                             ('try-it', 'publish', 'allowed'),
+                                             ('publish', 'merge-approval', 'allowed')])
+        self.assertEqual(self.skipped(), [])
+
+    def test_publish_rechecks_settings_after_a_moved_base_gate_rerun(self):
+        self.prepare('--self')
+        self.env['RULES'] = self.rules('never', False)
+        moved = self.side_commit('moved', 'base-file', 'from main')
+        gate = (self.moving_gate('main', moved)
+                + '; if [ "$(wc -l < "$HOME/runs")" -eq 2 ]; then touch "$HOME/review-now-required"; fi')
+        output = self.cli(*PUBLISH, '--gate', gate, code=1)
+        self.assertIn('no review recorded for this head', output)
+        self.assertEqual(self.stages()[3:], [('build', 'publish', 'allowed')])
+        self.assertFalse(self.git(self.remote, 'branch', '--list', 'feat/demo'))
 
     def test_prototyping_visible_publish_keeps_review_and_try_it(self):
         self.prepare('--self')

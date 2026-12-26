@@ -1051,6 +1051,36 @@ def rule_copy_note(ticket, checkout):
     return 'unavailable: unreadable docket answer'
 
 
+def stage_rules(ticket):
+    """docket's answer for ticket: ({stage: (applies, setting, value)}, owner_needed), or None.
+
+    owner_needed is False only when docket says the merge needs no owner Approve. Run in the
+    project checkout. None when docket has no `repo rules`, fails, or cannot read the project's
+    rules; the caller then routes as it did before settings.
+    """
+    try:
+        proc = subprocess.run(['docket', 'repo', 'rules', ticket, '--json'],
+                              capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode:
+        return None
+    try:
+        answer = json.loads(proc.stdout)['answer']
+        if answer is None:
+            return None
+        rules = {}
+        for row in answer['stages']:
+            applies, why = row['applies'], row['why']
+            if not isinstance(applies, bool) or not isinstance(row['stage'], str):
+                raise ValueError('shape')
+            rules[row['stage']] = (applies, str(why['setting']), str(why['value']))
+        approval = answer.get('approval')
+        return rules, not (isinstance(approval, dict) and approval.get('owner_needed') is False)
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
 def prepare(args, project, *, after_pick_granted=False, permit=None):
     repo = Path.cwd()
     # A broken repo factory file stops the launch; a repo without one runs on the shared factory alone.
