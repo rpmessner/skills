@@ -524,6 +524,8 @@ def read_build(a):
         require(LAUNCH['DESIGN_ROUND'] not in a.design,
                 'a design round never publishes; file the design question with its images')
     a.brief = fields.get('Brief')
+    # Same test launch.py uses when it reads the line back (rule_copy_note writes it).
+    a.rule_copy = RULE_COPY.search(loop) is not None
     require(a.branch not in ('main', 'master', a.default, a.base), 'never operate on a default branch or work branch')
     require(not a.branch.startswith(('-', 'refs/')), 'invalid branch')
     git('.', 'check-ref-format', 'refs/heads/' + a.branch)
@@ -1706,6 +1708,10 @@ TYPED_REASONS = ('type_personal', 'type_prototyping')
 MERGE_NOTICE_TITLES = {'type_personal': 'Merged by the personal rule',
                        'type_prototyping': 'Merged by the prototyping rule'}
 WITHOUT_APPROVE = (RECORDS_ONLY, *TYPED_REASONS)
+# Docket allows a head by the project's settings only for a build with a saved copy of its rules
+# (decision 38). Close-out takes it only from `approved <ticket>` whose loop.md records that copy.
+SETTINGS_ALLOWED = 'settings_allowed'
+RULE_COPY = re.compile(r'^- Rule copy: (?:saved|existing) ', re.M)
 
 
 def pull_target(url):
@@ -1742,7 +1748,8 @@ def report_blockers(record, url, head):
 
 def require_approval(a, url, *, listed_head=None):
     """Return the pinned command and the owner time (parsed for queue), or an approved verdict marker.
-    Only `approved` gets a merge command for RECORDS_ONLY.
+    Only `approved` gets a merge command for RECORDS_ONLY, and only `approved <ticket>` with a saved
+    rule copy takes SETTINGS_ALLOWED.
     """
     repo, number = pull_target(url)
     view = json.loads(output('gh', 'pr', 'view', number, '--repo', repo, '--json',
@@ -1779,6 +1786,8 @@ def require_approval(a, url, *, listed_head=None):
     # Only `approved` prints a merge for them or for a carried approval. hand-over and queue
     # skip a records-only pull (docket-0my) and otherwise need the owner's Approve.
     allowed = ('owner_approved', APPROVAL_CARRIED, *WITHOUT_APPROVE) if a.command == 'approved' else ('owner_approved', RECORDS_ONLY)
+    if a.command == 'approved' and getattr(a, 'rule_copy', False) is True:
+        allowed += (SETTINGS_ALLOWED,)
     carried = isinstance(record, dict) and record.get('reason') == APPROVAL_CARRIED
     optional = {'approved_at', 'approved_head'} if carried else {'approved_at'}
     require(isinstance(record, dict) and record.keys() - optional == required
@@ -1787,9 +1796,9 @@ def require_approval(a, url, *, listed_head=None):
             and record['head'] == view['headRefOid']
             and record['approved'] is True and record['reason'] in allowed, need)
     at = record.get('approved_at')
-    if record['reason'] in WITHOUT_APPROVE:
+    if record['reason'] in (*WITHOUT_APPROVE, SETTINGS_ALLOWED):
         require(at is None, need)
-        if a.command != 'approved':
+        if a.command != 'approved':  # only RECORDS_ONLY gets here: `allowed` holds no other for them
             return None, RECORDS_ONLY
         at = record['reason']
     elif a.command == 'queue' or at is not None:
@@ -1877,7 +1886,8 @@ def approved(a):
         reason = {RECORDS_ONLY: 'docket allowed this head as records only',
                   APPROVAL_CARRIED: 'docket carried owner approval to this head',
                   'type_personal': 'docket allowed this head by the personal rule',
-                  'type_prototyping': 'docket allowed this head by the prototyping rule'}.get(at, 'owner approved this head')
+                  'type_prototyping': 'docket allowed this head by the prototyping rule',
+                  SETTINGS_ALLOWED: 'docket allowed this head by the project settings'}.get(at, 'owner approved this head')
         LAUNCH['factory_step'](a.ticket, 'approved', reason=reason, evidence=f'{url} at {head}')
         loop_record.finish_approval(a.ticket, require_receipt=stage == 'merge-approval')
     print(f'approved {url}')

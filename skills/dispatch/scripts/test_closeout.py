@@ -83,8 +83,8 @@ if 'QUEUE' in os.environ:
             verdict = dict(version=1, pull=args[2], head=pr['headRefOid'], approved=approved,
                            reason='owner_approved' if approved else 'missing')
             times = json.loads(os.environ['APPROVED_AT'])
-            if args[2] == os.getenv('RECORDS_ONLY'):
-                verdict['reason'] = 'records_only'
+            if args[2] in (os.getenv('RECORDS_ONLY'), os.getenv('SETTINGS_ALLOWED')):
+                verdict['reason'] = 'records_only' if args[2] == os.getenv('RECORDS_ONLY') else 'settings_allowed'
                 print(json.dumps(verdict))
                 sys.exit()
             if approved and (root/'reapproved').exists():
@@ -3587,6 +3587,22 @@ fi
         self.assertNotIn('docket note', calls)
         self.assertNotIn('hc send', calls)
 
+    def test_hand_over_and_queue_refuse_settings_allowed(self):
+        # sk-04s.6: only `approved <ticket>` takes docket's settings verdict, even with a saved rule copy.
+        one, _, _ = self.queue_builds()
+        with (self.docs.parent/'x-1'/'loop.md').open('a') as loop:
+            print('- Rule copy: saved settings version 3 ~/copy.toml', file=loop)
+        self.env['HC_TERMINAL_ID'] = 't3'
+        self.cli('hand-over', 'x-1')
+        self.calls.write_text('')
+        self.env['SETTINGS_ALLOWED'] = one['url']
+        self.assertIn('Approve', self.cli('hand-over', 'x-1', code=2))
+        self.assertNotIn('docket note', self.calls.read_text())
+        self.env['HC_TERMINAL_ID'] = 't5'
+        output = self.cli('queue', code=2)
+        self.assertIn(one['url'], output)
+        self.assertNotIn('gh pr merge', output)
+
     def test_queue_continues_past_records_only(self):
         one, _, own = self.queue_builds()
         self.env['HC_TERMINAL_ID'] = 't3'
@@ -3782,6 +3798,54 @@ fi
                 with self.subTest(reason=reason, change=change):
                     self.env['RECORD'] = json.dumps(dict(verdict, **change))
                     self.assertNotIn('gh pr merge', self.cli('approved', 'x-1', code=2))
+
+    def rule_copy(self, line):
+        """Replace the loop's `- Rule copy:` line (launch records one); None removes it."""
+        loop = self.docs/'loop.md'
+        text = re.sub(r'^- Rule copy: .*\n?', '', loop.read_text(), flags=re.M)
+        loop.write_text(text if line is None else text.rstrip('\n') + f'\n- Rule copy: {line}\n')
+
+    def test_approved_refuses_settings_allowed_without_a_saved_rule_copy(self):
+        # sk-04s.6: a build with no saved copy of its rules needs the owner's Approve (decision 38).
+        self.approval_build()
+        self.env['RECORD'] = json.dumps(dict(json.loads(RECORD), reason='settings_allowed', approved_at=None))
+        for line in (None, "none: project follows no settings; every merge needs the owner's Approve",
+                     'unavailable: docket has no settings command', 'saved', 'savedsettings version 3 x',
+                     'existing: settings version 3 ~/copy'):
+            for target in (('x-1',), ('--pull', PULL)):
+                with self.subTest(line=line, target=target):
+                    self.rule_copy(line)
+                    error = self.cli('approved', *target, code=2)
+                    self.assertIn("press Approve on docket's Pull requests tab for the current head", error)
+                    self.assertNotIn('gh pr merge', error)
+
+    def test_approved_takes_settings_allowed_with_a_saved_rule_copy_at_the_pinned_head(self):
+        self.approval_build()
+        self.env['RECORD'] = json.dumps(dict(json.loads(RECORD), reason='settings_allowed', approved_at=None))
+        merge = f'approved {PULL}\ngh pr merge 7 --merge --repo demo/alpha --match-head-commit {HEAD}\n'
+        for line in ('saved settings version 3 ~/dev/demo/.git/docket/rules/x-1.toml',
+                     'existing settings version 1 /var/docket/rules/x-1.toml'):
+            for target in (('x-1',), ('--pull', PULL)):
+                with self.subTest(line=line, target=target):
+                    self.rule_copy(line)
+                    self.assertEqual(self.cli('approved', *target), merge)
+        self.assertFalse((self.repo/'.git/dispatch-typed-verdict-x-1.json').exists())
+
+    def test_approved_refuses_settings_allowed_at_another_head_or_in_another_form(self):
+        self.approval_build()
+        self.rule_copy('saved settings version 3 ~/copy.toml')
+        verdict = dict(json.loads(RECORD), reason='settings_allowed', approved_at=None)
+        for change in (dict(head='b' * 40), dict(approved=False), dict(approved_at='2026-12-19T10:00:00Z'),
+                       dict(reason='settings_unknown'), dict(reason='Settings_allowed'),
+                       dict(approved_head='b' * 40), dict(why='approve=never')):
+            with self.subTest(change=change):
+                self.env['RECORD'] = json.dumps(dict(verdict, **change))
+                error = self.cli('approved', 'x-1', code=2)
+                self.assertIn("press Approve on docket's Pull requests tab for the current head", error)
+                self.assertNotIn('gh pr merge', error)
+        self.env['RECORD'] = json.dumps(verdict)
+        self.env['VIEW'] = json.dumps(dict(self.view, headRefOid='b' * 40))
+        self.assertNotIn('gh pr merge', self.cli('approved', '--pull', PULL, code=2))
 
     def test_approved_waits_when_docket_requires_owner_approval(self):
         self.approval_build()
@@ -5228,6 +5292,15 @@ class FactoryStageTest(CloseoutTest):
         self.assertIn('gh pr merge', self.cli('approved', 'x-1'))
         self.assertEqual(self.stages()[-1], ('merge-approval', 'integrate', 'allowed'))
         self.assertIn('"reason": "docket allowed this head as records only"', (self.docs/'loop.md').read_text())
+
+    def test_settings_allowed_merge_logs_integrate(self):
+        self.approval_build()
+        self.by_hand('review', 'publish', 'merge-approval')
+        self.rule_copy('saved settings version 3 ~/copy.toml')
+        self.env['RECORD'] = json.dumps(dict(json.loads(RECORD), reason='settings_allowed', approved_at=None))
+        self.assertIn('gh pr merge', self.cli('approved', 'x-1'))
+        self.assertEqual(self.stages()[-1], ('merge-approval', 'integrate', 'allowed'))
+        self.assertIn('"reason": "docket allowed this head by the project settings"', (self.docs/'loop.md').read_text())
 
     def test_republish_after_approval_logs_integrate_back_through_review(self):
         self.approval_build()
