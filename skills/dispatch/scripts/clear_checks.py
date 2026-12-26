@@ -16,6 +16,7 @@ import sys
 
 # Fixed until docket's project settings expose a cleanup time; then read it from there.
 KEEP_DAYS = 14
+LOOKUP_ERRORS = (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError)
 CHECK_FILES = re.compile(r'gates\.json|gate-fail-[0-9]+\.log')
 
 
@@ -67,25 +68,37 @@ def candidates(repo):
                 yield folder.name, path
 
 
-def run(repo, *, apply=False, now=None, tickets=None, pulls=None):
-    """Return the files cleared (or, without apply, that would be)."""
+def run(repo, *, apply=False, now=None, tickets=None, pulls=None, quiet=False):
+    """Return the files cleared (or, without apply, that would be).
+
+    Only tickets with a check file at least KEEP_DAYS old are looked up. A failed lookup keeps the files."""
     repo = repo.resolve()
     now = now or datetime.now(timezone.utc)
-    tickets = tickets or docket_ticket(repo)
     cutoff = now - timedelta(days=KEEP_DAYS)
-    found = list(candidates(repo))
-    if not found:
+    old = [(ticket, path) for ticket, path in candidates(repo)
+           if datetime.fromtimestamp(path.stat().st_mtime, timezone.utc) <= cutoff]
+    if not old:
         return []
+    tickets = tickets or docket_ticket(repo)
     pulls = pulls or github_pulls(repo)
-    decisions, cleared = {}, []
-    for ticket, path in found:
+    decisions, cleared, listing = {}, [], []
+    for ticket, path in old:
         if ticket not in decisions:
-            done = finished_at(ticket, tickets(ticket), pulls())
-            decisions[ticket] = done is not None and done <= cutoff
-        modified = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc)
-        if decisions[ticket] and modified <= cutoff:
-            if apply:
-                path.unlink()
+            try:
+                if not listing:
+                    listing.append(pulls())
+                done = finished_at(ticket, tickets(ticket), listing[0])
+                decisions[ticket] = done is not None and done <= cutoff
+            except LOOKUP_ERRORS as error:
+                if not quiet:
+                    print(f'skipped {ticket}: lookup failed: {error}', file=sys.stderr)
+                decisions[ticket] = False
+        if decisions[ticket]:
+            try:
+                if apply:
+                    path.unlink()
+            except OSError:
+                continue
             cleared.append(path)
     return cleared
 
