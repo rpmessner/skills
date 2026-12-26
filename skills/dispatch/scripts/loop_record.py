@@ -691,7 +691,7 @@ EVENT_DETAILS = {'hold': ('cause', 'state', 'fact', 'recovery'), 'recovery': ('o
                  'hold-recovery': ('hold_index', 'recovery'), 'skipped': ('skipped', 'setting', 'value')}
 # docket docs/specs/project-settings.md, decisions 12 and 15: only these stages follow a setting, and a
 # skipped one is its own record ("skipped by settings"), never a passed check.
-SKIPPABLE_STAGES = ('design', 'review', 'try-it')
+SKIPPABLE_STAGES = ('design', 'review', 'try-it', 'install')
 SKIP_VALUES = ('risky', 'never')
 SKIP_REASON = 'skipped by settings'
 

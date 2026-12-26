@@ -2779,9 +2779,30 @@ def check_install(a):
     require(git('.', 'rev-parse', 'HEAD') == a.head, 'checkout changed before install')
 
 
+def install_skip(a):
+    """(setting, value) when docket's settings turn install off for this merge; None when install runs.
+
+    Only a build with a saved rule copy follows the settings (decision 38). Without one, or when
+    docket cannot answer or its answer has no install row, install runs as it did before settings.
+    """
+    if getattr(a, 'rule_copy', False) is not True:
+        return None
+    rules = LAUNCH['stage_rules'](a.ticket)
+    if rules is None or 'install' not in rules[0]:
+        return None
+    applies, setting, value = rules[0]['install']
+    return (setting, value) if not applies and value in loop_record.SKIP_VALUES else None
+
+
 def install(a):
     if a.install is None:
         print('nothing to install')
+        return
+    skip = install_skip(a)
+    if skip is not None:
+        LAUNCH['factory_event'](a.ticket, 'skipped', skipped='install', setting=skip[0], value=skip[1],
+                                reason=loop_record.SKIP_REASON, evidence=f'docket repo rules {a.ticket}')
+        print(f'skipped by settings: install is {skip[1]} for this merge')
         return
     result = dict(target=a.destination, commit=a.head, time=datetime.now(timezone.utc).isoformat(), exit=None)
     save_record(a.result, result)  # A crash leaves an uncertain attempt, not a prior success.
