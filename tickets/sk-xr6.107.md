@@ -2,7 +2,7 @@
 id: sk-xr6.107
 title: "Taking back from the runner logs a recovery event, not only a docket release"
 type: chore
-status: in_progress
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: sk-ji4
 labels: []
 created: 2026-12-25
-closed: null
-close_reason: null
-stage: "publish"
+closed: 2026-12-25
+close_reason: "Merged PR 379: recovery.md says taking back from the runner logs a recovery event after docket release."
+stage: "end"
 ---
 
 ## For you

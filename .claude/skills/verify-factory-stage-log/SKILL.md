@@ -51,6 +51,8 @@ Yes if it changes any row here. The first two rows are generated from the code o
 | `CanRetire`, `SeenAsRound` | `closeout.py` `read_build` (`prepared_only`, `needs_terminal`, `a.mockups`); `launch.py` `start` (writes the Design lines) |
 | `RunPrintedCommand` | `report_unlogged`; `skills/dispatch/SKILL.md` → Factory ("run the commands it prints, in order") |
 
+`check.py` also reads `x-runner.rows` (`regate_findings`): from `awaiting_approve`, `approval_gates_stale` needs a `regate_passes` row to `merging` (first effect `approved`) and a `regate_fails` row to `reviewing`. TLC cannot see these rows (row 27 already gives the stage edge), so `mutants.py` drops them in `ROW_MUTANTS`.
+
 A new `factory_step` call site, or a new condition on an existing one, is a change to the hand-written rows even when no table changed.
 
 **Sync commit:** `07ac1ce87acdef92ee3ef9590092029100a8d27b`. The model was last confirmed to describe the code at this commit. To see what moved since:
