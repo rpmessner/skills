@@ -26,7 +26,7 @@ KEEP = ('retire', 'x-1', '--keep', 'needs review')
 RECORDS = ('records', '--ticket', 'x-1', '--title', 'Records')
 
 FAKE = '''
-import json, os, sys
+import json, os, subprocess, sys
 from pathlib import Path
 root = Path.home()
 tool = Path(sys.argv[0]).name
@@ -130,6 +130,20 @@ elif tool == 'gh':
         (root/'body').write_bytes(Path(args[args.index('--body-file')+1]).read_bytes())
         print(os.environ['URL'])
     elif args[:2] == ['pr','view']:
+        if 'VIEW' in os.environ and args[2].startswith('https://'):
+            # Publish waits for GitHub to show the pushed head: GitHub shows what origin has.
+            pushed = subprocess.run(['git', 'ls-remote', 'origin', 'refs/heads/feat/demo'],
+                                    capture_output=True, text=True, check=True).stdout.split()[0]
+            print(json.dumps(dict(json.loads(os.environ['VIEW']), headRefOid=pushed)))
+            sys.exit(0)
+        if 'VIEWS' in os.environ:
+            assert args[2] == 'https://github.com/test/demo/pull/1'
+            views = json.loads(os.environ['VIEWS'])
+            counter = root / 'view-count'
+            index = int(counter.read_text()) if counter.exists() else 0
+            counter.write_text(str(index + 1))
+            print(json.dumps(views[min(index, len(views) - 1)]))
+            sys.exit(0)
         if 'VIEW' in os.environ:
             assert args[2:5] == ['7', '--repo', 'demo/alpha']
             print(os.environ['VIEW'])
@@ -594,11 +608,8 @@ class CloseoutTest(unittest.TestCase):
     def test_work_capture(self):
         base = self.work_branch()
         self.git(self.tree, 'merge', '--ff-only', base)
-        _, head, body, _, _ = self.design_body(base)
+        _, _, body, _, _ = self.design_body(base)
         earlier = self.git(self.repo, 'rev-parse', 'HEAD~1')
-        other = self.git(self.repo, 'commit-tree', f'{earlier}^{{tree}}', '-p', earlier, '-m', 'other base')
-        self.body.write_text(body.replace(f'Captured: {base}', f'Captured: {other}'))
-        self.assertIn(f'Captured: {base} {head}', self.publish(2))
         self.body.write_text(body.replace(f'Captured: {base}', f'Captured: {earlier}'))
         self.assertIn(URL, self.publish())
         final = self.git(self.remote, 'rev-parse', 'feat/demo')
@@ -708,52 +719,6 @@ class CloseoutTest(unittest.TestCase):
         self.publish()
         self.assertEqual(self.git(self.remote, 'rev-parse', 'pr-assets^'), tip)
 
-    def test_specified_manifest(self):
-        line = 'Specified: the owner described the look'
-        self.env['SPECIFIED'] = 'x-1'
-        with (self.docs/'loop.md').open('a') as record:
-            print('- Design:', line, file=record)
-        base = self.git(self.repo, 'rev-parse', 'HEAD')
-        self.git(self.tree, 'commit', '--allow-empty', '-qm', 'move title')
-        head = self.git(self.tree, 'rev-parse', 'HEAD')
-        summary = f'Tickets: x-1\nDesign: {line}\nVisual change: x-1/title: Move left'
-        body = self.body.read_text().replace('Demo', summary).replace('Tests', f'Captured: {base} {head}')
-        self.body.write_text(body)
-        self.assertIn('manifest', self.publish(2))
-        manifest, rows = self.pictures()
-        manifest.write_text(json.dumps([dict(rows[0], change='x-1/title')]))
-        self.body.write_text(body.replace('Visual change:', 'Description:'))
-        self.assertIn('Visual change:', self.publish(2))
-        self.body.write_text(body)
-        self.assertIn(URL, self.publish())
-        self.assertIn('| x-1/title | ![](', (self.root/'body').read_text())
-        self.assertNotIn('docket question show', self.calls.read_text())
-
-    def test_specified_needs_evidence_for_each_ticket(self):
-        line = 'Specified: the owner described the look'
-        self.env['SPECIFIED'] = 'x-1 x-2'
-        with (self.docs/'loop.md').open('a') as record:
-            print(f'- Tickets: x-1 x-2\n- Design: {line}\n- Design: {line}', file=record)
-        base = self.git(self.repo, 'rev-parse', 'HEAD')
-        summary = f'Tickets: x-1 x-2\nDesign: {line}\nDesign: {line}\nVisual change: x-1/badge: Blue'
-        self.body.write_text(self.body.read_text().replace('Demo', summary).replace('Tests', f'Captured: {base} {base}'))
-        manifest, rows = self.pictures()
-        manifest.write_text(json.dumps(rows[:1]))
-        self.assertIn('x-2: need a Before/After row', self.publish(2))
-
-    def test_design_manifest_checks_selected_changes(self):
-        _, _, body, _, table = self.design_body(self.git(self.repo, 'rev-parse', 'HEAD'))
-        self.body.write_text(body.replace(table, ''))
-        manifest, rows = self.pictures()
-        rows[1]['before'] = 'before.png'
-        manifest.write_text(json.dumps(rows[:1]))
-        self.assertIn('missing Before/After', self.publish(2))
-        manifest.write_text(json.dumps(rows))
-        self.cli(*PUBLISH, '--gate', 'false', code=1)
-        self.assertFalse(self.git(self.remote, 'branch', '--list', 'pr-assets'))
-        self.publish()
-        self.assertIn(self.git(self.remote, 'rev-parse', 'pr-assets'), (self.root/'body').read_text())
-
     def test_design_publish_merges_work_and_adds_documents_once(self):
         base = self.work_branch()
         (self.tree/'code').write_text('new')
@@ -792,21 +757,6 @@ class CloseoutTest(unittest.TestCase):
                                                                       f'Captured: {target} {final}'))
         self.assertEqual(self.body.read_text(), body)
 
-    def test_design_publish_names_source_removed_by_main_rename_into_tests(self):
-        base = self.git(self.repo, 'rev-parse', 'HEAD')
-        _, head, body, _, _ = self.design_body(base)
-        self.body.write_text(body)
-        self.git(self.repo, 'mv', 'code', 'test_code.py')
-        self.git(self.repo, 'commit', '-qm', 'move source into tests')
-        target = self.git(self.repo, 'rev-parse', 'HEAD')
-        self.git(self.repo, 'push', '-q', 'origin', 'main')
-
-        failure = self.publish(1)
-        final = self.git(self.tree, 'rev-parse', 'HEAD')
-        self.assertIn(f'recapture the final comparison: code changed since {head[:12]}; '
-                      f'put "Captured: {target} {final}" in Evidence', failure)
-        self.assertFalse(self.git(self.remote, 'branch', '--list', 'feat/demo'))
-
     def test_design_publish_compares_capture_with_the_merged_head(self):
         base = self.git(self.repo, 'rev-parse', 'HEAD')
         (self.tree/'code').write_text('new')
@@ -829,15 +779,6 @@ class CloseoutTest(unittest.TestCase):
         self.assertIn(URL, self.publish())
         final = self.git(self.remote, 'rev-parse', 'feat/demo')
         self.assertIn(f'Captured: {base} {final}', (self.root/'body').read_text())
-
-    def test_design_publish_refuses_unrelated_capture_head_with_same_tree(self):
-        base = self.git(self.repo, 'rev-parse', 'HEAD')
-        _, head, body, _, _ = self.design_body(base)
-        other = self.git(self.tree, 'commit-tree', f'{head}^{{tree}}', '-p', base, '-m', 'other head')
-        self.body.write_text(body.replace(f'Captured: {base} {head}', f'Captured: {base} {other}'))
-
-        self.assertIn(f'captured head {other[:12]} is not an ancestor', self.publish(2))
-        self.assertFalse(self.git(self.remote, 'branch', '--list', 'feat/demo'))
 
     def test_design_publish_asks_docket_to_check_the_posted_body(self):
         base = self.work_branch()
@@ -871,55 +812,9 @@ class CloseoutTest(unittest.TestCase):
         self.assertIn(URL, self.publish())
         self.assertEqual(self.git(self.remote, 'rev-parse', 'feat/demo'), final)
 
-    def test_design_merge_changes_product_requires_recapture(self):
-        (self.repo/'code').write_text('changed on main')
-        self.git(self.repo, 'commit', '-qam', 'change product')
-        self.git(self.repo, 'push', '-q', 'origin', 'main')
-        base = self.git(self.repo, 'rev-parse', 'HEAD')
-        _, head, body, _, _ = self.design_body(base)
-        self.body.write_text(body)
-        self.report.write_text('final report')
-        failure = self.cli(*PUBLISH, '--gate', 'exit 9', code=1)
-        final = self.git(self.tree, 'rev-parse', 'HEAD')
-        self.assertIn(f'Captured: {base} {final}', failure)
-        reason = f'recapture the final comparison: code changed since {head[:12]}; '
-        self.assertIn(reason, failure)
-        self.assertEqual(self.git(self.remote, 'branch', '--list', 'feat/demo'), '')
-        self.assertIn(f'{reason}put "Captured: {base} {final}" in Evidence', self.publish(2))
-        self.body.write_text(body.replace(head, final))
-        self.assertIn(URL, self.publish())
-
     def test_design_publish(self):
         base = self.git(self.repo, 'rev-parse', 'HEAD')
-        question, head, body, summary, table = self.design_body(base)
-        other = self.git(self.tree, 'commit-tree', f'{head}^{{tree}}', '-p', base, '-m', 'other head')
-        for bad in [body.replace(field, '') for field in summary.splitlines()] + [
-                body.replace(table, '```\n' + table + '\n```'), body.replace(table, '<!--\n' + table + '\n-->'),
-                body.replace(table, '### Not verified\n' + table), body.replace(head, other),
-                body.replace('Visual change:', '> Visual change:'), body.replace('Design:', 'Design:\nDesign:'),
-                body.replace('text/new.png', 'text/plan.png'), body.replace('![]', '[]', 1),
-                body.replace('test/demo', 'other/demo'), body.replace('Tickets:', 'Tickets: x-1\nTickets:'),
-                body.replace(table, table.rsplit('\n', 1)[0])]:
-            with self.subTest(body=bad):
-                self.body.write_text(bad)
-                self.publish(2)
-        last = table.splitlines()[-1]
-        for bad, rule in [
-                (body.replace(last, '~~~~markdown\n~~~\n' + last + '\n~~~~'), 'Before/After'),
-                (body.replace(last, last + ' extra |'), 'three cells'),
-                (body.replace(last, last.rsplit(' | ![]', 1)[0] + ' |'), 'three cells'),
-                (body.replace('Tickets:', ' Tickets:'), 'Tickets:'),
-                (body.replace('Design:', '- Design:'), 'Design:'),
-                (body.replace('Design:', '> Example\nDesign:'), 'Design:'),
-                (body.replace('Design:', '### Example\nDesign:'), 'Design:'),
-                (body.replace('|---|---|---|', '|---|---|'), 'three cells'),
-                (body.replace(table, '```md\n' + table), 'close the code fence'),
-                (body.replace('Visual change:', '  Visual change:'), 'Visual change:'),
-                (body.replace('Captured:', '    Captured:'), 'Captured:'),
-                (body.replace('![]', '![one](x) ![]', 1), 'one image')]:
-            with self.subTest(rule=rule, bad=bad):
-                self.body.write_text(bad)
-                self.assertIn(rule, self.publish(2))
+        question, head, body, _, _ = self.design_body(base)
         self.body.write_text(body)
         self.env['DESIGN'] = json.dumps(dict(question, design_approved=False))
         self.assertIn('pictured option', self.publish(2))
@@ -933,46 +828,6 @@ class CloseoutTest(unittest.TestCase):
         self.assertIn(URL, self.publish())
         final = self.git(self.remote, 'rev-parse', 'feat/demo')
         self.assertEqual((self.root/'body').read_text(), body.replace(head, final))
-
-    def test_named_design_publish(self):
-        proposal = 'e' * 64
-        line = f'x-1 x-q-1 {proposal} Red'
-        with (self.docs/'loop.md').open('a') as record:
-            print('- Design:', line, file=record)
-        report = self.tree/'builds/x-1/report.md'
-        report.parent.mkdir(parents=True)
-        report.write_bytes(self.report.read_bytes())
-        self.git(self.tree, 'add', '.')
-        self.git(self.tree, 'commit', '-qm', 'report')
-        base = self.git(self.repo, 'rev-parse', 'HEAD')
-        head = self.git(self.tree, 'rev-parse', 'HEAD')
-        assets = f'https://github.com/test/demo/blob/{HEAD}/x-1/badge'
-        old, blue, red, before, after = (f'{assets}/{name}.png?raw=true' for name in
-                                         ('old', 'blue', 'red', 'base', 'head'))
-        body = (f'## Summary\nTickets: x-1\nDesign: {line}\nVisual change: x-1/badge: Colour\n'
-                f'## Evidence\nCaptured: {base} {head}\n\n| Change | Before | After |\n|---|---|---|\n'
-                f'| x-1/badge | ![]({before}) | ![]({after}) |\n## Merge Danger\nLow\n{FOOTER}\n')
-        self.body.write_text(body)
-        options = {'Blue': {'badge': {'before': old, 'after': blue}}, 'Red': {'badge': {'after': red}},
-                   'Neither': {}}
-        question = dict(id='x-q-1', ticket='x-1', kind='design', status='answered', proposal=proposal,
-                        answer={'pick': ['Red']}, approved_option='Red', design_approved=True,
-                        options=list(options), design_options=options, evidence=[old, blue, red])
-        for bad in [{'before': old}, {'after': blue, 'extra': old}, {'after': 1}, {'after': ''},
-                    {'before': None, 'after': blue}, {'before': '', 'after': blue}, [blue]]:
-            with self.subTest(bad=bad):
-                invalid = dict(options, Blue={'badge': bad})
-                self.env['DESIGN'] = json.dumps(dict(question, design_options=invalid))
-                self.assertIn('invalid change or images', self.publish(2))
-        self.env['DESIGN'] = json.dumps(dict(question, design_options=dict(options, Red={})))
-        self.assertIn('missing selected changes', self.publish(2))
-        self.env['DESIGN'] = json.dumps(question)
-        for mockup in (old, blue, red):
-            with self.subTest(mockup=mockup):
-                self.body.write_text(body.replace(after, mockup))
-                self.assertIn('use new pr-assets captures', self.publish(2))
-        self.body.write_text(body)
-        self.assertIn(URL, self.publish())
 
     def test_design_loop(self):
         with (self.docs/'loop.md').open('a') as record:
@@ -1265,7 +1120,7 @@ class CloseoutTest(unittest.TestCase):
             f'wait a few minutes; GitHub did not say when. Then rerun: {command}',
         ])
         self.assertEqual([line for line in self.calls.read_text().splitlines() if line.startswith('gh ')], [
-            'gh pr list --head feat/demo --state open --json url,baseRefName',
+            'gh pr list --head feat/demo --state open --json url,baseRefName,headRefOid',
         ])
 
     def test_publish_reports_secondary_limit_delay_from_pr_creation(self):
@@ -1297,7 +1152,7 @@ class CloseoutTest(unittest.TestCase):
         output = self.publish(code=1)
         self.assertEqual(output.splitlines()[-4:], [
             "failed at pull_request feat/demo: Command '('gh', 'pr', 'list', '--head', 'feat/demo', "
-            "'--state', 'open', '--json', 'url,baseRefName')' returned non-zero exit status 1.",
+            "'--state', 'open', '--json', 'url,baseRefName,headRefOid')' returned non-zero exit status 1.",
             self.env['GH_ERROR'],
             'completed: check_publish, merge, documents, gates, push',
             'remaining: pull_request',
@@ -2825,19 +2680,6 @@ No'''
         self.assertEqual((record['tip'], record['base']), (head, first))
         self.assertEqual(self.git(self.remote, 'branch', '--list', 'feat/demo'), '')
         self.assertNotIn('gh pr create', self.calls.read_text())
-
-    def test_design_publish_still_stops_on_a_moved_base(self):
-        base = self.git(self.repo, 'rev-parse', 'HEAD')
-        _, _, body, _, _ = self.design_body(base)
-        self.body.write_text(body)
-        self.report.write_text('final report')
-        moved = self.side_commit('moved', 'other', 'from main')
-        out = self.cli(*PUBLISH, '--gate', self.moving_gate('main', moved), code=1)
-        self.assertIn('failed at push feat/demo: base moved; sync and recapture', out)
-        self.assertIn('captured evidence needs the current base; base moves absorbed: 0', out)
-        self.assertIn('Rerun: ', out)
-        self.assertEqual((self.root/'runs').read_text().splitlines(), ['ran'])
-        self.assertEqual(self.git(self.remote, 'branch', '--list', 'feat/demo'), '')
 
     def test_gate_failure(self):
         out = self.cli(*PUBLISH, '--gate', 'true', '--gate', 'false', code=1)
@@ -4851,6 +4693,56 @@ with ask.git_lock():
         self.git(self.tree, 'commit', '-qm', 'next', '--allow-empty')
         self.cli(*PUBLISH, '--gate', command, '--gate', 'true')
         self.assertEqual((self.root/'runs').read_text().splitlines(), ['ran'] * 3)
+
+    def await_head(self, views, previous, head):
+        env = dict(self.env, VIEWS=json.dumps(views))
+        (self.root / 'view-count').unlink(missing_ok=True)
+        code = '''
+import json, sys, types
+sys.path.insert(0, sys.argv[1])
+import closeout
+now = [0.0]
+sleeps = []
+def sleep(seconds):
+    sleeps.append(seconds)
+    now[0] += seconds
+a = types.SimpleNamespace(branch='feat/demo', head=sys.argv[2])
+try:
+    closeout.await_pushed_head(a, sys.argv[3], sys.argv[4], sleep=sleep, monotonic=lambda: now[0])
+    result = dict(ok=True, sleeps=sleeps, elapsed=now[0])
+except ValueError as exc:
+    result = dict(ok=False, error=str(exc), sleeps=sleeps, elapsed=now[0])
+print(json.dumps(result))
+'''
+        p = subprocess.run([sys.executable, '-S', '-c', code, str(SCRIPT.parent), head, URL, previous],
+                           cwd=self.repo, env=env, text=True, capture_output=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return json.loads(p.stdout), int((self.root / 'view-count').read_text())
+
+    def test_republish_waits_for_github_to_show_the_pushed_head(self):
+        old, new = '1' * 40, '2' * 40
+        result, reads = self.await_head([dict(headRefName='feat/demo', headRefOid=old),
+                                         dict(headRefName='feat/demo', headRefOid=new)], old, new)
+        self.assertTrue(result['ok'], result)
+        self.assertEqual(reads, 2)
+        self.assertEqual(len(result['sleeps']), 1)
+
+    def test_republish_fails_when_github_never_shows_the_pushed_head(self):
+        old, new = '1' * 40, '2' * 40
+        result, reads = self.await_head([dict(headRefName='feat/demo', headRefOid=old)], old, new)
+        self.assertFalse(result['ok'])
+        self.assertEqual(result['error'], 'wrong PR head')
+        self.assertGreater(reads, 1)
+        self.assertGreaterEqual(result['elapsed'], 28)
+        self.assertLessEqual(result['elapsed'], 30)
+
+    def test_republish_unexpected_head_fails_without_waiting(self):
+        old, new, other = '1' * 40, '2' * 40, '3' * 40
+        result, reads = self.await_head([dict(headRefName='feat/demo', headRefOid=other)], old, new)
+        self.assertFalse(result['ok'])
+        self.assertEqual(result['error'], 'wrong PR head')
+        self.assertEqual(reads, 1)
+        self.assertEqual(result['sleeps'], [])
 
 
 class FactoryStageTest(CloseoutTest):

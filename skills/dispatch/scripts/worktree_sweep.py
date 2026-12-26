@@ -2,7 +2,7 @@
 """Preview or apply a sweep of Git worktrees."""
 import argparse
 from collections import Counter
-from contextlib import closing, ExitStack
+from contextlib import ExitStack
 from dataclasses import dataclass, replace
 from functools import lru_cache
 import json
@@ -10,17 +10,12 @@ import os
 from pathlib import Path
 import re
 import runpy
-import shutil
-import sqlite3
 import stat
 import subprocess
 import sys
-import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import house_toml
 import loop_record
-from docket_query import config_path
 
 
 @dataclass(frozen=True)
@@ -36,7 +31,6 @@ class Tree:
 class Loop:
     path: Path
     open: bool
-    checkout: Path
 
 
 @dataclass(frozen=True)
@@ -67,10 +61,7 @@ RULES = (
     ('unpublished', 'keep', 'commits not on any remote branch'),
     ('unknown base', 'keep', 'remote base not available'),
     ('recorded', 'keep', 'worktree named by a loop record'),
-    ('not legacy', 'keep', 'unmerged and not at a legacy sibling path'),
-    ('destination', 'keep', 'migration destination already exists or is unsafe'),
-    ('no migration', 'keep', 'unmerged; use --move to migrate'),
-    ('migration', 'move', 'on a remote branch, clean and idle'),
+    ('unmerged', 'keep', 'not merged into the remote base'),
 )
 
 
@@ -130,7 +121,7 @@ def terminal_paths():
 
 
 ERRORS = (OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError,
-          sqlite3.Error, subprocess.SubprocessError)
+          subprocess.SubprocessError)
 
 
 def terminal_snapshot():
@@ -200,25 +191,8 @@ def recorded_paths(*repos):
                 ended = loop_record.current_stage(loop_record.parse_stage_log(text)) == 'end'
             except (ValueError, AttributeError, KeyError, TypeError):
                 ended = False
-            paths.setdefault(path, []).append(Loop(loop, not ended, repo))
+            paths.setdefault(path, []).append(Loop(loop, not ended))
     return paths
-
-
-def record_checkouts(repo, supplied, move):
-    checkouts = {repo, supplied}
-    if move:
-        config = (config_path() if shutil.which('docket') else
-                  Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / 'docket/config.toml')
-        if config.exists():
-            repos = house_toml.loads(config.read_text()).get('repos', [])
-            if not isinstance(repos, list) or not all(isinstance(entry, str) for entry in repos):
-                raise ValueError('invalid docket repos')
-            checkouts.update(Path(entry).expanduser().resolve() for entry in repos)
-    return checkouts
-
-
-def destination(repo, tree):
-    return repo.with_name(repo.name + '-worktrees') / tree.path.name
 
 
 def untracked_group(entry):
@@ -304,12 +278,11 @@ def discard_unignored_files(path, entries):
                 os.unlink(filename, dir_fd=parent)
 
 
-def inspect(repo, tree, terminals, branches, records, migrate, move_records, *, inventory=False, is_docket=False):
+def inspect(repo, tree, terminals, branches, records, *, inventory=False, is_docket=False):
     path = tree.path
     facts = set()
     loops = records.get(path, ())
     open_loop = any(loop.open for loop in loops)
-    legacy = path.parent == repo.parent
     if path == repo:
         facts.add('main')
     if tree.locked:
@@ -353,172 +326,18 @@ def inspect(repo, tree, terminals, branches, records, migrate, move_records, *, 
     groups = tuple(sorted(Counter(map(untracked_group, entries)).items())) if inventory else ()
     if not disposable_entries(path, entries, is_docket):
         return replace(decide({'untracked'}), untracked_groups=groups)
-    if open_loop and not (move_records and legacy):
+    if open_loop:
         return replace(decide({'open record'}), untracked_groups=groups)
-    if not open_loop and base and ancestor(repo, tree.tip, base[1]):
+    if base and ancestor(repo, tree.tip, base[1]):
         return replace(decide({'merged'}), untracked_groups=groups)
     if not on_remote(repo, tree.tip):
         facts.add('unpublished')
     if not base:
         facts.add('unknown base')
-    if loops and not move_records:
+    if loops:
         facts.add('recorded')
-    if not legacy:
-        facts.add('not legacy')
-    target = destination(repo, tree)
-    if target.parent.is_symlink() or (target.parent.exists() and not target.parent.is_dir()) or os.path.lexists(target):
-        facts.add('destination')
-    facts.add('migration' if migrate else 'no migration')
+    facts.add('unmerged')
     return replace(decide(facts), untracked_groups=groups)
-
-
-def write_record(record, text):
-    record.seek(0)
-    record.write(text)
-    record.truncate()
-    record.flush()
-
-
-@dataclass(frozen=True)
-class FileRewrite:
-    source: Path
-    target: Path
-    original: bytes
-    updated: bytes
-    info: os.stat_result
-
-
-def private_file(path):
-    info = path.lstat()
-    if path.resolve() != path or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-        raise ValueError(f'unsafe migration file: {path}')
-    return info
-
-
-def brief_rewrite(loop, text, old, target):
-    value = loop_record.fields(text).get('Brief')
-    if not value:
-        return None
-    path = Path(value).expanduser()
-    if path.parent != loop.parent:
-        raise ValueError(f'unexpected brief path: {path}')
-    info = private_file(path)
-    original = path.read_bytes()
-    spellings = [str(old)]
-    home = Path.home()
-    if old.is_relative_to(home):
-        spellings.append(str(Path('~') / old.relative_to(home)))
-    literal = '|'.join(re.escape(name) for name in spellings)
-    pattern = r'(?<![\w./-])(?:' + literal + r')(?![\w-]|\.[\w.-])'
-    updated = re.sub(pattern, lambda _: str(target), original.decode()).encode()
-    if updated != original:
-        return FileRewrite(path, path, original, updated, info)
-    return None
-
-
-def pi_rewrites(old, target):
-    source, dest = loop_record.pi_session_dir(old), loop_record.pi_session_dir(target)
-    sessions = {}
-    for folder in (source, dest):
-        if folder.is_symlink() or (folder.exists() and not folder.is_dir()):
-            raise ValueError(f'unsafe Pi session directory: {folder}')
-    for path in sorted(source.glob('*.jsonl')):
-        info = private_file(path)
-        original = path.read_bytes()
-        line, newline, rest = original.partition(b'\n')
-        try:
-            header = json.loads(line)
-        except ValueError:
-            continue  # launch.py ignores a file with no readable session header.
-        if not (isinstance(header, dict) and header.get('type') == 'session'
-                and isinstance(header.get('cwd'), str) and Path(header['cwd']).resolve() == old):
-            continue  # Pi's encoding can map unrelated paths to the same directory.
-        new_path = dest / path.name
-        if os.path.lexists(new_path):
-            raise ValueError(f'Pi session destination already exists: {new_path}')
-        sessions[str(path)] = (path, new_path, header, original, newline + rest, info)
-    for path, new_path, header, original, body, info in sessions.values():
-        header['cwd'] = str(target)
-        parent = header.get('parentSession')
-        if isinstance(parent, str) and parent in sessions:
-            header['parentSession'] = str(sessions[parent][1])
-        yield FileRewrite(path, new_path, original, json.dumps(header).encode() + body, info)
-
-
-def has_agy_conversation(tree):
-    db = Path.home() / '.gemini' / 'antigravity-cli' / 'conversation_summaries.db'
-    if not db.is_file():
-        return False
-    with closing(sqlite3.connect(db.as_uri() + '?mode=ro', uri=True)) as conn:
-        rows = conn.execute("SELECT workspace_uris FROM conversation_summaries WHERE parent_conversation_id = ''")
-        for (value,) in rows:
-            uris = json.loads(value) if value is not None else None
-            if isinstance(uris, list) and tree.as_uri() in uris:
-                return True
-    return False
-
-
-class MigrationRefused(ValueError):
-    pass
-
-
-def dependent_rewrites(loops, old, target, texts):
-    if not loops:
-        return ()
-    if has_agy_conversation(old):
-        raise MigrationRefused('stored Agy conversation')
-    briefs = {}
-    for loop, text in zip(loops, texts):
-        edit = brief_rewrite(loop.path, text, old, target)
-        if edit:
-            briefs[edit.source] = edit
-    return (*briefs.values(), *pi_rewrites(old, target))
-
-
-def write_file(path, data, info, *, replace):
-    # Publish complete contents without overwriting an existing Pi session.
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as scratch:
-        staged = Path(scratch.name)
-        try:
-            scratch.write(data)
-            scratch.close()
-            staged.chmod(stat.S_IMODE(info.st_mode))
-            os.utime(staged, ns=(info.st_atime_ns, info.st_mtime_ns))
-            if replace:
-                staged.replace(path)
-            else:
-                os.link(staged, path)
-        finally:
-            staged.unlink(missing_ok=True)
-
-
-def move_tree(repo, tree, target, loops, recheck):
-    with ExitStack() as locks, ExitStack() as undo:
-        edits = []
-        for loop in loops:
-            record = locks.enter_context(loop_record.lock_worktree_record(loop.path))
-            text = record.read()
-            edits.append((record, text, loop_record.worktree_rewrite(text, tree.path, target)))
-        files = dependent_rewrites(loops, tree.path, target, (text for _, text, _ in edits))
-        if not recheck():
-            raise MigrationRefused('worktree safety checks changed during sweep')
-        target.parent.mkdir(exist_ok=True)
-        git(repo, 'worktree', 'move', tree.path, target)
-        undo.callback(git, repo, 'worktree', 'move', target, tree.path)
-        for edit in files:
-            replace = edit.source == edit.target
-            edit.target.parent.mkdir(exist_ok=True)
-            write_file(edit.target, edit.updated, edit.info, replace=replace)
-            if replace:
-                undo.callback(write_file, edit.source, edit.original, edit.info, replace=True)
-            else:
-                undo.callback(edit.target.unlink)
-                edit.source.unlink()
-                undo.callback(write_file, edit.source, edit.original, edit.info, replace=False)
-        for record, text, updated in edits:
-            undo.callback(write_record, record, text)
-            write_record(record, updated)
-        undo.pop_all()
 
 
 def delete_merged(repo, branch, tip, base):
@@ -535,7 +354,7 @@ def error_text(exc):
     return os.fsdecode(exc.stderr).strip() if getattr(exc, 'stderr', None) else str(exc)
 
 
-def sweep(repo, names, *, records_repo=None, apply=False, move=False):
+def sweep(repo, names, *, records_repo=None, apply=False):
     if not (repo / '.git').is_dir() or any(key in os.environ for key in
                                            ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE')):
         raise ValueError('expected a main checkout without Git overrides')
@@ -543,11 +362,10 @@ def sweep(repo, names, *, records_repo=None, apply=False, move=False):
     if not trees or trees[0].path != repo:
         raise ValueError('expected the main checkout')
     branches = refs(repo, names)
-    migrating = not apply or move
     records_root = records_repo or repo
 
     def read_records():
-        return recorded_paths(*record_checkouts(repo, records_root, move))
+        return recorded_paths(repo, records_root)
 
     records = read_records()
     terminals = terminal_snapshot()
@@ -555,7 +373,7 @@ def sweep(repo, names, *, records_repo=None, apply=False, move=False):
 
     def check(tree, snapshot, base_refs, paths):
         try:
-            return inspect(repo, tree, snapshot, base_refs, paths, migrating, move,
+            return inspect(repo, tree, snapshot, base_refs, paths,
                            inventory=not apply, is_docket=is_docket)
         except ERRORS as exc:
             return Decision('keep', f'cannot verify worktree: {error_text(exc)}')
@@ -583,42 +401,13 @@ def sweep(repo, names, *, records_repo=None, apply=False, move=False):
     counts = Counter()
     for tree, decision in plan:
         action, reason = decision.action, decision.reason
-        target = destination(repo, tree)
-        loops = records.get(tree.path, ())
-        files = ()
-        if action == 'move' and loops and not apply:
-            try:
-                texts = [loop.path.read_text() for loop in loops]
-                for text in texts:
-                    loop_record.worktree_rewrite(text, tree.path, target)
-                files = dependent_rewrites(loops, tree.path, target, texts)
-            except ERRORS as exc:
-                action, reason = 'keep', error_text(exc)
-        if apply and action in ('remove', 'move'):
+        if apply and action == 'remove':
             branches = refs(repo, names)
             is_docket = docket_origin(repo)
             fresh = next((row for row in worktrees(repo) if row.path == tree.path), None)
             records = read_records()
             if fresh != tree or check(tree, terminal_snapshot(), branches, records) != decision:
                 action, reason = 'keep', 'worktree safety checks changed during sweep'
-            elif action == 'move':
-                loops = records.get(tree.path, ())
-                outside = next((loop.path for loop in loops if loop.checkout != records_root), None)
-
-                def recheck():
-                    latest = read_records()
-                    return (latest.get(tree.path, ()) == loops and tree in worktrees(repo)
-                            and check(tree, terminal_snapshot(), refs(repo, names), latest) == decision)
-
-                if outside:
-                    action, reason = 'keep', f'record outside the supplied checkout: {outside}'
-                else:
-                    try:
-                        move_tree(repo, tree, target, loops, recheck)
-                    except BlockingIOError:
-                        action, reason = 'keep', 'loop record is locked'
-                    except MigrationRefused as exc:
-                        action, reason = 'keep', str(exc)
             else:
                 try:
                     # Clear only approved non-ignored files; leave Git's non-forced removal checks in place.
@@ -639,18 +428,10 @@ def sweep(repo, names, *, records_repo=None, apply=False, move=False):
         action = 'remove' if action == 'prune' else action
         counts[action] += 1
         verb = 'kept' if action == 'keep' else f'{action}d' if apply else f'would {action}'
-        suffix = f' -> {target}' if action == 'move' else ''
-        print(f'{verb} {tree.path}{suffix}: {reason}')
+        print(f'{verb} {tree.path}: {reason}')
         for group, count in decision.untracked_groups:
             print(f'  {group!a}: {count}')
-        if action == 'move' and not apply:
-            for loop in loops:
-                suffix = ' (read-only checkout)' if loop.checkout != records_root else ''
-                print(f'  would rewrite {loop.path}{suffix}')
-            for edit in files:
-                suffix = f' -> {edit.target}' if edit.source != edit.target else ''
-                print(f'  would rewrite {edit.source}{suffix}')
-    print(f'Summary: remove={counts["remove"]} move={counts["move"]} keep={counts["keep"]}')
+    print(f'Summary: remove={counts["remove"]} keep={counts["keep"]}')
     return counts
 
 
@@ -658,7 +439,6 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('repo', type=Path)
     parser.add_argument('--apply', action='store_true', help='execute removal; otherwise only preview')
-    parser.add_argument('--move', action='store_true', help='also migrate eligible sibling worktrees with --apply')
     args = parser.parse_args()
     # Use the same branch and linked code checkout policy as dispatch.
     sync = runpy.run_path(str(Path(__file__).with_name('sync-main.py')))
@@ -671,7 +451,7 @@ def main():
                     code, names = locks.enter_context(sync['locked_project'](expected=None if has_docket else (None, None)))
             else:
                 code, names = sync['project'](ticket_repo) if has_docket else (None, None)
-            sweep(code or ticket_repo, names, records_repo=ticket_repo, apply=args.apply, move=args.move)
+            sweep(code or ticket_repo, names, records_repo=ticket_repo, apply=args.apply)
     except (*ERRORS, sync['Refused']) as exc:
         parser.exit(1, f'worktree sweep: {error_text(exc)}\n')
 

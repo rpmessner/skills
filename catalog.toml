@@ -212,29 +212,21 @@ from = ["superpowers:skills/finishing-a-development-branch"]
 # The user's local misc/ copies are byte-identical to mattpocock upstream misc/ at the pin,
 # so they are adopted from the pinned source rather than tracked as own.
 
-[[skill]]
-name = "git-guardrails-claude-code"
-job = "git-guardrails"
-mode = "adopt"
-from = ["mattpocock:skills/misc/git-guardrails-claude-code"]
+[[drop]]
+from = "mattpocock:skills/misc/git-guardrails-claude-code"
+reason = "Dropped to keep always-on cost under the 4200-token budget; the house hooks already block dangerous git commands."
 
-[[skill]]
-name = "setup-pre-commit"
-job = "pre-commit-setup"
-mode = "adopt"
-from = ["mattpocock:skills/misc/setup-pre-commit"]
+[[drop]]
+from = "mattpocock:skills/misc/setup-pre-commit"
+reason = "Dropped to keep always-on cost under the 4200-token budget; Husky and lint-staged setup for JavaScript repos, which the house repos do not use."
 
-[[skill]]
-name = "scaffold-exercises"
-job = "exercise-scaffold"
-mode = "adopt"
-from = ["mattpocock:skills/misc/scaffold-exercises"]
+[[drop]]
+from = "mattpocock:skills/misc/scaffold-exercises"
+reason = "Dropped to keep always-on cost under the 4200-token budget; builds exercise folders for a TypeScript course repo."
 
-[[skill]]
-name = "migrate-to-shoehorn"
-job = "shoehorn-migration"
-mode = "adopt"
-from = ["mattpocock:skills/misc/migrate-to-shoehorn"]
+[[drop]]
+from = "mattpocock:skills/misc/migrate-to-shoehorn"
+reason = "Dropped to keep always-on cost under the 4200-token budget; a TypeScript test helper no house repo uses."
 
 # --- sk-81s.5: writing merges ---
 
@@ -546,11 +538,9 @@ job = "apple-style-ui"
 mode = "adopt"
 from = ["emilkowalski:skills/apple-design"]
 
-[[skill]]
-name = "ask-sonner"
-job = "sonner-toasts"
-mode = "adopt"
-from = ["emilkowalski:skills/ask-sonner"]
+[[drop]]
+from = "emilkowalski:skills/ask-sonner"
+reason = "Dropped to keep always-on cost under the 4200-token budget; a React-only toast library, and the house apps are Phoenix LiveView."
 
 [[skill]]
 name = "break-ui"
