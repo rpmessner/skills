@@ -69,6 +69,8 @@ blueprint:
           when: Docket review routing returns needs_review false for a non-visible build and the publish gates pass.
         - stage: review
           when: Review is required, routing is unknown, the change is visible, or findings send the build back.
+        - stage: try-it
+          when: The change is visible and docket's settings skip its review, so the trial still runs before publish.
 
     review:
       worker: coordinator
@@ -305,7 +307,7 @@ x-runner:
     - from: building
       event: reported # build message and report file
       source: world
-      guard: review_required_or_visible
+      guard: review_required
       to: reviewing
       effects:
         - log_review
@@ -317,6 +319,14 @@ x-runner:
       to: writing_pr
       effects:
         - start_pr_writer # publish logs the stage only after gates pass.
+    - from: building
+      event: reported
+      source: world
+      guard: visual_review_skipped # docket rules: review applies false for a visible change
+      to: trying
+      effects:
+        - log_try_it
+        - start_presenter
     # A question and its answers stay in the interrupted stage.
     - from:
         - designing
