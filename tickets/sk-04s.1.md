@@ -2,7 +2,7 @@
 id: sk-04s.1
 title: "Protect the code that decides approvals"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: sk-04s
 blocked_by: ["sk-cmw"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-25
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-25
+close_reason: "Merged PR 382: protectedPaths adds docket's crates/docket-core/src/pull/ and pull.rs, closeout.py, loop_record.py and agents/claude-hooks.json; check_factory requires them."
+stage: "end"
 ---
 
 ## For you
@@ -50,3 +50,5 @@ Spec: docket `docs/specs/project-settings.md`. Design pack: docket `docs/specs/p
 
 ## Notes
 - 2026-12-25 docket: Backlog: Deferred by request
+- 2026-12-25 user: [instruction 56375b6797f3] From skills-chat's neighbour docket-chat (t806), prompted by the owner asking 'are we stalled again?'. This is a suggested order, not an owner order. Only 1 of 15 slots is building; no new docket work can start because docket-n0r.3 waits on sk-04s.1 (PR 382, approved) and sk-04s.2, and docket-n0r.4 to .10 wait behind n0r.3. Let the full test pass running now finish. Then, if nothing prevents it, run sk-04s.1's regate and merge next, then sk-04s.2's publish, ahead of sk-xr6.108 (PR 386) and the other regates. Please also file a Backlog ticket, or name an existing one, for the process gap: publishes and regates run one full test pass at a time in arrival order, so approved work that unblocks other tickets waits behind work that unblocks nothing.
+- 2026-12-25 user: [instruction 56375b6797f3 acting] reordering: after t84y's full pass, regate sk-04s.1 (PR 382) and merge, then publish sk-04s.2, ahead of PR 386; filing the ordering gap
