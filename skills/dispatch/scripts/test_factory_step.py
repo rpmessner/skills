@@ -299,5 +299,23 @@ class VisibleSkipStepsTest(unittest.TestCase):
         self.assertEqual(launch._steps_after('publish visible', 'build'), ('review', 'try-it', 'publish'))
 
 
+class ReviewTryItGuardRowsTest(unittest.TestCase):
+    """building -> reviewing and building -> trying use the guard names sk-04s.9 codes in foreman."""
+
+    def reported_rows(self, to):
+        manifest = loop_record._check_factory().parse_yaml_mapping(
+            (loop_record.FACTORY_DIR / 'factory.yaml').read_text(encoding='utf-8'))
+        return [row for row in manifest['x-runner']['rows']
+                if row.get('from') == 'building' and row.get('event') == 'reported' and row.get('to') == to]
+
+    def test_review_row_keeps_review_required_or_visible_behind_review_in_effect(self):
+        self.assertEqual([row['guard'] for row in self.reported_rows('reviewing')],
+                         [['review_in_effect', 'review_required_or_visible']])
+
+    def test_try_it_row_takes_review_skipped_visible_and_try_it_applies(self):
+        self.assertEqual([row['guard'] for row in self.reported_rows('trying')],
+                         [['review_skipped', 'visible', 'try_it_applies']])
+
+
 if __name__ == '__main__':
     unittest.main()
