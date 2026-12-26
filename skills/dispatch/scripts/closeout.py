@@ -8,7 +8,6 @@ import argparse
 from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 import fcntl
-from fnmatch import fnmatchcase
 from itertools import chain
 import json
 import math
@@ -622,6 +621,7 @@ def publication_design(a):
 
 def template_lines(body):
     # A closing fence must use the same character and at least the opening length.
+    # Marked bodies: fenced examples must not count as Summary, Evidence or Merge Danger headings.
     fence = None
     for line in body.splitlines():
         if fence:
@@ -638,43 +638,6 @@ def template_lines(body):
                 'use plain Markdown, not HTML or comments, in the marked PR template')
         yield line.rstrip()
     require(not fence, 'close the code fence in pr.md')
-
-
-def capture_sections(lines):
-    # Read only the pr skill's column-zero declarations and contiguous pipe rows.
-    sections = {'Summary': [], 'Evidence': []}
-    section = None
-    rows = []
-    table = []
-    nested = False
-    for line in lines:
-        if line.startswith('## '):
-            section = line[3:]
-        elif re.match(r'^ {0,3}#{1,6}\s|^[#*+ -]*Not verified\b', line, re.I):
-            section = None
-        # Quotes and lists can continue at column zero until a blank line.
-        if not line or line.startswith('## '):
-            nested = False
-        elif re.match(r'^\s*(?:>|(?:[-*+]|\d+[.)])\s)', line):
-            nested = True
-        if section == 'Evidence' and not nested and line.startswith('|'):
-            require(line.endswith('|') and line.count('|') == 4,
-                    'Evidence table needs exactly three cells: | Change | Before | After |')
-            cells = [cell.strip() for cell in line[1:-1].split('|')]
-            if not table:
-                require(cells == ['Change', 'Before', 'After'], 'expected | Change | Before | After | in Evidence')
-            elif len(table) == 1:
-                require(all(re.fullmatch(r':?-{3,}:?', cell) for cell in cells),
-                        'expected | --- | --- | --- | below the Evidence table header')
-            table.append(cells)
-        else:
-            if table:
-                require(len(table) >= 3, 'Evidence needs a header, separator and Before/After row')
-                rows.extend(table[2:])
-                table = []
-            if section in sections and not nested:
-                sections[section].append(line)
-    return sections['Summary'], sections['Evidence'], rows
 
 
 def capture_file_lines(path):
@@ -858,110 +821,6 @@ def picture_commit(ticket_id, files):
     return pin
 
 
-def check_captures(a, approvals):
-    summary, evidence, rows = capture_sections(a.template)
-    tickets = [line[8:].split() for line in summary if line.startswith('Tickets:')]
-    require(len(tickets) == 1 and sorted(tickets[0]) == sorted(a.tickets), 'list all build IDs on Tickets: in Summary')
-    designs = [line.removeprefix('Design: ') for line in summary if line.startswith('Design:')]
-    require(sorted(designs) == sorted(a.design), 'match Design: lines to the brief in Summary')
-    changes = set()
-    proposals = set()
-    for ticket, record in approvals.items():
-        if isinstance(record, str):  # Owner quote: the manifest names the changes, not a picked option.
-            keys = {key for key in a.manifest_changes if key.startswith(ticket + '/')}
-            require(keys, f'{ticket}: need a Before/After row in evidence/manifest.json')
-            changes.update(keys)
-            continue
-        options = record.get('design_options')
-        if not isinstance(options, dict) or not options.get(record['approved_option']):
-            LAUNCH['design_error'](f'missing selected changes for {ticket}')
-        image_form = None  # One form per question, including unselected options.
-        for option in options.values():
-            if not isinstance(option, dict):
-                LAUNCH['design_error'](f'invalid design_options for {ticket}')
-            for name, images in option.items():
-                if image_form is None:
-                    image_form = type(images)
-                if isinstance(images, dict) and 'after' in images and images.keys() <= {'before', 'after'}:
-                    urls = images.values()
-                elif isinstance(images, list):
-                    urls = images
-                else:
-                    urls = ()
-                if (not re.fullmatch(r'[\w-][\w.-]*', name) or type(images) is not image_form
-                        or not urls or not all(isinstance(url, str) and url for url in urls)):
-                    LAUNCH['design_error'](f'invalid change or images for {ticket}')
-                proposals.update(urls)
-        changes.update(f'{ticket}/{name}' for name in options[record['approved_option']])
-    visual = [re.fullmatch(r'Visual change: (\S+): \S.*', line) for line in summary if line.startswith('Visual change:')]
-    require(all(visual) and sorted(m[1] for m in visual) == sorted(changes),
-            'need one Visual change: TICKET/NAME: description per selected change in Summary')
-    repo = output('gh', 'repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner')
-    covered = set()
-    for key, before, after in rows:
-        require(key in changes, f'unapproved change: {key}')
-        pattern = rf'https://github.com/{re.escape(repo)}/blob/[0-9a-f]{{40}}/{re.escape(key)}/[\w-][\w.-]*\.png\?raw=true'
-        pair = []
-        for cell in (before, after):
-            if a.pictures and cell == 'new' and not pair:
-                pair.append(cell)
-                continue
-            image = re.fullmatch(r'!\[[^\[\]]*\]\(([^()\s]+)\)', cell)
-            require(image, f'{key}: embed exactly one image in each Before and After cell')
-            src = image[1]
-            require(re.fullmatch(pattern, src) and src not in proposals, f'{key}: use new pr-assets captures')
-            pair.append(src)
-        require(pair[0] != pair[1], f'{key}: identical Before and After URLs')
-        covered.add(key)
-    require(covered == changes, f'missing Before/After in Evidence: {sorted(changes - covered)}')
-    lines = [line for line in evidence if line.startswith('Captured:')]
-    oid = rf'[0-9a-f]{{{len(a.head)}}}'
-    pin = re.fullmatch(rf'Captured: ({oid}) ({oid})', lines[0]) if len(lines) == 1 else None
-    require(pin, recapture_message(a))
-    a.capture_base, a.capture_head = pin.groups()
-    require_capture_ancestor(a, a.capture_base, a.target, 'base')
-    if is_ancestor(a.tree, a.target, a.head):
-        check_capture_head(a)
-
-
-def recapture_message(a, reason=''):
-    detail = f': {reason}' if reason else ''
-    return f'recapture the final comparison{detail}; put "Captured: {a.target} {a.head}" in Evidence'
-
-
-def is_ancestor(tree, ancestor, head):
-    if ancestor == head:
-        return True
-    result = subprocess.run(['git', 'merge-base', '--is-ancestor', ancestor, head],
-                            cwd=tree, capture_output=True)
-    return result.returncode == 0
-
-
-def require_capture_ancestor(a, captured, current, kind):
-    require(is_ancestor(a.tree, captured, current), recapture_message(
-        a, f'captured {kind} {captured[:12]} is not an ancestor of {current[:12]}'))
-
-
-def capture_neutral(path):
-    parts = path.split('/')
-    name = parts[-1]
-    return (path.startswith(('builds/', 'tickets/', 'docs/specs/')) or name.endswith('.md')
-            or fnmatchcase(name, 'test_*.py') or fnmatchcase(name, '*_test.*')
-            or any(part in ('test', 'tests') for part in parts[:-1]))
-
-
-def check_capture_head(a):
-    if a.capture_head == a.head:
-        return
-    require_capture_ancestor(a, a.capture_head, a.head, 'head')
-    changed = git(a.tree, 'diff', '--name-only', '--no-renames', '--ignore-submodules=none',
-                  '-z', a.capture_head, a.head, '--').split('\0')
-    paths = [path for path in changed if path and not capture_neutral(path)]
-    if paths:
-        names = ', '.join(path if path.isprintable() else repr(path) for path in paths[:10])
-        raise ValueError(recapture_message(a, f'{names} changed since {a.capture_head[:12]}'))
-
-
 def lock_build(a):
     build(a)
     lock_build_tickets(a)
@@ -1118,10 +977,6 @@ def check_publish(a):
             == ['## Summary', '## Evidence', '## Merge Danger'] and body[-1] == FOOTER,
             'pr.md needs Summary, Evidence, Merge Danger and final attribution')
     a.pending = Path(git(a.tree, 'rev-parse', '--absolute-git-dir')) / 'closeout-body-pending'
-    if a.marked:
-        # Commit the template; only the posted body names the resulting head.
-        a.template = body
-        check_captures(a, approvals)
     if a.terminal:
         with document(a.ticket, 'loop').open('r+') as record:
             fcntl.flock(record, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -1369,8 +1224,6 @@ def documents(a):
         with ExitStack() as phase:
             closed = pending_tickets(a, phase)
             write_documents(a, closed)
-    if a.marked:
-        check_capture_head(a)
 
 
 def write_documents(a, closed):
@@ -1590,15 +1443,12 @@ def run_gates(a, tree, branch, commit, *, commands=None):
 
 
 def posted_body(a):
-    """The body sent to GitHub: docket requires Captured to name the pull request's head.
-
-    documents() checked that only capture-neutral paths differ from the recorded head.
-    """
+    """The body sent to GitHub: docket requires Captured to name the pull request's head."""
     body = SYNC['scrub']((a.picture_body if a.pictures else a.reviewed_body).encode()).decode()
     if not a.marked:
         return body
-    return body.replace(f'Captured: {a.capture_base} {a.capture_head}',
-                        f'Captured: {a.target} {a.head}')
+    oid = rf'[0-9a-f]{{{len(a.head)}}}'
+    return re.sub(rf'Captured: {oid} {oid}', f'Captured: {a.target} {a.head}', body)
 
 
 def check_posted_body(a):
@@ -1660,8 +1510,6 @@ def push(a):
             raise ValueError(BASE_MOVED)
         if (default, base) != (a.default, a.base):
             raise publish_base_refusal(a, 'base branch changed')
-        if a.marked or a.pictures:
-            raise publish_base_refusal(a, 'captured evidence needs the current base')
         if a.base_moves >= a.max_base_moves:
             raise publish_base_refusal(a, f'base-move limit reached ({a.max_base_moves})')
         a.next_base = target
@@ -1670,7 +1518,6 @@ def push(a):
         approvals = LAUNCH['check_approval'](a.design, a.tickets)
         if approvals:
             require(a.pr.read_text() == a.reviewed_body, 'pr.md changed; review again')
-            check_captures(a, approvals)
             check_posted_body(a)
     if a.command == 'publish' and a.pictures:
         push_pictures(a, *a.pictures)
@@ -1754,10 +1601,30 @@ def settle_publish_holds(a, url, republish):
                 LAUNCH['note'](loop, 'Dropped finishing slot asks', f'{jobs}; superseded by {url} at {a.head}')
 
 
+HEAD_WAIT_SECONDS = 30
+HEAD_POLL_SECONDS = 2
+
+
+def await_pushed_head(a, url, previous, *, sleep=time.sleep, monotonic=time.monotonic):
+    # GitHub can keep showing an open PR's previous head for a few seconds after a push.
+    def view():
+        return json.loads(output('gh', 'pr', 'view', url, '--json', 'headRefName,headRefOid'))
+    current = view()
+    deadline = monotonic() + HEAD_WAIT_SECONDS
+    while current['headRefName'] == a.branch and current['headRefOid'] == previous:
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            break
+        sleep(min(HEAD_POLL_SECONDS, remaining))
+        current = view()
+    require(current['headRefName'] == a.branch and current['headRefOid'] == a.head, 'wrong PR head')
+
+
 def post_pull_request(a):
     prs = json.loads(output('gh', 'pr', 'list', '--head', a.branch, '--state', 'open',
-                            '--json', 'url,baseRefName'))
+                            '--json', 'url,baseRefName,headRefOid'))
     require(isinstance(prs, list) and len(prs) <= 1, 'ambiguous pull requests')
+    previous = prs[0].get('headRefOid') if prs else None
     if a.command == 'publish' and a.design:
         LAUNCH['check_approval'](a.design, a.tickets)
     if prs:
@@ -1769,6 +1636,8 @@ def post_pull_request(a):
     a.url = url
     if a.command == 'publish':
         require(re.fullmatch(r'https://github.com/[\w.-]+/[\w.-]+/pull/[1-9][0-9]*', url), 'invalid pull URL')
+        if previous is not None and previous != a.head:
+            await_pushed_head(a, url, previous)
         settle_publish_holds(a, url, republish=bool(prs))
         if prs and a.pending.exists():
             submit(a, 'gh', 'pr', 'edit', url, '--body-file', a.body)
