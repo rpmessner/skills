@@ -1,5 +1,6 @@
 import io
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -96,6 +97,56 @@ class RunTestsTest(unittest.TestCase):
         start = self.folder({'test_a.py': 'import unittest\nclass A(unittest.TestCase):\n    def test_1(self): pass\n'})
         done = self.run_script(start, '-j', '1')
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+
+    def many(self, count, extra=''):
+        body = 'import unittest\nclass M(unittest.TestCase):\n'
+        body += ''.join(f'    def test_{n:03d}(self): pass\n' for n in range(count))
+        return body + extra
+
+    def test_parts_for_splits_only_modules_over_the_threshold(self):
+        self.assertEqual(run_tests.parts_for(run_tests.SPLIT_OVER), 1)
+        self.assertEqual(run_tests.parts_for(run_tests.SPLIT_OVER + 1), 2)
+        self.assertEqual(run_tests.parts_for(378), 4)
+        self.assertEqual(run_tests.parts_for(366), 4)
+        self.assertEqual(run_tests.parts_for(0), 1)
+
+    def test_large_module_runs_as_parts_whose_counts_add_up(self):
+        count = run_tests.SPLIT_OVER + 7
+        start = self.folder({'test_big.py': self.many(count), 'test_small.py': self.many(3)})
+        done = self.run_script(start)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn(f'Ran {count + 3} tests', done.stdout)
+        self.assertIn('in 3 processes', done.stdout)
+
+    def test_every_test_runs_in_exactly_one_part(self):
+        start = self.folder({'test_big.py': self.many(11)})
+        seen = []
+        for part in range(3):
+            done = subprocess.run([sys.executable, str(SCRIPT), '--run-part', 'test_big', f'{part}/3', '-v'],
+                                  cwd=start, capture_output=True, text=True)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            seen += re.findall(r'(test_\d+) \(', done.stderr)
+        self.assertEqual(sorted(seen), [f'test_{n:03d}' for n in range(11)])
+
+    def test_failing_test_in_a_part_names_module_part_and_test(self):
+        count = run_tests.SPLIT_OVER + 5
+        extra = '    def test_zzz_broken(self): assert False, "marker-from-part"\n'
+        start = self.folder({'test_big.py': self.many(count, extra)})
+        done = self.run_script(start)
+        self.assertEqual(done.returncode, 1)
+        self.assertRegex(done.stdout, r'===== test_big part [12]/2 =====')
+        self.assertIn('test_zzz_broken', done.stdout)
+        self.assertIn('marker-from-part', done.stdout)
+        self.assertRegex(done.stdout, r'FAILED: test_big part [12]/2')
+
+    def test_hung_part_fails_by_module_and_part(self):
+        count = run_tests.SPLIT_OVER + 2
+        extra = '    def test_hang(self):\n        import time; time.sleep(60)\n'
+        start = self.folder({'test_big.py': self.many(count, extra)})
+        done = self.run_script(start, '--timeout', '3')
+        self.assertEqual(done.returncode, 1)
+        self.assertRegex(done.stdout, r'test_big part [12]/2: timed out after 3s')
 
 
 if __name__ == '__main__':
