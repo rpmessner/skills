@@ -656,6 +656,7 @@ x-house:
     - hold
     - needs-coordinator
     - hold-recovery
+    - skipped
   abandon:
     from: "*"
     to: end

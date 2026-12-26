@@ -912,6 +912,7 @@ def check_publish(a):
     check_gate(a)
     a.publish_start = a.head
     a.base_moves = 0
+    a.owner_after_skip = True
     a.deletions = set()
     a.files = [a.report] if a.terminal else []
     a.files.append(a.pr)
@@ -1314,14 +1315,34 @@ def review_covers_start(a, reviewed):
     return True
 
 
+def review_skip(ticket):
+    """Why publish may skip review, as (setting, value, owner_needed); None when review must run.
+
+    docket's settings decide when it can answer with them. Otherwise the older review routing
+    does, and its skip is ('', '', False): no setting to log, and the project's rule merges.
+    """
+    rules = LAUNCH['stage_rules'](ticket)
+    if rules is None:
+        return ('', '', False) if review_not_required() else None
+    stages, owner_needed = rules
+    applies, setting, value = stages.get('review', (True, 'review', 'always'))
+    return (setting, value, owner_needed) if not applies and value in loop_record.SKIP_VALUES else None
+
+
 def publish_skips_review(a):
+    """True when publish goes on without review; a skip by settings is logged before the move."""
     entries = loop_record.parse_stage_log(document(a.ticket, 'loop').read_text())
     current = loop_record.current_stage(entries)
     if current is None or review_covers_start(a, reviewed_head(entries, current)):
         return False
-    if current in ('build', 'publish') and a.design and not a.marked and review_not_required():
-        return True
-    raise ValueError(REVIEW_REQUIRED)
+    skip = review_skip(a.ticket) if current in ('build', 'publish') and a.design and not a.marked else None
+    if skip is None:
+        raise ValueError(REVIEW_REQUIRED)
+    a.owner_after_skip = skip[2]
+    if skip[0] and current == 'build':  # A publish retry already logged the skip with its move.
+        LAUNCH['factory_event'](a.ticket, 'skipped', skipped='review', setting=skip[0], value=skip[1],
+                                reason=loop_record.SKIP_REASON, evidence=f'docket repo rules {a.ticket}')
+    return True
 
 
 def gates(a, *, record_path=None):
@@ -1343,7 +1364,7 @@ def gates(a, *, record_path=None):
         return
     if a.base_moves:
         if a.skipped_review:
-            require(review_not_required(), REVIEW_REQUIRED)
+            require(review_skip(a.ticket) is not None, REVIEW_REQUIRED)
         return  # The initial gates already logged publish.
     a.skipped_review = publish_skips_review(a)
     LAUNCH['factory_step'](a.ticket, 'publish visible' if a.marked else 'publish',
@@ -1601,7 +1622,8 @@ def post_pull_request(a):
 
 def merges_on_rule(a):
     # Publish sets skipped_review in gates(), before pull_request runs. Records never has it.
-    return a.command == 'publish' and a.skipped_review
+    # Settings can skip review and still need the owner's Approve.
+    return a.command == 'publish' and a.skipped_review and not a.owner_after_skip
 
 
 def owner_line(a):

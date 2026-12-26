@@ -2,7 +2,7 @@
 id: sk-xr6.111
 title: "test_coordinator_start's 10-second subprocess timeout fails under load"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-25
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-26
+close_reason: "Merged PR 392: coordinator-start's hang tests use their own 5 s deadline with a 60 s backstop instead of racing a 10 s timeout."
+stage: "end"
 ---
 
 ## For you
