@@ -599,6 +599,11 @@ REQUIRED_PROTECTED_PATHS = (
     "agents/claude-hooks/", "pi/house-guard/", "factory/", ".factory/",
     "docket.toml",  # release_branches: what stops agents merging into a release branch
     ".agents/closeout.toml",  # install: run with sh after the merge
+    "crates/docket-core/src/pull/",  # docket's verdict and rules code (sk-04s.1)
+    "crates/docket-core/src/pull.rs",  # its entry file, a sibling of pull/ that the dir entry does not match
+    "skills/dispatch/scripts/closeout.py",  # close-out: approved, gates, merge
+    "skills/dispatch/scripts/loop_record.py",  # the stage log
+    "agents/claude-hooks.json",  # the hook list: which hooks run
 )
 
 

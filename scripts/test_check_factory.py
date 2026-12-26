@@ -6,6 +6,7 @@ import tempfile
 import textwrap
 import unittest
 
+import check_factory
 from check_factory import parse_yaml_mapping
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -406,6 +407,11 @@ class CheckFactoryCliTest(unittest.TestCase):
               - .factory/
               - docket.toml
               - .agents/closeout.toml
+              - crates/docket-core/src/pull/
+              - crates/docket-core/src/pull.rs
+              - skills/dispatch/scripts/closeout.py
+              - skills/dispatch/scripts/loop_record.py
+              - agents/claude-hooks.json
             types:
               production:
                 owner_approve: true
@@ -470,12 +476,19 @@ class CheckFactoryCliTest(unittest.TestCase):
 
     def test_factory_must_be_protected(self):
         paths = ("factory/", ".factory/", "agents/claude-hooks/", "pi/house-guard/",
-                 "docket.toml", ".agents/closeout.toml")
+                 "docket.toml", ".agents/closeout.toml", *check_factory.REQUIRED_PROTECTED_PATHS)
         for path in paths:
             with self.subTest(path=path):
                 result = self.merge_types_result(self.MERGE_TYPES.replace(f"      - {path}\n", ""))
                 self.assertEqual(result.returncode, 1, result.stdout)
                 self.assertIn(path, result.stdout)
+
+    def test_real_factory_protects_approval_code(self):
+        # The house factory.yaml itself must list every required path (sk-04s.1).
+        text = (ROOT / "factory" / "factory.yaml").read_text()
+        for path in check_factory.REQUIRED_PROTECTED_PATHS:
+            with self.subTest(path=path):
+                self.assertIn(f"      - {path}\n", text)
 
     def test_unknown_type_key_fails(self):
         result = self.merge_types_result(self.MERGE_TYPES.replace("gate: full", "gate: full\n        extra: 1", 1))

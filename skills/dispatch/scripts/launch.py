@@ -1020,6 +1020,37 @@ def research_send_back(ticket, previous):
     return None
 
 
+def rule_copy_note(ticket, checkout):
+    """Ask docket to save the build's copy of the project rules; return the loop line for it.
+
+    docket never replaces a copy, so asking again is safe. Never raises: a docket without
+    `settings`, or any failure, is recorded and the launch goes on (such a build has no copy and
+    every merge needs the owner's Approve).
+    """
+    try:
+        proc = subprocess.run(['docket', 'settings', 'rule-copy', ticket, '--json'], cwd=checkout,
+                              capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return f'unavailable: {type(exc).__name__}'
+    if proc.returncode == 2 and proc.stderr.startswith('error: unknown command'):
+        return 'unavailable: docket has no settings command'
+    if proc.returncode:
+        return f'unavailable: docket settings rule-copy exited {proc.returncode}'
+    try:
+        data = json.loads(proc.stdout)
+        if data.get('saved') or data.get('existing'):
+            version, path = data['settings_version'], data['path']
+            if not isinstance(version, int) or not isinstance(path, str) or not path.strip():
+                raise ValueError('shape')
+            return f"{'saved' if data['saved'] else 'existing'} settings version {version} {loop_record.home_relative(' '.join(path.split()))}"
+        if data.get('needs') == 'approve':
+            reason = ' '.join(str(data.get('reason') or 'unreadable').split())
+            return f"none: {reason}; every merge needs the owner's Approve"
+    except (ValueError, KeyError, AttributeError):
+        pass
+    return 'unavailable: unreadable docket answer'
+
+
 def prepare(args, project, *, after_pick_granted=False, permit=None):
     repo = Path.cwd()
     # A broken repo factory file stops the launch; a repo without one runs on the shared factory alone.
@@ -1097,6 +1128,7 @@ def prepare(args, project, *, after_pick_granted=False, permit=None):
         fields.update({'Harness': harness, 'Model': model_name, 'Brief': brief, 'Report': report, 'Fix rounds': 0})
         if not args.model:
             fields['Model policy'] = 'complex' if args.complex else 'default'
+    fields['Rule copy'] = rule_copy_note(args.ticket, checkout)
     loop.parent.mkdir(parents=True, exist_ok=True)
     with loop.open('r+' if previous is not None else 'x') as record:
         fcntl.flock(record, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -1395,6 +1427,10 @@ def prepare_round(ticket, source=None):
         kept = re.sub(r'^- (?:Coordinator|Coordinator scope|Brief|Report|Fix rounds|Round HEAD|Launch|'
                       r'Terminal|Previous terminal): .*\n?', '', text, flags=re.M)
         updates['Previous terminal'] = fields['Terminal'].split()[0]
+        # A build that started before its project moved to settings gets that day's rules here.
+        if not re.search(r'^- Rule copy: (?:saved|existing) ', text, re.M):
+            kept = re.sub(r'^- Rule copy: .*\n?', '', kept, flags=re.M)
+            updates['Rule copy'] = rule_copy_note(ticket, project[0] or Path.cwd())
         updated = loop_record.shorten_path_lines(kept.rstrip('\n') + '\n') + loop_record.format_fields(updates)
         original = Path(record.name).read_bytes()
         with brief.open('x') as file:
