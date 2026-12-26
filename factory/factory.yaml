@@ -328,7 +328,6 @@ x-runner:
       guard: review_not_required_and_non_visible
       to: writing_pr
       effects:
-        - log_publish
         - start_pr_writer # publish logs the stage only after gates pass.
     - from: building
       event: reported # visible build; review and try-it both skipped by settings

@@ -5102,6 +5102,15 @@ class FactoryStageTest(CloseoutTest):
                          [('review', 'build'), ('try-it', 'build')])
         self.assertEqual([e['check'] for e in self.checks()], ['gate'])
 
+    def test_visual_only_try_it_answer_is_not_a_settings_skip_for_a_visible_change(self):
+        # docket answers try-it applies false with 'visual only' for a non-visual ticket; a visible one never skips on it.
+        self.visible_build(self.rules('always', True, try_it=('try_it', 'visual only', False)))
+        self.launch('review-start', 'x-1')
+        self.cli(*PUBLISH, '--gate', 'true')
+        self.assertEqual(self.stages()[3:], [('build', 'review', 'allowed'), ('review', 'try-it', 'allowed'),
+                                             ('try-it', 'publish', 'allowed'), ('publish', 'merge-approval', 'allowed')])
+        self.assertEqual(self.skipped(), [])
+
     def test_visible_change_with_malformed_try_it_answer_keeps_review_and_try_it(self):
         self.visible_build(self.rules('never', False, try_it=('try_it', 'never', 'no')))
         self.assertIn('no review recorded for this head', self.cli(*PUBLISH, '--gate', 'true', code=1))
