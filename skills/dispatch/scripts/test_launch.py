@@ -453,7 +453,14 @@ else:
         self.stdout, self.stderr = result.stdout, result.stderr
         return result.stdout.strip() if not code else result.stderr
 
+    def reviewer_on_pi(self):
+        worker = self.factory/'workers/reviewer/worker.md'
+        text = worker.read_text().replace('type: claude', 'type: pi').replace(
+            'model: claude-opus-5-5', 'model: anthropic/claude-opus-5-5')
+        worker.write_text(re.sub(r'  fallback:\n(    - .*\n)+', '', text))
+
     def test_worker_launches_reviewer_as_caller_child(self):
+        self.reviewer_on_pi()
         packet = self.root / 'review packet.md'
         packet.write_text('Packet evidence\n' * 10000)
         receipt = json.loads(self.cli('worker', 'reviewer', 'sk-x', '--round', '2', '--packet', packet))
@@ -476,6 +483,7 @@ else:
         self.assertIn(('--label', 'scratch=1'), list(zip(options, options[1:])))
 
     def test_worker_model_edit_changes_only_model_argv(self):
+        self.reviewer_on_pi()
         self.cli('worker', 'reviewer', 'sk-x')
         first, = [c for c in self.calls if c[:2] == ['hc', 'run']]
         self.log.write_text('')
@@ -487,37 +495,79 @@ else:
         self.assertEqual(second, ['openai-codex/gpt-6.3-astra' if arg == 'anthropic/claude-opus-5-5'
                                   else arg for arg in first])
 
-    def test_each_registered_worker_starts_with_its_tier(self):
-        for worker, model in (
-            ('reviewer', 'anthropic/claude-opus-5-5'), ('briefer', 'anthropic/claude-opus-5-5'),
-            ('writer', 'anthropic/claude-haiku-5-5'), ('answerer', 'anthropic/claude-opus-5-5'),
-            ('recovery', 'anthropic/claude-opus-5-5'), ('follow-up', 'anthropic/claude-opus-5-5'),
-            ('presenter', 'anthropic/claude-haiku-5-5'),
-        ):
+    RUNNER_TIERS = (
+        ('reviewer', 'claude-opus-5-5', 'high', 'gemini-4-neon-high'),
+        ('briefer', 'claude-opus-5-5', 'high', 'gemini-4-neon-high'),
+        ('writer', 'claude-haiku-5-5', 'medium', 'gemini-4-neon-medium'),
+        ('answerer', 'claude-opus-5-5', 'high', 'gemini-4-neon-high'),
+        ('recovery', 'claude-opus-5-5', 'high', 'gemini-4-neon-high'),
+        ('follow-up', 'claude-opus-5-5', 'high', 'gemini-4-neon-high'),
+        ('presenter', 'claude-haiku-5-5', 'medium', 'gemini-4-neon-medium'),
+    )
+
+    def mark_limited(self, *models):
+        state = self.root/'state/dispatch'
+        state.mkdir(parents=True, exist_ok=True)
+        (state/'limited.json').write_text(json.dumps({model: {'until': None} for model in models}))
+
+    def test_each_registered_worker_starts_on_claude_code_with_its_tier(self):
+        for worker, model, effort, _ in self.RUNNER_TIERS:
             with self.subTest(worker=worker):
                 self.log.write_text('')
                 receipt = json.loads(self.cli('worker', worker, 'sk-x'))
                 run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
                 self.assertIn(f'runner.worker={worker}', run)
-                self.assertIn('runner.round=1', run)
-                self.assertEqual(run[run.index('--model') + 1], model)
-                self.assertEqual(receipt['worker'], worker)
+                self.assertEqual(run[run.index('claude'):run.index('claude') + 9],
+                                 ['claude', '--model', model, '--permission-mode', 'auto',
+                                  '--autocompact', '150000', '--effort', effort])
+                self.assertEqual((receipt['harness'], receipt['model']), ('claude', model))
 
-    def test_limited_reviewer_uses_complex_fallback_and_keeps_reasoning_level(self):
-        state = self.root/'state/dispatch'
-        state.mkdir(parents=True)
-        (state/'limited.json').write_text(json.dumps({'anthropic/claude-opus-5-5': {'until': None}}))
+    def test_limited_claude_worker_falls_back_to_agy_at_its_tier(self):
+        self.env['AGY_MODELS'] = ('gemini-4-neon-high  Neon (High)\ngemini-4-neon-medium  Neon (Medium)\n'
+                                  'gemini-4-carbon-high  Carbon (High)\ngemini-4-carbon-medium  Carbon (Medium)')
+        for worker, model, effort, agy_model in self.RUNNER_TIERS:
+            with self.subTest(worker=worker):
+                self.log.write_text('')
+                self.mark_limited(f'claude:{model}')
+                receipt = json.loads(self.cli('worker', worker, 'sk-x'))
+                run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+                self.assertEqual(run[run.index('agy') + 3:run.index('agy') + 7], ['--model', agy_model, '--effort', effort])
+                self.assertEqual((receipt['harness'], receipt['model']), ('agy', agy_model))
+
+    def test_limited_agy_worker_fallback_moves_to_the_next_agy_model(self):
+        self.env['AGY_MODELS'] = 'gemini-4-neon-high  Neon (High)\ngemini-4-carbon-high  Carbon (High)'
+        self.mark_limited('claude:claude-opus-5-5', 'agy:gemini-4-neon-high')
+        receipt = json.loads(self.cli('worker', 'reviewer', 'sk-x'))
+        self.assertEqual((receipt['harness'], receipt['model']), ('agy', 'gemini-4-carbon-high'))
+
+    def test_worker_refuses_when_claude_and_agy_are_limited_and_never_picks_codex(self):
+        self.env['AGY_MODELS'] = 'gemini-4-neon-high  Neon (High)'
+        self.env['MODELS'] = GPT_LISTING
+        self.env['CODEX_MODELS'] = 'gpt-6-luna'
+        self.mark_limited('claude:claude-opus-5-5', 'agy:gemini-4-neon-high')
+        error = self.cli('worker', 'reviewer', 'sk-x', code=2)
+        self.assertIn('reviewer', error)
+        self.assertIn('claude', error)
+        self.assertIn('agy', error)
+        self.assertNotIn('codex', error.lower())
+        self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
+
+    def test_ordinary_build_fallback_is_unchanged_when_the_builder_is_limited(self):
+        worker = self.factory/'workers/reviewer/worker.md'
+        worker.write_text(worker.read_text().replace('type: claude', 'type: pi').replace(
+            'model: claude-opus-5-5', 'model: anthropic/claude-opus-5-5'))
+        worker.write_text(re.sub(r'  fallback:\n(    - .*\n)+', '', worker.read_text()))
+        self.mark_limited('anthropic/claude-opus-5-5')
         self.env['MODELS'] = GPT_LISTING
         receipt = json.loads(self.cli('worker', 'reviewer', 'sk-x'))
-        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
-        self.assertEqual(run[run.index('--model') + 1], 'openai-codex/gpt-6.3-astra')
-        self.assertEqual(run[run.index('--thinking') + 1], 'high')
         self.assertEqual(receipt['model'], 'openai-codex/gpt-6.3-astra')
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertEqual(run[run.index('--thinking') + 1], 'high')
 
     def set_writer_to_agy(self):
         worker = self.factory/'workers/writer/worker.md'
-        worker.write_text(worker.read_text().replace('type: pi', 'type: agy').replace(
-            'model: anthropic/claude-haiku-5-5', 'model: gemini-4-carbon-medium'))
+        worker.write_text(worker.read_text().replace('type: claude', 'type: agy').replace(
+            'model: claude-haiku-5-5', 'model: gemini-4-carbon-medium'))
 
     def test_agy_worker_launch_installs_guard_and_uses_configured_effort(self):
         self.set_writer_to_agy()
@@ -4637,8 +4687,8 @@ else:
 
     def test_codex_worker_launch_uses_guard_and_configured_effort(self):
         worker = self.factory/'workers/writer/worker.md'
-        worker.write_text(worker.read_text().replace('type: pi', 'type: codex').replace(
-            'model: anthropic/claude-haiku-5-5', 'model: gpt-6-luna'))
+        worker.write_text(worker.read_text().replace('type: claude', 'type: codex').replace(
+            'model: claude-haiku-5-5', 'model: gpt-6-luna'))
         receipt = json.loads(self.cli('worker', 'writer', 'sk-x'))
         self.assertEqual(receipt['harness'], 'codex')
         codex = self.codex_run()
