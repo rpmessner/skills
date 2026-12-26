@@ -2,7 +2,7 @@
 id: sk-04s.2
 title: "Save each build’s rules and accept merges allowed by settings"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: sk-04s
 blocked_by: ["docket-n0r.2"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-25
-closed: null
-close_reason: null
-stage: "publish"
+closed: 2026-12-25
+close_reason: "Merged PR 390: launch.py records docket settings rule-copy at prepare and refills it at the next round. Close-out's half is sk-04s.6."
+stage: "end"
 ---
 
 ## For you
