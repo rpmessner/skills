@@ -14,3 +14,6 @@
 - `CLOSEOUT_GH_SLEEP_SCALE` is a test knob that defaults to 1.
 
 Result: pass.
+
+## Round note (coordinator, c552acc)
+- PR 386 conflicted with main in `test_closeout.py`. Main (sk-xr6.95) added `headRefOid` to the `gh pr list` fields that test asserted. This branch had replaced that exact-list assertion with a prefix call count, which still matches. Kept the branch side; `test_closeout` passes. Pass.
