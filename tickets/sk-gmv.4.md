@@ -2,7 +2,7 @@
 id: sk-gmv.4
 title: "Delete the one-time worktree move from worktree_sweep"
 type: chore
-status: in_progress
+status: closed
 priority: 2
 parent: sk-gmv
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: sk-gmv.2
 labels: []
 created: 2026-12-24
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-25
+close_reason: "Merged PR 380: worktree_sweep's one-time --move migration deleted; merged-worktree cleanup unchanged."
+stage: "end"
 ---
 
 ## For you
