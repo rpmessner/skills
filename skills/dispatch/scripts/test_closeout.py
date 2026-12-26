@@ -1192,10 +1192,9 @@ class CloseoutTest(unittest.TestCase):
         self.assertEqual((self.root/'body').read_bytes(), self.body.read_bytes())
         self.assertTrue((self.tree/'.pi/log').exists())
         self.assertTrue(nested.exists())
-        # gates() asks docket for the project's rules to decide whether to record the trial's tried paths.
         self.assertFalse(any(line.startswith('docket ') and not line.startswith(('docket doc path ', 'docket doc show loop ',
                                                                  'docket check --all', 'docket guard paths --json',
-                                                                 'docket show x-1 --json', 'docket repo rules x-1 --json',
+                                                                 'docket show x-1 --json',
                                                                  'docket hold --list --json', 'docket hold x-1 --reason '))
                              for line in self.calls.read_text().splitlines()))
 
@@ -6000,7 +5999,8 @@ class FactoryStageTest(CloseoutTest):
 
 
 class TrialCarryTest(unittest.TestCase):
-    """gate_record keeps a trial over change documents and clean base merges that leave tried files alone."""
+    """The try-it record at head T still counts at the publish head over change documents and clean base merges
+    that leave the build's changed paths alone; gate receipts are never carried across a base merge."""
 
     @classmethod
     def setUpClass(cls):
@@ -6042,9 +6042,16 @@ class TrialCarryTest(unittest.TestCase):
         return target
 
     def record(self):
-        data = dict(base=self.main, base_source='local_tracking_ref', tip=self.tested, tried=['code.py'],
+        data = dict(base=self.main, base_source='local_tracking_ref', tip=self.tested,
                     gates=[dict(command='true', exit=0, time='2026-12-26T00:00:00Z')])
         (self.docs/'gates.json').write_text(json.dumps(data))
+
+    def trial_holds(self, reviewed, target=None):
+        """Whether the try-it record at `reviewed` still covers the current HEAD."""
+        a = SimpleNamespace(pr=self.docs/'pr.md', ticket='x-1', tickets=['x-1'], base='main',
+                            branch='feat/demo', target=target or self.main, tree=self.repo,
+                            publish_start=self.git('rev-parse', 'HEAD'))
+        return self.closeout['review_covers_start'](a, reviewed)
 
     def gate(self, head, target=None):
         a = SimpleNamespace(pr=self.docs/'pr.md', ticket='x-1', tickets=['x-1'], base='main',
@@ -6055,7 +6062,7 @@ class TrialCarryTest(unittest.TestCase):
         self.write('builds/x-1/report.md', 'report\n')
         self.git('add', '-A')
         self.git('commit', '-qm', 'docs(x-1): publish change documents')
-        self.assertEqual(self.gate(self.git('rev-parse', 'HEAD'))['tip'], self.tested)
+        self.assertTrue(self.trial_holds(self.tested))
 
     def test_clean_base_merge_leaving_tried_files_keeps_the_trial(self):
         self.git('checkout', '-q', 'main')
@@ -6064,12 +6071,21 @@ class TrialCarryTest(unittest.TestCase):
         main = self.git('rev-parse', 'HEAD')
         self.git('checkout', '-q', 'feat/demo')
         self.git('merge', '--no-ff', '-qm', 'chore(x-1): merge main into feat/demo', 'main')
-        self.assertEqual(self.gate(self.git('rev-parse', 'HEAD'), target=main)['tip'], self.tested)
+        self.assertTrue(self.trial_holds(self.tested, target=main))
 
     def test_clean_base_merge_changing_a_tried_file_makes_the_trial_stale(self):
         self.git('checkout', '-q', 'main')
         self.write('code.py', 'a\nb\nmain\n')
         self.git('commit', '-qam', 'main moves code')
+        main = self.git('rev-parse', 'HEAD')
+        self.git('checkout', '-q', 'feat/demo')
+        self.git('merge', '--no-ff', '-qm', 'chore(x-1): merge main into feat/demo', 'main')
+        self.assertFalse(self.trial_holds(self.tested, target=main))
+
+    def test_gate_receipt_is_not_carried_across_a_base_merge(self):
+        self.git('checkout', '-q', 'main')
+        self.write('other.py', 'moved\n')
+        self.git('commit', '-qam', 'main moves')
         main = self.git('rev-parse', 'HEAD')
         self.git('checkout', '-q', 'feat/demo')
         self.git('merge', '--no-ff', '-qm', 'chore(x-1): merge main into feat/demo', 'main')

@@ -959,10 +959,10 @@ def merge(a):
     a.merged = git(a.tree, 'rev-parse', 'HEAD')
     if a.receipt and a.merged != a.head:
         tested = a.receipt.get('tested', a.receipt['tip'])
-        if commit_tree(a.tree, a.merged) == commit_tree(a.tree, tested):
-            a.receipt = dict(a.receipt, documents=[])
-        elif not trial_walk_covers(a.tree, a, a.receipt, a.merged, tested):
+        if commit_tree(a.tree, a.merged) != commit_tree(a.tree, tested):
             a.receipt = None
+        else:
+            a.receipt = dict(a.receipt, documents=[])
     if a.receipt:
         # A retry after a rejected documents commit starts at the clean merge.
         carry_pass(a, a.merged)
@@ -1191,10 +1191,8 @@ def write_documents(a, closed):
     if a.receipt and a.head != a.merged:
         files = set(map(str, a.files))
         changed = tested_diff(a.tree, a.receipt, a.head)
-        # Only this commit's own paths must be documents; a carried base merge may have moved others.
-        own = changed_paths(a.tree, a.merged, a.head)
         if (git(a.tree, 'show', '-s', '--format=%P', a.head) != a.merged
-                or not set(own) <= files):
+                or not set(changed) <= files):
             a.receipt = None
         else:
             a.receipt = dict(a.receipt, documents=changed)
@@ -1268,6 +1266,7 @@ def carry_pass(a, tip):
 
 
 REVIEW_REQUIRED = 'no review recorded for this head; run review before publishing'
+TRY_IT_STALE = 'try-it was recorded at an earlier head and a base merge changed its paths; run try-it again before publishing'
 
 
 def review_not_required():
@@ -1323,21 +1322,16 @@ def record_walk(cwd, a, start, stop, tried=None):
     return True
 
 
-def trial_walk_covers(cwd, a, record, head, tested):
-    """True when a trial tested at `tested` still counts at `head`: only documents and clean merges leave tried paths alone."""
-    tried = record.get('tried')
-    if not isinstance(tried, list) or not all(isinstance(path, str) for path in tried):
-        return False
-    try:
-        return record_walk(cwd, a, head, tested, set(tried))
-    except (OSError, subprocess.CalledProcessError):
-        return False
-
-
 def review_covers_start(a, reviewed):
     if not isinstance(reviewed, str) or not re.fullmatch(r'[0-9a-f]{40}', reviewed):
         return False
-    return record_walk(a.tree, a, a.publish_start, reviewed)
+    # A base merge that changes a path the build changed makes the tried head stale.
+    try:
+        fork = git(a.tree, 'merge-base', a.target, reviewed)
+        tried = set(changed_paths(a.tree, fork, reviewed))
+    except (OSError, subprocess.CalledProcessError):
+        return False
+    return record_walk(a.tree, a, a.publish_start, reviewed, tried)
 
 
 def review_skip(ticket):
@@ -1362,7 +1356,7 @@ def publish_skips_review(a):
         return False
     skip = review_skip(a.ticket) if current in ('build', 'publish') and a.design and not a.marked else None
     if skip is None:
-        raise ValueError(REVIEW_REQUIRED)
+        raise ValueError(TRY_IT_STALE if current == 'try-it' and reviewed_head(entries, current) else REVIEW_REQUIRED)
     a.owner_after_skip = skip[2]
     if skip[0] and current == 'build':  # A publish retry already logged the skip with its move.
         LAUNCH['factory_event'](a.ticket, 'skipped', skipped='review', setting=skip[0], value=skip[1],
@@ -1384,11 +1378,7 @@ def gates(a, *, record_path=None):
         record.unlink(missing_ok=True)  # A failed rerun must not leave a green receipt.
         results = run_gates(a, a.tree, a.branch, a.head)
         base_source = 'local_tracking_ref' if a.command == 'gate' else 'origin'
-        fields = dict(base=a.target, base_source=base_source, tip=a.head, gates=results)
-        # Only projects on settings carry a trial across merges and documents commits; others keep the old receipt.
-        if LAUNCH['stage_rules'](a.ticket) is not None:
-            fields['tried'] = changed_paths(a.tree, a.target, a.head)
-        save_record(record, fields)
+        save_record(record, dict(base=a.target, base_source=base_source, tip=a.head, gates=results))
     if a.command != 'publish':
         return
     if a.base_moves:
@@ -1716,18 +1706,14 @@ def gate_record(a, head):
         return None
     except (OSError, ValueError, RecursionError) as exc:
         raise ValueError(retry) from exc
-    require(isinstance(record, dict) and isinstance(record.get('tip'), str)
+    require(isinstance(record, dict) and record.get('tip') == head
             and isinstance(record.get('gates'), list) and record['gates']
             and all(isinstance(g, dict) and type(g.get('exit')) is int and g['exit'] == 0
                     and all(isinstance(g.get(k), str) and g[k].strip() for k in ('command', 'time'))
                     for g in record['gates']), retry)
-    tested = record.get('tested', record['tip'])
     if 'tested' in record:
+        tested = record['tested']
         require(isinstance(tested, str) and re.fullmatch(r'(?:[0-9a-f]{40}|[0-9a-f]{64})', tested), retry)
-    if tested != head and trial_walk_covers('.', a, record, head, tested):
-        return record
-    require(record['tip'] == head, retry)
-    if 'tested' in record:
         if tested != head and 'documents' not in record:
             raise LegacyGateReceipt(f"reused gate receipt is missing documents; run closeout.py regate {a.ticket} "
                                     "--gate '<command>' for every repo and ticket check")
