@@ -2440,6 +2440,8 @@ No'''
 
     def write_steps(self, *steps):
         (self.docs/'custom-steps.json').write_text(json.dumps(dict(custom_steps=list(steps))))
+        with (self.docs/'loop.md').open('a') as record:
+            record.write(f'- Custom steps: saved {len(steps)}\n')
 
     def test_failing_before_pull_request_step_stops_the_pull_request(self):
         self.write_steps(dict(name='lint', point='before_pull_request',
@@ -2502,9 +2504,26 @@ No'''
         record = json.loads((self.docs/'steps-after_merge.json').read_text())
         self.assertEqual([(step['name'], step['status']) for step in record['steps']], [('slow', 'timeout after 1s')])
 
-    def require_rule_copy(self, note='saved settings version 3 /data/docket/rule-copies/x/x-1.json'):
+    def require_rule_copy(self, note='saved settings version 3 /data/docket/rule-copies/x/x-1.json', launch='saved 1'):
         with (self.docs/'loop.md').open('a') as record:
             record.write(f'- Rule copy: {note}\n')
+            if launch:
+                record.write(f'- Custom steps: {launch}\n')
+
+    def test_pre_feature_rule_copy_without_a_launch_record_publishes_without_steps(self):
+        self.require_rule_copy(launch=None)
+        out = self.publish()
+        self.assertNotIn('custom step', out)
+        self.assertIn('feat/demo', self.git(self.remote, 'branch'))
+        self.assertIn('gh pr create', self.calls.read_text())
+
+    def test_pre_feature_rule_copy_after_merge_installs_without_steps(self):
+        self.declare_install('true')
+        self.git(self.repo, 'merge', '-q', '--ff-only', 'origin/main')
+        self.require_rule_copy(launch=None)
+        out = self.cli('install', 'x-1')
+        self.assertNotIn('custom step', out)
+        self.assertEqual(json.loads((self.docs/'install.json').read_text())['exit'], 0)
 
     def test_publish_refuses_a_rule_copy_without_its_steps_file(self):
         self.require_rule_copy()
@@ -2519,7 +2538,8 @@ No'''
         with (self.docs/'loop.md').open('a') as record:
             record.write('- Custom steps: unreadable (cannot read the rule copy: JSONDecodeError)\n')
         out = self.publish(code=2)
-        self.assertIn('launch recorded: unreadable (cannot read the rule copy: JSONDecodeError)', out)
+        self.assertIn('launch could not read the project steps for this build: '
+                      'unreadable (cannot read the rule copy: JSONDecodeError)', out)
         self.assertNotIn('feat/demo', self.git(self.remote, 'branch'))
         self.assertNotIn('gh pr create', self.calls.read_text())
 

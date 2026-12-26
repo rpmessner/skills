@@ -2792,10 +2792,14 @@ STEP_POINTS = ('before_pull_request', 'after_merge')
 def custom_steps(a, point):
     """The project's steps at point that this build started with (custom-steps.json beside its loop).
 
-    A build launched before the project had settings has no file and runs no steps."""
+    Only a build whose launch recorded saved steps runs them. A build launched before the project
+    had settings has no record and runs no steps, even if a file is there."""
+    recorded = loop_record.fields(document(a.ticket, 'loop').read_text()).get('Custom steps') or ''
+    if not recorded.startswith('saved '):
+        return []
     path = safe_path(Path.cwd(), a.pr.parent/'custom-steps.json')
     if not path.exists():
-        return []
+        return []  # require_custom_steps refuses this before any step would run.
     try:
         data = json.loads(path.read_text(encoding='utf-8'))
     except ValueError as error:
@@ -2812,18 +2816,21 @@ def custom_steps(a, point):
 
 
 def require_custom_steps(a):
-    """Refuse to publish or install when the build has a rule copy but no readable steps file.
+    """Refuse to publish or install when the launch could not save the build's steps.
 
-    Without the file the project's steps are unknown, so a build could skip required steps.
-    A build with no rule copy (unavailable or none) runs no steps, as before."""
+    The loop's Custom steps line says what launch did: unreadable (the rule copy could not be
+    read) refuses; saved N refuses when custom-steps.json is missing or unreadable. No line means
+    the build was launched before settings existed, so it runs no steps, as before."""
     loop = document(a.ticket, 'loop').read_text()
-    copy = loop_record.fields(loop).get('Rule copy', '')
-    if not re.match(r'(?:saved|existing) ', copy):
-        return
+    recorded = loop_record.fields(loop).get('Custom steps') or ''
     path = a.pr.parent/'custom-steps.json'
-    recorded = loop_record.fields(loop).get('Custom steps')
-    detail = f'; launch recorded: {recorded}' if recorded else ''
-    require(path.exists(), f'{path} is missing although the loop has rule copy "{copy}"{detail}; '
+    if recorded.startswith('unreadable'):
+        require(False, f'launch could not read the project steps for this build: {recorded}; '
+                f'copy that rule copy\'s custom_steps into {path} as {{"custom_steps": [...]}}, '
+                f'set the loop\'s Custom steps line to saved N, then run this again')
+    if not recorded.startswith('saved '):
+        return
+    require(path.exists(), f'{path} is missing although launch recorded "{recorded}"; '
             f'copy that rule copy\'s custom_steps into {path} as {{"custom_steps": [...]}}, then run this again')
     custom_steps(a, 'before_pull_request')  # Raises with the file's name when it cannot be read.
 
