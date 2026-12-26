@@ -2053,6 +2053,7 @@ def check_retire(a):
         # An earlier --review may have retired the build while the review was open.
         a.unchanged = True
     a.abandoned_unmerged = False
+    a.research_notes = None
     if a.mockups:
         require(not a.only_primary and a.branch != 'pr-assets', 'retire the entire prototype branch only')
         for target in a.tickets:
@@ -2075,6 +2076,8 @@ def check_retire(a):
                 for q in questions)]
             require(not missing, 'missing open or answered design question; file the pictured questions per to-tickets: '
                     + '; '.join(f'docket question new --ticket {ticket} --kind design' for ticket in missing))
+    elif not a.unchanged and a.review and branch_exists:
+        a.research_notes = research_note_commits(a)
     elif not a.unchanged:
         a.abandoned_unmerged = a.abandon and check_unmerged_abandon(a)
         if not a.abandoned_unmerged:
@@ -2121,6 +2124,32 @@ def check_unmerged_abandon(a):
     else:
         require(not os.path.lexists(a.tree), 'cannot verify abandoned branch without its local ref')
     return True
+
+
+def research_note_commits(a):
+    """Note paths a research build committed on its branch, or refuse.
+
+    Only notes under notes/ count, and each must be byte-identical to the copy in the main checkout
+    (the copy docket review report read). Anything else on the branch is work nobody has seen, so
+    retire refuses by name. Returns the notes, possibly none.
+    """
+    require(a.base_sha, f'missing Base SHA in loop.md for {a.branch}')
+    tip = git('.', 'rev-parse', 'refs/heads/' + a.branch)
+    a.tip = tip  # archive_design_branch refuses if the branch moves before the archive.
+    fields = git('.', 'diff', '--no-renames', '--name-status', '-z', a.base_sha, tip).split('\0')
+    changes = list(zip(fields[::2], fields[1::2]))
+    for status, path in changes:
+        require(status in ('A', 'M') and path.startswith('notes/'),
+                f'refusing to archive {a.branch}: {path} is not a research note')
+    notes = [path for _, path in changes]
+    for path in notes:
+        copy = (CODE or Path.cwd())/path
+        require(copy.is_file() and not copy.is_symlink(),
+                f'refusing to archive {a.branch}: note {path} is not in the main checkout')
+        blob = subprocess.check_output(['git', 'cat-file', 'blob', f'{tip}:{path}'], cwd=command_dir(['git'], '.'))
+        require(blob == copy.read_bytes(),
+                f'refusing to archive {a.branch}: note {path} differs from the main checkout copy')
+    return notes
 
 
 def merged_pull(a):
@@ -2611,7 +2640,12 @@ def remove_branch(a):
                                    reason='design round retired before entering design',
                                    evidence='retire --design-round --discard-design-branch')
         return archive
-    delete_branch(a)
+    archive = None
+    if a.research_notes is not None:
+        # Its commits only add notes already in the main checkout: keep the branch as an archive.
+        archive = archive_design_branch(a)
+    else:
+        delete_branch(a)
     if a.review and not a.ask_ids:
         LAUNCH['factory_step'](a.ticket, 'research accepted', reason='owner accepted the research results',
                                evidence=', '.join(a.accepted_reviews), head=a.base_sha if a.unchanged else None)
@@ -2621,6 +2655,7 @@ def remove_branch(a):
         LAUNCH['factory_step'](a.ticket, 'abandoned' if a.unchanged else 'retired',
                                reason='retired without a pull request' if a.unchanged else 'build retired',
                                evidence=evidence)
+    return archive
 
 
 def archive_design_branch(a):
@@ -3278,7 +3313,7 @@ def execute(a):
                 print(*a.files, a.counts, sep='\n')
                 return 0
             if effect is check_retire:
-                if a.unchanged or a.mockups or a.abandoned_unmerged:
+                if a.unchanged or a.mockups or a.abandoned_unmerged or a.research_notes is not None:
                     plan = tuple(f for f in plan if f not in (verify_merged, typed_merge_notice))
                 if not a.close:
                     plan = tuple(f for f in plan if f is not remove_issue_chats)
@@ -3300,7 +3335,7 @@ def execute(a):
                     result = f"already closed by research Accept ({', '.join(a.accepted_reviews)})"
             elif effect is ticket:
                 result = 'closed' if a.close else 'open on hold' if a.waits_on else f"open, waiting on the owner ({', '.join(a.ask_ids)})"
-            if effect is remove_branch and a.mockups:
+            if effect is remove_branch and (a.mockups or a.research_notes is not None):
                 result = f'archived as {detail}'
             elif effect is remove_branch and a.unchanged:
                 result = 'retired a build with no changes'
