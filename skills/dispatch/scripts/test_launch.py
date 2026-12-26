@@ -622,6 +622,25 @@ else:
         self.env.update(RULE_COPY='saved', RULE_COPY_FILE=str(copy))
         self.prepare()
         self.assertEqual(json.loads((self.docs/'custom-steps.json').read_text()), dict(custom_steps=[step]))
+        self.assertIn('- Custom steps: saved 1\n', self.loop.read_text())
+
+    def test_round_that_first_gets_the_rule_copy_records_the_steps_it_saved(self):
+        copy = self.root/'rule-copy.json'
+        step = dict(name='lint', point='before_pull_request', command='echo lint', limit_seconds=30)
+        copy.write_text(json.dumps(dict(custom_steps=[step])))
+        self.env.update(RULE_COPY='saved', RULE_COPY_FILE=str(copy))
+        self.park()
+        self.loop.write_text(re.sub(r'^- (Rule copy|Custom steps): .*\n', '', self.loop.read_text(), flags=re.M))
+        (self.docs/'custom-steps.json').unlink()
+        self.env.update(ADDRESS='t9', LIVE='idle', RULE_COPY='saved',
+                        TERMINALS=json.dumps([dict(address='t9', name='demo-1-build', state='live', cwd=str(self.tree))]),
+                        READY='[{"id":"demo-1","pickup":"turn_ended"}]',
+                        STALLED='{"tickets":[{"id":"demo-1","accounted":{"kind":"turn_ended","terminal":"t9"}}]}',
+                        CAPACITY='{"running":1,"next":[],"remaining":0,"status":"limit reached"}')
+        self.log.write_text('')
+        self.cli('round', 'demo-1')
+        self.assertIn('- Custom steps: saved 1\n', self.loop.read_text())
+        self.assertEqual(json.loads((self.docs/'custom-steps.json').read_text()), dict(custom_steps=[step]))
 
     def test_unreadable_rule_copy_is_recorded_and_saves_no_custom_steps(self):
         copy = self.root/'rule-copy.json'

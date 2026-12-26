@@ -1072,6 +1072,19 @@ def copy_custom_steps(path):
     return steps, None
 
 
+def custom_steps_record(steps, unreadable):
+    """The loop's Custom steps value: saved N, or unreadable (reason); None when there is no copy.
+
+    closeout.py refuses only an unreadable build or a saved one whose file is missing.
+    A loop without this line was launched before settings existed and runs no steps.
+    """
+    if unreadable:
+        return f'unreadable ({unreadable})'
+    if steps is not None:
+        return f'saved {len(steps)}'
+    return None
+
+
 def keep_custom_steps(folder, steps):
     """Save the steps a build starts with beside its loop, once.
 
@@ -1197,8 +1210,9 @@ def prepare(args, project, *, after_pick_granted=False, permit=None):
         if not args.model:
             fields['Model policy'] = 'complex' if args.complex else 'default'
     fields['Rule copy'], steps, unreadable = rule_copy(args.ticket, checkout)
-    if unreadable:
-        fields['Custom steps'] = f'unreadable ({unreadable})'
+    record = custom_steps_record(steps, unreadable)
+    if record is not None:
+        fields['Custom steps'] = record
     loop.parent.mkdir(parents=True, exist_ok=True)
     keep_custom_steps(loop.parent, steps)
     with loop.open('r+' if previous is not None else 'x') as record:
@@ -1502,8 +1516,9 @@ def prepare_round(ticket, source=None):
         if not re.search(r'^- Rule copy: (?:saved|existing) ', text, re.M):
             kept = re.sub(r'^- Rule copy: .*\n?', '', kept, flags=re.M)
             updates['Rule copy'], steps, unreadable = rule_copy(ticket, project[0] or Path.cwd())
-            if unreadable:
-                updates['Custom steps'] = f'unreadable ({unreadable})'
+            record_value = custom_steps_record(steps, unreadable)
+            if record_value is not None:
+                updates['Custom steps'] = record_value
             keep_custom_steps(Path(record.name).parent, steps)
         updated = loop_record.shorten_path_lines(kept.rstrip('\n') + '\n') + loop_record.format_fields(updates)
         original = Path(record.name).read_bytes()
