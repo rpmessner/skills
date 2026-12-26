@@ -2,7 +2,7 @@
 id: sk-78y
 title: "Bring useful work-fork skills changes here: build cost, Mermaid check, walkthrough sizes"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-24
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-25
+close_reason: "Merged PR 371: work-fork ports (build cost savings in the builder worker, Mermaid check, walkthrough sizes, autocompact flag)."
+stage: "end"
 ---
 
 ## For you
