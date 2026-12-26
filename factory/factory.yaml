@@ -620,11 +620,11 @@ x-house:
       - harness: codex
         model: gpt-6.2-sol
       - harness: agy
-        model: gemini-4-neon-medium
+        model: gemini-4-carbon-medium
       - harness: agy
         model: claude-sonnet-5-5-medium
       - harness: pi
-        model: google-ai-ultra/gemini-4-neon
+        model: google-ai-ultra/gemini-4-carbon
       - harness: claude
         model: claude-sonnet-5-5
       - harness: pi
