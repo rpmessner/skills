@@ -153,7 +153,8 @@ def managed(path):
     if path.parts[0] == 'builds':
         if path.parts[2:3] == ('evidence',):
             return False
-        if len(path.parts) == 3 and re.fullmatch(r'gate-fail-[0-9]+\.log', path.name):
+        # Check results stay on this machine (ignored); closeout.py reads gates.json from disk.
+        if len(path.parts) == 3 and re.fullmatch(r'gate-fail-[0-9]+\.log|gates\.json', path.name):
             return False
     return True
 
