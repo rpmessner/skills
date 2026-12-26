@@ -1211,7 +1211,7 @@ def main():
     stg.add_argument('--pull-pin', type=json.loads, metavar='JSON', help='publication pin for recovery')
     evt = commands.add_parser('event', help='append a stage-log event')
     evt.add_argument('ticket')
-    evt.add_argument('event', nargs='?', help='hold, hold-recovery, recovery, fallback, needs-coordinator or skipped')
+    evt.add_argument('event', nargs='?', help='hold, hold-recovery, recovery, fallback, needs-coordinator, skipped or check-start')
     evt.add_argument('--event', dest='legacy_event', help=argparse.SUPPRESS)
     evt.add_argument('--reason')
     evt.add_argument('--evidence')
