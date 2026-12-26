@@ -645,6 +645,11 @@ x-house:
       - .factory/
       - docket.toml
       - .agents/closeout.toml
+      - crates/docket-core/src/pull/
+      - crates/docket-core/src/pull.rs
+      - skills/dispatch/scripts/closeout.py
+      - skills/dispatch/scripts/loop_record.py
+      - agents/claude-hooks.json
     types:
       production:
         owner_approve: true
