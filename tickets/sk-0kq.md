@@ -48,6 +48,7 @@ Related: sk-xr6 (OFS factory; sk-xr6.3 moves the builder model into the factory)
 - Research: what each harness supports for choosing and switching models (sk-0kq.2): all start on a chosen model and can resume on another; /model is not a safe switch; agy and codex lack a guard outside builds.
 - Which accounts we have, what each costs, and the order to spend them (sk-0kq.3): five accounts (Claude Max, Anthropic API, Ultra in agy, Ultra third-party, Codex). Builds spend agy, then Codex, then Ultra third-party, with the API last and capped at $100/month. Claude Max is reserved for coordinators and chats.
 - Research: read remaining API credits and paid spend separately (sk-0kq.7): no balance API anywhere. The credits-first, paid-only $100 cap must be tracked locally from recorded credit grants and gross cost.
+- Default harness and model, and fallback chain, for each session type (sk-0kq.4): builds start on Pi Codex Sol, then agy, Pi google-ai-ultra, Claude Code Sonnet on Max (down to a 70% weekly reserve), and the paid API last. Coordinators run Claude Code Opus then Sonnet; owner chats Opus, issue chats Sonnet; Codex and agy only after their guards prove out. Complex slices and stuck reviews run in Claude Code on Max. Revises sk-0kq.3: Codex now leads builds, and builds may use Max.
 
 ### Not yet specified
 - A panel for usage: a Herdr mod or the docket window footer, after the command exists.
@@ -58,3 +59,4 @@ Related: sk-xr6 (OFS factory; sk-xr6.3 moves the builder model into the factory)
 
 ## Notes
 - 2026-12-18 docket: Backlog: Created without an approved epic
+- 2026-12-24 user: Owner, 2026-12-24 (docket owner chat): wants any of agy, Codex or Claude Code for chats, coordinators and builds, a first-class list of sessions and what they run on, and stop and resume on another model or harness, with a full design pass. Added sk-0kq.10 (research: moving a session) and sk-0kq.11 (the screen, after .4 and .10); .11 takes up the two items under Not yet specified. The spec must also cover the work found so far: house guards on agy sessions outside builds (dotfiles), agy and Codex in coordinator-start with resume (skills), and docket's chat launch accepting them.
