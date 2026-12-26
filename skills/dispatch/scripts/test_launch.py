@@ -398,6 +398,23 @@ elif name == 'hc' and args == ['get',os.getenv('ADDRESS','t9'),'--json']:
         print(json.dumps(dict(state='live', status=dict(state=status), turn=5 if Path('waited').exists() else 4)))
     else:
         print(os.getenv('GET', '{"state":"live","status":{"state":"working"},"turn":0}'))
+elif name == 'docket' and args[:2] == ['settings', 'rule-copy']:
+    # docket-n0r.2 shapes. Unset RULE_COPY is a docket without the command.
+    Path(os.environ['LOG'] + '.cwd').write_text(os.getcwd())
+    mode = os.getenv('RULE_COPY')
+    if mode is None:
+        print("error: unknown command 'settings'. Did you mean 'docket stage'?", file=sys.stderr)
+        sys.exit(2)
+    if mode == 'garbage':
+        print('not json')
+    elif mode == 'fail':
+        sys.exit('error: boom')
+    else:
+        path = '/data/docket/rule-copies/demo/' + args[2] + '.json'
+        print(json.dumps(dict(
+            saved=dict(ticket=args[2], saved=True, existing=False, source='saved', settings_version=3, path=path),
+            existing=dict(ticket=args[2], saved=False, existing=True, source='saved', settings_version=3, path=path),
+            none=dict(ticket=args[2], saved=False, existing=False, needs='approve', reason='unreadable'))[mode]))
 else:
     sys.exit(3)
 ''')
@@ -537,6 +554,66 @@ else:
 
     def prepare(self, *args, branch='feat/demo-1-launch', **kwargs):
         return self.cli('prepare', 'demo-1', '--name', 'demo-1-build', '--branch', branch, *args, **kwargs)
+
+    def rule_copy_line(self):
+        return re.search(r'^- Rule copy: (.+)$', self.loop.read_text(), re.M)
+
+    def test_prepare_saves_the_rule_copy_in_the_main_checkout_and_records_it(self):
+        for mode, want in (
+            ('saved', 'saved settings version 3 /data/docket/rule-copies/demo/demo-1.json'),
+            ('existing', 'existing settings version 3 /data/docket/rule-copies/demo/demo-1.json'),
+            ('none', 'none: unreadable; every merge needs the owner\'s Approve'),
+        ):
+            with self.subTest(mode=mode):
+                self.env['RULE_COPY'] = mode
+                self.log.write_text('')
+                self.cli('prepare', 'demo-1', '--name', 'demo-1-build', '--branch', f'feat/rc-{mode}')
+                self.assertEqual(self.rule_copy_line()[1], want)
+                self.assertIn(['docket', 'settings', 'rule-copy', 'demo-1', '--json'], self.calls)
+                self.assertEqual(self.log.with_name('calls.cwd').read_text(), str(self.repo))
+                shutil.rmtree(self.tree)
+                self.git('worktree', 'prune')
+                shutil.rmtree(self.docs)
+
+    def test_launch_goes_ahead_when_docket_cannot_save_a_rule_copy(self):
+        for mode, want in ((None, 'unavailable: docket has no settings command'),
+                           ('garbage', 'unavailable: unreadable docket answer'),
+                           ('fail', 'unavailable: docket settings rule-copy exited 1')):
+            with self.subTest(mode=mode):
+                self.env.pop('RULE_COPY', None)
+                if mode:
+                    self.env['RULE_COPY'] = mode
+                self.cli('prepare', 'demo-1', '--name', 'demo-1-build', '--branch', f'feat/rc-{mode}')
+                self.assertEqual(self.rule_copy_line()[1], want)
+                shutil.rmtree(self.tree)
+                self.git('worktree', 'prune')
+                shutil.rmtree(self.docs)
+
+    def test_round_gives_a_running_build_without_a_copy_that_days_rules(self):
+        self.park()
+        self.assertEqual(self.rule_copy_line()[1], 'unavailable: docket has no settings command')
+        self.env.update(ADDRESS='t9', LIVE='idle', RULE_COPY='saved',
+                        TERMINALS=json.dumps([dict(address='t9', name='demo-1-build', state='live', cwd=str(self.tree))]),
+                        READY='[{"id":"demo-1","pickup":"turn_ended"}]',
+                        STALLED='{"tickets":[{"id":"demo-1","accounted":{"kind":"turn_ended","terminal":"t9"}}]}',
+                        CAPACITY='{"running":1,"next":[],"remaining":0,"status":"limit reached"}')
+        self.cli('round', 'demo-1')
+        lines = re.findall(r'^- Rule copy: (.+)$', self.loop.read_text(), re.M)
+        self.assertEqual(lines, ['saved settings version 3 /data/docket/rule-copies/demo/demo-1.json'])
+
+    def test_round_leaves_an_existing_rule_copy_record_alone(self):
+        self.env['RULE_COPY'] = 'saved'
+        self.park()
+        before = self.rule_copy_line()[1]
+        self.env.update(ADDRESS='t9', LIVE='idle', RULE_COPY='existing',
+                        TERMINALS=json.dumps([dict(address='t9', name='demo-1-build', state='live', cwd=str(self.tree))]),
+                        READY='[{"id":"demo-1","pickup":"turn_ended"}]',
+                        STALLED='{"tickets":[{"id":"demo-1","accounted":{"kind":"turn_ended","terminal":"t9"}}]}',
+                        CAPACITY='{"running":1,"next":[],"remaining":0,"status":"limit reached"}')
+        self.log.write_text('')
+        self.cli('round', 'demo-1')
+        self.assertEqual(re.findall(r'^- Rule copy: (.+)$', self.loop.read_text(), re.M), [before])
+        self.assertNotIn(['docket', 'settings', 'rule-copy', 'demo-1', '--json'], self.calls)
 
     def test_prepare_uses_full_build_name_for_git_worktree(self):
         for ticket, name in (
@@ -1840,6 +1917,37 @@ else:
         self.assertEqual(self.loop.read_bytes(), before)
         self.assertEqual(self.slot_calls(), [])
         self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
+
+    def test_build_records_never_hold_the_full_home_folder(self):
+        # The fake HOME is the test root, which holds the repo and worktree.
+        home = str(self.root)
+        self.stopped_step_up()
+        self.env['GET'] = '{"state":"finished","turn":0}'
+        self.cli('restart', 'demo-1', code=1)
+        files = [path for path in self.docs.rglob('*') if path.is_file() and path.name != 'gates.json']
+        self.assertTrue(files)
+        for path in files:
+            with self.subTest(path=path.name):
+                text = path.read_text()
+                self.assertNotRegex(text, re.escape(home) + r'(?=/|\s|$|["\'`])')
+
+    def test_step_up_recovery_is_recorded_with_tilde_and_read_in_either_form(self):
+        self.stopped_step_up()
+        self.env['GET'] = '{"state":"finished","turn":0}'
+        self.assertIn('startup unconfirmed for t11', self.cli('restart', 'demo-1', code=1))
+        text = self.loop.read_text()
+        home = str(self.root)
+        recovery, = re.findall(r'^- Step up recovery: (.+)$', text, re.M)
+        self.assertTrue(recovery.startswith('~/'), recovery)
+        self.assertNotIn(home + '/', ''.join(re.findall(r'^- (?:Step up recovery|Restart[^:]*): .*$', text, re.M)))
+        # A record on disk from before this change holds the full path.
+        self.loop.write_text(text.replace(f'- Step up recovery: {recovery}',
+                                          f'- Step up recovery: {home}{recovery[1:]}'))
+        for form in (recovery, home + recovery[1:]):
+            self.loop.write_text(re.sub(r'^- Step up recovery: .+$', lambda _: f'- Step up recovery: {form}',
+                                        self.loop.read_text(), flags=re.M))
+            self.log.write_text('')
+            self.assertIn('step-up recovery already attempted', self.cli('restart', 'demo-1', code=2))
 
     def test_stuck_round_switches_live_build_to_newest_fable_before_sending(self):
         self.live_build('idle')
