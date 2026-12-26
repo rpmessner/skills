@@ -2,7 +2,7 @@
 id: sk-cmw
 title: "Branch settings and install commands can change without Approve in Personal and Prototyping projects"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-24
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-25
+close_reason: "Merged PR 376: protectedPaths adds docket.toml and .agents/closeout.toml; check_factory requires them; merge-types spec updated."
+stage: "end"
 ---
 
 ## For you
