@@ -315,7 +315,7 @@ What moves to the runner, from that evidence:
     (docket), **world** (Herdr, GitHub, docket records). Every runner-sourced row also has the guard
     `clear`: the repo is driving, not parked, and has no live repo coordinator or owner hold on the
     ticket, read again just before the effect. On `merge_failed`, run `closeout.py regate` once and
-    use the same result to choose between rows 29 and 30.
+    use the same result to choose between rows 29 and 30; on `approval_gates_stale`, between rows 27a and 27b.
 
     | # | From | Event (source) | Guard | To | Effects |
     | --- | --- | --- | --- | --- | --- |
@@ -350,6 +350,8 @@ What moves to the runner, from that evidence:
     | 25 | publishing | published (runner: exit 0, PR at head) | | awaiting_approve | print the PR line |
     | 26 | publishing | gate_failed or conflict (runner) | | reviewing | log review; start reviewer with the log |
     | 27 | awaiting_approve | approved (owner: Approve on this head) | Approve names the current head | merging | `closeout.py approved`; hold on an interrupted attempt, otherwise run the printed merge through the guard (decision 31) |
+    | 27a | awaiting_approve | approval_gates_stale (world: `closeout.py approved` refused with missing gates or gates against another base) | Approve names the current head; `closeout.py regate` result: pass | merging | `closeout.py approved` again; hold on an interrupted attempt, otherwise run the printed merge through the guard |
+    | 27b | awaiting_approve | approval_gates_stale (world) | Approve names the current head; `closeout.py regate` result: fail | reviewing | log review; start reviewer |
     | 28 | awaiting_approve | head_changed or sent_back (world) | | reviewing | log review; start reviewer |
     | 29 | merging | merge_failed (runner) | `closeout.py regate` result: pass | merging | `closeout.py approved` again; hold on an interrupted attempt |
     | 30 | merging | merge_failed (runner) | `closeout.py regate` result: fail | reviewing | log review; start reviewer |

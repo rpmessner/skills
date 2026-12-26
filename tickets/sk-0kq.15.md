@@ -2,7 +2,7 @@
 id: sk-0kq.15
 title: "README says which agents the house skills support: Claude Code, Pi, agy and Codex"
 type: chore
-status: in_progress
+status: closed
 priority: 2
 parent: sk-0kq
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-25
-closed: null
-close_reason: null
-stage: "publish"
+closed: 2026-12-25
+close_reason: "Merged PR 388: README and CLAUDE.md name Claude Code, Pi, agy and Codex, with a harness table. Five dangling skill links removed with link.py --apply (owner, sk-q-00c381e25ea18c75)."
+stage: "end"
 ---
 
 ## For you
