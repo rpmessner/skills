@@ -5055,21 +5055,41 @@ class FactoryStageTest(CloseoutTest):
     def test_garbled_rules_route_as_before_settings_without_a_skip_event(self):
         self.unreadable_rules_route_as_before_settings('not json')
 
-    def test_visible_change_keeps_review_when_settings_skip_it(self):
-        # Skipping review on a visual change also needs a build -> try-it route: split work.
+    def visible_publish_fixture(self):
         self.prepare('--self')
         loop = self.docs/'loop.md'
         loop.write_text(loop.read_text().replace('- Design: None: nothing a user sees changes.\n', ''))
         self.report.write_text('Visible build report')
-        self.env['RULES'] = self.rules('never', False)
         _, _, body, _, _ = self.design_body(self.git(self.repo, 'rev-parse', 'HEAD'))
         self.body.write_text(body)
-        self.assertIn('no review recorded for this head', self.cli(*PUBLISH, '--gate', 'true', code=1))
-        self.launch('review-start', 'x-1')
+
+    def test_visible_change_skips_review_by_settings_and_still_runs_try_it(self):
+        # docket's settings skip review for a visual change; the trial still runs before publish.
+        self.visible_publish_fixture()
+        self.env['RULES'] = self.rules('never', False)
         self.cli(*PUBLISH, '--gate', 'true')
-        self.assertEqual(self.stages()[3:], [('build', 'review', 'allowed'), ('review', 'try-it', 'allowed'),
-                                             ('try-it', 'publish', 'allowed'),
+        self.assertEqual(self.stages()[3:], [('build', 'try-it', 'allowed'), ('try-it', 'publish', 'allowed'),
                                              ('publish', 'merge-approval', 'allowed')])
+        event, = self.skipped()
+        self.assertEqual((event['stage'], event['skipped'], event['setting'], event['value']),
+                         ('build', 'review', 'review', 'never'))
+        self.assertEqual([e['check'] for e in self.checks()], ['gate'])
+
+    def test_visible_change_keeps_review_when_docket_says_review_applies(self):
+        # With visual_skips_review off, docket answers review applies for a visual change.
+        self.visible_publish_fixture()
+        self.env['RULES'] = self.rules('always', True)
+        self.assertIn('no review recorded for this head', self.cli(*PUBLISH, '--gate', 'true', code=1))
+        self.assertEqual(self.stages()[-1][:2], ('prepare', 'build'))
+        self.assertEqual(self.skipped(), [])
+
+    def test_visible_change_fails_closed_when_docket_cannot_answer(self):
+        # Unknown rules must not skip review, even where the older routing would allow a non-visible skip.
+        self.visible_publish_fixture()
+        self.env.update(RULES='{"version":1,"answer":null}',
+                        REVIEW_ROUTING='{"project_type":"prototyping","needs_review":false}')
+        self.assertIn('no review recorded for this head', self.cli(*PUBLISH, '--gate', 'true', code=1))
+        self.assertEqual(self.stages()[-1][:2], ('prepare', 'build'))
         self.assertEqual(self.skipped(), [])
 
     def test_publish_rechecks_settings_after_a_moved_base_gate_rerun(self):

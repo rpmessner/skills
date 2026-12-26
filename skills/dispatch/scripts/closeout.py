@@ -1329,17 +1329,34 @@ def review_skip(ticket):
     return (setting, value, owner_needed) if not applies and value in loop_record.SKIP_VALUES else None
 
 
+def visual_review_skip(ticket):
+    """The review skip docket's settings give a visible change, as review_skip; None otherwise.
+
+    Only a setting counts: the older routing never skips review for a visible change, and docket's
+    answer for review is `applies` true whenever its rules are unknown (fail closed).
+    """
+    skip = review_skip(ticket)
+    return skip if skip is not None and skip[0] else None
+
+
 def publish_skips_review(a):
-    """True when publish goes on without review; a skip by settings is logged before the move."""
+    """True when publish goes on without review; a skip by settings is logged before the move.
+
+    A visible change skips review only by settings, and its try-it still runs: it may be at build,
+    try-it or publish. A non-visible change skips at build or publish, as before.
+    """
     entries = loop_record.parse_stage_log(document(a.ticket, 'loop').read_text())
     current = loop_record.current_stage(entries)
     if current is None or review_covers_start(a, reviewed_head(entries, current)):
         return False
-    skip = review_skip(a.ticket) if current in ('build', 'publish') and a.design and not a.marked else None
+    if a.marked:
+        skip = visual_review_skip(a.ticket) if current in ('build', 'try-it', 'publish') else None
+    else:
+        skip = review_skip(a.ticket) if current in ('build', 'publish') and a.design else None
     if skip is None:
         raise ValueError(REVIEW_REQUIRED)
     a.owner_after_skip = skip[2]
-    if skip[0] and current == 'build':  # A publish retry already logged the skip with its move.
+    if skip[0] and current != 'publish':  # A publish retry already logged the skip with its move.
         LAUNCH['factory_event'](a.ticket, 'skipped', skipped='review', setting=skip[0], value=skip[1],
                                 reason=loop_record.SKIP_REASON, evidence=f'docket repo rules {a.ticket}')
     return True
@@ -1364,7 +1381,8 @@ def gates(a, *, record_path=None):
         return
     if a.base_moves:
         if a.skipped_review:
-            require(review_skip(a.ticket) is not None, REVIEW_REQUIRED)
+            still = visual_review_skip if a.marked else review_skip
+            require(still(a.ticket) is not None, REVIEW_REQUIRED)
         return  # The initial gates already logged publish.
     a.skipped_review = publish_skips_review(a)
     LAUNCH['factory_step'](a.ticket, 'publish visible' if a.marked else 'publish',
