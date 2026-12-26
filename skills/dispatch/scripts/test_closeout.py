@@ -2438,6 +2438,57 @@ No'''
         self.assertEqual(self.status.read_text(), 'in_progress')
         self.assertNotIn('gh pr merge', self.calls.read_text())
 
+    def write_steps(self, *steps):
+        (self.docs/'custom-steps.json').write_text(json.dumps(dict(custom_steps=list(steps))))
+
+    def test_failing_before_pull_request_step_stops_the_pull_request(self):
+        self.write_steps(dict(name='lint', point='before_pull_request',
+                              command='echo lint-out; exit 4', limit_seconds=30))
+        out = self.publish(code=1)
+        log = self.docs/'gate-fail-1.log'
+        self.assertIn('lint (before_pull_request)', out)
+        self.assertIn(str(log), out)
+        self.assertNotIn('feat/demo', self.git(self.remote, 'branch'))
+        self.assertNotIn('gh pr create', self.calls.read_text())
+        self.assertIn('stdout:\nlint-out\n', log.read_text())
+        record = json.loads((self.docs/'steps-before_pull_request.json').read_text())
+        self.assertEqual([(step['name'], step['status'], step['log']) for step in record['steps']],
+                         [('lint', 'exit 4', log.name)])
+
+    def test_passing_before_pull_request_step_runs_before_the_pull_request(self):
+        self.write_steps(dict(name='lint', point='before_pull_request',
+                              command='echo ran >> $HOME/steps', limit_seconds=30))
+        out = self.publish()
+        self.assertIn('custom step lint (before_pull_request): ok', out)
+        self.assertEqual((self.root/'steps').read_text(), 'ran\n')
+        self.assertIn('feat/demo', self.git(self.remote, 'branch'))
+        self.assertIn('gh pr create', self.calls.read_text())
+
+    def test_before_pull_request_step_past_its_limit_is_a_failure(self):
+        self.write_steps(dict(name='slow', point='before_pull_request',
+                              command='sleep 30', limit_seconds=1))
+        started = time.monotonic()
+        out = self.publish(code=1)
+        self.assertLess(time.monotonic() - started, 20)
+        self.assertIn('timeout after 1s', out)
+        self.assertNotIn('feat/demo', self.git(self.remote, 'branch'))
+        self.assertNotIn('gh pr create', self.calls.read_text())
+
+    def test_failing_after_merge_step_keeps_the_merge_and_the_ticket_open(self):
+        self.declare_install('true')
+        self.git(self.repo, 'merge', '-q', '--ff-only', 'origin/main')
+        self.write_steps(dict(name='notify', point='after_merge',
+                              command='echo bad >&2; exit 3', limit_seconds=30))
+        out = self.cli('install', 'x-1', code=1)
+        log = self.docs/'gate-fail-1.log'
+        self.assertIn('notify (after_merge)', out)
+        self.assertIn(str(log), out)
+        self.assertEqual(json.loads((self.docs/'install.json').read_text())['exit'], 0)
+        self.assertEqual(self.status.read_text(), 'in_progress')
+        record = json.loads((self.docs/'steps-after_merge.json').read_text())
+        self.assertEqual([(step['name'], step['status']) for step in record['steps']],
+                         [('notify', 'exit 3')])
+
     def test_build_pass_survives_clean_base_merge_and_documents(self):
         command = 'git rev-parse HEAD >> "$HOME/runs"'
         start = self.git(self.tree, 'rev-parse', 'HEAD')

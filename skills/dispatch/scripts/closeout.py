@@ -2784,6 +2784,82 @@ def install(a):
     save_record(a.result, dict(result, exit=0))
 
 
+STEP_POINTS = ('before_pull_request', 'after_merge')
+
+
+def custom_steps(a, point):
+    """The project's steps at point that this build started with (custom-steps.json beside its loop).
+
+    A build launched before the project had settings has no file and runs no steps."""
+    path = safe_path(Path.cwd(), a.pr.parent/'custom-steps.json')
+    if not path.exists():
+        return []
+    try:
+        data = json.loads(path.read_text(encoding='utf-8'))
+    except ValueError as error:
+        raise ValueError(f'{path} is not JSON: {error}') from error
+    steps = data.get('custom_steps') if isinstance(data, dict) else None
+    require(isinstance(steps, list), f'{path} needs a custom_steps list')
+    for step in steps:
+        require(isinstance(step, dict) and step.get('point') in STEP_POINTS
+                and isinstance(step.get('name'), str) and step['name'].strip()
+                and isinstance(step.get('command'), str) and step['command'].strip()
+                and type(step.get('limit_seconds')) is int and step['limit_seconds'] > 0,
+                f'{path} has a custom step without name, point, command and a positive limit_seconds')
+    return [step for step in steps if step['point'] == point]
+
+
+def run_custom_step(step, cwd):
+    """Run one step in its own process group, so a step past its limit leaves nothing running."""
+    args = ('sh', '-ec', step['command'])
+    proc = subprocess.Popen(args, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            start_new_session=True)
+    try:
+        stdout, stderr = proc.communicate(timeout=step['limit_seconds'])
+    except subprocess.TimeoutExpired as expired:
+        os.killpg(proc.pid, signal.SIGKILL)
+        stdout, stderr = proc.communicate()
+        raise subprocess.TimeoutExpired(args, step['limit_seconds'], output=stdout, stderr=stderr) from expired
+    if proc.returncode:
+        raise subprocess.CalledProcessError(proc.returncode, args, stdout, stderr)
+
+
+def run_custom_steps(a, point, cwd):
+    """Run the build's steps at point in order; the first failure stops the command.
+
+    Each step's outcome goes to steps-<point>.json; a failing step's output goes to a gate-fail log."""
+    steps = custom_steps(a, point)
+    if not steps:
+        return
+    record = safe_path(Path.cwd(), a.pr.parent/f'steps-{point}.json')
+    done = []
+    for step in steps:
+        label = f"{step['name']} ({point})"
+        started = datetime.now(timezone.utc).isoformat()
+        try:
+            run_custom_step(step, cwd)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+            log = gate_log(a, f"{label}: {step['command']}", error)
+            status = (f'timeout after {format_timeout(error.timeout)}'
+                      if isinstance(error, subprocess.TimeoutExpired) else f'exit {error.returncode}')
+            done.append(dict(name=step['name'], point=point, status=status, time=started, log=log.name))
+            save_record(record, dict(point=point, steps=done))
+            raise ValueError(f'custom step {label} failed: {status}\nlog: {log}') from error
+        done.append(dict(name=step['name'], point=point, status='ok', time=started))
+        save_record(record, dict(point=point, steps=done))
+        print(f'custom step {label}: ok', flush=True)
+
+
+def before_pull_request_steps(a):
+    run_custom_steps(a, 'before_pull_request', a.tree)
+    if custom_steps(a, 'before_pull_request'):
+        clean_tree(a.tree, a.branch)  # Like the gates: a step must not leave changes the pull request lacks.
+
+
+def after_merge_steps(a):
+    run_custom_steps(a, 'after_merge', CODE or Path.cwd())
+
+
 def check_regate(a):
     lock_build(a)
     pr = build_pull(a)
@@ -3088,11 +3164,11 @@ PLANS = {
     'approved': (approved,),
     'hand-over': (hand_over,),
     'queue': (queue,),
-    'install': (check_install, install),
+    'install': (check_install, install, after_merge_steps),
     'gate': (check_gate, gates),
     'regate': (check_regate, regate),
     'tip-merge': (check_tip_merge, gate_tip_merge, push_tip_merge),
-    'publish': (check_publish, merge, documents, gates, push, pull_request),
+    'publish': (check_publish, merge, documents, gates, before_pull_request_steps, push, pull_request),
     'design-images': (check_design_images, publish_design_images),
     'records': (check_records, records_tree, records_commit, push, pull_request, remove_tree),
     'retire': (check_retire, sync_main, verify_merged, typed_merge_notice, ticket, remove_issue_chats,
@@ -3243,7 +3319,8 @@ def execute(a):
         try:
             # Keep a consistent checkout across adjacent Git steps. Sync takes
             # its own lock; gates and waits must not retain the checkout.
-            if effect in (serial_publish, queue, hand_over, documents, gates, gate_tip_merge, regate, install, sync_main, ticket,
+            if effect in (serial_publish, queue, hand_over, documents, gates, before_pull_request_steps,
+                          after_merge_steps, gate_tip_merge, regate, install, sync_main, ticket,
                           build_previews, try_it_previews, remove_issue_chats, remove_terminals, remove_scratch,
                           remove_scratch_caches,
                           pull_request):
