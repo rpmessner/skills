@@ -619,18 +619,18 @@ x-house:
     fallback:
       - harness: codex
         model: gpt-6.2-sol
-      - harness: claude
-        model: claude-sonnet-5-5
       - harness: agy
         model: gemini-4-carbon-medium
       - harness: agy
         model: claude-sonnet-5-5-medium
-      - harness: pi
-        model: google-ai-ultra/gemini-4-carbon
+      - harness: claude
+        model: claude-sonnet-5-5
       - harness: pi
         model: anthropic/claude-haiku-5-5
       - harness: pi
         model: anthropic/claude-sonnet-5-5
+      - harness: pi
+        model: google-ai-ultra/gemini-4-carbon
     complexSlice:
       harness: pi
       model: anthropic/claude-opus-5-5

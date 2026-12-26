@@ -386,10 +386,10 @@ class ModelFallbackTest(unittest.TestCase):
     def test_house_reads_builder_fallback_complex_and_stuck_rule_from_factory(self):
         house = fb.house()
         self.assertEqual(house['builder'], 'openai-codex/gpt-6.2-sol')
-        self.assertEqual(house['fallback'], ['codex:gpt-6.2-sol', 'claude:claude-sonnet-5-5',
-                                             'agy:gemini-4-carbon-medium', 'agy:claude-sonnet-5-5-medium',
-                                             'google-ai-ultra/gemini-4-carbon', 'anthropic/claude-haiku-5-5',
-                                             'anthropic/claude-sonnet-5-5'])
+        self.assertEqual(house['fallback'], ['codex:gpt-6.2-sol', 'agy:gemini-4-carbon-medium',
+                                             'agy:claude-sonnet-5-5-medium', 'claude:claude-sonnet-5-5',
+                                             'anthropic/claude-haiku-5-5', 'anthropic/claude-sonnet-5-5',
+                                             'google-ai-ultra/gemini-4-carbon'])
         self.assertEqual(house['complex'], 'anthropic/claude-opus-5-5')
         self.assertEqual(house['complex_fallback'], 'openai-codex/gpt-6.3-astra')
         self.assertEqual((house['step_from'], house['step_to'], house['step_at']),
@@ -428,9 +428,8 @@ class ModelFallbackTest(unittest.TestCase):
         self.assertTrue(all(marks[name] == dict(reason=CREDIT_ERROR, until=None) for name in anthropic))
         self.assertNotIn('openai-codex/gpt-6.2-sol', marks)
         self.assertEqual(sorted(fb.limits()), sorted([*anthropic, 'openai-codex/gpt-6-luna']))
-        # A normal launch goes on with Sol; a complex slice with Astra.
-        self.assertEqual(fb.choose('sk-1', FALLBACK_LISTING, marks, 'anthropic/claude-haiku-5-5'),
-                         'codex:gpt-6.2-sol')
+        # A fresh normal launch goes on with Sol; a complex slice with Astra.
+        self.assertEqual(fb.choose('sk-1', FALLBACK_LISTING, marks, None), 'codex:gpt-6.2-sol')
         self.assertEqual(fb.choose('sk-1', FALLBACK_LISTING, marks, 'anthropic/claude-opus-5-5',
                                    prefer=fb.house()['complex_fallback']), 'openai-codex/gpt-6.3-astra')
         # The owner tops up: one reset clears the provider's credit marks, not other limits.
@@ -508,9 +507,9 @@ class ModelFallbackTest(unittest.TestCase):
 
     def test_limit_walk_visits_each_fallback_entry_across_harnesses_in_order(self):
         # Each entry is limited in turn; the next launch must take the next entry of the factory list.
-        expected = ['codex:gpt-6.2-sol', 'claude:claude-sonnet-5-5', 'agy:gemini-4-carbon-medium',
-                    'agy:claude-sonnet-5-5-medium', 'google-ai-ultra/gemini-4-carbon', 'anthropic/claude-haiku-5-5',
-                    'anthropic/claude-sonnet-5-5']
+        expected = ['codex:gpt-6.2-sol', 'agy:gemini-4-carbon-medium', 'agy:claude-sonnet-5-5-medium',
+                    'claude:claude-sonnet-5-5', 'anthropic/claude-haiku-5-5', 'anthropic/claude-sonnet-5-5',
+                    'google-ai-ultra/gemini-4-carbon']
         self.assertEqual(fb.order(), expected)
         marks = {}
         with patch.object(fb, 'pi_catalog', return_value=FALLBACK_LISTING):
@@ -561,10 +560,10 @@ class ShowModelsTest(unittest.TestCase):
         self.assertEqual(lines[0], 'Default: openai-codex/gpt-6.2-sol')
         fallback = next(line for line in lines if line.startswith('Fallback: '))
         self.assertEqual(fallback, 'Fallback: ' + ', '.join(fb.order()))
-        self.assertEqual(fb.order(), ['codex:gpt-6.2-sol', 'claude:claude-sonnet-5-5',
-                                      'agy:gemini-4-carbon-medium', 'agy:claude-sonnet-5-5-medium',
-                                      'google-ai-ultra/gemini-4-carbon', 'anthropic/claude-haiku-5-5',
-                                      'anthropic/claude-sonnet-5-5'])
+        self.assertEqual(fb.order(), ['codex:gpt-6.2-sol', 'agy:gemini-4-carbon-medium',
+                                      'agy:claude-sonnet-5-5-medium', 'claude:claude-sonnet-5-5',
+                                      'anthropic/claude-haiku-5-5', 'anthropic/claude-sonnet-5-5',
+                                      'google-ai-ultra/gemini-4-carbon'])
         self.assertFalse(any('claude-opus' in line for line in lines if line.startswith('Fallback: ')))
 
 
