@@ -86,6 +86,12 @@ class LaunchTest(unittest.TestCase):
         self.factory = self.root / 'factory'
         shutil.copytree(SCRIPT.parents[3] / 'factory', self.factory)
         self.env['DISPATCH_FACTORY_DIR'] = str(self.factory)
+        # These tests pin the mechanism (walk, marks, step-up) on the builder and fallback list as they were before
+        # sk-0kq.14. The current builder (Pi Sol) and list, with Codex CLI, agy and Google entries first, are covered
+        # in test_model_fallback.
+        self.set_builder('pi', 'anthropic/claude-haiku-5-5')
+        self.set_fallback('anthropic/claude-haiku-5-5', 'anthropic/claude-sonnet-5-5', 'anthropic/claude-opus-5-5',
+                          'openai-codex/gpt-6.2-sol', 'claude:claude-haiku-5-5', 'claude:claude-sonnet-5-5')
         self.git('init', '-q', '-b', 'main', self.repo, cwd=self.root)
         self.git('-c', 'user.name=Test', '-c', 'user.email=test@example.org',
                  'commit', '-qm', 'base', '--allow-empty')
@@ -435,8 +441,10 @@ else:
         path.write_text(re.sub(r'(?m)^  model: .*$', f'  model: {model}', text, count=1))
 
     def set_fallback(self, *specs):
-        entries = ''.join(f"      - harness: {'agy' if s.startswith('agy:') else 'pi'}\n"
-                          f"        model: {s.removeprefix('agy:')}\n" for s in specs)
+        def harness(spec):
+            return next((h for h in ('agy', 'claude') if spec.startswith(f'{h}:')), 'pi')
+        entries = ''.join(f"      - harness: {harness(s)}\n"
+                          f"        model: {re.sub(r'^(agy|claude):', '', s)}\n" for s in specs)
         path = self.factory / 'factory.yaml'
         text = re.sub(r'(?ms)^    fallback:\n.*?(?=^    complexSlice:)', lambda _: '    fallback:\n' + entries,
                       path.read_text())

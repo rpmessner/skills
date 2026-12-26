@@ -196,7 +196,9 @@ print('openai-codex gpt-6.2-sol 272K')
         self.assertIn(['docket', 'update', 'demo-2', '--status', 'in_progress'], calls)
         self.assertFalse(any(c[:2] == ['docket', 'hold'] and '--list' not in c for c in calls))
         loop_text = (self.repo / 'builds' / 'demo-2' / 'loop.md').read_text()
-        self.assertIn('- Model: openai-codex/gpt-6.2-sol', loop_text)
+        # The builder (Pi Sol) is limited; the first listed unlimited fallback is Codex CLI Sol.
+        self.assertIn('- Harness: codex', loop_text)
+        self.assertIn('- Model: gpt-6.2-sol', loop_text)
 
         # 3. Once demo-1's question is answered, demo-1's linked hold immediately
         #    becomes stale so it releases back into the queue.
