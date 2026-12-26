@@ -1322,15 +1322,17 @@ def record_walk(cwd, a, start, stop, tried=None):
     return True
 
 
-def review_covers_start(a, reviewed):
+def review_covers_start(a, reviewed, stage):
     if not isinstance(reviewed, str) or not re.fullmatch(r'[0-9a-f]{40}', reviewed):
         return False
-    # A base merge that changes a path the build changed makes the tried head stale.
-    try:
-        fork = git(a.tree, 'merge-base', a.target, reviewed)
-        tried = set(changed_paths(a.tree, fork, reviewed))
-    except (OSError, subprocess.CalledProcessError):
-        return False
+    tried = None
+    if stage == 'try-it':
+        # A base merge that changes a path the build changed makes the tried head stale.
+        try:
+            fork = git(a.tree, 'merge-base', a.target, reviewed)
+            tried = set(changed_paths(a.tree, fork, reviewed))
+        except (OSError, subprocess.CalledProcessError):
+            return False
     return record_walk(a.tree, a, a.publish_start, reviewed, tried)
 
 
@@ -1352,7 +1354,7 @@ def publish_skips_review(a):
     """True when publish goes on without review; a skip by settings is logged before the move."""
     entries = loop_record.parse_stage_log(document(a.ticket, 'loop').read_text())
     current = loop_record.current_stage(entries)
-    if current is None or review_covers_start(a, reviewed_head(entries, current)):
+    if current is None or review_covers_start(a, reviewed_head(entries, current), current):
         return False
     skip = review_skip(a.ticket) if current in ('build', 'publish') and a.design and not a.marked else None
     if skip is None:

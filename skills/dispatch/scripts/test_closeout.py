@@ -6046,12 +6046,15 @@ class TrialCarryTest(unittest.TestCase):
                     gates=[dict(command='true', exit=0, time='2026-12-26T00:00:00Z')])
         (self.docs/'gates.json').write_text(json.dumps(data))
 
-    def trial_holds(self, reviewed, target=None):
-        """Whether the try-it record at `reviewed` still covers the current HEAD."""
+    def covers(self, reviewed, stage, target=None):
+        """Whether a `stage` record at `reviewed` still covers the current HEAD."""
         a = SimpleNamespace(pr=self.docs/'pr.md', ticket='x-1', tickets=['x-1'], base='main',
                             branch='feat/demo', target=target or self.main, tree=self.repo,
                             publish_start=self.git('rev-parse', 'HEAD'))
-        return self.closeout['review_covers_start'](a, reviewed)
+        return self.closeout['review_covers_start'](a, reviewed, stage)
+
+    def trial_holds(self, reviewed, target=None):
+        return self.covers(reviewed, 'try-it', target)
 
     def gate(self, head, target=None):
         a = SimpleNamespace(pr=self.docs/'pr.md', ticket='x-1', tickets=['x-1'], base='main',
@@ -6081,6 +6084,16 @@ class TrialCarryTest(unittest.TestCase):
         self.git('checkout', '-q', 'feat/demo')
         self.git('merge', '--no-ff', '-qm', 'chore(x-1): merge main into feat/demo', 'main')
         self.assertFalse(self.trial_holds(self.tested, target=main))
+
+    def test_review_still_covers_after_a_clean_base_merge_changing_a_build_path(self):
+        self.git('checkout', '-q', 'main')
+        self.write('code.py', 'a\nb\nmain\n')
+        self.git('commit', '-qam', 'main moves code')
+        main = self.git('rev-parse', 'HEAD')
+        self.git('checkout', '-q', 'feat/demo')
+        self.git('merge', '--no-ff', '-qm', 'chore(x-1): merge main into feat/demo', 'main')
+        self.assertTrue(self.covers(self.tested, 'review', target=main))
+        self.assertFalse(self.covers(self.tested, 'try-it', target=main))
 
     def test_gate_receipt_is_not_carried_across_a_base_merge(self):
         self.git('checkout', '-q', 'main')
