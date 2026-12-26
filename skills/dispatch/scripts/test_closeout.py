@@ -2347,7 +2347,7 @@ No'''
         self.prepare('--self')  # No report acknowledgement: isolate the live publish lock.
         board = dict(board='empty', stale_holds=[], finished_epics=[], go_outside_queue=[], needs_design=[],
                      needs_attention=[], skipped_builds=[], unreported=[{'id': 'x-1'}, {'id': 'x-2'}])
-        self.env.pop('HC_TERMINAL_ID', None)
+        # Keep prepare's foreman: a gate run needs one to record its start, so the gate really runs here.
         self.env.update(BOARD_TEST='1', STALLED=json.dumps(board))
         script = SCRIPT.with_name('go-state.py')
         gate = f'cd "$HOME/demo"; {sys.executable} {script} > "$HOME/result" || test $? = 4; exit 9'
@@ -4896,6 +4896,78 @@ class FactoryStageTest(CloseoutTest):
         self.cli('gate', 'x-1', '--gate', 'touch "$HOME/runs"', code=2)
         self.assertFalse((self.root/'runs').exists())
         self.assertEqual(self.checks(), [])
+
+    def starts(self, rows=None):
+        return [e for e in (self.stage_log() if rows is None else rows)
+                if e['kind'] == 'event' and e.get('event') == 'check-start']
+
+    def assertStartsFinish(self, rows=None):
+        """Each gate start is followed in the log by a gate result at the same head, and nothing else is pending."""
+        rows = [e for e in (self.stage_log() if rows is None else rows)
+                if (e['kind'] == 'check' and e['check'] == 'gate') or e.get('event') == 'check-start']
+        self.assertTrue(rows)
+        self.assertEqual(len(rows) % 2, 0, rows)
+        for start, result in zip(rows[::2], rows[1::2]):
+            self.assertEqual(start.get('event'), 'check-start', rows)
+            self.assertEqual(result['kind'], 'check', rows)
+            self.assertEqual((start['check'], start['head']), (result['check'], result['head']))
+
+    def test_gate_writes_the_start_before_the_run(self):
+        self.prepare('--self')
+        head = self.git(self.tree, 'rev-parse', 'HEAD')
+        seen = self.root / 'seen'
+        log = shlex.quote(str(self.docs / 'loop.md'))
+        self.cli('gate', 'x-1', '--gate', f'grep -c check-start {log} > {shlex.quote(str(seen))}')
+        self.assertEqual(seen.read_text().strip(), '1')  # The start row was already in the log when the gate ran.
+        start, = self.starts()
+        fields = {key: start[key] for key in ('kind', 'event', 'stage', 'foreman', 'check', 'head')}
+        self.assertEqual(fields, dict(kind='event', event='check-start', stage='build', foreman='t9',
+                                      check='gate', head=head))
+        self.assertTrue(start['evidence'].startswith('gates started in '))
+        entries = self.stage_log()
+        self.assertLess(entries.index(start), entries.index(self.checks()[0]))
+
+    def test_gate_start_and_result_share_a_head(self):
+        self.prepare('--self')
+        self.cli('gate', 'x-1', '--gate', 'false', code=1)
+        self.cli('gate', 'x-1', '--gate', 'true')
+        self.cli('gate', 'x-1', '--gate', 'true')  # Reuse writes neither a start nor a result.
+        self.assertEqual(len(self.starts()), 2)
+        self.assertEqual([c['result'] for c in self.checks()], ['fail', 'pass'])
+        self.assertStartsFinish()
+
+    def test_publish_start_and_result_share_a_head(self):
+        self.prepare('--self')
+        self.launch('review-start', 'x-1')
+        self.cli(*PUBLISH, '--gate', 'false', code=1)
+        self.cli(*PUBLISH, '--gate', 'true')
+        gates = [e for e in self.checks() if e['check'] == 'gate']
+        self.assertEqual(len(self.starts()), len(gates))  # The review check has no start of its own.
+        self.assertStartsFinish()
+
+    def test_regate_start_and_result_share_a_head(self):
+        self.prepare('--self')
+        self.advance_base(review=True)
+        before = len(self.stage_log())
+        self.cli('regate', 'x-1', '--gate', 'false', code=1)
+        self.cli('regate', 'x-1', '--gate', 'true')
+        new = self.stage_log()[before:]
+        self.assertEqual(len(self.starts(new)), 2)
+        self.assertStartsFinish(new)
+        self.assertNotEqual(self.starts(new)[0]['head'], self.tip)  # The trial merge, as the result row records.
+
+    def test_killed_pass_leaves_an_unfinished_start_and_the_next_pass_finishes(self):
+        self.prepare('--self')
+        head = self.git(self.tree, 'rev-parse', 'HEAD')
+        # What a pass writes before its gate runs; the process is killed before any result row.
+        subprocess.run([sys.executable, SCRIPT.with_name('loop_record.py'), 'event', 'x-1', 'check-start',
+                        '--check', 'gate', '--head', head, '--evidence', f'gates started in {self.tree}',
+                        '--foreman', 't9'], cwd=self.repo, env=self.env, check=True, capture_output=True)
+        self.cli('gate', 'x-1', '--gate', 'true')
+        self.assertEqual(len(self.starts()), 2)
+        self.assertEqual(len(self.checks()), 1)
+        self.assertStartsFinish(self.stage_log()[-2:])
+        self.assertEqual(self.checks()[0]['head'], head)
 
     def test_publish_stops_when_routing_is_unknown(self):
         self.prepare('--self')
