@@ -5997,6 +5997,29 @@ class FactoryStageTest(CloseoutTest):
         self.assertEqual(self.stages()[-1][1], 'design')
 
 
+class ScratchParentTest(unittest.TestCase):
+    """The folder parent for trial and records worktrees: TMPDIR, else /var/tmp, else tempfile's default."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        sys.path.insert(0, str(SCRIPT.parent))
+        self.scratch_parent = runpy.run_path(str(SCRIPT), run_name='closeout_under_test')['scratch_parent']
+
+    def test_unset_tmpdir_uses_var_tmp(self):
+        self.assertEqual(self.scratch_parent({}, str(self.root)), str(self.root))
+
+    def test_empty_tmpdir_counts_as_unset(self):
+        self.assertEqual(self.scratch_parent({'TMPDIR': ''}, str(self.root)), str(self.root))
+
+    def test_explicit_tmpdir_wins_over_var_tmp(self):
+        self.assertEqual(self.scratch_parent({'TMPDIR': '/srv/scratch'}, str(self.root)), '/srv/scratch')
+
+    def test_missing_var_tmp_falls_back_to_tempfile_default(self):
+        self.assertIsNone(self.scratch_parent({}, str(self.root/'missing')))
+
+
 # FactoryStageTest reuses CloseoutTest's fixtures; run only its own tests.
 for _name in [n for n in vars(CloseoutTest) if n.startswith('test_')]:
     setattr(FactoryStageTest, _name, None)
