@@ -1,6 +1,6 @@
-# House skills for Claude Code and pi
+# House skills for Claude Code, Pi, agy and Codex
 
-A skill is a `SKILL.md` file that tells an agent how to do one job. Both Claude Code and pi read the same set here. It combines original skills with work from Matt Pocock, Superpowers, pstack, and [other sources](THIRD_PARTY_NOTICES.md). Where two sources cover the same job, we pick one approach or combine them. [catalog.toml](catalog.toml) records the source commits and what we kept or left out.
+A skill is a `SKILL.md` file that tells an agent how to do one job. Claude Code, Pi, agy and Codex all read the same set here. It combines original skills with work from Matt Pocock, Superpowers, pstack, and [other sources](THIRD_PARTY_NOTICES.md). Where two sources cover the same job, we pick one approach or combine them. [catalog.toml](catalog.toml) records the source commits and what we kept or left out.
 
 [Find a skill](#find-a-skill) · [Install](#install-the-skills) · [Make a change](#add-or-change-a-skill) · [Sync upstream](#review-upstream-changes) · [Find a build](#find-a-build)
 
@@ -12,10 +12,21 @@ Start with `flow` if you don't know which step comes next. For a bug, start with
 | --- | --- | --- |
 | Define the change | `tight-spec`, `design-pack` | Agree on the goal, exclusions, and acceptance checks. Review the design before approving the spec. |
 | Plan the work | `to-tickets` | Split the approved spec into an epic and testable slices. Review the plan before work starts. |
-| Build one slice | `dispatch`, `implement`, `tdd` | The Claude Code coordinator gives a pi session a brief and its own worktree. The builder tests the change and reports back. |
+| Build one slice | `dispatch`, `implement`, `tdd` | The coordinator gives a build session (Claude Code, Pi, agy or Codex) a brief and its own worktree. The builder tests the change and reports back. |
 | Check the result | `verify-before-claiming`, `code-review` | The coordinator reruns the checks and compares the diff with the brief. |
 | Try it | `devserve`, `walkthrough` | For user-facing work, try the preview and review the recording before publication. |
 | Publish | `dispatch`, `pr` | The coordinator pushes the feature branch and opens a PR. Docket picks the merge route from the project's type. In a production project Ryan approves that specific PR on docket's Pull requests screen before merge. A personal or prototyping project, or a PR that carries only ticket records, merges without review on docket's verdict for the pushed head. Retire then posts an Inbox notice with the link, head and revert steps. |
+
+## Supported harnesses
+
+| Harness | Builds | Coordinators | Chats |
+| --- | --- | --- | --- |
+| Claude Code | yes | yes | yes |
+| Pi | yes | yes | yes |
+| agy | yes | no | no |
+| Codex | yes | no | no |
+
+Builds follow `HARNESSES` in `model_fallback.py`. Coordinators and chats follow the `--agent` and `--chat-agent` choices of `coordinator-start`. Model names and fallback order live in the factory and `models.md`.
 
 ## Find a skill
 
@@ -37,7 +48,7 @@ Each link opens the instructions. To see which steps you start yourself, look fo
 ### Coordinate and ship work
 
 - [tickets](skills/tickets/SKILL.md) Choose the repo's ticket tool and find document paths.
-- [dispatch](skills/dispatch/SKILL.md) Launch and review pi builds in Herdr as the coordinator.
+- [dispatch](skills/dispatch/SKILL.md) Launch and review builds in Herdr as the coordinator.
 - [using-git-worktrees](skills/using-git-worktrees/SKILL.md) Isolate a branch in its own working directory.
 - [implement](skills/implement/SKILL.md) Work through ready tickets one at a time.
 - [devserve](skills/devserve/SKILL.md) Start, inspect, or remove a worktree's app preview.
@@ -119,9 +130,9 @@ From the repo root, preview the links with Python 3:
 python scripts/link.py
 ```
 
-Claude Code reads `~/.claude/skills/` and pi reads `~/.agents/skills/`. After checking the preview, add `--apply` to apply the links, then check the installed Docket contract and record launcher compatibility. If the check fails, the links stay installed and the command exits nonzero. The script skips real directories but replaces same-name symlinks. It also removes broken links and stale links into this checkout.
+Claude Code reads `~/.claude/skills/`. Pi, agy and Codex read `~/.agents/skills/`. A fresh agy session listed the house skills from that folder, and Codex's use of it is from its documentation, not a probe. After checking the preview, add `--apply` to apply the links, then check the installed Docket contract and record launcher compatibility. If the check fails, the links stay installed and the command exits nonzero. The script skips real directories but replaces same-name symlinks. It also removes broken links and stale links into this checkout.
 
-Start a fresh session and ask the agent to use `flow` to pick a skill for a task. The links install instructions, not the tools they call. For example, `dispatch` needs Herdr. The optional [house-guard extension](pi/house-guard/) runs Claude Code's Bash hooks in pi, stops pi's edit and write tools from changing the docket owner's records, and requires separate setup.
+Start a fresh session and ask the agent to use `flow` to pick a skill for a task. The links install instructions, not the tools they call. For example, `dispatch` needs Herdr. The optional [house-guard extension](pi/house-guard/) runs Claude Code's Bash hooks in pi, stops pi's edit and write tools from changing the docket owner's records, and requires separate setup. Dispatch also installs hook adapters in `pi/house-guard/` (`agy-hook.py`, `codex-hook.py`) into agy and Codex builds.
 
 ## Add or change a skill
 
