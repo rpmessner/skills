@@ -623,6 +623,16 @@ else:
         self.prepare()
         self.assertEqual(json.loads((self.docs/'custom-steps.json').read_text()), dict(custom_steps=[step]))
 
+    def test_unreadable_rule_copy_is_recorded_and_saves_no_custom_steps(self):
+        copy = self.root/'rule-copy.json'
+        copy.write_text('not json')
+        self.env.update(RULE_COPY='saved', RULE_COPY_FILE=str(copy))
+        self.prepare()
+        self.assertIn('- Custom steps: unreadable (cannot read the rule copy: JSONDecodeError)\n',
+                      self.loop.read_text())
+        self.assertIn('- Rule copy: saved settings version 3 ', self.loop.read_text())
+        self.assertFalse((self.docs/'custom-steps.json').exists())
+
     def test_build_without_a_copy_saves_no_custom_steps(self):
         self.env['RULE_COPY'] = 'none'
         self.prepare()
