@@ -1789,6 +1789,29 @@ No'''
         self.assertEqual(pack.read_text(), '# Design pack\n')
         self.assertFalse((self.tree / 'builds/x-1/evidence').exists())
 
+    def test_publish_never_stages_pictures_from_build_folders(self):
+        shot = self.docs/'after'/'shot.png'
+        shot.parent.mkdir()
+        shot.write_bytes(b'\x89PNG\r\n\x1a\nlocal')
+        (self.docs/'clip.gif').write_bytes(b'GIF89a')
+        self.publish()
+        files = self.git(self.remote, 'ls-tree', '-r', '--name-only', 'feat/demo').splitlines()
+        self.assertFalse([f for f in files if f.lower().endswith(('.png', '.gif'))], files)
+        self.assertTrue(shot.is_file())
+
+    def test_published_picture_gets_pr_assets_url_and_no_commit(self):
+        manifest, rows = self.pictures()
+        stray = self.docs/'after'/'extra.png'
+        stray.parent.mkdir()
+        stray.write_bytes(b'\x89PNG\r\n\x1a\nstray')
+        self.publish()
+        tip = self.git(self.remote, 'rev-parse', 'pr-assets')
+        body = (self.root/'body').read_text()
+        self.assertIn(f'https://github.com/test/demo/blob/{tip}/x-1/badge/after.png?raw=true', body)
+        files = self.git(self.remote, 'ls-tree', '-r', '--name-only', 'feat/demo').splitlines()
+        self.assertFalse([f for f in files if f.endswith('.png')], files)
+        self.assertNotIn('x-1/after/extra.png', self.git(self.remote, 'ls-tree', '-r', '--name-only', tip))
+
     def test_publish_refuses_stray_design_pack_with_evidence_hint(self):
         self.use_real_documents_with_stray_notes()
         (self.docs / 'design-pack.md').write_text('# Design pack\n')
@@ -4555,7 +4578,8 @@ fi
     def test_records(self):
         (self.repo / 'steps').mkdir()
         (self.repo / 'steps/s.json').write_text('{"state":"done"}')
-        for filename in ('tickets/x-1.md', 'questions/q', 'builds/x-1/evidence/private', 'other'):
+        for filename in ('tickets/x-1.md', 'questions/q', 'builds/x-1/evidence/private', 'builds/x-1/after/shot.png',
+                         'builds/x-1/shot.JPG', 'other'):
             path = self.repo / filename
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text('---\nid: x-1\nstatus: closed\n---\n')

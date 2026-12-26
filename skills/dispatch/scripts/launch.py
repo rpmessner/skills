@@ -1158,7 +1158,7 @@ def prepare(args, project, *, after_pick_granted=False, permit=None):
 
 
 def note(record, key, value):
-    record.write(f'- {key}: {value}\n')
+    record.write(f'- {key}: {loop_record.scrub_home(str(value))}\n')
     record.flush()
 
 
@@ -2020,7 +2020,8 @@ def stopped_step_up_grant(ticket, fields, raw_fields, head, capacity):
     if grant is None or grant['job'] != 'step_up':
         return None
     previous = fields['Terminal'].split()[0]
-    if raw_fields.get('Step up recovery') == fields['Brief']:
+    recovered = raw_fields.get('Step up recovery')
+    if recovered and os.path.expanduser(recovered) == fields['Brief']:
         raise ValueError(f'{ticket}: step-up recovery already attempted; inspect stopped build: hc get {previous}')
     if fields.get('Harness', 'pi') != 'pi' or fields.get('Round HEAD') != head:
         return None

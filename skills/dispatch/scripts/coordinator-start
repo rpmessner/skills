@@ -464,7 +464,8 @@ def headless_issue(args):
         raise TimeoutError('issue chat timed out')
 
     signal.signal(signal.SIGALRM, expired)
-    signal.alarm(9)
+    # Test hook: the suite sets COORDINATOR_START_ISSUE_DEADLINE to bound hang checks itself.
+    signal.alarm(int(os.environ.get('COORDINATOR_START_ISSUE_DEADLINE', '9')))
     try:
         reply = launch(args, stderr=subprocess.PIPE)
     except (OSError, subprocess.CalledProcessError, ValueError, KeyError, TypeError, AttributeError) as exc:

@@ -11,6 +11,10 @@ from uuid import UUID
 
 SESSION = 'ba384330-39d1-4d86-a514-955f0ba36851'
 
+# coordinator-start's own deadline for hang checks: long enough for its launch path on a
+# loaded machine, short enough that a hang ends well before the harness backstop.
+HANG_DEADLINE = 5
+
 SCRIPT = Path(__file__).resolve().with_name('coordinator-start')
 
 
@@ -138,7 +142,7 @@ else:
 
     def launch(self, *args, listing='{"terminals":[]}', app='on', caller=None,
                help_text='  --session-id <uuid>', verify=None, run_error='', concurrent=False,
-               hc_version='hc 0.1.23', spaces=None):
+               hc_version='hc 0.1.23', spaces=None, deadline=None):
         (self.root / 'launched').unlink(missing_ok=True)
         if spaces is None:
             spaces = [
@@ -152,6 +156,9 @@ else:
                    LIST=listing, LOG=str(self.log), APP=app, LAYOUT=json.dumps({'spaces': spaces}),
                    HC_VERSION=hc_version)
         env.pop('HC_TERMINAL_ID', None)
+        env.pop('COORDINATOR_START_ISSUE_DEADLINE', None)
+        if deadline is not None:
+            env['COORDINATOR_START_ISSUE_DEADLINE'] = str(deadline)
         if caller:
             env['HC_TERMINAL_ID'] = caller
         self.log.write_text('')
@@ -159,10 +166,12 @@ else:
         if concurrent:
             other = subprocess.Popen(cmd, cwd=self.repo, env=env, stdout=subprocess.PIPE,
                                      stderr=subprocess.PIPE, text=True)
+        # Backstop only. A hang ends at coordinator-start's own deadline (see deadline=); this
+        # fires only if the script ignores that deadline, so it is not a race with load.
         result = subprocess.run(cmd, cwd=self.repo, env=env, capture_output=True, text=True,
-                                timeout=10 if '--issue' in args else None)
+                                timeout=60 if '--issue' in args else None)
         if concurrent:
-            out, err = other.communicate(timeout=10)
+            out, err = other.communicate(timeout=60)
             self.assertEqual(other.returncode, 0, err)
             self.assertEqual(out, result.stdout)
         self.calls = [json.loads(line) for line in self.log.read_text().splitlines()]
@@ -270,7 +279,7 @@ else:
         lock = os.open(self.repo, os.O_RDONLY)
         try:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            result = self.launch('--issue', 'demo-task', '--headless', '--json')
+            result = self.launch('--issue', 'demo-task', '--headless', '--json', deadline=HANG_DEADLINE)
         finally:
             os.close(lock)
         self.assertNotEqual(result.returncode, 0)
@@ -282,7 +291,7 @@ else:
     def test_issue_deadline_after_run_reports_address(self):
         from unittest.mock import patch
         with patch.dict(os.environ, BLOCK_GET='1'):
-            result = self.launch('--issue', 'demo-task', '--headless', '--json')
+            result = self.launch('--issue', 'demo-task', '--headless', '--json', deadline=HANG_DEADLINE)
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(result.stdout, '')
         self.assertIn('timed out', result.stderr)

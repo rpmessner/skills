@@ -74,6 +74,48 @@ def findings(out, graph):
     return found
 
 
+def factory_rows():
+    """The runner rows of factory/factory.yaml. Mutants replace this."""
+    check_factory = loop_record._check_factory()
+    manifest = check_factory.parse_yaml_mapping(
+        (loop_record.FACTORY_DIR / 'factory.yaml').read_text(encoding='utf-8'))
+    return manifest['x-runner']['rows']
+
+
+def _names(value):
+    return [value] if isinstance(value, str) else list(value or [])
+
+
+def regate_findings(rows):
+    """An approval refused for stale or missing gates must regate, then approve again (sk-xr6.106).
+
+    Needs both rows from awaiting_approve on approval_gates_stale: regate_passes -> merging with
+    `approved` as the first effect, regate_fails -> reviewing. A row that skips the regate guard
+    sends a stale head to the merge guard, which refuses it."""
+    want = {'regate_passes': ('merging', 'approved'), 'regate_fails': ('reviewing', 'log_review')}
+    found, unguarded = {}, []
+    for row in rows:
+        if row.get('from') != 'awaiting_approve' or 'approval_gates_stale' not in _names(row.get('event')):
+            continue
+        keys = [key for key in want if key in _names(row.get('guard'))]
+        for key in keys:
+            found[key] = row
+        if not keys:
+            unguarded.append(row)
+    lines = []
+    for key, (to, first) in want.items():
+        row = found.get(key)
+        if row is None:
+            lines.append(f'Table | ApprovalRegate | build is awaiting_approve | no {key} row on approval_gates_stale')
+        elif row.get('to') != to or _names(row.get('effects'))[:1] != [first]:
+            lines.append(f'Table | ApprovalRegate | build is awaiting_approve | {key} row goes to '
+                         f"{row.get('to')} with {_names(row.get('effects'))}, not {to} with {first} first")
+    for row in unguarded:
+        lines.append('Table | ApprovalRegate | build is awaiting_approve | approval_gates_stale row '
+                     f"to {row.get('to')} has no regate guard")
+    return lines
+
+
 def collect(show=print, *, model=None):
     """Check every config and return its finding lines. Mutants can supply model text.
 
@@ -84,7 +126,7 @@ def collect(show=print, *, model=None):
     tables_text = tables.render()
     graph = loop_record.stage_graph()
     jar, java = toolchain()
-    seen = set()
+    seen = set(regate_findings(factory_rows()))
     for config in CONFIGS:
         with tempfile.TemporaryDirectory() as folder:
             shutil.copy(HERE / f'{config}.cfg', folder)
