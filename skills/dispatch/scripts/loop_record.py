@@ -47,6 +47,14 @@ def home_relative(path):
     return path
 
 
+def scrub_home(text):
+    """Write the home folder as ~ anywhere in a recorded line, at path boundaries only."""
+    home = str(Path.home())
+    if home == '/':
+        return text
+    return re.sub(re.escape(home) + r'(?=/|$|[\s"\'`])', '~', text)
+
+
 def format_fields(fields):
     return ''.join(f'- {key}: {home_relative(value) if key in PATH_FIELDS else value}\n'
                    for key, value in fields.items())
@@ -457,6 +465,11 @@ def _note(label, value):
     return cleaned
 
 
+def _recorded(label, value):
+    """A single-line note as the log stores it: the home folder written as ~."""
+    return scrub_home(_note(label, value))
+
+
 def _ticket(ticket):
     if not re.fullmatch(r'[a-zA-Z0-9][\w.-]*', ticket):
         raise ValueError('invalid ticket')
@@ -636,7 +649,7 @@ def record_stage(ticket, to, *, reason, evidence, foreman, head=None, review=Non
     graph = stage_graph()
     if to != 'end' and to not in graph.stages:
         raise ValueError(f'unknown stage {to!r}')
-    reason, evidence = _note('reason', reason), _note('evidence', evidence)
+    reason, evidence = _recorded('reason', reason), _recorded('evidence', evidence)
     if pull_pin is not None:
         check_pull_pin(pull_pin, evidence)
     check_coordinator(foreman)
@@ -763,7 +776,7 @@ def record_event(ticket, event, *, foreman, reason=None, evidence=None, **detail
     unexpected = details.keys() - set(EVENT_DETAILS.get(event, ()))
     if unexpected:
         raise ValueError(f'unexpected fields for {event}: {", ".join(sorted(unexpected))}')
-    fields = {key: _note(key, value) for key, value in details.items()}
+    fields = {key: _recorded(key, value) for key, value in details.items()}
     required = ['reason', 'evidence']
     if event == 'hold':
         cause = fields.get('cause')
@@ -793,7 +806,7 @@ def record_event(ticket, event, *, foreman, reason=None, evidence=None, **detail
         required += ['skipped', 'setting', 'value']
     for key, value in (('reason', reason), ('evidence', evidence)):
         if value is not None:
-            fields[key] = _note(key, value)
+            fields[key] = _recorded(key, value)
     missing = [key for key in required if key not in fields]
     if missing:
         raise ValueError(f'{event} event requires {", ".join(missing)}')
@@ -943,7 +956,7 @@ def _check_entry(check, *, head, result, evidence, foreman, tested=None):
         check_head(tested)
         if check != 'gate' or result != 'pass':
             raise ValueError('only a passing gate check can carry a tested head')
-    evidence = _note('evidence', evidence)
+    evidence = _recorded('evidence', evidence)
 
     def make(current):
         if current is None:

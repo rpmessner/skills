@@ -111,6 +111,43 @@ MUTANTS = (
 )
 
 
+def rows_without(match):
+    """factory_rows with the rows that satisfy match removed."""
+    def apply():
+        real = check.factory_rows
+        check.factory_rows = lambda: [r for r in real() if not match(r)]
+        return lambda: setattr(check, 'factory_rows', real)
+    return apply
+
+
+def rows_unguarded():
+    """The regate_passes row loses its guard: approve goes straight on without a regate."""
+    real = check.factory_rows
+
+    def broken():
+        rows = []
+        for row in real():
+            if 'approval_gates_stale' in check._names(row.get('event')):
+                row = dict(row, guard=[g for g in check._names(row.get('guard')) if not g.startswith('regate_')])
+            rows.append(row)
+        return rows
+    check.factory_rows = broken
+    return lambda: setattr(check, 'factory_rows', real)
+
+
+def stale(row):
+    return 'approval_gates_stale' in check._names(row.get('event'))
+
+
+# These rows are not in the stage graph (row 27 already covers merge-approval -> integrate), so TLC cannot see them.
+ROW_MUTANTS = (
+    ('ApprovalRegate', 'factory.yaml loses both approval_gates_stale rows', rows_without(stale)),
+    ('ApprovalRegate', 'factory.yaml loses the regate_fails approval_gates_stale row',
+     rows_without(lambda r: stale(r) and 'regate_fails' in check._names(r.get('guard')))),
+    ('ApprovalRegate', 'approval_gates_stale goes to merging without a regate guard', rows_unguarded),
+)
+
+
 def retry_off():
     saved = launch.RETRY_UNLOGGED
     launch.RETRY_UNLOGGED = False
@@ -144,6 +181,7 @@ def main():
     missed = 0
     cases = [('NoFaults', rule, what, apply) for rule, what, apply in MUTANTS]
     cases += [('OneFault', rule, what, apply) for rule, what, apply in FAULT_MUTANTS]
+    cases += [('Table', rule, what, apply) for rule, what, apply in ROW_MUTANTS]
     for config, rule, what, apply in cases:
         restore = apply()
         try:

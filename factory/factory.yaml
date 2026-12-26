@@ -444,6 +444,29 @@ x-runner:
       effects:
         - approved
         - run_guarded_merge
+    # 27a-27b: closeout.py approved refused an approval on the current head ("missing gates" or "gates ran
+    # against another base"). Run closeout.py regate once per approval_gates_stale event, before choosing a row.
+    # Regate never changes the head, so Approve still covers it.
+    - from: awaiting_approve
+      event: approval_gates_stale
+      source: world
+      guard:
+        - approve_names_current_head
+        - regate_passes # uses the shared closeout.py regate result
+      to: merging
+      effects:
+        - approved
+        - run_guarded_merge
+    - from: awaiting_approve
+      event: approval_gates_stale
+      source: world
+      guard:
+        - approve_names_current_head
+        - regate_fails # uses the shared closeout.py regate result
+      to: reviewing
+      effects:
+        - log_review
+        - start_reviewer
     - from: awaiting_approve
       event:
         - head_changed
