@@ -3309,6 +3309,15 @@ def main():
         return 1
 
 
+def without_empty_steps(a, plan, index):
+    """Drop the project-step effects after index that this build has no steps for, so a project without steps sees the plan it always had.
+
+    Runs after the build is read (its first effect), since the steps file sits beside its pull request document."""
+    points = {before_pull_request_steps: 'before_pull_request', after_merge_steps: 'after_merge'}
+    start = index + 1
+    return plan[:start] + tuple(f for f in plan[start:] if f not in points or custom_steps(a, points[f]))
+
+
 def execute(a):
     plan = PLANS[a.command]
     if a.serial_publish:
@@ -3386,6 +3395,7 @@ def execute(a):
             for label, steps in [('completed', plan[:index]), ('remaining', plan[index:])]:
                 print(label + ':', ', '.join(f.__name__ for f in steps) or 'none', file=sys.stderr)
             return 2 if state == 'refused' else 1
+        plan = without_empty_steps(a, plan, index)
         index, effect = step(plan, index, True)
     return 0
 
