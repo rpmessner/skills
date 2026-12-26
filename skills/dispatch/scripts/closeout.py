@@ -910,6 +910,7 @@ def check_gate(a):
 
 def check_publish(a):
     check_gate(a)
+    require_custom_steps(a)
     a.publish_start = a.head
     a.base_moves = 0
     a.owner_after_skip = True
@@ -2744,6 +2745,7 @@ Closed tickets: {', '.join(closed) or 'none'}.
 
 def check_install(a):
     build(a)
+    require_custom_steps(a)
     instruct.check_stops(a.tickets)
     pr = merged_pull(a)
     sha = pr['mergeCommit']['oid']
@@ -2807,6 +2809,23 @@ def custom_steps(a, point):
                 and type(step.get('limit_seconds')) is int and step['limit_seconds'] > 0,
                 f'{path} has a custom step without name, point, command and a positive limit_seconds')
     return [step for step in steps if step['point'] == point]
+
+
+def require_custom_steps(a):
+    """Refuse to publish or install when the build has a rule copy but no readable steps file.
+
+    Without the file the project's steps are unknown, so a build could skip required steps.
+    A build with no rule copy (unavailable or none) runs no steps, as before."""
+    loop = document(a.ticket, 'loop').read_text()
+    copy = loop_record.fields(loop).get('Rule copy', '')
+    if not re.match(r'(?:saved|existing) ', copy):
+        return
+    path = a.pr.parent/'custom-steps.json'
+    recorded = loop_record.fields(loop).get('Custom steps')
+    detail = f'; launch recorded: {recorded}' if recorded else ''
+    require(path.exists(), f'{path} is missing although the loop has rule copy "{copy}"{detail}; '
+            f'copy that rule copy\'s custom_steps into {path} as {{"custom_steps": [...]}}, then run this again')
+    custom_steps(a, 'before_pull_request')  # Raises with the file's name when it cannot be read.
 
 
 def run_custom_step(step, cwd):

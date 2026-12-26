@@ -2489,6 +2489,57 @@ No'''
         self.assertEqual([(step['name'], step['status']) for step in record['steps']],
                          [('notify', 'exit 3')])
 
+    def test_after_merge_step_past_its_limit_is_a_failure(self):
+        self.declare_install('true')
+        self.git(self.repo, 'merge', '-q', '--ff-only', 'origin/main')
+        self.write_steps(dict(name='slow', point='after_merge', command='sleep 30', limit_seconds=1))
+        started = time.monotonic()
+        out = self.cli('install', 'x-1', code=1)
+        self.assertLess(time.monotonic() - started, 20)
+        self.assertIn('slow (after_merge)', out)
+        self.assertIn('timeout after 1s', out)
+        self.assertEqual(self.status.read_text(), 'in_progress')
+        record = json.loads((self.docs/'steps-after_merge.json').read_text())
+        self.assertEqual([(step['name'], step['status']) for step in record['steps']], [('slow', 'timeout after 1s')])
+
+    def require_rule_copy(self, note='saved settings version 3 /data/docket/rule-copies/x/x-1.json'):
+        with (self.docs/'loop.md').open('a') as record:
+            record.write(f'- Rule copy: {note}\n')
+
+    def test_publish_refuses_a_rule_copy_without_its_steps_file(self):
+        self.require_rule_copy()
+        out = self.publish(code=2)
+        self.assertIn('builds/x-1/custom-steps.json is missing', out)
+        self.assertIn('custom_steps', out)
+        self.assertNotIn('feat/demo', self.git(self.remote, 'branch'))
+        self.assertNotIn('gh pr create', self.calls.read_text())
+
+    def test_publish_names_the_launch_record_when_the_rule_copy_was_unreadable(self):
+        self.require_rule_copy()
+        with (self.docs/'loop.md').open('a') as record:
+            record.write('- Custom steps: unreadable (cannot read the rule copy: JSONDecodeError)\n')
+        out = self.publish(code=2)
+        self.assertIn('launch recorded: unreadable (cannot read the rule copy: JSONDecodeError)', out)
+        self.assertNotIn('feat/demo', self.git(self.remote, 'branch'))
+        self.assertNotIn('gh pr create', self.calls.read_text())
+
+    def test_publish_refuses_a_steps_file_that_is_not_json(self):
+        self.require_rule_copy()
+        (self.docs/'custom-steps.json').write_text('not json')
+        out = self.publish(code=2)
+        self.assertIn(f'{self.docs/"custom-steps.json"} is not JSON', out)
+        self.assertNotIn('feat/demo', self.git(self.remote, 'branch'))
+        self.assertNotIn('gh pr create', self.calls.read_text())
+
+    def test_after_merge_refuses_a_rule_copy_without_its_steps_file(self):
+        self.declare_install('true')
+        self.git(self.repo, 'merge', '-q', '--ff-only', 'origin/main')
+        self.require_rule_copy()
+        out = self.cli('install', 'x-1', code=2)
+        self.assertIn('builds/x-1/custom-steps.json is missing', out)
+        self.assertFalse((self.docs/'install.json').exists())
+        self.assertEqual(self.status.read_text(), 'in_progress')
+
     def test_build_pass_survives_clean_base_merge_and_documents(self):
         command = 'git rev-parse HEAD >> "$HOME/runs"'
         start = self.git(self.tree, 'rev-parse', 'HEAD')
