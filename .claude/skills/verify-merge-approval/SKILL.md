@@ -13,9 +13,9 @@ Run everything from the repo root. `V` below is `.claude/skills/verify-merge-app
 
 | Rule | Promise | Harm when it breaks |
 |---|---|---|
-| `ApprovedMerge` | Whatever head an agent pins, a `gh pr merge` that the guard lets through lands only on a commit docket allowed by direct approval, carried approval or records-only permission. | Code the owner never saw is merged into main. |
+| `ApprovedMerge` | Whatever head an agent pins, a `gh pr merge` that the guard lets through lands only on a commit docket allowed by direct approval, carried approval, records-only permission, a typed project or the project settings. | Code the owner never saw is merged into main. |
 | `VerifiedPin` | `closeout.py approved` prints a merge command only when it pins a commit docket allowed, that was the head of the open pull request into the base, whose PR checks passed, and (with a ticket) that `gates.json` recorded as passing against main’s SHA as fetched. The guard reads the printed command as that pull request and pin, and the `approved` stage is logged once, for that commit. | The coordinator is handed a merge command for a commit whose gates or checks never ran, or the stage log says a commit was approved that was not. |
-| `ExactRecord` | Both guards take a `docket pull show` answer only with exact `version` 1, this `pull`, `head` equal to the pin and `approved` true. `owner_approved` permits an optional valid `approved_at`; `records_only` permits only null or absent `approved_at`. `approval_carried` adds a required 40-hex `approved_head` and uses the owner time format. No extra fields or other reasons count, including `blocked`. | A refusal, an error report or a changed docket format is read as approval. |
+| `ExactRecord` | Both guards take a `docket pull show` answer only with exact `version` 1, this `pull`, `head` equal to the pin and `approved` true. `owner_approved` permits an optional valid `approved_at`; `records_only`, `type_personal`, `type_prototyping` and `settings_allowed` permit only null or absent `approved_at`; close-out takes `settings_allowed` only from `approved <ticket>` whose `loop.md` records a saved rule copy. `approval_carried` adds a required 40-hex `approved_head` and uses the owner time format. No extra fields or other reasons count, including `blocked`. | A refusal, an error report or a changed docket format is read as approval. |
 | `ExactGates` | `approved <ticket>` takes `gates.json` only with `tip` equal to the head, `base` equal to the main SHA it fetched at that approval, and a non-empty list of gates that all exited 0. A reused pass may differ from the tested tree only at the exact paths recorded from publish’s documents commit. | A failed or stale gate run counts as passed, or a pass from before main moved is merged into the new main untested. |
 | `ChecksPass` | `approved` takes a `statusCheckRollup` only when it is a list in which every check run completed with success, neutral or skipped and every commit status is success. | A pull request with failing or unfinished CI is called ready. |
 
@@ -35,14 +35,14 @@ A new caller of `require_approval`, a new external command inside these function
 
 - skills `ceb12d439d43723191b73ffe74380eae1335c91f`
 - dotfiles `f8996d2453c8d4980f14bcfae98a3105a466e2f6`
-- docket `a06b132fabe9f8bf3f1b0653199b6004657faa2d` (includes carried approval, both records-only paths, work-branch records and the blocker verdict)
+- docket `ff3339fb019f02d9e533e674e30bc3acde009d84` (includes carried approval, both records-only paths, work-branch records, the blocker verdict, typed projects and `settings_allowed`)
 
 To see what moved since:
 
 ```sh
 git log --oneline ceb12d439d43723191b73ffe74380eae1335c91f..HEAD -- skills/dispatch/scripts/closeout.py
 git -C ~/dev/dotfiles log --oneline f8996d2453c8d4980f14bcfae98a3105a466e2f6..HEAD -- agents/claude-hooks/merge-approval.py
-git -C ~/dev/utils/docket log --oneline a06b132fabe9f8bf3f1b0653199b6004657faa2d..HEAD -- crates/docket-cli/src/pull.rs crates/docket-core/src/pull
+git -C ~/dev/utils/docket log --oneline ff3339fb019f02d9e533e674e30bc3acde009d84..HEAD -- crates/docket-cli/src/pull.rs crates/docket-core/src/pull
 ```
 
 The first two are checked against the real files on every run, so commits there only matter if they added something the fake world does not model. The docket one is a hand copy: if it lists commits nobody compared with `World.pull_show`, ask the user to run `/maintain-formal-verification-skill`.
@@ -94,7 +94,7 @@ Assumed, not checked:
 
 - GitHub merges with `--match-head-commit <sha>` only while the pull request is open and its head is that commit.
 - docket answers as its source did at the docket sync commit, and approval records are never deleted.
-- The build's `loop.md` names the pull request's branch (`build` is replaced by a stub), `docket pull checkout` says the checkout is tracked, and there is one pull request for the branch.
+- The build's `loop.md` names the pull request's branch and whether it records a saved rule copy (`build` is replaced by a stub), `docket pull checkout` says the checkout is tracked, and there is one pull request for the branch.
 
 What a pass does not say:
 
