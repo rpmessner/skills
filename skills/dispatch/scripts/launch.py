@@ -381,7 +381,7 @@ def verified(line):
     return True
 
 
-def check_approval(lines, tickets, *, launching=False, records=True):
+def check_approval(lines, tickets, *, launching=False, records=True, skipped=()):
     """Map visible tickets to owner quotes or checked picks (None for unread pick records)."""
     def read(*args):
         try:
@@ -428,6 +428,8 @@ def check_approval(lines, tickets, *, launching=False, records=True):
         if mockups:
             if 'design' not in labels:
                 raise ValueError(f'{ticket}: a design round requires the design label')
+            continue
+        if ticket in skipped:  # docket's settings skip design; the launch logged it.
             continue
         if ('design' in labels) != (ticket in requests):
             design_error(f'{ticket}: design label and {DESIGN_FORM} must agree')
@@ -1100,6 +1102,17 @@ def design_skip(ticket):
     if applies or value not in loop_record.SKIP_VALUES:
         return None
     return setting, value
+
+
+def unpicked_visible(ticket, design):
+    """True when ticket is visible with no Design line in this build and no specified look.
+
+    Docket reports a visible ticket as unclaimed or needs_design depending on whether design applies,
+    so the design skip is decided from the ticket, not the pickup.
+    """
+    if any(line.startswith(f'{ticket} ') for line in design):
+        return False
+    return json.loads(output('docket', 'show', ticket, '--json')).get('visual') not in ('no', 'specified')
 
 
 def prepare(args, project, *, after_pick_granted=False, permit=None):
@@ -2232,9 +2245,10 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
                 remaining = capacity.get('remaining')
                 if capacity.get('status') != 'available' or type(remaining) is not int or remaining <= 0:
                     raise ValueError(f'{ticket}: no confirmed free slot for a design round')
-        elif 'needs_design' in pickups:
+        elif 'needs_design' in pickups or unpicked_visible(ticket, design):
+            # Docket may report a skipped design as unclaimed, so the skip does not depend on the pickup.
             skipped_design = design_skip(ticket)
-            if skipped_design is None:
+            if skipped_design is None and 'needs_design' in pickups:
                 design_error(f'{ticket} needs design approval')
         if 'held' in pickups:
             raise ValueError(f'{ticket} is held; review before running docket release {ticket}')
@@ -2280,7 +2294,7 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
         else:
             run_cmd = ['pi', '--model', model_name, prompt]
         approved = check_approval(design, tickets, launching=not resuming or fields['Design'] == [DESIGN_ROUND],
-                                  records=False)
+                                  records=False, skipped=[ticket] if skipped_design else ())
         # Approval maps pictured picks to records (or None), and specified looks to quotes.
         picked_live_round = (effect == 'send' and design == fields['Design']
                              and any(not isinstance(value, str) for value in approved.values())

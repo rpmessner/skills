@@ -2725,6 +2725,26 @@ else:
                          ('design', 'design', 'never', 'skipped by settings'))
         self.assertEqual(event['evidence'], 'docket repo rules demo-1')
 
+    def test_design_never_logs_the_skip_when_docket_reports_unclaimed(self):
+        self.prepare()
+        self.fill()
+        self.env.update(MARKED='demo-1', READY=json.dumps([dict(id='demo-1', pickup='unclaimed')]),
+                        RULES=self.design_rules('never', False))
+        self.assertEqual(self.cli('start', 'demo-1'), 't9')
+        self.assertNotEqual(self.docket_stage(), 'design')
+        event, = self.skipped_design_events()
+        self.assertEqual((event['skipped'], event['setting'], event['value']), ('design', 'design', 'never'))
+
+    def test_design_that_applies_keeps_today_refusal_when_docket_reports_unclaimed(self):
+        self.prepare()
+        self.fill()
+        self.env.update(MARKED='demo-1', READY=json.dumps([dict(id='demo-1', pickup='unclaimed')]),
+                        RULES=self.design_rules('always', True))
+        error = self.cli('start', 'demo-1', code=2)
+        self.assertIn('pictured option', error)
+        self.assertEqual(self.skipped_design_events(), [])
+        self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
+
     def test_design_risky_skips_only_when_docket_says_the_change_is_not_risky(self):
         self.visible_needs_design(self.design_rules('risky', True))
         self.cli('start', 'demo-1', code=2)
