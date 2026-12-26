@@ -3167,7 +3167,10 @@ def prepare_build(args, permit, *, ranked_slots=False):
         factory_step(args.ticket, 'prepare research revision', reason='owner sent back the retired research build',
                      evidence=f'{sent_back}; {evidence}')
     else:
-        factory_step(args.ticket, 'prepare', reason='Go ticket selected; worktree, branch and loop record prepared',
+        # A settings start is never the owner's Go: name its source in the stage log.
+        shown = json.loads(output('docket', 'show', args.ticket, '--json'))
+        selected = 'started by settings' if shown.get('started_by') == 'settings' else 'Go ticket selected'
+        factory_step(args.ticket, 'prepare', reason=f'{selected}; worktree, branch and loop record prepared',
                      evidence=evidence)
     if args.self:
         round_ = (args.design or [None])[0] in ('round', DESIGN_ROUND)
