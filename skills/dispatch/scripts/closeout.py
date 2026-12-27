@@ -2957,7 +2957,7 @@ def check_tip_merge(a):
     a.gate = require_gates(a, a.head)
 
 
-def tip_merge_round(a, detail):
+def tip_merge_round(a, detail, *, merge_conflict=False):
     message = f'Tip merge of {a.base} at {a.target} into {a.url} at {a.head} failed. Nothing was pushed.'
     if not a.terminal:
         raise ValueError(f'{message} No build terminal; fix and publish again.\n{detail}')
@@ -2967,7 +2967,8 @@ def tip_merge_round(a, detail):
         findings.write_text(f'## This round\n{message}\nFix the failure in the build worktree and report again.\n\n'
                             f'{excerpt}\n', encoding='utf-8')
         try:
-            output(sys.executable, str(SCRIPTS/'launch.py'), 'round', a.ticket, '--from', str(findings))
+            flags = ('--merge-conflict',) if merge_conflict else ()
+            output(sys.executable, str(SCRIPTS/'launch.py'), 'round', a.ticket, *flags, '--from', str(findings))
         except subprocess.CalledProcessError as exc:
             error = os.fsdecode((exc.stdout or b'') + (exc.stderr or b'')).strip()
             raise ValueError(f'{message}\n{detail}\nCould not send a fix round: {error}') from exc
@@ -2989,7 +2990,7 @@ def gate_tip_merge(a):
                 detail = os.fsdecode((exc.stdout or b'') + (exc.stderr or b'')).strip()
                 if not conflicts:
                     raise ValueError(f'merge commit refused by a hook; nothing was pushed:\n{detail}') from exc
-                raise TipMergeFailure(f'git merge failed:\n{detail}') from exc
+                raise TipMergeConflict(f'git merge failed:\n{detail}') from exc
             a.merged = git(tree, 'rev-parse', 'HEAD')
             require(git(tree, 'show', '-s', '--format=%P', a.merged) == f'{a.head} {a.target}',
                     'expected exactly one merge commit')
@@ -3005,11 +3006,15 @@ def gate_tip_merge(a):
                 raise TipMergeFailure(f'gate invalidated {a.merged}: {exc}') from exc
             a.merge_receipt = json.loads(receipt.read_text())
     except TipMergeFailure as exc:
-        tip_merge_round(a, str(exc))
+        tip_merge_round(a, str(exc), merge_conflict=isinstance(exc, TipMergeConflict))
 
 
 class TipMergeFailure(ValueError):
     """A merge or gate failure to send back after the trial worktree is removed."""
+
+
+class TipMergeConflict(TipMergeFailure):
+    """The trial merge left unmerged Git index entries."""
 
 
 def push_tip_merge(a):
