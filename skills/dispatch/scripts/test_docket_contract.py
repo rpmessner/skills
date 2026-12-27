@@ -321,7 +321,10 @@ class ContractSource(unittest.TestCase):
         from docket_contract import LAUNCHER_FIELDS
 
         self.maxDiff = None
-        self.assertEqual(dict(launcher_fields(self.board, self.launch)), LAUNCHER_FIELDS)
+        optional_fields = {'capacity': {'scores'}}  # Docket omits scores until Jev or an override supplies them.
+        expected = {command: fields | optional_fields.get(command, set())
+                    for command, fields in LAUNCHER_FIELDS.items()}
+        self.assertEqual(dict(launcher_fields(self.board, self.launch)), expected)
 
     def test_declares_pickups_handled_by_board_and_launcher(self):
         from docket_contract import PICKUP_VALUES
