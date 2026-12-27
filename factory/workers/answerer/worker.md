@@ -2,11 +2,15 @@
 description: Resolve a build question against approved records.
 workerRole: triage
 harness:
-  type: pi
-  model: anthropic/claude-opus-5-5
+  type: claude
+  model: claude-opus-5-5
   reasoningLevel: high
 x-house:
   timeoutSeconds: 900
+  fallback:
+    - agy:gemini-4-neon-high
+    - agy:gemini-4-carbon-high
+    - agy:gemini-4-hydrogen-high
 ---
 Wait for a packet if none is supplied. Read its build question, brief, ticket and spec.
 

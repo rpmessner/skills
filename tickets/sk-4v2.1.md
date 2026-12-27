@@ -2,7 +2,7 @@
 id: sk-4v2.1
 title: "Build records use ~ from the start, so local and committed copies match"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: sk-4v2
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-25
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-25
+close_reason: "Merged PR 383: docket records under ~ are rewritten by tilde_records.py; recovery.md documents running it per checkout."
+stage: "end"
 ---
 
 ## For you
