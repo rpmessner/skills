@@ -2,7 +2,7 @@
 id: sk-0kq.19
 title: "A conflict round from a tip merge doesn't move a build up to a top-tier model"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: sk-0kq
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-26
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-27
+close_reason: "Merged in PR 404: a tip-merge conflict round keeps the build's model"
+stage: "end"
 ---
 
 ## For you

@@ -1,0 +1,2 @@
+check_gate sk-04s.12: ok
+gates feat/sk-04s.12-approve-install: ok
