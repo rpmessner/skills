@@ -397,7 +397,7 @@ def agent_may_pick(ticket):
     return isinstance(answer, dict) and answer.get('design_pick') == 'agent'
 
 
-def check_approval(lines, tickets, *, launching=False, records=True):
+def check_approval(lines, tickets, *, launching=False, records=True, skipped=()):
     """Map visible tickets to owner quotes or checked picks (None for unread pick records)."""
     def read(*args):
         try:
@@ -452,6 +452,8 @@ def check_approval(lines, tickets, *, launching=False, records=True):
         if mockups:
             if 'design' not in labels:
                 raise ValueError(f'{ticket}: a design round requires the design label')
+            continue
+        if ticket in skipped:  # docket's settings skip design; the launch logged it.
             continue
         if ('design' in labels) != (ticket in requests):
             design_error(f'{ticket}: design label and {DESIGN_FORM} must agree')
@@ -804,7 +806,9 @@ FACTORY_STEPS = {
     ('publish', 'merge-approval'): ('review', 'publish'),  # A republish changes the head.
     ('publish visible', 'build'): ('review', 'try-it', 'publish'),
     ('publish visible', 'correct'): ('review', 'try-it', 'publish'),
+    ('publish visible', 'build', 'skip review and skip try it'): ('publish',),  # One row: review and try it both skipped.
     ('publish visible', 'review'): ('try-it', 'publish'),
+    ('publish visible', 'review', 'skip try it'): ('publish',),
     ('publish visible', 'try-it'): ('publish',),
     ('publish visible', 'merge-approval'): ('review', 'try-it', 'publish'),
     ('publish', 'integrate'): ('review', 'publish'),  # A republish after a failed merge changes the head.
@@ -944,7 +948,7 @@ def _retry_unlogged(ticket, pending):
 
 
 def factory_step(ticket, procedure, *, reason, evidence, head=None, review=None, pull_pin=None,
-                 skip_review=False):
+                 skip_review=False, skip_try_it=False):
     """Log the stage changes a procedure made. Phase 1 refuses nothing: a failure only warns.
     A stage this process could not log is retried by the next factory_step in the same process; what is
     still unlogged when the process exits is printed as recovery commands.
@@ -965,14 +969,14 @@ def factory_step(ticket, procedure, *, reason, evidence, head=None, review=None,
         _keep_unlogged(ticket, pending)
         if pending:
             # The log cannot take this procedure's steps yet: plan them behind the pending stages.
-            stages = _steps_after(procedure, pending[-1]['to'], skip_review=skip_review)
+            stages = _steps_after(procedure, pending[-1]['to'], skip_review=skip_review, skip_try_it=skip_try_it)
             entries = _entries(stages, reason, evidence, foreman, pending[-1]['to'], head, review, pull_pin)
             _keep_unlogged(ticket, pending + [dict(e, error='an earlier stage is still unlogged') for e in entries])
             return
         current, recorded = logged_stage(ticket)
     if current is None and procedure != 'prepare':
         return  # A build with an empty log is only ever extended by prepare.
-    stages = _steps_after(procedure, current, skip_review=skip_review)
+    stages = _steps_after(procedure, current, skip_review=skip_review, skip_try_it=skip_try_it)
     entries = _entries(stages, reason, evidence, foreman, current, head, review, pull_pin)
     prev = current
     for index, planned in enumerate(entries):
@@ -992,11 +996,15 @@ def factory_step(ticket, procedure, *, reason, evidence, head=None, review=None,
         prev = to
 
 
-def _steps_after(procedure, current, *, skip_review=False):
-    if skip_review:
-        row = (procedure, current, 'skip review')
+def _steps_after(procedure, current, *, skip_review=False, skip_try_it=False):
+    if skip_review or skip_try_it:
+        flags = [name for name, on in (('skip review', skip_review), ('skip try it', skip_try_it)) if on]
+        key = ' and '.join(flags)
+        row = (procedure, current, key)
         if row not in FACTORY_STEPS:
-            raise ValueError(f'cannot skip review from {current}; run review before publishing')
+            if skip_review:
+                raise ValueError(f'cannot {key} from {current}; run review before publishing')
+            raise ValueError(f'cannot {key} from {current}; run review and try it before publishing')
         return FACTORY_STEPS[row]
     return FACTORY_STEPS.get((procedure, current), FACTORY_STEPS.get((procedure, '*'), ()))
 
@@ -1189,6 +1197,32 @@ def stage_rules(ticket):
         return rules, not (isinstance(approval, dict) and approval.get('owner_needed') is False)
     except (ValueError, KeyError, TypeError):
         return None
+
+
+def design_skip(ticket):
+    """(setting, value) when docket's settings skip the design stage for ticket, else None.
+
+    Only docket's applies false with a skip value skips it. Anything else, including an unreadable
+    answer, means design applies.
+    """
+    rules = stage_rules(ticket)
+    if rules is None or 'design' not in rules[0]:
+        return None
+    applies, setting, value = rules[0]['design']
+    if applies or value not in loop_record.SKIP_VALUES:
+        return None
+    return setting, value
+
+
+def unpicked_visible(ticket, design):
+    """True when ticket is visible with no Design line in this build and no specified look.
+
+    Docket reports a visible ticket as unclaimed or needs_design depending on whether design applies,
+    so the design skip is decided from the ticket, not the pickup.
+    """
+    if any(line.startswith(f'{ticket} ') for line in design):
+        return False
+    return json.loads(output('docket', 'show', ticket, '--json')).get('visual') not in ('no', 'specified')
 
 
 def review_applies_at_pull(ticket, url):
@@ -2341,6 +2375,7 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
                                  'question or error; no second build launched')
         mockups = design == [DESIGN_ROUND]
         proposal = pickups == ['needs_design'] and mockups
+        skipped_design = None  # (setting, value) when docket's settings skip the design stage.
         if proposal:
             why = next(row.get('why') for row in ready if row['id'] == ticket)
             if why not in ('missing', 'incomplete', 'not_approved'):
@@ -2349,8 +2384,11 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
                 remaining = capacity.get('remaining')
                 if capacity.get('status') != 'available' or type(remaining) is not int or remaining <= 0:
                     raise ValueError(f'{ticket}: no confirmed free slot for a design round')
-        elif 'needs_design' in pickups:
-            design_error(f'{ticket} needs design approval')
+        elif 'needs_design' in pickups or unpicked_visible(ticket, design):
+            # Docket may report a skipped design as unclaimed, so the skip does not depend on the pickup.
+            skipped_design = design_skip(ticket)
+            if skipped_design is None and 'needs_design' in pickups:
+                design_error(f'{ticket} needs design approval')
         if 'held' in pickups:
             raise ValueError(f'{ticket} is held; review before running docket release {ticket}')
         in_next = not ranked_slots and isinstance(capacity['next'], list) and ticket in capacity['next']
@@ -2371,7 +2409,7 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
             check_round_pickup(ticket, rows[0] if rows else None, shown, accounted, live, in_next,
                                ranked_slots=ranked_slots)
         # ready and capacity may see different slot states. Only capacity admits the job.
-        elif not proposal and pickups != ['unclaimed'] and not (
+        elif not proposal and pickups != ['unclaimed'] and not (skipped_design and pickups == ['needs_design']) and not (
                 (ranked_slots or in_next) and pickups in (['waiting_for_slot'], ['granted'])):
             raise ValueError(f'{ticket} not unclaimed in docket ready --go')
         if not resuming and not restart:
@@ -2395,7 +2433,7 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
         else:
             run_cmd = ['pi', '--model', model_name, prompt]
         approved = check_approval(design, tickets, launching=not resuming or fields['Design'] == [DESIGN_ROUND],
-                                  records=False)
+                                  records=False, skipped=[ticket] if skipped_design else ())
         # Approval maps pictured picks to records (or None), and specified looks to quotes.
         picked_live_round = (effect == 'send' and design == fields['Design']
                              and any(not isinstance(value, str) for value in approved.values())
@@ -2556,6 +2594,10 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
             if startup_fallback:
                 factory_event(ticket, 'fallback', reason='requested model is limited',
                               evidence=f'{address} {startup_fallback}')
+            if not resuming and skipped_design:
+                setting, value = skipped_design
+                factory_event(ticket, 'skipped', skipped='design', setting=setting, value=value,
+                              reason=loop_record.SKIP_REASON, evidence=f'docket repo rules {ticket}')
             if not resuming:
                 factory_step(ticket, 'launch design round' if design_round else 'launch',
                              reason=f'{harness} build started on {model_name}', evidence=f'terminal {address}')
