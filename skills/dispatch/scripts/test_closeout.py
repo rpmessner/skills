@@ -1,4 +1,7 @@
+import contextlib
 from contextlib import contextmanager
+import importlib.util
+import io
 import json
 import os
 import re
@@ -12,8 +15,18 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 SCRIPT = Path(__file__).with_name('closeout.py').resolve()
+sys.path.insert(0, str(SCRIPT.parent))
+_spec = importlib.util.spec_from_file_location('closeout_under_test', SCRIPT)
+closeout = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(closeout)
+
+
+def burst_error():
+    return subprocess.CalledProcessError(1, ('gh', 'pr', 'list'), b'', b'GraphQL: API rate limit exceeded.')
+
 URL = 'https://github.com/test/demo/pull/1'
 HEAD = 'a' * 40
 PULL = 'https://github.com/demo/alpha/pull/7'
@@ -97,7 +110,13 @@ if 'QUEUE' in os.environ:
 if tool == 'pi' and args[0] == '--list-models':
     print(args[1], 'example')
 elif tool == 'gh':
-    if 'GH_ERROR' in os.environ and ' '.join(args[:2]) == os.getenv('GH_FAIL_COMMAND', 'pr list'):
+    failing = 'GH_ERROR' in os.environ and ' '.join(args[:2]) == os.getenv('GH_FAIL_COMMAND', 'pr list')
+    if failing and 'GH_FAILS' in os.environ:
+        counter = Path(os.environ['GH_FAILS_FILE'])
+        seen = int(counter.read_text()) if counter.exists() else 0
+        counter.write_text(str(seen + 1))
+        failing = seen < int(os.environ['GH_FAILS'])
+    if failing:
         if 'GH_ERROR_STDOUT' in os.environ:
             print(os.environ['GH_ERROR_STDOUT'])
         print(os.environ['GH_ERROR'], file=sys.stderr)
@@ -397,7 +416,8 @@ class CloseoutTest(unittest.TestCase):
         self.tree = self.root / 'build'
         self.remote = self.root / 'origin.git'
         self.answer = dict(kind='confirm', pull=URL, evidence=[URL], status='answered', answer='accept')
-        self.env = dict(os.environ, HOME=str(self.root), XDG_CONFIG_HOME=str(self.root), XDG_DATA_HOME=str(self.root),
+        self.env = dict(os.environ, CLOSEOUT_GH_SLEEP_SCALE='0', HOME=str(self.root), XDG_CONFIG_HOME=str(self.root),
+                        XDG_DATA_HOME=str(self.root),
                         XDG_STATE_HOME=str(self.root/'state'), XDG_CACHE_HOME=str(self.root/'cache'),
                         GIT_CONFIG_NOSYSTEM='1', PATH=f'{self.root}:/usr/bin:/bin',
                         URL=URL, ANSWERS=json.dumps([self.answer]))
@@ -1125,25 +1145,73 @@ class CloseoutTest(unittest.TestCase):
         self.assertEqual(self.git(self.repo, 'diff', '--name-only'), '')
         self.cli(*RETIRE)
 
-    def test_publish_reports_graphql_rate_limit_without_retrying(self):
+    def gh_calls(self, prefix):
+        return sum(line.startswith(prefix) for line in self.calls.read_text().splitlines())
+
+    def test_publish_retries_graphql_burst_limit_then_finishes(self):
+        self.env.update(GH_ERROR='GraphQL: API rate limit already exceeded for user ID 1.',
+                        GH_FAILS='2', GH_FAILS_FILE=str(self.root/'fails'))
+        output = self.publish()
+        self.assertEqual(output.count('GitHub burst rate limit; retrying in'), 2)
+        self.assertEqual(self.gh_calls('gh pr list --head feat/demo --state open'), 3)
+        self.assertNotIn('rate limit exceeded', output)
+
+    def test_publish_refuses_burst_limit_after_the_bound(self):
         self.env['GH_ERROR'] = 'GraphQL: API rate limit already exceeded for user ID 1.'
         command = shlex.join([sys.executable, str(SCRIPT), *PUBLISH,
                               '--gate', 'test -f builds/x-1/report.md'])
         output = self.publish(code=1)
-        self.assertEqual([line for line in output.splitlines() if 'rate limit' in line], [
+        self.assertEqual([line for line in output.splitlines() if 'rate limit exceeded' in line], [
             'failed at pull_request feat/demo: GitHub GraphQL API rate limit exceeded; '
             f'wait a few minutes; GitHub did not say when. Then rerun: {command}',
         ])
-        self.assertEqual([line for line in self.calls.read_text().splitlines() if line.startswith('gh ')], [
-            'gh pr list --head feat/demo --state open --json url,baseRefName,headRefOid',
-        ])
+        self.assertEqual(self.gh_calls('gh pr list --head feat/demo --state open'), 5)
+
+    def test_publish_retries_pull_request_creation(self):
+        self.env.update(GH_FAIL_COMMAND='pr create', GH_FAILS='1', GH_FAILS_FILE=str(self.root/'fails'),
+                        GH_ERROR='HTTP 403: You have exceeded a secondary rate limit.')
+        self.assertIn('retrying in', self.publish())
+        self.assertEqual(self.gh_calls('gh pr create '), 2)
+
+    def test_approved_retries_burst_limit_then_finishes(self):
+        self.approval_build()
+        self.env.update(GH_FAIL_COMMAND='pr view', GH_FAILS='2', GH_FAILS_FILE=str(self.root/'fails'),
+                        GH_ERROR='GraphQL: API rate limit exceeded.')
+        output = self.cli('approved', '--pull', PULL)
+        self.assertEqual(output.count('retrying in'), 2)
+        self.assertNotIn('rate limit exceeded', output)
+
+    def test_burst_delays_back_off_and_honour_retry_after(self):
+        def burst(stdout=b'', stderr=b'GraphQL: API rate limit exceeded.'):
+            return subprocess.CalledProcessError(1, ('gh', 'pr', 'view'), stdout, stderr)
+        self.assertEqual([closeout.burst_delay(burst(), n, 0) for n in range(5)], [30, 60, 120, 240, None])
+        self.assertEqual(closeout.burst_delay(burst(b'Retry-After: 90'), 0, 0), 90)
+        self.assertIsNone(closeout.burst_delay(burst(b'Retry-After: 590'), 1, 30))
+        quota = burst(b'X-RateLimit-Remaining: 0\nX-RateLimit-Reset: 4102444800')
+        self.assertIsNone(closeout.burst_delay(quota, 0, 0))
+        self.assertIsNone(closeout.burst_delay(burst(stderr=b'GraphQL: API rate limit already exceeded. '
+                                                     b'The rate limit resets at 2026-12-21T22:30:00Z.'), 0, 0))
+
+    def test_gh_retry_sleeps_through_the_injected_hook(self):
+        waits = []
+        calls = iter([burst_error(), burst_error(), 'ok'])
+
+        def call():
+            result = next(calls)
+            if isinstance(result, Exception):
+                raise result
+            return result
+        with mock.patch.object(closeout, 'SLEEP', waits.append), \
+                mock.patch.dict(os.environ, CLOSEOUT_GH_SLEEP_SCALE='1'), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(closeout.gh_retry(call, ('gh', 'pr', 'list')), 'ok')
+        self.assertEqual(waits, [30, 60])
 
     def test_publish_reports_secondary_limit_delay_from_pr_creation(self):
         self.env.update(GH_FAIL_COMMAND='pr create', GH_ERROR='HTTP 403: You have exceeded a secondary rate limit.',
                         GH_ERROR_STDOUT='HTTP/2.0 403 Forbidden\nRetry-After: 90')
         output = self.publish(code=1)
         self.assertIn('GitHub secondary rate limit exceeded; wait at least 90 seconds. Then rerun:', output)
-        self.assertEqual(sum(line.startswith('gh pr create ') for line in self.calls.read_text().splitlines()), 1)
+        self.assertEqual(self.gh_calls('gh pr create '), 5)
 
     def test_approved_reports_primary_limit_reset_from_refusal(self):
         self.approval_build()
