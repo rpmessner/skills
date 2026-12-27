@@ -1161,8 +1161,8 @@ def stage_rules(ticket):
     """docket's answer for ticket: ({stage: (applies, setting, value)}, owner_needed), or None.
 
     owner_needed is False only when docket says the merge needs no owner Approve. Run in the
-    project checkout. None when docket has no `repo rules`, fails, or cannot read the project's
-    rules; the caller then routes as it did before settings.
+    project checkout. None when docket has no `repo rules`, fails, cannot read the project's
+    rules, or answers in a version other than 1; the caller then routes as it did before settings.
     """
     try:
         proc = subprocess.run(['docket', 'repo', 'rules', ticket, '--json'],
@@ -1172,7 +1172,11 @@ def stage_rules(ticket):
     if proc.returncode:
         return None
     try:
-        answer = json.loads(proc.stdout)['answer']
+        verdict = json.loads(proc.stdout)
+        # Only the format this code reads is an answer: any other version is no answer, so review runs.
+        if not isinstance(verdict, dict) or type(verdict.get('version')) is not int or verdict['version'] != 1:
+            return None
+        answer = verdict['answer']
         if answer is None:
             return None
         rules = {}
