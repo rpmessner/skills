@@ -324,6 +324,40 @@ class World:
         raise Unmodelled(' '.join(args))
 
 
+class QueueWorld(World):
+    FIRST_URL = f'https://github.com/{OWNER_REPO}/pull/1'
+    TREE = 'e' * 40
+
+    def __init__(self, folder, prefix, pending, moved):
+        super().__init__(Start((B if pending == 'pushed' else A, True, BASE,
+                                frozenset(HEADS) if pending != 'revoked' else frozenset(),
+                                frozenset(HEADS), A, frozenset(), False, 'open', 'none', None,
+                                False, False, None)), folder)
+        self.prefix, self.pending, self.moved = prefix, pending, moved
+        self.trace += [f'first merge: {prefix}; pending approval: {pending}; late base move: {moved}']
+
+    def call(self, args):
+        args = list(args)
+        if args[:3] == ['gh', 'pr', 'view'] and args[3] == '1':
+            view = dict(state='MERGED', baseRefName=BASE, headRefName='feat/first', headRefOid=B,
+                        mergeCommit=dict(oid=MAINS[2] if self.prefix == 'other merge' else MAINS[1]))
+            return json.dumps(view).encode()
+        if args[:2] == ['git', 'rev-list']:
+            parent = MAINS[2] if self.prefix == 'wrong parent' else MAINS[0]
+            return ' '.join([MAINS[1], parent, B]).encode()
+        if args[:2] == ['git', 'rev-parse'] and args[-1] == f'{MAINS[1]}^{{tree}}':
+            return (A if self.prefix == 'wrong tree' else self.TREE).encode()
+        return super().call(args)
+
+    def pull_show(self):
+        answer = super().pull_show()
+        if self.pending == 'reapproved':
+            record = json.loads(answer)
+            record['approved_at'] = '2026-12-19T10:00:00.123456788Z'
+            return json.dumps(record).encode()
+        return answer
+
+
 class Patched:
     """Route subprocess to the current world while a guard runs. The model owns no disk: fsync is a no-op,
     because the loop record is written thousands of times and a real fsync on a busy disk (TMPDIR=/var/tmp

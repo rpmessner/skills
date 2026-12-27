@@ -89,6 +89,14 @@ MUTANTS = (
      "check['status'] == 'COMPLETED' and ", ''),
     ('ChecksPass', C, 'passing takes any commit status',
      "    return check.get('state') == 'SUCCESS'", "    return 'state' in check"),
+    ('CheckedQueue', C, 'queue takes a merge different from the checked tree',
+     "    require(commit_tree('.', a.target) == entry['tree'], 'merged tree differs from checked tree; stop and inspect main')\n", ''),
+    ('CheckedQueue', C, 'queue takes a merge on a different first parent',
+     "== [a.target, tip, entry['head']]", "[-1:] == [entry['head']]"),
+    ('CheckedQueue', C, 'queue accepts a newer approval for the same pin',
+     "command and queue_time(at) == entry['approval']", 'command'),
+    ('CheckedQueue', C, 'queue skips the base refresh immediately before offering the next command',
+     "    queue_base_unchanged(a)\n    if 'save' in effects:", "    if 'save' in effects:"),
 )
 
 
