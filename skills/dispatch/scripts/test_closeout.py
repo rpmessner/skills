@@ -5489,6 +5489,16 @@ class FactoryStageTest(CloseoutTest):
     def test_garbled_rules_route_as_before_settings_without_a_skip_event(self):
         self.unreadable_rules_route_as_before_settings('not json')
 
+    def test_unknown_rules_version_keeps_review_even_when_its_answer_says_never(self):
+        # sk-04s.14: a docket answer in a format this code does not read is no answer, so review runs.
+        self.prepare('--self')
+        answer = json.loads(self.rules('never', False))
+        answer['version'] = 2
+        self.env['RULES'] = json.dumps(answer)
+        self.assertIn('no review recorded for this head', self.cli(*PUBLISH, '--gate', 'true', code=1))
+        self.assertEqual(self.stages()[-1][:2], ('prepare', 'build'))
+        self.assertEqual(self.skipped(), [])
+
     def visible_publish_fixture(self):
         self.prepare('--self')
         loop = self.docs/'loop.md'
