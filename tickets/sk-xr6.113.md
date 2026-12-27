@@ -2,7 +2,7 @@
 id: sk-xr6.113
 title: "go-state tests read the real /tmp's fill level"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-26
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-26
+close_reason: "Merged in PR 400: go-state tests pin GO_STATE_TMP_WARN_FRACTION so the host /tmp fill level cannot change the board"
+stage: "end"
 ---
 
 ## For you
