@@ -2,7 +2,7 @@
 id: sk-04s.7
 title: "go-state and the slot ranker start tickets docket started by settings"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: sk-04s
 blocked_by: ["docket-n0r.12","docket-n0r.4"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-26
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-26
+close_reason: "Merged in PR 403: settings starts show as started by settings, never Go"
+stage: "end"
 ---
 
 ## For you

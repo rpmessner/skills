@@ -249,11 +249,15 @@ EnterTryIt ==
 \* closeout.py publish through its gates step; read_build refuses design rounds.
 \* The CLI tests check review evidence at the starting head and the routing read.
 \* With no review evidence only an explicit waiver can publish, from the skip
-\* path at build or on a retry already in publish. Other attempts log no move.
+\* path: a non-visible change at build or on a retry already in publish; a
+\* visible change (docket's settings skip review, try-it still runs) at build,
+\* try-it or publish. Other attempts log no move.
 PublishGates(reviewRecorded, waived) ==
   /\ Idle /\ tree /\ launched /\ kind \notin (Rounds \cup {"research"}) /\ pr # "merged"
   /\ pos # "picked-live"
-  /\ LET skipReview == ~reviewRecorded /\ waived /\ ~visible /\ stage \in {"build", "publish"} IN
+  /\ LET skipReview == ~reviewRecorded /\ waived
+                       /\ \/ (~visible /\ stage \in {"build", "publish"})
+                          \/ (visible /\ stage \in {"build", "try-it", "publish"}) IN
      /\ reviewRecorded \/ skipReview
      /\ LogWithRoute(IF visible THEN "publish visible" ELSE "publish", skipReview)
   /\ commits' = TRUE
