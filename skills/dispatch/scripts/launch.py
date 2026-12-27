@@ -1187,6 +1187,25 @@ def stage_rules(ticket):
         return None
 
 
+def review_applies_at_pull(ticket, url):
+    """Whether docket's answer for the open pull request keeps review. Any failure keeps it (fail closed)."""
+    try:
+        proc = subprocess.run(['docket', 'repo', 'rules', ticket, '--pull', url, '--json'],
+                              capture_output=True, text=True, timeout=30)
+        if proc.returncode:
+            return True
+        verdict = json.loads(proc.stdout)
+        if not isinstance(verdict, dict) or type(verdict.get('version')) is not int or verdict['version'] != 1:
+            return True
+        answer = verdict['answer']
+        rows = [row for row in answer['stages'] if row['stage'] == 'review'] if answer is not None else []
+        if len(rows) == 1 and isinstance(rows[0]['applies'], bool):
+            return rows[0]['applies']
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
+        pass
+    return True
+
+
 def prepare(args, project, *, after_pick_granted=False, permit=None):
     repo = Path.cwd()
     # A broken repo factory file stops the launch; a repo without one runs on the shared factory alone.
