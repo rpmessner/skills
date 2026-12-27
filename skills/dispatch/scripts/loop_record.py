@@ -688,7 +688,8 @@ HOLD_CAUSES = ('missing-rule', 'timeout', 'result-unknown', 'agent-failed', 'lau
                'install-failed', 'usage-limit', 'rebuild', 'owner')
 RECOVERY_OUTCOMES = ('resume', 'owner', 'abandon')
 EVENT_DETAILS = {'hold': ('cause', 'state', 'fact', 'recovery'), 'recovery': ('outcome', 'resume_at'),
-                 'hold-recovery': ('hold_index', 'recovery'), 'skipped': ('skipped', 'setting', 'value')}
+                 'hold-recovery': ('hold_index', 'recovery'), 'skipped': ('skipped', 'setting', 'value'),
+                 'check-start': ('check', 'head')}
 # docket docs/specs/project-settings.md, decisions 12 and 15: only these stages follow a setting, and a
 # skipped one is its own record ("skipped by settings"), never a passed check.
 SKIPPABLE_STAGES = ('design', 'review', 'try-it')
@@ -794,6 +795,12 @@ def record_event(ticket, event, *, foreman, reason=None, evidence=None, **detail
             raise ValueError('resume_at is only for recovery outcome resume')
     if event == 'hold-recovery':
         required = ['hold_index', 'recovery']
+    if event == 'check-start':
+        # Written before a gate run; docket matches it to the check row with the same check and head.
+        if fields.get('check') != 'gate':
+            raise ValueError('check-start is only for a gate check')
+        check_head(fields.get('head'))
+        required = ['check', 'head', 'evidence']
     if event == 'skipped':
         stage = fields.get('skipped')
         if stage is not None and stage not in SKIPPABLE_STAGES:
@@ -1204,7 +1211,7 @@ def main():
     stg.add_argument('--pull-pin', type=json.loads, metavar='JSON', help='publication pin for recovery')
     evt = commands.add_parser('event', help='append a stage-log event')
     evt.add_argument('ticket')
-    evt.add_argument('event', nargs='?', help='hold, hold-recovery, recovery, fallback, needs-coordinator or skipped')
+    evt.add_argument('event', nargs='?', help='hold, hold-recovery, recovery, fallback, needs-coordinator, skipped or check-start')
     evt.add_argument('--event', dest='legacy_event', help=argparse.SUPPRESS)
     evt.add_argument('--reason')
     evt.add_argument('--evidence')

@@ -960,8 +960,10 @@ def check_gate(a):
 
 def check_publish(a):
     check_gate(a)
+    require_custom_steps(a)
     a.publish_start = a.head
     a.base_moves = 0
+    a.skipped_try_it = False
     a.owner_after_skip = True
     a.deletions = set()
     a.files = [a.report] if a.terminal else []
@@ -1299,11 +1301,14 @@ def commit_tree(cwd, commit):
     return git(cwd, 'rev-parse', '--verify', f'{commit}^{{tree}}')
 
 
-def tested_diff(cwd, record, head):
-    tested = record.get('tested', record['tip'])
+def changed_paths(cwd, old, new):
     changed = git(cwd, 'diff-tree', '--no-commit-id', '-r', '--name-only', '--no-renames',
-                  '--ignore-submodules=none', '-z', f'{tested}^{{commit}}', head, '--')
+                  '--ignore-submodules=none', '-z', f'{old}^{{commit}}', new, '--')
     return sorted(filter(None, changed.split('\0')))
+
+
+def tested_diff(cwd, record, head):
+    return changed_paths(cwd, record.get('tested', record['tip']), head)
 
 
 def carry_pass(a, tip):
@@ -1313,6 +1318,8 @@ def carry_pass(a, tip):
 
 
 REVIEW_REQUIRED = 'no review recorded for this head; run review before publishing'
+TRY_IT_REQUIRED = 'try it is not skipped by settings for this ticket; run try it before publishing'
+TRY_IT_STALE = 'try-it was recorded at an earlier head and a base merge changed its paths; run try-it again before publishing'
 
 
 def review_not_required():
@@ -1341,28 +1348,62 @@ def reviewed_head(entries, stage):
     return None
 
 
-def review_covers_start(a, reviewed):
-    if not isinstance(reviewed, str) or not re.fullmatch(r'[0-9a-f]{40}', reviewed):
-        return False
-    head = a.publish_start
+def record_walk(cwd, a, start, stop, tried=None):
+    """True when every commit from start back to stop is a change-documents commit or a clean base merge.
+
+    With tried paths, a clean base merge must also leave every one of them unchanged.
+    """
     records = ('tickets/', *(f'builds/{ticket}/' for ticket in a.tickets))
-    while head != reviewed:
-        parents, subject = git(a.tree, 'show', '-s', '--format=%P%n%s', head).split('\n', 1)
+    head = start
+    while head != stop:
+        parents, subject = git(cwd, 'show', '-s', '--format=%P%n%s', head).split('\n', 1)
         parents = parents.split()
-        if len(parents) == 2 and subject == f'chore({a.ticket}): merge {a.base} into {a.branch}':
+        if len(parents) == 2 and subject == merge_subject(a.ticket, a.base, a.branch):
             on_base = subprocess.run(['git', 'merge-base', '--is-ancestor', parents[1], a.target],
-                                     cwd=a.tree, capture_output=True)
+                                     cwd=cwd, capture_output=True)
             if on_base.returncode:
                 return False
+            if tried is not None and set(changed_paths(cwd, parents[0], head)) & tried:
+                return False
         elif len(parents) == 1 and subject == f'docs({a.ticket}): publish change documents':
-            changed = git(a.tree, 'diff-tree', '--no-commit-id', '-r', '--name-only', '--no-renames',
-                          '--ignore-submodules=none', '-z', parents[0], head).split('\0')[:-1]
+            changed = changed_paths(cwd, parents[0], head)
             if not changed or not all(path.startswith(records) for path in changed):
                 return False
         else:
             return False
         head = parents[0]
     return True
+
+
+def review_covers_start(a, reviewed, stage):
+    if not isinstance(reviewed, str) or not re.fullmatch(r'[0-9a-f]{40}', reviewed):
+        return False
+    tried = None
+    if stage == 'try-it':
+        # A base merge that changes a path the build changed makes the tried head stale.
+        try:
+            fork = git(a.tree, 'merge-base', a.target, reviewed)
+            tried = set(changed_paths(a.tree, fork, reviewed))
+        except (OSError, subprocess.CalledProcessError):
+            return False
+    return record_walk(a.tree, a, a.publish_start, reviewed, tried)
+
+
+def review_due_at_pull(a, url, head):
+    """True when review was skipped as not risky but docket now finds the pull request at head risky.
+
+    Only a risky skip is checked; a skip for any other value, or no skip, never asks docket about the pull.
+    A review pass recorded at head settles it without asking.
+    """
+    loop = document(a.ticket, 'loop')
+    if not loop.is_file():
+        return False  # A legacy build has no stage log, so it has no skip to recheck.
+    entries = loop_record.parse_stage_log(loop.read_text())
+    skipped = [e for e in entries if e.get('kind') == 'event' and e.get('event') == 'skipped'
+               and e.get('skipped') == 'review' and e.get('value') == 'risky']
+    if not skipped or reviewed_head(entries, loop_record.current_stage(entries)) == head:
+        return False
+    return LAUNCH['review_applies_at_pull'](a.ticket, url)
 
 
 def review_skip(ticket):
@@ -1379,19 +1420,67 @@ def review_skip(ticket):
     return (setting, value, owner_needed) if not applies and value in loop_record.SKIP_VALUES else None
 
 
+def try_it_skip(ticket):
+    """(setting, value) when docket's settings skip try it for ticket; None when try it runs.
+
+    Try it has no older routing: without docket's answer it always runs.
+    """
+    rules = LAUNCH['stage_rules'](ticket)
+    if rules is None:
+        return None
+    stages, _ = rules
+    applies, setting, value = stages.get('try-it', (True, 'try_it', 'always'))
+    return (setting, value) if not applies and value in loop_record.SKIP_VALUES else None
+
+
+def visual_review_skip(ticket):
+    """The review skip docket's settings give a visible change, as review_skip; None otherwise.
+
+    Only a setting counts: the older routing never skips review for a visible change, and docket's
+    answer for review is `applies` true whenever its rules are unknown (fail closed).
+    """
+    skip = review_skip(ticket)
+    return skip if skip is not None and skip[0] else None
+
+
 def publish_skips_review(a):
-    """True when publish goes on without review; a skip by settings is logged before the move."""
+    """True when publish goes on without review; a skip by settings is logged before the move.
+
+    A visible change skips review only by settings. Its try it still runs unless docket also skips
+    it; with both skipped, publish comes straight from build. A non-visible change skips at build
+    or publish, as before.
+    """
     entries = loop_record.parse_stage_log(document(a.ticket, 'loop').read_text())
     current = loop_record.current_stage(entries)
-    if current is None or review_covers_start(a, reviewed_head(entries, current)):
+    if current is None or review_covers_start(a, reviewed_head(entries, current), current):
         return False
-    skip = review_skip(a.ticket) if current in ('build', 'publish') and a.design and not a.marked else None
+    if a.marked:
+        skip = visual_review_skip(a.ticket) if current in ('build', 'try-it', 'publish') else None
+    else:
+        skip = review_skip(a.ticket) if current in ('build', 'publish') and a.design else None
     if skip is None:
-        raise ValueError(REVIEW_REQUIRED)
+        raise ValueError(TRY_IT_STALE if current == 'try-it' and reviewed_head(entries, current) else REVIEW_REQUIRED)
     a.owner_after_skip = skip[2]
-    if skip[0] and current == 'build':  # A publish retry already logged the skip with its move.
+    if skip[0] and current != 'publish':  # A publish retry already logged the skip with its move.
         LAUNCH['factory_event'](a.ticket, 'skipped', skipped='review', setting=skip[0], value=skip[1],
                                 reason=loop_record.SKIP_REASON, evidence=f'docket repo rules {a.ticket}')
+    return True
+
+
+def publish_skips_try_it(a):
+    """True when a visible publish goes on without try it; a skip by settings is logged before the move."""
+    if not a.marked:
+        return False
+    entries = loop_record.parse_stage_log(document(a.ticket, 'loop').read_text())
+    current = loop_record.current_stage(entries)
+    # At review, try it is the next stage. At build, a review skip by settings also reaches here, and try it is skipped only when docket skips it.
+    if current != 'review' and not (current == 'build' and a.skipped_review):
+        return False  # Try it already ran, or a publish retry already logged the skip.
+    skip = try_it_skip(a.ticket)
+    if skip is None:
+        return False
+    LAUNCH['factory_event'](a.ticket, 'skipped', skipped='try-it', setting=skip[0], value=skip[1],
+                            reason=loop_record.SKIP_REASON, evidence=f'docket repo rules {a.ticket}')
     return True
 
 
@@ -1414,14 +1503,18 @@ def gates(a, *, record_path=None):
         return
     if a.base_moves:
         if a.skipped_review:
-            require(review_skip(a.ticket) is not None, REVIEW_REQUIRED)
+            still = visual_review_skip if a.marked else review_skip
+            require(still(a.ticket) is not None, REVIEW_REQUIRED)
+        if a.skipped_try_it:
+            require(try_it_skip(a.ticket) is not None, TRY_IT_REQUIRED)
         return  # The initial gates already logged publish.
     a.skipped_review = publish_skips_review(a)
+    a.skipped_try_it = publish_skips_try_it(a)
     LAUNCH['factory_step'](a.ticket, 'publish visible' if a.marked else 'publish',
-                           reason=('gates pass; publishing' if a.skipped_review
+                           reason=('gates pass; publishing' if a.skipped_review or a.skipped_try_it
                                    else 'review passed and the gates pass; publishing'),
                            evidence=f'head {a.head}', head=a.head, review=('pass', a.pr),
-                           skip_review=a.skipped_review)
+                           skip_review=a.skipped_review, skip_try_it=a.skipped_try_it)
 
 
 class GateFailure(ValueError):
@@ -1436,9 +1529,20 @@ def gate_check(a, head, result, evidence, *, tested=None):
                                  foreman=os.environ.get('HC_TERMINAL_ID', ''), tested=tested)
 
 
+def gate_start(a, branch, head):
+    # Same head as the check row that follows, so docket can close the start with its result.
+    # Evidence names the branch, never a path: stage logs are committed, and trial trees are throwaway.
+    if LAUNCH['logged_stage'](a.ticket)[0] is not None:
+        foreman = os.environ.get('HC_TERMINAL_ID', '')
+        loop_record.record_event(a.ticket, 'check-start', foreman=foreman, check='gate', head=head,
+                                 evidence=f'gates started for {branch or "trial merge"} by {foreman or "unknown"}')
+
+
 def run_gates(a, tree, branch, commit, *, commands=None):
     loop_record.check_head(commit)
     require(git(tree, 'rev-parse', '--verify', 'HEAD^{commit}') == commit, 'commit changed before gates')
+    if commands is None:
+        gate_start(a, branch, commit)
     results = []
     timeout = getattr(a, 'gate_timeout', DEFAULT_GATE_TIMEOUT)
     admission_timeout = getattr(a, 'admission_timeout', DEFAULT_ADMISSION_TIMEOUT)
@@ -1661,6 +1765,10 @@ def post_pull_request(a):
         require(re.fullmatch(r'https://github.com/[\w.-]+/[\w.-]+/pull/[1-9][0-9]*', url), 'invalid pull URL')
         if previous is not None and previous != a.head:
             await_pushed_head(a, url, previous)
+        if review_due_at_pull(a, url, a.head):
+            LAUNCH['review_start'](a.ticket)
+            raise ValueError(f'{url} is risky after review was skipped; it went back to review. '
+                             'Review it, then publish again.')
         settle_publish_holds(a, url, republish=bool(prs))
         if prs and a.pending.exists():
             submit(a, 'gh', 'pr', 'edit', url, '--body-file', a.body)
@@ -1827,6 +1935,9 @@ def require_approval(a, url, *, listed_head=None):
     view = json.loads(output('gh', 'pr', 'view', number, '--repo', repo, '--json',
                              'state,baseRefName,baseRefOid,headRefName,headRefOid,statusCheckRollup'))
     require(view['state'] == 'OPEN' and view['baseRefName'] == a.base, 'need an open PR into ' + a.base)
+    if getattr(a, 'ticket', None) and review_due_at_pull(a, url, view['headRefOid']):
+        raise ValueError(f'{url} is risky after review was skipped; review must run before Approve. '
+                         'Review it, then publish again.')
     if a.pull is None:
         require(view['headRefName'] == a.branch, 'wrong PR branch')
         require(listed_head == view['headRefOid'], 'head changed; review and publish again')
@@ -2814,6 +2925,7 @@ Closed tickets: {', '.join(closed) or 'none'}.
 
 def check_install(a):
     build(a)
+    require_custom_steps(a)
     instruct.check_stops(a.tickets)
     pr = merged_pull(a)
     sha = pr['mergeCommit']['oid']
@@ -2852,6 +2964,106 @@ def install(a):
         save_record(a.result, dict(result, exit=error.returncode, log=log.name))
         raise ValueError(f'{error}\nlog: {log}') from error
     save_record(a.result, dict(result, exit=0))
+
+
+STEP_POINTS = ('before_pull_request', 'after_merge')
+
+
+def custom_steps(a, point):
+    """The project's steps at point that this build started with (custom-steps.json beside its loop).
+
+    Only a build whose launch recorded saved steps runs them. A build launched before the project
+    had settings has no record and runs no steps, even if a file is there."""
+    recorded = loop_record.fields(document(a.ticket, 'loop').read_text()).get('Custom steps') or ''
+    if not recorded.startswith('saved '):
+        return []
+    path = safe_path(Path.cwd(), a.pr.parent/'custom-steps.json')
+    if not path.exists():
+        return []  # require_custom_steps refuses this before any step would run.
+    try:
+        data = json.loads(path.read_text(encoding='utf-8'))
+    except ValueError as error:
+        raise ValueError(f'{path} is not JSON: {error}') from error
+    steps = data.get('custom_steps') if isinstance(data, dict) else None
+    require(isinstance(steps, list), f'{path} needs a custom_steps list')
+    for step in steps:
+        require(isinstance(step, dict) and step.get('point') in STEP_POINTS
+                and isinstance(step.get('name'), str) and step['name'].strip()
+                and isinstance(step.get('command'), str) and step['command'].strip()
+                and type(step.get('limit_seconds')) is int and step['limit_seconds'] > 0,
+                f'{path} has a custom step without name, point, command and a positive limit_seconds')
+    return [step for step in steps if step['point'] == point]
+
+
+def require_custom_steps(a):
+    """Refuse to publish or install when the launch could not save the build's steps.
+
+    The loop's Custom steps line says what launch did: unreadable (the rule copy could not be
+    read) refuses; saved N refuses when custom-steps.json is missing or unreadable. No line means
+    the build was launched before settings existed, so it runs no steps, as before."""
+    loop = document(a.ticket, 'loop').read_text()
+    recorded = loop_record.fields(loop).get('Custom steps') or ''
+    path = a.pr.parent/'custom-steps.json'
+    if recorded.startswith('unreadable'):
+        require(False, f'launch could not read the project steps for this build: {recorded}; '
+                f'copy that rule copy\'s custom_steps into {path} as {{"custom_steps": [...]}}, '
+                f'set the loop\'s Custom steps line to saved N, then run this again')
+    if not recorded.startswith('saved '):
+        return
+    require(path.exists(), f'{path} is missing although launch recorded "{recorded}"; '
+            f'copy that rule copy\'s custom_steps into {path} as {{"custom_steps": [...]}}, then run this again')
+    custom_steps(a, 'before_pull_request')  # Raises with the file's name when it cannot be read.
+
+
+def run_custom_step(step, cwd):
+    """Run one step in its own process group, so a step past its limit leaves nothing running."""
+    args = ('sh', '-ec', step['command'])
+    proc = subprocess.Popen(args, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            start_new_session=True)
+    try:
+        stdout, stderr = proc.communicate(timeout=step['limit_seconds'])
+    except subprocess.TimeoutExpired as expired:
+        os.killpg(proc.pid, signal.SIGKILL)
+        stdout, stderr = proc.communicate()
+        raise subprocess.TimeoutExpired(args, step['limit_seconds'], output=stdout, stderr=stderr) from expired
+    if proc.returncode:
+        raise subprocess.CalledProcessError(proc.returncode, args, stdout, stderr)
+
+
+def run_custom_steps(a, point, cwd):
+    """Run the build's steps at point in order; the first failure stops the command.
+
+    Each step's outcome goes to steps-<point>.json; a failing step's output goes to a gate-fail log."""
+    steps = custom_steps(a, point)
+    if not steps:
+        return
+    record = safe_path(Path.cwd(), a.pr.parent/f'steps-{point}.json')
+    done = []
+    for step in steps:
+        label = f"{step['name']} ({point})"
+        started = datetime.now(timezone.utc).isoformat()
+        try:
+            run_custom_step(step, cwd)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+            log = gate_log(a, f"{label}: {step['command']}", error)
+            status = (f'timeout after {format_timeout(error.timeout)}'
+                      if isinstance(error, subprocess.TimeoutExpired) else f'exit {error.returncode}')
+            done.append(dict(name=step['name'], point=point, status=status, time=started, log=log.name))
+            save_record(record, dict(point=point, steps=done))
+            raise ValueError(f'custom step {label} failed: {status}\nlog: {log}') from error
+        done.append(dict(name=step['name'], point=point, status='ok', time=started))
+        save_record(record, dict(point=point, steps=done))
+        print(f'custom step {label}: ok', flush=True)
+
+
+def before_pull_request_steps(a):
+    run_custom_steps(a, 'before_pull_request', a.tree)
+    if custom_steps(a, 'before_pull_request'):
+        clean_tree(a.tree, a.branch)  # Like the gates: a step must not leave changes the pull request lacks.
+
+
+def after_merge_steps(a):
+    run_custom_steps(a, 'after_merge', CODE or Path.cwd())
 
 
 def check_regate(a):
@@ -3163,11 +3375,11 @@ PLANS = {
     'approved': (approved,),
     'hand-over': (hand_over,),
     'queue': (queue,),
-    'install': (check_install, install),
+    'install': (check_install, install, after_merge_steps),
     'gate': (check_gate, gates),
     'regate': (check_regate, regate),
     'tip-merge': (check_tip_merge, gate_tip_merge, push_tip_merge),
-    'publish': (check_publish, merge, documents, gates, push, pull_request),
+    'publish': (check_publish, merge, documents, gates, before_pull_request_steps, push, pull_request),
     'design-images': (check_design_images, publish_design_images),
     'records': (check_records, records_tree, records_commit, push, pull_request, remove_tree),
     'retire': (check_retire, sync_main, verify_merged, typed_merge_notice, ticket, remove_issue_chats,
@@ -3308,6 +3520,15 @@ def main():
         return 1
 
 
+def without_empty_steps(a, plan, index):
+    """Drop the project-step effects after index that this build has no steps for, so a project without steps sees the plan it always had.
+
+    Runs after the build is read (its first effect), since the steps file sits beside its pull request document."""
+    points = {before_pull_request_steps: 'before_pull_request', after_merge_steps: 'after_merge'}
+    start = index + 1
+    return plan[:start] + tuple(f for f in plan[start:] if f not in points or custom_steps(a, points[f]))
+
+
 def execute(a):
     plan = PLANS[a.command]
     if a.serial_publish:
@@ -3318,7 +3539,8 @@ def execute(a):
         try:
             # Keep a consistent checkout across adjacent Git steps. Sync takes
             # its own lock; gates and waits must not retain the checkout.
-            if effect in (serial_publish, queue, hand_over, documents, gates, gate_tip_merge, regate, install, sync_main, ticket,
+            if effect in (serial_publish, queue, hand_over, documents, gates, before_pull_request_steps,
+                          after_merge_steps, gate_tip_merge, regate, install, sync_main, ticket,
                           build_previews, try_it_previews, remove_issue_chats, remove_terminals, remove_scratch,
                           remove_scratch_caches,
                           pull_request):
@@ -3384,6 +3606,7 @@ def execute(a):
             for label, steps in [('completed', plan[:index]), ('remaining', plan[index:])]:
                 print(label + ':', ', '.join(f.__name__ for f in steps) or 'none', file=sys.stderr)
             return 2 if state == 'refused' else 1
+        plan = without_empty_steps(a, plan, index)
         index, effect = step(plan, index, True)
     return 0
 

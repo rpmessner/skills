@@ -248,6 +248,13 @@ elif name == 'docket' and args[0] == 'show' and args[2:] == ['--json']:
                           visual='specified' if specified else 'yes' if labels else 'no',
                           visual_quote='Align left.\\nKeep it blue.' if specified else None,
                           go=None, blocked_by=['demo-2'], **({'stage': stages[args[1]]} if args[1] in stages else {}))))
+elif name == 'docket' and args[:2] == ['repo', 'rules']:
+    # docket's settings answer. Unset RULES is a docket from before settings.
+    if 'RULES' not in os.environ:
+        print("error: unknown command 'repo'", file=sys.stderr)
+        sys.exit(2)
+    print(os.environ['RULES'])
+    sys.exit(int(os.getenv('RULES_EXIT', '0')))
 elif name == 'docket' and args == ['slot', '--help']:
     if os.getenv('FAIL_RELEASE_PROBE') and Path('self-slot-taken').exists():
         sys.exit(1)
@@ -417,7 +424,7 @@ elif name == 'docket' and args[:2] == ['settings', 'rule-copy']:
     elif mode == 'fail':
         sys.exit('error: boom')
     else:
-        path = '/data/docket/rule-copies/demo/' + args[2] + '.json'
+        path = os.getenv('RULE_COPY_FILE') or '/data/docket/rule-copies/demo/' + args[2] + '.json'
         print(json.dumps(dict(
             saved=dict(ticket=args[2], saved=True, existing=False, source='saved', settings_version=3, path=path),
             existing=dict(ticket=args[2], saved=False, existing=True, source='saved', settings_version=3, path=path),
@@ -671,6 +678,64 @@ else:
         self.cli('round', 'demo-1')
         self.assertEqual(re.findall(r'^- Rule copy: (.+)$', self.loop.read_text(), re.M), [before])
         self.assertNotIn(['docket', 'settings', 'rule-copy', 'demo-1', '--json'], self.calls)
+
+    def test_prepare_saves_the_rule_copy_custom_steps_beside_the_loop(self):
+        copy = self.root/'rule-copy.json'
+        step = dict(name='lint', point='before_pull_request', command='echo lint', limit_seconds=30)
+        copy.write_text(json.dumps(dict(custom_steps=[step])))
+        self.env.update(RULE_COPY='saved', RULE_COPY_FILE=str(copy))
+        self.prepare()
+        self.assertEqual(json.loads((self.docs/'custom-steps.json').read_text()), dict(custom_steps=[step]))
+        self.assertIn('- Custom steps: saved 1\n', self.loop.read_text())
+
+    def test_round_that_first_gets_the_rule_copy_records_the_steps_it_saved(self):
+        copy = self.root/'rule-copy.json'
+        step = dict(name='lint', point='before_pull_request', command='echo lint', limit_seconds=30)
+        copy.write_text(json.dumps(dict(custom_steps=[step])))
+        self.env.update(RULE_COPY='saved', RULE_COPY_FILE=str(copy))
+        self.park()
+        self.loop.write_text(re.sub(r'^- (Rule copy|Custom steps): .*\n', '', self.loop.read_text(), flags=re.M))
+        (self.docs/'custom-steps.json').unlink()
+        self.env.update(ADDRESS='t9', LIVE='idle', RULE_COPY='saved',
+                        TERMINALS=json.dumps([dict(address='t9', name='demo-1-build', state='live', cwd=str(self.tree))]),
+                        READY='[{"id":"demo-1","pickup":"turn_ended"}]',
+                        STALLED='{"tickets":[{"id":"demo-1","accounted":{"kind":"turn_ended","terminal":"t9"}}]}',
+                        CAPACITY='{"running":1,"next":[],"remaining":0,"status":"limit reached"}')
+        self.log.write_text('')
+        self.cli('round', 'demo-1')
+        self.assertIn('- Custom steps: saved 1\n', self.loop.read_text())
+        self.assertEqual(json.loads((self.docs/'custom-steps.json').read_text()), dict(custom_steps=[step]))
+
+    def test_unreadable_rule_copy_is_recorded_and_saves_no_custom_steps(self):
+        copy = self.root/'rule-copy.json'
+        copy.write_text('not json')
+        self.env.update(RULE_COPY='saved', RULE_COPY_FILE=str(copy))
+        self.prepare()
+        self.assertIn('- Custom steps: unreadable (cannot read the rule copy: JSONDecodeError)\n',
+                      self.loop.read_text())
+        self.assertIn('- Rule copy: saved settings version 3 ', self.loop.read_text())
+        self.assertFalse((self.docs/'custom-steps.json').exists())
+
+    def test_build_without_a_copy_saves_no_custom_steps(self):
+        self.env['RULE_COPY'] = 'none'
+        self.prepare()
+        self.assertFalse((self.docs/'custom-steps.json').exists())
+
+    def test_round_keeps_the_custom_steps_a_build_started_with(self):
+        copy = self.root/'rule-copy.json'
+        first = dict(name='lint', point='before_pull_request', command='echo first', limit_seconds=30)
+        changed = dict(first, command='echo changed')
+        copy.write_text(json.dumps(dict(custom_steps=[first])))
+        self.env.update(RULE_COPY='saved', RULE_COPY_FILE=str(copy))
+        self.park()
+        copy.write_text(json.dumps(dict(custom_steps=[changed])))
+        self.env.update(ADDRESS='t9', LIVE='idle', RULE_COPY='existing',
+                        TERMINALS=json.dumps([dict(address='t9', name='demo-1-build', state='live', cwd=str(self.tree))]),
+                        READY='[{"id":"demo-1","pickup":"turn_ended"}]',
+                        STALLED='{"tickets":[{"id":"demo-1","accounted":{"kind":"turn_ended","terminal":"t9"}}]}',
+                        CAPACITY='{"running":1,"next":[],"remaining":0,"status":"limit reached"}')
+        self.cli('round', 'demo-1')
+        self.assertEqual(json.loads((self.docs/'custom-steps.json').read_text()), dict(custom_steps=[first]))
 
     def test_prepare_uses_full_build_name_for_git_worktree(self):
         for ticket, name in (
@@ -2745,6 +2810,83 @@ else:
                 if 'Approved:' in section:
                     self.assertIn('TICKET QUESTION PROPOSAL OPTION', error)
         self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
+
+    def design_rules(self, value, applies):
+        """docket's settings answer for demo-1 with only the design stage in it."""
+        row = dict(stage='design', applies=applies, why=dict(setting='design', value=value, risks=[]))
+        return json.dumps(dict(version=1, project_type='personal', ticket='demo-1', pull=None, answer=dict(
+            start='epic_mark', start_why=dict(setting='go', value='epics cover their tickets', risks=[]),
+            design_pick=None, approval=dict(owner_needed=True, because=[], review_needed=True, without_owner=None),
+            stages=[row])))
+
+    def skipped_design_events(self):
+        return [e for e in self.logged() if e['kind'] == 'event' and e['event'] == 'skipped']
+
+    def visible_needs_design(self, rules=None):
+        self.prepare()
+        self.fill()
+        self.env.update(READY=json.dumps([dict(id='demo-1', pickup='needs_design', why='missing')]))
+        self.env.pop('RULES', None)
+        if rules is not None:
+            self.env['RULES'] = rules
+
+    def test_design_never_skips_the_design_round_for_a_visible_ticket(self):
+        self.visible_needs_design(self.design_rules('never', False))
+        self.assertEqual(self.cli('start', 'demo-1'), 't9')
+        self.assertTrue(any(c[:2] == ['hc', 'run'] for c in self.calls))
+        self.assertNotEqual(self.docket_stage(), 'design')
+        event, = self.skipped_design_events()
+        self.assertEqual((event['skipped'], event['setting'], event['value'], event['reason']),
+                         ('design', 'design', 'never', 'skipped by settings'))
+        self.assertEqual(event['evidence'], 'docket repo rules demo-1')
+
+    def test_design_never_logs_the_skip_when_docket_reports_unclaimed(self):
+        self.prepare()
+        self.fill()
+        self.env.update(MARKED='demo-1', READY=json.dumps([dict(id='demo-1', pickup='unclaimed')]),
+                        RULES=self.design_rules('never', False))
+        self.assertEqual(self.cli('start', 'demo-1'), 't9')
+        self.assertNotEqual(self.docket_stage(), 'design')
+        event, = self.skipped_design_events()
+        self.assertEqual((event['skipped'], event['setting'], event['value']), ('design', 'design', 'never'))
+
+    def test_design_that_applies_keeps_today_refusal_when_docket_reports_unclaimed(self):
+        self.prepare()
+        self.fill()
+        self.env.update(MARKED='demo-1', READY=json.dumps([dict(id='demo-1', pickup='unclaimed')]),
+                        RULES=self.design_rules('always', True))
+        error = self.cli('start', 'demo-1', code=2)
+        self.assertIn('pictured option', error)
+        self.assertEqual(self.skipped_design_events(), [])
+        self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
+
+    def test_design_risky_skips_only_when_docket_says_the_change_is_not_risky(self):
+        self.visible_needs_design(self.design_rules('risky', True))
+        self.cli('start', 'demo-1', code=2)
+        self.assertEqual(self.skipped_design_events(), [])
+        self.env['RULES'] = self.design_rules('risky', False)
+        self.assertEqual(self.cli('start', 'demo-1'), 't9')
+        self.assertEqual([e['value'] for e in self.skipped_design_events()], ['risky'])
+
+    def test_design_that_applies_still_requires_the_pictured_pick(self):
+        self.visible_needs_design(self.design_rules('always', True))
+        error = self.cli('start', 'demo-1', code=2)
+        self.assertIn('needs design approval', error)
+        self.assertEqual(self.skipped_design_events(), [])
+
+    def test_unreadable_design_answer_fails_closed_to_applies(self):
+        malformed = json.dumps(dict(version=1, answer=dict(stages=[
+            dict(stage='design', applies='no', why=dict(setting='design', value='never'))])))
+        self.visible_needs_design()
+        for rules in (None, 'not json', '{"version":1,"answer":null}', malformed):
+            with self.subTest(rules=rules):
+                self.env.pop('RULES', None)
+                if rules is not None:
+                    self.env['RULES'] = rules
+                error = self.cli('start', 'demo-1', code=2)
+                self.assertIn('needs design approval', error)
+                self.assertEqual(self.skipped_design_events(), [])
+                self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
 
     def test_design_approval(self):
         self.prepare()
