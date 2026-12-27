@@ -712,6 +712,7 @@ x-house:
     - needs-coordinator
     - hold-recovery
     - skipped
+    - check-start
   abandon:
     from: "*"
     to: end

@@ -2,7 +2,7 @@
 id: sk-04s.14
 title: "stage_rules checks docket's answer version"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: sk-04s
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-26
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-27
+close_reason: "Merged in PR 411: stage_rules checks docket's answer version"
+stage: "end"
 ---
 
 ## For you
