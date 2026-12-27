@@ -77,7 +77,8 @@ class Checker:
                                pull=None if ticket else URL)
         logged = []
         if ticket:
-            (self.folder / 'builds' / w.TICKET / 'loop.md').write_text(f'- Tickets: {w.TICKET}\n')
+            text = f'- Tickets: {w.TICKET}\n' + (w.skip_line() + '\n' if world.skip is not None else '')
+            (self.folder / 'builds' / w.TICKET / 'loop.md').write_text(text)
         self.closeout.LAUNCH['factory_step'] = lambda *args, **kw: logged.append((args, kw))
         out = io.StringIO()
         try:
@@ -119,7 +120,7 @@ class Checker:
                 return
             for problem in self.pin_problems(world, command, ticket, logged):
                 self.report('VerifiedPin', problem, world)
-        for start in w.starts():
+        for start in w.starts() + (w.skip_starts() if ticket else []):
             for _ in schedules(lambda pick: run(start, pick)):
                 pass
 
@@ -139,6 +140,10 @@ class Checker:
             yield 'pins a commit whose checks never passed'
         if ticket and pin not in world.was_gated:
             yield 'pins a commit that gates.json never recorded as passing'
+        if ticket and world.skip is not None and world.risky_seen is None:
+            yield 'prints a merge command after a risky review skip without asking docket whether review applies'
+        elif ticket and world.skip is not None and world.risky_seen:
+            yield 'prints a merge command while docket says review applies to the pull request'
         if ticket and world.gates_seen != world.fetched:
             yield f'pins a commit whose gates ran against another base than the one fetched for {w.BASE}'
         if ticket and [(args, kw.get('evidence')) for args, kw in logged] != [
@@ -173,7 +178,7 @@ class Checker:
             guard_exact=None):
         """guard_exact: what the merge guard should do when it differs from closeout (default exact)."""
         good = w.Start((A, True, w.BASE, frozenset({A}), frozenset({A}), A, frozenset(), False, 'open', 'none', None,
-                        False, rule_copy))
+                        False, rule_copy, None))
         world = w.World(good, self.folder)
         setup(world)
         self.answer_result(rule, label, 'closeout.py approved', self.approved(world, ticket)[0], exact, world)
