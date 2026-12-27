@@ -2,7 +2,7 @@
 id: sk-xr6.118
 title: "Timing tests in the gates pass under heavy load"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-26
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-26
+close_reason: "Merged in PR 402: timing tests in the gates pass under load"
+stage: "end"
 ---
 
 ## For you
