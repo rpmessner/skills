@@ -227,6 +227,13 @@ elif name == 'docket' and args[:2] == ['pull', 'verify-design']:
         sys.exit(2)
     print(os.environ['VERIFY'])
     sys.exit(int(os.environ['VERIFY_EXIT']))
+elif name == 'docket' and args[:2] == ['repo', 'rules']:
+    # docket-n0r.3: `docket repo rules ID --json`. Unset RULES is a docket without the command.
+    if 'RULES' not in os.environ:
+        print("error: unknown command 'repo rules'", file=sys.stderr)
+        sys.exit(2)
+    print(os.environ['RULES'])
+    sys.exit(int(os.getenv('RULES_EXIT', '0')))
 elif name == 'docket' and args == ['question', 'show', 'demo-q-1', '--json']:
     print(os.environ['QUESTION'])
     sys.exit(int(os.getenv('QUESTION_EXIT', '0')))
@@ -450,7 +457,7 @@ else:
 
     def cli(self, *args, code=0, cwd=None):
         result = subprocess.run([sys.executable, SCRIPT, *args], env=self.env, cwd=cwd or self.repo,
-                                capture_output=True, text=True, timeout=10)
+                                capture_output=True, text=True, timeout=120)
         self.calls = [json.loads(line) for line in self.log.read_text().splitlines()]
         self.assertEqual(result.returncode, code, result.stderr)
         self.stdout, self.stderr = result.stdout, result.stderr
@@ -2868,6 +2875,66 @@ else:
         self.assertIn(['docket', 'pull', 'verify-design', LINE, '--json'], self.calls)
         self.assertNotIn(['docket', 'question', 'show', 'demo-q-1', '--json'], self.calls)
 
+    def rules(self, design_pick, **extra):
+        return json.dumps(dict(version=1, ticket='demo-1', answer=dict(design_pick=design_pick, **extra)))
+
+    def test_agent_picks_when_docket_says_so(self):
+        line = 'Agent picked: demo-1 Keep colour'
+        self.env.update(MARKED='demo-1', RULES=self.rules('agent'))
+        self.prepare('--self', '--design', line)
+        text = self.loop.read_text()
+        self.assertIn('- Design: ' + line, text)
+        self.assertIn(['docket', 'repo', 'rules', 'demo-1', '--json'], self.calls)
+        # No owner question is read and nothing says the owner approved.
+        self.assertFalse(any(c[:2] in (['question', 'show'], ['pull', 'verify-design']) or c[1:3] == ['question', 'show']
+                             or c[1:3] == ['pull', 'verify-design'] for c in self.calls))
+        self.assertNotRegex(text.lower(), r'owner (approved|picked)|design_approved')
+
+    def test_agent_pick_through_brief_start(self):
+        line = 'Agent picked: demo-1 Keep colour'
+        self.env.update(MARKED='demo-1', RULES=self.rules('agent'))
+        self.prepare()
+        self.fill(line)
+        self.assertIn('t9', self.cli('start', 'demo-1'))
+        self.assertIn('- Design: ' + line, self.loop.read_text())
+
+    def test_owner_pick_setting_keeps_the_owner_question(self):
+        line = 'Agent picked: demo-1 Keep colour'
+        self.env.update(MARKED='demo-1')
+        for rules in (self.rules('owner'), self.rules(None)):
+            self.env['RULES'] = rules
+            self.assertIn('pictured option', self.prepare('--self', '--design', line, code=2))
+        # The owner's own pick still works under "agent picks"; nothing changes for it.
+        self.env.update(RULES=self.rules('agent'), QUESTION=json.dumps(QUESTION))
+        self.prepare('--self', '--design', LINE)
+        self.assertIn('- Design: ' + LINE, self.loop.read_text())
+
+    def test_agent_pick_asks_the_owner_when_docket_cannot_tell(self):
+        line = 'Agent picked: demo-1 Keep colour'
+        self.env.update(MARKED='demo-1')
+        cases = {'unknown command': None, 'unreadable rules': json.dumps(dict(version=1, answer=None)),
+                 'not json': 'garbage', 'exit 1': self.rules('agent'), 'other word': self.rules('maybe'),
+                 'list': '[]'}
+        for name, rules in cases.items():
+            with self.subTest(case=name):
+                self.env.pop('RULES', None)
+                self.env.pop('RULES_EXIT', None)
+                if rules is not None:
+                    self.env['RULES'] = rules
+                if name == 'exit 1':
+                    self.env['RULES_EXIT'] = '1'
+                self.assertIn('pictured option', self.prepare('--self', '--design', line, code=2))
+                self.assertFalse(self.tree.exists())
+
+    def test_agent_pick_needs_the_design_label_and_one_line_per_ticket(self):
+        line = 'Agent picked: demo-1 Keep colour'
+        self.env.update(RULES=self.rules('agent'))
+        self.assertIn('must agree', self.prepare('--self', '--design', line, code=2))  # unlabelled
+        self.env['MARKED'] = 'demo-1'
+        for bad in ('Agent picked: demo-1', 'Agent picked: demo-9 Keep colour', 'Agent picked:  '):
+            with self.subTest(line=bad):
+                self.prepare('--self', '--design', bad, code=2)
+
     def test_named_design(self):
         question = dict(QUESTION, design_options={'Keep colour': {'badge': {'after': IMAGE}}})
         self.env.update(MARKED='demo-1', QUESTION=json.dumps(question))
@@ -3691,6 +3758,19 @@ else:
         self.assertIn('redeeming the step_up grant for this fix round', self.stderr)
         self.assertEqual(self.typed_texts(), [])
         self.assertIn(['hc', 'send', 't9', self.prompt(self.docs/'brief-r2.md')], self.calls)
+
+    def test_merge_conflict_keeps_the_recorded_model_past_the_stuck_review_threshold(self):
+        source = self.sol_round(3)
+        self.env['MODELS'] = FABLE_LISTING + '\n' + GPT_LISTING
+        self.slots()
+        self.env['GRANT_AFTER_ASK'] = ('{"running":0,"granted":[{"ticket":"demo-1","job":"fix_round",'
+                                       '"expires":"2099-01-01T00:00:00Z","id":42}]}')
+
+        self.assertEqual(self.cli('round', 'demo-1', '--merge-conflict', '--from', source).splitlines()[-1], 't9')
+        self.assertEqual(self.slot_calls(), [['ask', 'demo-1', 'fix_round', '--json'],
+                                             ['redeem', 'demo-1', 'fix_round', '42', '--json']])
+        self.assertEqual(self.typed_texts(), [])
+        self.assertNotIn('- Switch model:', self.loop.read_text())
 
     def test_round_model_wins_over_stuck_review_on_a_live_build(self):
         source = self.sol_round(3)
@@ -5906,6 +5986,47 @@ class RoundPickupTest(unittest.TestCase):
     def test_granted_neither_next_nor_live_refused(self):
         with self.assertRaisesRegex(ValueError, 'cannot resume pickup granted'):
             self.check('granted', in_next=False, live=None, kind=None)
+
+
+class SelectionReasonTest(unittest.TestCase):
+    """The prepare stage names a settings start; any failure to learn that falls back to Go."""
+
+    @classmethod
+    def setUpClass(cls):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('launch_under_test', SCRIPT)
+        cls.launch = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.launch)
+
+    def reason_with(self, reply):
+        def fake_output(*args, **kwargs):
+            self.assertEqual(args, ('docket', 'show', 'demo-1', '--json'))
+            if isinstance(reply, BaseException):
+                raise reply
+            return reply
+        original = self.launch.output
+        self.launch.output = fake_output
+        try:
+            return self.launch.selection_reason('demo-1')
+        finally:
+            self.launch.output = original
+
+    def test_settings_start_is_named_by_its_source(self):
+        self.assertEqual(self.reason_with(json.dumps({'id': 'demo-1', 'started_by': 'settings'})),
+                         'started by settings')
+
+    def test_owner_go_and_missing_field_are_go_tickets(self):
+        self.assertEqual(self.reason_with(json.dumps({'id': 'demo-1'})), 'Go ticket selected')
+        self.assertEqual(self.reason_with(json.dumps({'id': 'demo-1', 'started_by': None})), 'Go ticket selected')
+
+    def test_failed_show_falls_back_to_go(self):
+        for failure in (FileNotFoundError('docket'), subprocess.CalledProcessError(1, 'docket'),
+                        ValueError('bad json'), json.JSONDecodeError('bad', '', 0)):
+            with self.subTest(failure=type(failure).__name__):
+                self.assertEqual(self.reason_with(failure), 'Go ticket selected')
+
+    def test_non_object_show_falls_back_to_go(self):
+        self.assertEqual(self.reason_with('[]'), 'Go ticket selected')
 
 
 if __name__ == '__main__':

@@ -18,6 +18,9 @@ import unittest
 from unittest import mock
 
 SCRIPT = Path(__file__).with_name('closeout.py').resolve()
+# Harness deadlines include interpreter startup, Git and fake CLI calls under load.
+TEST_TIMEOUT = 120
+GATE_TEST_TIMEOUT = '10'  # Execution timeout also bounds launch before admission starts.
 sys.path.insert(0, str(SCRIPT.parent))
 _spec = importlib.util.spec_from_file_location('closeout_under_test', SCRIPT)
 closeout = importlib.util.module_from_spec(_spec)
@@ -26,6 +29,7 @@ _spec.loader.exec_module(closeout)
 
 def burst_error():
     return subprocess.CalledProcessError(1, ('gh', 'pr', 'list'), b'', b'GraphQL: API rate limit exceeded.')
+
 
 URL = 'https://github.com/test/demo/pull/1'
 HEAD = 'a' * 40
@@ -51,7 +55,8 @@ if tool == 'docket' and args[:1] == ['slot']:
         print(' '.join(args), file=calls)
     if args == ['slot', '--help']:
         sys.exit(0 if os.getenv('SLOT') else 2)
-    if args[:3] == ['slot', 'ask', 'x-1'] and args[3:] in (['fix_round', '--json'], ['after_pick', '--json']):
+    if (args[:3] == ['slot', 'ask', 'x-1'] and len(args) == 5 and args[4] == '--json'
+            and args[3] in ('fix_round', 'after_pick', 'step_up')):
         reply = os.environ['SLOT_REPLY']
         (root/'finishing-ask').write_text(json.dumps(dict(ticket=args[2], job=args[3],
                                                        state=json.loads(reply)['state'])))
@@ -990,10 +995,10 @@ class CloseoutTest(unittest.TestCase):
         with subprocess.Popen(cmd, cwd=self.repo, env=self.env, stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as first:
             try:
-                deadline = time.monotonic() + 10
+                deadline = time.monotonic() + TEST_TIMEOUT
                 while not (self.root/'entered').exists():
-                    self.assertIsNone(first.poll())
-                    self.assertLess(time.monotonic(), deadline)
+                    self.assertIsNone(first.poll(), 'carrier exited before its gate')
+                    self.assertLess(time.monotonic(), deadline, 'carrier did not enter its gate')
                     time.sleep(.02)
                 second = self.cli('publish', 'x-4', '--title', 'Other', '--gate', 'true')
                 notice = 'Closed tickets: left for a later publish (another publish holds the list)'
@@ -1005,7 +1010,7 @@ class CloseoutTest(unittest.TestCase):
                 self.cli(*RETIRE)
                 self.assertEqual(pending.read_text(), 'x-3\nx-1\n')
             finally:
-                out, _ = first.communicate('go\n', timeout=10)
+                out, _ = first.communicate('go\n', timeout=TEST_TIMEOUT)
             self.assertEqual(first.returncode, 0, out)
         self.assertIn('Carrying closed ticket: x-3', out)
         self.assertEqual(self.calls.read_text().count('gh pr create '), 2)
@@ -1038,7 +1043,7 @@ class CloseoutTest(unittest.TestCase):
             return json.loads(holds.read_text())
 
         def wait_for(predicate, process):
-            deadline = time.monotonic() + 10
+            deadline = time.monotonic() + TEST_TIMEOUT
             while not predicate():
                 if process.poll() is not None:
                     self.fail(process.communicate()[0])
@@ -1061,12 +1066,12 @@ class CloseoutTest(unittest.TestCase):
                         self.assertEqual(self.git(second_tree, 'rev-parse', 'HEAD'), second_head)
                         if cancel:
                             queued.terminate()
-                            second_out = queued.communicate(timeout=10)[0]
+                            second_out = queued.communicate(timeout=TEST_TIMEOUT)[0]
                             self.assertEqual(queued.returncode, 143, second_out)
                             self.assertNotIn('x-2', json.loads(holds.read_text()))
                             self.assertFalse(second_gate.exists())
                             return
-                        first_out = ahead.communicate('go\n', timeout=10)[0]
+                        first_out = ahead.communicate('go\n', timeout=TEST_TIMEOUT)[0]
                         self.assertEqual(ahead.returncode, 1 if first_exit else 0, first_out)
                         wait_for(second_gate.exists, queued)
                         remaining = holds_now()
@@ -1076,17 +1081,17 @@ class CloseoutTest(unittest.TestCase):
                             self.assertEqual(remaining['x-1']['waits_on'], URL)
                         self.assertEqual(remaining['x-2']['reason'], 'Publishing in Herdr terminal t2')
                         self.assertEqual(remaining['x-2']['waits_on'], 'rescope')
-                        second_out = queued.communicate('go\n', timeout=10)[0]
+                        second_out = queued.communicate('go\n', timeout=TEST_TIMEOUT)[0]
                         self.assertEqual(queued.returncode, 0, second_out)
                         self.assertEqual(holds_now()['x-2']['waits_on'], URL)
                         self.assertNotIn('ticket', json.loads(self.terms.read_text())[1]['labels'])
                     finally:
                         if queued.poll() is None:
                             queued.terminate()
-                            queued.communicate(timeout=10)
+                            queued.communicate(timeout=TEST_TIMEOUT)
             finally:
                 if ahead.poll() is None:
-                    ahead.communicate('go\n', timeout=10)
+                    ahead.communicate('go\n', timeout=TEST_TIMEOUT)
 
     def test_serial_publish_waits_for_success(self):
         self.assert_serial_publish(0)
@@ -1314,7 +1319,7 @@ class CloseoutTest(unittest.TestCase):
 
     def launch(self, *args, code=0):
         p = subprocess.run([sys.executable, SCRIPT.with_name('launch.py'), *args], cwd=self.repo,
-                           env=self.env, capture_output=True, text=True, timeout=10)
+                           env=self.env, capture_output=True, text=True, timeout=TEST_TIMEOUT)
         self.assertEqual(p.returncode, code, p.stdout + p.stderr)
         return (p.stderr if code else p.stdout).strip()
 
@@ -2430,12 +2435,14 @@ No'''
         with subprocess.Popen(cmd, cwd=self.repo, env=dict(self.env, PAUSE_BRANCH='1'),
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE) as first:
             try:
-                deadline = time.monotonic() + 5
+                deadline = time.monotonic() + TEST_TIMEOUT
                 while not (self.root/'entered').exists():
-                    self.assertLess(time.monotonic(), deadline)
+                    self.assertIsNone(first.poll(), 'records exited before taking the checkout lock')
+                    self.assertLess(time.monotonic(), deadline, 'records did not take the checkout lock')
                     time.sleep(.02)
                 sync = subprocess.run([sys.executable, SCRIPT.with_name('sync-main.py')],
-                                      cwd=self.repo, env=self.env, text=True, capture_output=True, timeout=10)
+                                      cwd=self.repo, env=self.env, text=True, capture_output=True,
+                                      timeout=TEST_TIMEOUT)
                 self.assertEqual(sync.returncode, 2, sync.stdout)
                 self.assertIn('checkout lock busy', sync.stderr)
                 with subprocess.Popen(cmd, cwd=self.repo, env=self.env, stderr=subprocess.PIPE,
@@ -2444,12 +2451,12 @@ No'''
                         self.assertIn('waiting', second.stderr.readline())
                         self.assertIsNone(second.poll())
                     finally:
-                        first.communicate(b'go\n', timeout=5)
-                    out, err = second.communicate(timeout=5)
+                        first.communicate(b'go\n', timeout=TEST_TIMEOUT)
+                    out, err = second.communicate(timeout=TEST_TIMEOUT)
                     self.assertEqual(second.returncode, 0, out + err)
             finally:
                 if first.poll() is None:
-                    first.communicate(b'go\n', timeout=5)
+                    first.communicate(b'go\n', timeout=TEST_TIMEOUT)
             self.assertEqual(first.returncode, 0)
 
     def test_real_stop_and_sync_during_gate(self):
@@ -2819,8 +2826,9 @@ raise SystemExit(subprocess.call(('sh', '-ec', sys.argv[2])))
         return shlex.join((sys.executable, str(wrapper), str(wait), check))
 
     def test_gate_wait_does_not_spend_execution_timeout(self):
-        out = self.cli('gate', 'x-1', '--gate-timeout', '0.8', '--gate',
-                       self.slot_wrapper(1.2, 'true'), timeout=10)
+        # Wait longer than the execution budget, starting only after announcing the queue.
+        out = self.cli('gate', 'x-1', '--gate-timeout', GATE_TEST_TIMEOUT, '--gate',
+                       self.slot_wrapper(float(GATE_TEST_TIMEOUT) + 2, 'true'), timeout=TEST_TIMEOUT)
         self.assertIn('gates feat/demo: ok', out)
 
     def test_gate_times_out_during_check_after_acquisition(self):
@@ -2829,17 +2837,18 @@ print('check stdout\\n' * 12000, flush=True)
 print('check stderr\\n' * 12000, file=sys.stderr, flush=True)
 time.sleep(60)
 '''))
-        out = self.cli('gate', 'x-1', '--gate-timeout', '0.8', '--admission-timeout', '1.2', '--gate',
-                       self.slot_wrapper(.4, check), code=1, timeout=10)
-        self.assertIn('timed out after 0.8 seconds', out)
+        out = self.cli('gate', 'x-1', '--gate-timeout', GATE_TEST_TIMEOUT, '--gate',
+                       self.slot_wrapper(0, check), code=1, timeout=TEST_TIMEOUT)
+        self.assertIn('timed out', out)
         self.assertFalse((self.docs/'gates.json').exists())
         log = (self.docs/'gate-fail-1.log').read_text()
+        self.assertIn(f'exit: timeout after {GATE_TEST_TIMEOUT}s\n', log)
         self.assertEqual(log.count('check stdout\n'), 12000)
         self.assertEqual(log.count('check stderr\n'), 12000)
 
     def test_gate_admission_timeout_reports_no_slot(self):
-        out = self.cli('gate', 'x-1', '--gate-timeout', '3', '--admission-timeout', '0.8', '--gate',
-                       self.slot_wrapper(1.4, 'true'), code=1, timeout=10)
+        out = self.cli('gate', 'x-1', '--gate-timeout', GATE_TEST_TIMEOUT, '--admission-timeout', '0.8',
+                       '--gate', self.slot_wrapper('hold', 'true'), code=1, timeout=TEST_TIMEOUT)
         self.assertIn('gate never got a slot within 0.8s', out)
         self.assertIn('admission timeout', (self.docs/'gate-fail-1.log').read_text())
         self.assertFalse((self.docs/'gates.json').exists())
@@ -2851,18 +2860,18 @@ time.sleep(60)
                 [sys.executable, '-S', SCRIPT, 'gate', 'x-1', '--gate', command],
                 cwd=self.repo, env=self.env, stdout=sink, stderr=sink) as caller:
             try:
-                deadline = time.monotonic() + 5
+                deadline = time.monotonic() + TEST_TIMEOUT
                 while 'gate: position 2' not in console.read_text():
                     self.assertIsNone(caller.poll(), console.read_text())
                     self.assertLess(time.monotonic(), deadline, 'queue position not printed while waiting')
                     time.sleep(.01)
                 self.assertIsNone(caller.poll())
                 (self.root/'slot-release').touch()
-                self.assertEqual(caller.wait(timeout=10), 0, console.read_text())
+                self.assertEqual(caller.wait(timeout=TEST_TIMEOUT), 0, console.read_text())
             finally:
                 if caller.poll() is None:
                     caller.terminate()
-                    caller.wait(timeout=10)
+                    caller.wait(timeout=TEST_TIMEOUT)
         self.assertNotIn('check-stdout', console.read_text())
         self.assertNotIn('check-stderr', console.read_text())
 
@@ -2872,15 +2881,33 @@ os.close(int(os.environ['HOUSE_GATE_ADMISSION_FD']))
 print('waiting', file=sys.stderr, flush=True)
 time.sleep(60)
 '''))
-        out = self.cli('gate', 'x-1', '--gate-timeout', '0.8', '--gate', command, code=1, timeout=10)
-        self.assertIn('timed out after 0.8 seconds', out)
+        out = self.cli('gate', 'x-1', '--gate-timeout', GATE_TEST_TIMEOUT, '--gate', command,
+                       code=1, timeout=TEST_TIMEOUT)
+        self.assertIn('timed out', out)
+        log = (self.docs/'gate-fail-1.log').read_text()
+        self.assertIn(f'exit: timeout after {GATE_TEST_TIMEOUT}s\n', log)
+        self.assertIn('\nstderr:\nwaiting\n', log)
+
+    @staticmethod
+    def gate_with_child(pid_file, *, ignore_term=False):
+        return 'exec ' + shlex.join((sys.executable, '-c', f'''import os, signal, subprocess, sys
+from pathlib import Path
+fd = int(os.environ['HOUSE_GATE_ADMISSION_FD'])
+os.write(fd, b'waiting\\n')
+if sys.argv[2] == 'ignore-term':
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+child = subprocess.Popen(('sleep', '{2 * TEST_TIMEOUT}'))
+Path.home().joinpath(sys.argv[1]).write_text(str(child.pid))
+print('before', flush=True)
+os.write(fd, b'acquired\\n')
+os.close(fd)
+child.wait()
+''', pid_file, 'ignore-term' if ignore_term else 'default-term'))
 
     def test_gate_timeout_kills_process_group(self):
-        command = 'sleep 60 & echo $! > "$HOME/child.pid"; echo before; wait'
-        started = time.monotonic()
-        out = self.cli('gate', 'x-1', '--gate-timeout', '0.5', '--gate', command, code=1)
-        elapsed = time.monotonic() - started
-        self.assertLess(elapsed, 4)
+        command = self.gate_with_child('child.pid')
+        out = self.cli('gate', 'x-1', '--gate-timeout', GATE_TEST_TIMEOUT, '--gate', command,
+                       code=1, timeout=TEST_TIMEOUT)
         self.assertFalse((self.docs/'gates.json').exists())
         pid = int((self.root/'child.pid').read_text().strip())
         with self.assertRaises(ProcessLookupError):
@@ -2889,9 +2916,8 @@ time.sleep(60)
         self.assertIn(str(path), out)
         self.assertIn('timed out', out.lower())
         log = path.read_text()
-        self.assertIn('timeout', log.lower())
-        self.assertIn('0.5', log)
-        self.assertIn('before', log)
+        self.assertIn(f'exit: timeout after {GATE_TEST_TIMEOUT}s\n', log)
+        self.assertIn('\nstdout:\nbefore\n', log)
         self.assertIn(command, log)
 
     def test_legacy_gate_supervisor_argv_preserves_publish_lock(self):
@@ -3093,12 +3119,12 @@ raise SystemExit(37)
                 self.assertIn(f'{flag} must be a positive', self.cli(*PUBLISH, flag, bad, '--gate', 'true', code=2))
 
     def test_gate_timeout_sigkills_stubborn_group(self):
-        command = 'trap "" TERM; sleep 60 & echo $! > "$HOME/stubborn.pid"; wait'
-        started = time.monotonic()
-        out = self.cli('gate', 'x-1', '--gate-timeout', '0.5', '--gate', command, code=1)
-        elapsed = time.monotonic() - started
-        self.assertLess(elapsed, 6)
+        command = self.gate_with_child('stubborn.pid', ignore_term=True)
+        out = self.cli('gate', 'x-1', '--gate-timeout', GATE_TEST_TIMEOUT, '--gate', command,
+                       code=1, timeout=TEST_TIMEOUT)
         self.assertIn('timed out', out.lower())
+        self.assertIn(f'exit: timeout after {GATE_TEST_TIMEOUT}s\n',
+                      (self.docs/'gate-fail-1.log').read_text())
         pid = int((self.root/'stubborn.pid').read_text().strip())
         with self.assertRaises(ProcessLookupError):
             os.kill(pid, 0)
@@ -3286,20 +3312,23 @@ fi
         self.assertEqual(self.tip, self.git(self.tree, 'rev-parse', 'HEAD'))
         self.assertEqual(receipt, json.loads(self.receipt.read_text()))
 
-    def prepare_tip_merge_round(self, *, conflict):
+    def prepare_tip_merge_round(self, *, conflict, model=None, fix_rounds=0):
         self.use_real_documents()
-        brief = Path(self.prepare())
+        brief = Path(self.prepare('--model', model) if model else self.prepare())
         brief.write_text(re.sub(r'<<FILL: (.*?)>>', 'Verified fixture.', brief.read_text())
                          .replace('## Design\nVerified fixture.', NONVISUAL.rstrip()))
         self.launch('start', 'x-1')
+        if fix_rounds:
+            loop = self.docs/'loop.md'
+            loop.write_text(loop.read_text().replace('- Fix rounds: 0\n', f'- Fix rounds: {fix_rounds}\n'))
         self.report.write_text('tested before the base moved')
         self.advance_base(conflict=conflict, review=True)
         self.terms.write_text('[]')  # The original build has ended; round must restart it.
         self.env.update(SLOT='1', SLOT_JOB='fix_round', SLOT_REPLY='{"state":"granted"}')
 
-    def assert_tip_merge_sent_round_without_pushing(self, out):
+    def assert_tip_merge_sent_round_without_pushing(self, out, *, job='fix_round'):
         self.assertIn('Sent a fix round to x-1', out)
-        self.assertIn('slot ask x-1 fix_round --json', (self.root/'slot-calls').read_text().splitlines())
+        self.assertIn(f'slot ask x-1 {job} --json', (self.root/'slot-calls').read_text().splitlines())
         self.assertTrue(json.loads(self.terms.read_text()))
         self.assertEqual(self.tip, self.git(self.remote, 'rev-parse', 'feat/demo'))
         self.assertEqual(self.tip, self.git(self.tree, 'rev-parse', 'HEAD'))
@@ -3313,6 +3342,23 @@ fi
         self.tip_merge_view('DIRTY')
         out = self.cli('tip-merge', 'x-1', code=1)
         self.assertIn('CONFLICT (content): Merge conflict in code', self.assert_tip_merge_sent_round_without_pushing(out))
+
+    def test_tip_merge_conflict_keeps_sol_on_the_second_fix_round(self):
+        self.prepare_tip_merge_round(conflict=True, model='openai-codex/gpt-6.2-sol', fix_rounds=1)
+        self.tip_merge_view('DIRTY')
+        (self.root/'slot-calls').write_text('')
+
+        out = self.cli('tip-merge', 'x-1', code=1)
+
+        self.assertIn('CONFLICT (content): Merge conflict in code', self.assert_tip_merge_sent_round_without_pushing(out))
+        slot_calls = (self.root/'slot-calls').read_text()
+        self.assertNotIn('step_up', slot_calls)
+        loop = (self.docs/'loop.md').read_text()
+        self.assertIn('- Fix rounds: 2\n', loop)
+        self.assertIn('- Model: openai-codex/gpt-6.2-sol\n', loop)
+        self.assertNotIn('- Switch model:', loop)
+        run = [line for line in self.calls.read_text().splitlines() if line.startswith('hc run ')][-1]
+        self.assertIn('pi --model openai-codex/gpt-6.2-sol ', run)
 
     def test_tip_merge_hook_refusal_does_not_send_a_fix_round(self):
         self.prepare_tip_merge_round(conflict=False)
@@ -3332,7 +3378,8 @@ fi
         self.assertEqual(self.worktrees, self.git(self.repo, 'worktree', 'list', '--porcelain'))
 
     def test_tip_merge_failing_gate_aborts_and_sends_the_log(self):
-        self.prepare_tip_merge_round(conflict=False)
+        self.prepare_tip_merge_round(conflict=False, model='openai-codex/gpt-6.2-sol', fix_rounds=1)
+        self.env['SLOT_JOB'] = 'step_up'
         self.tip_merge_view('BEHIND', [dict(status='COMPLETED', conclusion='FAILURE')])
         receipt = json.loads(self.receipt.read_text())
         receipt['gates'].append(dict(command='touch dirt; echo broken >&2; exit 7', exit=0,
@@ -3340,7 +3387,8 @@ fi
         self.receipt.write_text(json.dumps(receipt))
         out = self.cli('tip-merge', 'x-1', code=1)
         log = self.docs/'gate-fail-1.log'
-        self.assertIn(str(log), self.assert_tip_merge_sent_round_without_pushing(out))
+        self.assertIn(str(log), self.assert_tip_merge_sent_round_without_pushing(out, job='step_up'))
+        self.assertIn('- Switch model: openai-codex/gpt-6.3-astra\n', (self.docs/'loop.md').read_text())
         self.assertIn('stderr:\nbroken', log.read_text())
         self.assertEqual(self.tip, json.loads(self.receipt.read_text())['tip'])
 
@@ -3490,7 +3538,8 @@ fi
     def test_regate_takes_the_gate_timeout(self):
         # sk-xr6.101: a loaded regate failed on the fixed default; regate takes publish's limit.
         self.advance_base()
-        out = self.cli('regate', 'x-1', '--gate-timeout', '0.8', '--gate', 'sleep 30', code=1, timeout=20)
+        out = self.cli('regate', 'x-1', '--gate-timeout', '0.8', '--gate', 'sleep 30', code=1,
+                       timeout=TEST_TIMEOUT)
         self.assertIn('timed out after 0.8 seconds', out)
 
     def test_regate_legacy(self):
@@ -4743,47 +4792,60 @@ fi
         self.assertTrue(body.rstrip().endswith(FOOTER))
         self.assertEqual(self.git(self.repo, 'worktree', 'list').count('\n'), 1)
 
-    def publish_under_git_lock(self, hold, *, code=0):
+    def publish_under_git_lock(self, *, code=0):
         gate = self.root/'ready-for-holder'
-        gate.write_text(f'#!{sys.executable}\n' + '''
+        gate.write_text(f'#!{sys.executable}\n' + f'''
 from pathlib import Path
 import time
 Path.home().joinpath('gate-ready').touch()
-deadline = time.monotonic() + 10
+deadline = time.monotonic() + {TEST_TIMEOUT}
 while not Path.home().joinpath('lock-ready').exists():
     if time.monotonic() >= deadline:
         raise SystemExit('holder did not acquire the checkout lock')
     time.sleep(0.01)
 ''')
         gate.chmod(0o700)
-        holder_script = '''
+        holder_script = f'''
 import sys, time
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
-hold = float(sys.argv[2])
 sys.argv = ['launch.py', 'round', 'x-2']
 import ask
 
-deadline = time.monotonic() + 10
+deadline = time.monotonic() + {TEST_TIMEOUT}
 while not Path.home().joinpath('gate-ready').exists():
     if time.monotonic() >= deadline:
         raise SystemExit('publish did not reach the gate')
     time.sleep(0.01)
 with ask.git_lock():
     Path.home().joinpath('lock-ready').touch()
-    time.sleep(hold)
+    sys.stdin.read()
 '''
-        with subprocess.Popen([sys.executable, '-c', holder_script, str(SCRIPT.parent), str(hold)],
-                              cwd=self.repo, env=self.env) as holder:
-            try:
-                out = self.cli(*PUBLISH, '--gate', '"$HOME/ready-for-holder"', code=code, timeout=20)
-            finally:
-                if holder.poll() is None:
-                    holder.terminate()
-        return out, holder.pid
+        console = self.root/'publish-console'
+        with subprocess.Popen([sys.executable, '-c', holder_script, str(SCRIPT.parent)],
+                              cwd=self.repo, env=self.env, stdin=subprocess.PIPE) as holder:
+            with console.open('wb') as sink, subprocess.Popen(
+                    [sys.executable, '-S', SCRIPT, *PUBLISH, '--gate', '"$HOME/ready-for-holder"'],
+                    cwd=self.repo, env=self.env, stdout=sink, stderr=sink) as publish:
+                try:
+                    if code == 0:
+                        deadline = time.monotonic() + TEST_TIMEOUT
+                        while 'waiting for main checkout lock' not in console.read_text():
+                            self.assertIsNone(publish.poll(), console.read_text())
+                            self.assertLess(time.monotonic(), deadline, 'publish did not wait for the lock')
+                            time.sleep(.01)
+                        holder.stdin.close()  # Release only once publish actually contends for the lock.
+                    self.assertEqual(publish.wait(timeout=TEST_TIMEOUT), code, console.read_text())
+                finally:
+                    if publish.poll() is None:
+                        publish.terminate()
+                        publish.wait(timeout=TEST_TIMEOUT)
+                    if holder.poll() is None:
+                        holder.terminate()
+        return console.read_text(), holder.pid
 
     def test_publish_push_waits_for_main_checkout_lock(self):
-        out, pid = self.publish_under_git_lock(2)
+        out, pid = self.publish_under_git_lock()
         self.assertIn(URL, out)
         self.assertEqual([line for line in out.splitlines() if 'waiting for main checkout lock' in line],
                          [f'waiting for main checkout lock (held by launch.py round, pid {pid})'])
@@ -4791,7 +4853,7 @@ with ask.git_lock():
 
     def test_publish_push_timeout_names_main_checkout_lock_holder(self):
         self.env['DISPATCH_GIT_LOCK_TIMEOUT'] = '0.2'
-        out, pid = self.publish_under_git_lock(10, code=1)
+        out, pid = self.publish_under_git_lock(code=1)
         self.assertIn('gates feat/demo: ok', out)
         self.assertIn(f'failed at push feat/demo: main checkout lock busy after 0.2s '
                       f'(held by launch.py round, pid {pid}); retry', out)
