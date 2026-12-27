@@ -270,12 +270,12 @@ class StageRulesFailClosedTest(unittest.TestCase):
         self.assertIsNone(self.rules_from(return_value=self.completed(0, json.dumps({'answer': None}))))
 
     def test_unknown_row_shape_is_unknown(self):
-        answer = {'answer': {'stages': [{'stage': 'review', 'applies': 'no', 'why': {}}]}}
+        answer = {'version': 1, 'answer': {'stages': [{'stage': 'review', 'applies': 'no', 'why': {}}]}}
         self.assertIsNone(self.rules_from(return_value=self.completed(0, json.dumps(answer))))
 
     def test_review_applies_is_read_as_review_required(self):
-        answer = {'answer': {'stages': [{'stage': 'review', 'applies': True,
-                                         'why': {'setting': 'review', 'value': 'always'}}]}}
+        answer = {'version': 1, 'answer': {'stages': [{'stage': 'review', 'applies': True,
+                                                       'why': {'setting': 'review', 'value': 'always'}}]}}
         rules, owner_needed = self.rules_from(return_value=self.completed(0, json.dumps(answer)))
         self.assertEqual(rules, {'review': (True, 'review', 'always')})
         self.assertTrue(owner_needed)
