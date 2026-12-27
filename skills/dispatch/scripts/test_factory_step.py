@@ -247,5 +247,75 @@ class FactoryStepHeadTest(FactoryStepFailureTest):
         self.assertEqual(publish.get('head'), SHA)
 
 
+class StageRulesFailClosedTest(unittest.TestCase):
+    """docket's rules are the answer for review skips; any doubt reads as None, so review applies."""
+
+    def rules_from(self, **run):
+        with mock.patch('launch.subprocess.run', **run):
+            return launch.stage_rules(TICKET)
+
+    def completed(self, returncode=0, stdout=''):
+        return mock.Mock(returncode=returncode, stdout=stdout)
+
+    def test_missing_docket_command_is_unknown(self):
+        self.assertIsNone(self.rules_from(side_effect=FileNotFoundError('docket')))
+
+    def test_failed_docket_command_is_unknown(self):
+        self.assertIsNone(self.rules_from(return_value=self.completed(1, '')))
+
+    def test_unreadable_output_is_unknown(self):
+        self.assertIsNone(self.rules_from(return_value=self.completed(0, 'not json')))
+
+    def test_null_answer_is_unknown(self):
+        self.assertIsNone(self.rules_from(return_value=self.completed(0, json.dumps({'answer': None}))))
+
+    def test_unknown_row_shape_is_unknown(self):
+        answer = {'answer': {'stages': [{'stage': 'review', 'applies': 'no', 'why': {}}]}}
+        self.assertIsNone(self.rules_from(return_value=self.completed(0, json.dumps(answer))))
+
+    def test_review_applies_is_read_as_review_required(self):
+        answer = {'answer': {'stages': [{'stage': 'review', 'applies': True,
+                                         'why': {'setting': 'review', 'value': 'always'}}]}}
+        rules, owner_needed = self.rules_from(return_value=self.completed(0, json.dumps(answer)))
+        self.assertEqual(rules, {'review': (True, 'review', 'always')})
+        self.assertTrue(owner_needed)
+
+
+class VisibleSkipStepsTest(unittest.TestCase):
+    """A visible change whose review docket's settings skip still logs try-it before publish."""
+
+    def test_visible_skip_from_build_logs_try_it_then_publish(self):
+        self.assertEqual(launch._steps_after('publish visible', 'build', skip_review=True), ('try-it', 'publish'))
+
+    def test_visible_skip_from_try_it_or_publish_logs_only_publish_or_nothing(self):
+        self.assertEqual(launch._steps_after('publish visible', 'try-it', skip_review=True), ('publish',))
+        self.assertEqual(launch._steps_after('publish visible', 'publish', skip_review=True), ())
+
+    def test_visible_skip_from_review_is_refused_as_before(self):
+        with self.assertRaisesRegex(ValueError, 'cannot skip review from review'):
+            launch._steps_after('publish visible', 'review', skip_review=True)
+
+    def test_visible_review_path_is_unchanged_without_a_skip(self):
+        self.assertEqual(launch._steps_after('publish visible', 'build'), ('review', 'try-it', 'publish'))
+
+
+class ReviewTryItGuardRowsTest(unittest.TestCase):
+    """building -> reviewing and building -> trying use the guard names sk-04s.9 codes in foreman."""
+
+    def reported_rows(self, to):
+        manifest = loop_record._check_factory().parse_yaml_mapping(
+            (loop_record.FACTORY_DIR / 'factory.yaml').read_text(encoding='utf-8'))
+        return [row for row in manifest['x-runner']['rows']
+                if row.get('from') == 'building' and row.get('event') == 'reported' and row.get('to') == to]
+
+    def test_review_row_keeps_review_required_or_visible_behind_review_in_effect(self):
+        self.assertEqual([row['guard'] for row in self.reported_rows('reviewing')],
+                         [['review_in_effect', 'review_required_or_visible']])
+
+    def test_try_it_row_takes_review_skipped_visible_and_try_it_applies(self):
+        self.assertEqual([row['guard'] for row in self.reported_rows('trying')],
+                         [['review_skipped', 'visible', 'try_it_applies']])
+
+
 if __name__ == '__main__':
     unittest.main()

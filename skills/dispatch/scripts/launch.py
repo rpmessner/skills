@@ -809,6 +809,11 @@ FACTORY_STEPS = {
     ('publish visible', 'merge-approval'): ('review', 'try-it', 'publish'),
     ('publish', 'integrate'): ('review', 'publish'),  # A republish after a failed merge changes the head.
     ('publish visible', 'integrate'): ('review', 'try-it', 'publish'),
+    # docket's settings skip review for a visible change; the trial still runs. A skip made at try-it
+    # or publish is logged by closeout before this step; try-it and publish are only logged here.
+    ('publish visible', 'build', 'skip review'): ('try-it', 'publish'),
+    ('publish visible', 'try-it', 'skip review'): ('publish',),
+    ('publish visible', 'publish', 'skip review'): (),
     ('published', 'publish'): ('merge-approval',),
     ('approved', 'merge-approval'): ('integrate',),
     ('merged', 'merge-approval'): ('integrate', 'close-out'),  # Merged through the queue or a hand-over.
