@@ -2371,6 +2371,12 @@ No'''
         self.assertIn('nothing to install', self.cli('install', 'x-1'))
         self.assertFalse((self.docs/'install.json').exists())
 
+    def test_install_with_document_gates_but_no_install_declaration(self):
+        self.declare_document_gates('true')
+        self.env.update(STATE='MERGED', MERGED_SHA=self.git(self.repo, 'rev-parse', 'HEAD'))
+        self.assertIn('nothing to install', self.cli('install', 'x-1'))
+        self.assertFalse((self.docs/'install.json').exists())
+
     def declare_install(self, command):
         config = self.tree/'.agents/closeout.toml'
         config.parent.mkdir()
@@ -2763,6 +2769,119 @@ No'''
             ('echo quiet', []),
             (command, ['gate: setup 2s', 'gate: build 12s', 'gate: total 30s (including slot wait)']),
         ])
+
+    def declare_document_gates(self, command, *, exclude=''):
+        config = self.repo/'.agents/closeout.toml'
+        config.parent.mkdir(exist_ok=True)
+        config.write_text('[document_gates]\npaths = ["docs/*.md", "builds/*.md"]\n'
+                          f'commands = [{json.dumps(command)}]\n{exclude}')
+        self.git(self.repo, 'add', '.agents/closeout.toml')
+        self.git(self.repo, 'commit', '-qm', 'declare document gates')
+        self.git(self.repo, 'push', '-q', 'origin', 'main')
+        self.git(self.tree, 'merge', '--ff-only', 'origin/main')
+
+    def commit_document(self, path='docs/note.md'):
+        file = self.tree/path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text('A note\n')
+        self.git(self.tree, 'add', path)
+        self.git(self.tree, 'commit', '-qm', 'write note')
+
+    def test_gate_runs_only_the_declared_document_checks_and_marks_the_receipt(self):
+        document = 'echo docs >> "$HOME/runs"'
+        self.declare_document_gates(document)
+        self.commit_document()
+        self.cli('gate', 'x-1', '--gate', 'echo full >> "$HOME/runs"')
+        receipt = json.loads((self.docs/'gates.json').read_text())
+        self.assertEqual((self.root/'runs').read_text().splitlines(), ['docs'])
+        self.assertIs(receipt['docs_only'], True)
+        self.assertEqual([gate['command'] for gate in receipt['gates']], [document])
+
+    def test_gate_ignores_code_that_changed_only_on_the_current_base(self):
+        self.declare_document_gates('echo docs >> "$HOME/runs"')
+        self.commit_document()
+        base = self.move_main('base-only-code')
+        self.cli('gate', 'x-1', '--gate', 'echo full >> "$HOME/runs"')
+        receipt = json.loads((self.docs/'gates.json').read_text())
+        self.assertEqual(receipt['base'], base)
+        self.assertEqual((self.root/'runs').read_text().splitlines(), ['docs'])
+
+    def test_publish_reuses_document_checks_at_the_same_base_and_pins_the_published_head(self):
+        self.declare_document_gates('echo docs >> "$HOME/runs"')
+        self.commit_document()
+        full = 'echo full >> "$HOME/runs"'
+        self.cli('gate', 'x-1', '--gate', full)
+        self.cli(*PUBLISH, '--gate', full)
+        receipt = json.loads((self.docs/'gates.json').read_text())
+        self.assertEqual((self.root/'runs').read_text().splitlines(), ['docs'])
+        self.assertIs(receipt['docs_only'], True)
+        self.assertEqual(receipt['full_gates'], [full])
+        self.assertEqual(receipt['tip'], self.git(self.remote, 'rev-parse', 'feat/demo'))
+        self.assertIn('builds/x-1/pr.md', receipt['documents'])
+
+    def test_regate_reclassifies_against_the_current_base_using_the_saved_full_plan(self):
+        document = 'echo docs >> "$HOME/runs"'
+        self.declare_document_gates(document)
+        self.commit_document()
+        full = 'echo full >> "$HOME/runs"'
+        self.cli(*PUBLISH, '--gate', full)
+        tip = self.git(self.tree, 'rev-parse', 'HEAD')
+        stale = self.git(self.repo, 'rev-parse', 'origin/main')
+        pr = dict(url=PULL, state='OPEN', headRefOid=tip, headRefName='feat/demo', baseRefName='main',
+                  baseRefOid=stale, isCrossRepository=False, statusCheckRollup=[])
+        self.env.update(PRS=json.dumps([pr]), VIEW=json.dumps(pr), URL=PULL, RECORD=RECORD.replace(HEAD, tip),
+                        CHECKOUT=json.dumps(dict(checkout=str(self.repo), reason='tracked')))
+        self.report.write_text('This report claims the change needs the full suite.\n')
+        first_base = self.move_main('another-code-file')
+        self.cli('regate', 'x-1')
+        receipt = json.loads((self.docs/'gates.json').read_text())
+        self.assertEqual((receipt['base'], receipt['tip']), (first_base, tip))
+        self.assertIs(receipt.get('docs_only'), True)
+        self.assertEqual([g['command'] for g in receipt['gates']], [document])
+        self.assertIn('--match-head-commit ' + tip, self.cli('approved', 'x-1'))
+
+        (self.repo/'.agents/closeout.toml').unlink()
+        self.git(self.repo, 'commit', '-qam', 'remove document policy')
+        self.git(self.repo, 'push', '-q', 'origin', 'main')
+        self.cli('regate', 'x-1')
+        receipt = json.loads((self.docs/'gates.json').read_text())
+        self.assertEqual(receipt['base'], self.git(self.repo, 'rev-parse', 'origin/main'))
+        self.assertNotIn('docs_only', receipt)
+        self.assertEqual([g['command'] for g in receipt['gates']], [full])
+        self.assertEqual((self.root/'runs').read_text().splitlines(), ['docs', 'docs', 'full'])
+
+    def test_one_code_line_restores_full_publish_gates_regardless_of_the_report(self):
+        self.declare_document_gates('exit 9')
+        self.commit_document()
+        (self.tree/'code').write_text('new\n')
+        self.git(self.tree, 'commit', '-qam', 'change a line of code')
+        self.report.write_text('Docs only.\n')
+        self.cli(*PUBLISH, '--gate', 'echo first >> "$HOME/runs"', '--gate', 'echo second >> "$HOME/runs"')
+        self.assertEqual((self.root/'runs').read_text().splitlines(), ['first', 'second'])
+        self.assertNotIn('docs_only', json.loads((self.docs/'gates.json').read_text()))
+
+    def test_document_change_without_a_declaration_runs_all_gates(self):
+        self.commit_document()
+        self.cli('gate', 'x-1', '--gate', 'echo first >> "$HOME/runs"', '--gate', 'echo second >> "$HOME/runs"')
+        self.assertEqual((self.root/'runs').read_text().splitlines(), ['first', 'second'])
+        self.assertNotIn('docs_only', json.loads((self.docs/'gates.json').read_text()))
+
+    def test_document_path_used_as_a_test_fixture_runs_the_full_gates(self):
+        self.declare_document_gates('exit 9', exclude='exclude = ["docs/fixtures/*"]\n')
+        self.commit_document('docs/fixtures/expected.md')
+        full = 'test -f docs/fixtures/expected.md && echo full >> "$HOME/runs"'
+        self.cli('gate', 'x-1', '--gate', full)
+        self.assertEqual((self.root/'runs').read_text().splitlines(), ['full'])
+        self.assertNotIn('docs_only', json.loads((self.docs/'gates.json').read_text()))
+
+    def test_publish_reruns_full_gates_when_copying_an_excluded_document(self):
+        self.declare_document_gates('exit 9', exclude='exclude = ["builds/x-1/report.md"]\n')
+        (self.tree/'code').write_text('new\n')
+        self.git(self.tree, 'commit', '-qam', 'change a line of code')
+        full = ('if test -f builds/x-1/report.md; then echo final; else echo before; fi >> "$HOME/runs"')
+        self.cli('gate', 'x-1', '--gate', full)
+        self.cli(*PUBLISH, '--gate', full)
+        self.assertEqual((self.root/'runs').read_text().splitlines(), ['before', 'final'])
 
     def test_gate_uses_local_tracking_ref_when_origin_is_unreachable(self):
         base = self.work_branch()
