@@ -168,7 +168,8 @@ class StageGraphTest(unittest.TestCase):
 
     def test_events_come_from_factory_file(self):
         self.assertEqual(loop_record.stage_graph().events,
-                         ('fallback', 'recovery', 'hold', 'needs-coordinator', 'hold-recovery', 'skipped'))
+                         ('fallback', 'recovery', 'hold', 'needs-coordinator', 'hold-recovery', 'skipped',
+                          'check-start'))
 
     def test_refuses_an_invalid_factory(self):
         temp = tempfile.TemporaryDirectory()
@@ -178,6 +179,43 @@ class StageGraphTest(unittest.TestCase):
         (copy / 'factory.yaml').write_text((copy / 'factory.yaml').read_text() + 'bogus: 1\n')
         with self.assertRaises(ValueError):
             loop_record.stage_graph(copy)
+
+
+class CheckStartTest(unittest.TestCase):
+    """A check-start event is written before a gate run; readers must treat it as an event, not a stage or check."""
+    HEAD = 'a' * 40
+
+    def row(self, **fields):
+        return dict(at='2026-12-26T10:00:00Z', kind='event', event='check-start', stage='build', foreman='t9',
+                    check='gate', head=self.HEAD, evidence='gates started in /tmp/build', **fields)
+
+    def test_refuses_a_start_for_anything_but_a_gate(self):
+        with self.assertRaisesRegex(ValueError, 'only for a gate check'):
+            loop_record.record_event('x-1', 'check-start', foreman='t9', check='review', head=self.HEAD,
+                                     evidence='e')
+
+    def test_refuses_a_start_without_a_commit(self):
+        with self.assertRaises(ValueError):
+            loop_record.record_event('x-1', 'check-start', foreman='t9', check='gate', head='main', evidence='e')
+
+    def test_readers_ignore_it(self):
+        stage = dict(at='2026-12-26T09:00:00Z', kind='stage', stage='build', **{'from': 'prepare', 'to': 'build'},
+                     graph='allowed')
+        text = ''.join(loop_record.STAGE_LOG_PREFIX + json.dumps(entry) + '\n' for entry in [stage, self.row()])
+        entries = loop_record.parse_stage_log(text)
+        self.assertEqual(len(entries), 2)
+        self.assertEqual(loop_record.current_stage(entries), 'build')
+        self.assertIsNone(loop_record.open_hold(text))
+
+    def test_tally_does_not_count_it(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        _write_build(root, 'b1', 1, _steps(FULL_FLOW))
+        without = loop_record.tally([root / 'builds/b1/loop.md'])
+        _write_build(root, 'b1', 1, _steps(FULL_FLOW), extra=(
+            loop_record.STAGE_LOG_PREFIX + json.dumps(self.row()) + '\n'))
+        self.assertEqual(loop_record.tally([root / 'builds/b1/loop.md']), without)
 
 
 class OpenHoldTest(unittest.TestCase):

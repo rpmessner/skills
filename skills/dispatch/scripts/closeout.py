@@ -1529,9 +1529,20 @@ def gate_check(a, head, result, evidence, *, tested=None):
                                  foreman=os.environ.get('HC_TERMINAL_ID', ''), tested=tested)
 
 
+def gate_start(a, branch, head):
+    # Same head as the check row that follows, so docket can close the start with its result.
+    # Evidence names the branch, never a path: stage logs are committed, and trial trees are throwaway.
+    if LAUNCH['logged_stage'](a.ticket)[0] is not None:
+        foreman = os.environ.get('HC_TERMINAL_ID', '')
+        loop_record.record_event(a.ticket, 'check-start', foreman=foreman, check='gate', head=head,
+                                 evidence=f'gates started for {branch or "trial merge"} by {foreman or "unknown"}')
+
+
 def run_gates(a, tree, branch, commit, *, commands=None):
     loop_record.check_head(commit)
     require(git(tree, 'rev-parse', '--verify', 'HEAD^{commit}') == commit, 'commit changed before gates')
+    if commands is None:
+        gate_start(a, branch, commit)
     results = []
     timeout = getattr(a, 'gate_timeout', DEFAULT_GATE_TIMEOUT)
     admission_timeout = getattr(a, 'admission_timeout', DEFAULT_ADMISSION_TIMEOUT)
