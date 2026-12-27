@@ -1300,11 +1300,14 @@ def commit_tree(cwd, commit):
     return git(cwd, 'rev-parse', '--verify', f'{commit}^{{tree}}')
 
 
-def tested_diff(cwd, record, head):
-    tested = record.get('tested', record['tip'])
+def changed_paths(cwd, old, new):
     changed = git(cwd, 'diff-tree', '--no-commit-id', '-r', '--name-only', '--no-renames',
-                  '--ignore-submodules=none', '-z', f'{tested}^{{commit}}', head, '--')
+                  '--ignore-submodules=none', '-z', f'{old}^{{commit}}', new, '--')
     return sorted(filter(None, changed.split('\0')))
+
+
+def tested_diff(cwd, record, head):
+    return changed_paths(cwd, record.get('tested', record['tip']), head)
 
 
 def carry_pass(a, tip):
@@ -1314,6 +1317,7 @@ def carry_pass(a, tip):
 
 
 REVIEW_REQUIRED = 'no review recorded for this head; run review before publishing'
+TRY_IT_STALE = 'try-it was recorded at an earlier head and a base merge changed its paths; run try-it again before publishing'
 
 
 def review_not_required():
@@ -1342,28 +1346,45 @@ def reviewed_head(entries, stage):
     return None
 
 
-def review_covers_start(a, reviewed):
-    if not isinstance(reviewed, str) or not re.fullmatch(r'[0-9a-f]{40}', reviewed):
-        return False
-    head = a.publish_start
+def record_walk(cwd, a, start, stop, tried=None):
+    """True when every commit from start back to stop is a change-documents commit or a clean base merge.
+
+    With tried paths, a clean base merge must also leave every one of them unchanged.
+    """
     records = ('tickets/', *(f'builds/{ticket}/' for ticket in a.tickets))
-    while head != reviewed:
-        parents, subject = git(a.tree, 'show', '-s', '--format=%P%n%s', head).split('\n', 1)
+    head = start
+    while head != stop:
+        parents, subject = git(cwd, 'show', '-s', '--format=%P%n%s', head).split('\n', 1)
         parents = parents.split()
-        if len(parents) == 2 and subject == f'chore({a.ticket}): merge {a.base} into {a.branch}':
+        if len(parents) == 2 and subject == merge_subject(a.ticket, a.base, a.branch):
             on_base = subprocess.run(['git', 'merge-base', '--is-ancestor', parents[1], a.target],
-                                     cwd=a.tree, capture_output=True)
+                                     cwd=cwd, capture_output=True)
             if on_base.returncode:
                 return False
+            if tried is not None and set(changed_paths(cwd, parents[0], head)) & tried:
+                return False
         elif len(parents) == 1 and subject == f'docs({a.ticket}): publish change documents':
-            changed = git(a.tree, 'diff-tree', '--no-commit-id', '-r', '--name-only', '--no-renames',
-                          '--ignore-submodules=none', '-z', parents[0], head).split('\0')[:-1]
+            changed = changed_paths(cwd, parents[0], head)
             if not changed or not all(path.startswith(records) for path in changed):
                 return False
         else:
             return False
         head = parents[0]
     return True
+
+
+def review_covers_start(a, reviewed, stage):
+    if not isinstance(reviewed, str) or not re.fullmatch(r'[0-9a-f]{40}', reviewed):
+        return False
+    tried = None
+    if stage == 'try-it':
+        # A base merge that changes a path the build changed makes the tried head stale.
+        try:
+            fork = git(a.tree, 'merge-base', a.target, reviewed)
+            tried = set(changed_paths(a.tree, fork, reviewed))
+        except (OSError, subprocess.CalledProcessError):
+            return False
+    return record_walk(a.tree, a, a.publish_start, reviewed, tried)
 
 
 def review_due_at_pull(a, url, head):
@@ -1415,14 +1436,14 @@ def publish_skips_review(a):
     """
     entries = loop_record.parse_stage_log(document(a.ticket, 'loop').read_text())
     current = loop_record.current_stage(entries)
-    if current is None or review_covers_start(a, reviewed_head(entries, current)):
+    if current is None or review_covers_start(a, reviewed_head(entries, current), current):
         return False
     if a.marked:
         skip = visual_review_skip(a.ticket) if current in ('build', 'try-it', 'publish') else None
     else:
         skip = review_skip(a.ticket) if current in ('build', 'publish') and a.design else None
     if skip is None:
-        raise ValueError(REVIEW_REQUIRED)
+        raise ValueError(TRY_IT_STALE if current == 'try-it' and reviewed_head(entries, current) else REVIEW_REQUIRED)
     a.owner_after_skip = skip[2]
     if skip[0] and current != 'publish':  # A publish retry already logged the skip with its move.
         LAUNCH['factory_event'](a.ticket, 'skipped', skipped='review', setting=skip[0], value=skip[1],

@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from types import SimpleNamespace
 import unittest
 from unittest import mock
 
@@ -6457,6 +6458,114 @@ class FactoryStageTest(CloseoutTest):
         self.assertEqual(self.stages()[-1][1], 'design')
         self.cli('retire', 'x-1', '--design-round', '--discard-design-branch')
         self.assertEqual(self.stages()[-1][1], 'design')
+
+
+class TrialCarryTest(unittest.TestCase):
+    """The try-it record at head T still counts at the publish head over change documents and clean base merges
+    that leave the build's changed paths alone; gate receipts are never carried across a base merge."""
+
+    @classmethod
+    def setUpClass(cls):
+        sys.path.insert(0, str(SCRIPT.parent))
+        cls.closeout = runpy.run_path(str(SCRIPT), run_name='closeout_under_test')
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.repo = self.root/'repo'
+        self.docs = self.root/'docs'
+        self.repo.mkdir()
+        self.docs.mkdir()
+        cwd = os.getcwd()
+        self.addCleanup(os.chdir, cwd)
+        os.chdir(self.repo)
+        self.git('init', '-q', '-b', 'main')
+        self.git('config', 'user.email', 'test@example.com')
+        self.git('config', 'user.name', 'Test')
+        self.write('code.py', 'a\nb\nc\n')
+        self.write('other.py', 'base\n')
+        self.git('add', '-A')
+        self.git('commit', '-qm', 'base')
+        self.main = self.git('rev-parse', 'main')
+        self.git('checkout', '-qb', 'feat/demo')
+        self.write('code.py', 'feature\nb\nc\n')
+        self.git('commit', '-qam', 'feature')
+        self.tested = self.git('rev-parse', 'HEAD')
+        self.record()
+
+    def git(self, *args):
+        return subprocess.check_output(['git', *args], cwd=self.repo, text=True).strip()
+
+    def write(self, path, text):
+        target = self.repo/path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text)
+        return target
+
+    def record(self):
+        data = dict(base=self.main, base_source='local_tracking_ref', tip=self.tested,
+                    gates=[dict(command='true', exit=0, time='2026-12-26T00:00:00Z')])
+        (self.docs/'gates.json').write_text(json.dumps(data))
+
+    def covers(self, reviewed, stage, target=None):
+        """Whether a `stage` record at `reviewed` still covers the current HEAD."""
+        a = SimpleNamespace(pr=self.docs/'pr.md', ticket='x-1', tickets=['x-1'], base='main',
+                            branch='feat/demo', target=target or self.main, tree=self.repo,
+                            publish_start=self.git('rev-parse', 'HEAD'))
+        return self.closeout['review_covers_start'](a, reviewed, stage)
+
+    def trial_holds(self, reviewed, target=None):
+        return self.covers(reviewed, 'try-it', target)
+
+    def gate(self, head, target=None):
+        a = SimpleNamespace(pr=self.docs/'pr.md', ticket='x-1', tickets=['x-1'], base='main',
+                            branch='feat/demo', target=target or self.main, tree=self.repo)
+        return self.closeout['gate_record'](a, head)
+
+    def test_documents_only_commit_keeps_the_trial(self):
+        self.write('builds/x-1/report.md', 'report\n')
+        self.git('add', '-A')
+        self.git('commit', '-qm', 'docs(x-1): publish change documents')
+        self.assertTrue(self.trial_holds(self.tested))
+
+    def test_clean_base_merge_leaving_tried_files_keeps_the_trial(self):
+        self.git('checkout', '-q', 'main')
+        self.write('other.py', 'moved\n')
+        self.git('commit', '-qam', 'main moves')
+        main = self.git('rev-parse', 'HEAD')
+        self.git('checkout', '-q', 'feat/demo')
+        self.git('merge', '--no-ff', '-qm', 'chore(x-1): merge main into feat/demo', 'main')
+        self.assertTrue(self.trial_holds(self.tested, target=main))
+
+    def test_clean_base_merge_changing_a_tried_file_makes_the_trial_stale(self):
+        self.git('checkout', '-q', 'main')
+        self.write('code.py', 'a\nb\nmain\n')
+        self.git('commit', '-qam', 'main moves code')
+        main = self.git('rev-parse', 'HEAD')
+        self.git('checkout', '-q', 'feat/demo')
+        self.git('merge', '--no-ff', '-qm', 'chore(x-1): merge main into feat/demo', 'main')
+        self.assertFalse(self.trial_holds(self.tested, target=main))
+
+    def test_review_still_covers_after_a_clean_base_merge_changing_a_build_path(self):
+        self.git('checkout', '-q', 'main')
+        self.write('code.py', 'a\nb\nmain\n')
+        self.git('commit', '-qam', 'main moves code')
+        main = self.git('rev-parse', 'HEAD')
+        self.git('checkout', '-q', 'feat/demo')
+        self.git('merge', '--no-ff', '-qm', 'chore(x-1): merge main into feat/demo', 'main')
+        self.assertTrue(self.covers(self.tested, 'review', target=main))
+        self.assertFalse(self.covers(self.tested, 'try-it', target=main))
+
+    def test_gate_receipt_is_not_carried_across_a_base_merge(self):
+        self.git('checkout', '-q', 'main')
+        self.write('other.py', 'moved\n')
+        self.git('commit', '-qam', 'main moves')
+        main = self.git('rev-parse', 'HEAD')
+        self.git('checkout', '-q', 'feat/demo')
+        self.git('merge', '--no-ff', '-qm', 'chore(x-1): merge main into feat/demo', 'main')
+        with self.assertRaises(ValueError):
+            self.gate(self.git('rev-parse', 'HEAD'), target=main)
 
 
 class ScratchParentTest(unittest.TestCase):

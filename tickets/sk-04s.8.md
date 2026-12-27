@@ -2,7 +2,7 @@
 id: sk-04s.8
 title: "Visual changes can skip review when the project allows it"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: sk-04s
 blocked_by: ["sk-04s.3"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-26
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-27
+close_reason: "Merged in PR 406: visual changes can skip review when the project allows it"
+stage: "end"
 ---
 
 ## For you
