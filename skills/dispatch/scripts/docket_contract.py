@@ -15,7 +15,7 @@ PICKUP_VALUES = {
     'needs_design', 'turn_ended', 'unclaimed', 'waiting_for_slot', 'waiting_for_undo', 'waiting_on_you',
 }
 LAUNCHER_FIELDS = {
-    'ready --go': {'hold', 'id', 'labels', 'pickup', 'stale_claim', 'status', 'title', 'why'},
+    'ready --go': {'hold', 'id', 'labels', 'pickup', 'stale_claim', 'started_by', 'status', 'title', 'why'},
     'capacity': {'granted', 'ids', 'launching', 'next', 'remaining', 'running', 'status', 'waiting'},
     'capacity.granted[]': {'admission', 'expires', 'id', 'job', 'ticket'},
     'capacity.granted[].admission': {'target', 'tip'},

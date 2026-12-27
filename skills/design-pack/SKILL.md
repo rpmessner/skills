@@ -99,7 +99,7 @@ Spec: <spec path> · Drawn at: <repo> <short sha> · Legend: green = added, ambe
    - Run the `ux-critique` skill on the rendered mockups (all its visual lenses; `heuristic-evaluation`
      for a multi-step flow). Fix what the mockup can fix; list the rest in the pack.
    - When presenting the pack, put each option's mockup alongside its label in the owner's choice.
-     Ask for the pick only once every option is pictured.
+     Ask for the pick only once every option is pictured. When docket says the project lets the agent pick (`dispatch` → `launch.md`, Agent picks), pick instead and show the pick with the other pictures; the owner is not asked.
 5. Save the file at the resolved pack path and give the user that path.
 6. Present it with the spec: one line per part on what changes, and any spec fix the pack forced.
 

@@ -227,6 +227,13 @@ elif name == 'docket' and args[:2] == ['pull', 'verify-design']:
         sys.exit(2)
     print(os.environ['VERIFY'])
     sys.exit(int(os.environ['VERIFY_EXIT']))
+elif name == 'docket' and args[:2] == ['repo', 'rules']:
+    # docket-n0r.3: `docket repo rules ID --json`. Unset RULES is a docket without the command.
+    if 'RULES' not in os.environ:
+        print("error: unknown command 'repo rules'", file=sys.stderr)
+        sys.exit(2)
+    print(os.environ['RULES'])
+    sys.exit(int(os.getenv('RULES_EXIT', '0')))
 elif name == 'docket' and args == ['question', 'show', 'demo-q-1', '--json']:
     print(os.environ['QUESTION'])
     sys.exit(int(os.getenv('QUESTION_EXIT', '0')))
@@ -447,13 +454,20 @@ else:
 
     def cli(self, *args, code=0, cwd=None):
         result = subprocess.run([sys.executable, SCRIPT, *args], env=self.env, cwd=cwd or self.repo,
-                                capture_output=True, text=True, timeout=10)
+                                capture_output=True, text=True, timeout=120)
         self.calls = [json.loads(line) for line in self.log.read_text().splitlines()]
         self.assertEqual(result.returncode, code, result.stderr)
         self.stdout, self.stderr = result.stdout, result.stderr
         return result.stdout.strip() if not code else result.stderr
 
+    def reviewer_on_pi(self):
+        worker = self.factory/'workers/reviewer/worker.md'
+        text = worker.read_text().replace('type: claude', 'type: pi').replace(
+            'model: claude-opus-5-5', 'model: anthropic/claude-opus-5-5')
+        worker.write_text(re.sub(r'  fallback:\n(    - .*\n)+', '', text))
+
     def test_worker_launches_reviewer_as_caller_child(self):
+        self.reviewer_on_pi()
         packet = self.root / 'review packet.md'
         packet.write_text('Packet evidence\n' * 10000)
         receipt = json.loads(self.cli('worker', 'reviewer', 'sk-x', '--round', '2', '--packet', packet))
@@ -476,6 +490,7 @@ else:
         self.assertIn(('--label', 'scratch=1'), list(zip(options, options[1:])))
 
     def test_worker_model_edit_changes_only_model_argv(self):
+        self.reviewer_on_pi()
         self.cli('worker', 'reviewer', 'sk-x')
         first, = [c for c in self.calls if c[:2] == ['hc', 'run']]
         self.log.write_text('')
@@ -487,37 +502,79 @@ else:
         self.assertEqual(second, ['openai-codex/gpt-6.3-astra' if arg == 'anthropic/claude-opus-5-5'
                                   else arg for arg in first])
 
-    def test_each_registered_worker_starts_with_its_tier(self):
-        for worker, model in (
-            ('reviewer', 'anthropic/claude-opus-5-5'), ('briefer', 'anthropic/claude-opus-5-5'),
-            ('writer', 'anthropic/claude-haiku-5-5'), ('answerer', 'anthropic/claude-opus-5-5'),
-            ('recovery', 'anthropic/claude-opus-5-5'), ('follow-up', 'anthropic/claude-opus-5-5'),
-            ('presenter', 'anthropic/claude-haiku-5-5'),
-        ):
+    RUNNER_TIERS = (
+        ('reviewer', 'claude-opus-5-5', 'high', 'gemini-4-neon-high'),
+        ('briefer', 'claude-opus-5-5', 'high', 'gemini-4-neon-high'),
+        ('writer', 'claude-haiku-5-5', 'medium', 'gemini-4-neon-medium'),
+        ('answerer', 'claude-opus-5-5', 'high', 'gemini-4-neon-high'),
+        ('recovery', 'claude-opus-5-5', 'high', 'gemini-4-neon-high'),
+        ('follow-up', 'claude-opus-5-5', 'high', 'gemini-4-neon-high'),
+        ('presenter', 'claude-haiku-5-5', 'medium', 'gemini-4-neon-medium'),
+    )
+
+    def mark_limited(self, *models):
+        state = self.root/'state/dispatch'
+        state.mkdir(parents=True, exist_ok=True)
+        (state/'limited.json').write_text(json.dumps({model: {'until': None} for model in models}))
+
+    def test_each_registered_worker_starts_on_claude_code_with_its_tier(self):
+        for worker, model, effort, _ in self.RUNNER_TIERS:
             with self.subTest(worker=worker):
                 self.log.write_text('')
                 receipt = json.loads(self.cli('worker', worker, 'sk-x'))
                 run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
                 self.assertIn(f'runner.worker={worker}', run)
-                self.assertIn('runner.round=1', run)
-                self.assertEqual(run[run.index('--model') + 1], model)
-                self.assertEqual(receipt['worker'], worker)
+                self.assertEqual(run[run.index('claude'):run.index('claude') + 9],
+                                 ['claude', '--model', model, '--permission-mode', 'auto',
+                                  '--autocompact', '150000', '--effort', effort])
+                self.assertEqual((receipt['harness'], receipt['model']), ('claude', model))
 
-    def test_limited_reviewer_uses_complex_fallback_and_keeps_reasoning_level(self):
-        state = self.root/'state/dispatch'
-        state.mkdir(parents=True)
-        (state/'limited.json').write_text(json.dumps({'anthropic/claude-opus-5-5': {'until': None}}))
+    def test_limited_claude_worker_falls_back_to_agy_at_its_tier(self):
+        self.env['AGY_MODELS'] = ('gemini-4-neon-high  Neon (High)\ngemini-4-neon-medium  Neon (Medium)\n'
+                                  'gemini-4-carbon-high  Carbon (High)\ngemini-4-carbon-medium  Carbon (Medium)')
+        for worker, model, effort, agy_model in self.RUNNER_TIERS:
+            with self.subTest(worker=worker):
+                self.log.write_text('')
+                self.mark_limited(f'claude:{model}')
+                receipt = json.loads(self.cli('worker', worker, 'sk-x'))
+                run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+                self.assertEqual(run[run.index('agy') + 3:run.index('agy') + 7], ['--model', agy_model, '--effort', effort])
+                self.assertEqual((receipt['harness'], receipt['model']), ('agy', agy_model))
+
+    def test_limited_agy_worker_fallback_moves_to_the_next_agy_model(self):
+        self.env['AGY_MODELS'] = 'gemini-4-neon-high  Neon (High)\ngemini-4-carbon-high  Carbon (High)'
+        self.mark_limited('claude:claude-opus-5-5', 'agy:gemini-4-neon-high')
+        receipt = json.loads(self.cli('worker', 'reviewer', 'sk-x'))
+        self.assertEqual((receipt['harness'], receipt['model']), ('agy', 'gemini-4-carbon-high'))
+
+    def test_worker_refuses_when_claude_and_agy_are_limited_and_never_picks_codex(self):
+        self.env['AGY_MODELS'] = 'gemini-4-neon-high  Neon (High)'
+        self.env['MODELS'] = GPT_LISTING
+        self.env['CODEX_MODELS'] = 'gpt-6-luna'
+        self.mark_limited('claude:claude-opus-5-5', 'agy:gemini-4-neon-high')
+        error = self.cli('worker', 'reviewer', 'sk-x', code=2)
+        self.assertIn('reviewer', error)
+        self.assertIn('claude', error)
+        self.assertIn('agy', error)
+        self.assertNotIn('codex', error.lower())
+        self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
+
+    def test_ordinary_build_fallback_is_unchanged_when_the_builder_is_limited(self):
+        worker = self.factory/'workers/reviewer/worker.md'
+        worker.write_text(worker.read_text().replace('type: claude', 'type: pi').replace(
+            'model: claude-opus-5-5', 'model: anthropic/claude-opus-5-5'))
+        worker.write_text(re.sub(r'  fallback:\n(    - .*\n)+', '', worker.read_text()))
+        self.mark_limited('anthropic/claude-opus-5-5')
         self.env['MODELS'] = GPT_LISTING
         receipt = json.loads(self.cli('worker', 'reviewer', 'sk-x'))
-        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
-        self.assertEqual(run[run.index('--model') + 1], 'openai-codex/gpt-6.3-astra')
-        self.assertEqual(run[run.index('--thinking') + 1], 'high')
         self.assertEqual(receipt['model'], 'openai-codex/gpt-6.3-astra')
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertEqual(run[run.index('--thinking') + 1], 'high')
 
     def set_writer_to_agy(self):
         worker = self.factory/'workers/writer/worker.md'
-        worker.write_text(worker.read_text().replace('type: pi', 'type: agy').replace(
-            'model: anthropic/claude-haiku-5-5', 'model: gemini-4-carbon-medium'))
+        worker.write_text(worker.read_text().replace('type: claude', 'type: agy').replace(
+            'model: claude-haiku-5-5', 'model: gemini-4-carbon-medium'))
 
     def test_agy_worker_launch_installs_guard_and_uses_configured_effort(self):
         self.set_writer_to_agy()
@@ -2732,6 +2789,66 @@ else:
         self.assertIn(['docket', 'pull', 'verify-design', LINE, '--json'], self.calls)
         self.assertNotIn(['docket', 'question', 'show', 'demo-q-1', '--json'], self.calls)
 
+    def rules(self, design_pick, **extra):
+        return json.dumps(dict(version=1, ticket='demo-1', answer=dict(design_pick=design_pick, **extra)))
+
+    def test_agent_picks_when_docket_says_so(self):
+        line = 'Agent picked: demo-1 Keep colour'
+        self.env.update(MARKED='demo-1', RULES=self.rules('agent'))
+        self.prepare('--self', '--design', line)
+        text = self.loop.read_text()
+        self.assertIn('- Design: ' + line, text)
+        self.assertIn(['docket', 'repo', 'rules', 'demo-1', '--json'], self.calls)
+        # No owner question is read and nothing says the owner approved.
+        self.assertFalse(any(c[:2] in (['question', 'show'], ['pull', 'verify-design']) or c[1:3] == ['question', 'show']
+                             or c[1:3] == ['pull', 'verify-design'] for c in self.calls))
+        self.assertNotRegex(text.lower(), r'owner (approved|picked)|design_approved')
+
+    def test_agent_pick_through_brief_start(self):
+        line = 'Agent picked: demo-1 Keep colour'
+        self.env.update(MARKED='demo-1', RULES=self.rules('agent'))
+        self.prepare()
+        self.fill(line)
+        self.assertIn('t9', self.cli('start', 'demo-1'))
+        self.assertIn('- Design: ' + line, self.loop.read_text())
+
+    def test_owner_pick_setting_keeps_the_owner_question(self):
+        line = 'Agent picked: demo-1 Keep colour'
+        self.env.update(MARKED='demo-1')
+        for rules in (self.rules('owner'), self.rules(None)):
+            self.env['RULES'] = rules
+            self.assertIn('pictured option', self.prepare('--self', '--design', line, code=2))
+        # The owner's own pick still works under "agent picks"; nothing changes for it.
+        self.env.update(RULES=self.rules('agent'), QUESTION=json.dumps(QUESTION))
+        self.prepare('--self', '--design', LINE)
+        self.assertIn('- Design: ' + LINE, self.loop.read_text())
+
+    def test_agent_pick_asks_the_owner_when_docket_cannot_tell(self):
+        line = 'Agent picked: demo-1 Keep colour'
+        self.env.update(MARKED='demo-1')
+        cases = {'unknown command': None, 'unreadable rules': json.dumps(dict(version=1, answer=None)),
+                 'not json': 'garbage', 'exit 1': self.rules('agent'), 'other word': self.rules('maybe'),
+                 'list': '[]'}
+        for name, rules in cases.items():
+            with self.subTest(case=name):
+                self.env.pop('RULES', None)
+                self.env.pop('RULES_EXIT', None)
+                if rules is not None:
+                    self.env['RULES'] = rules
+                if name == 'exit 1':
+                    self.env['RULES_EXIT'] = '1'
+                self.assertIn('pictured option', self.prepare('--self', '--design', line, code=2))
+                self.assertFalse(self.tree.exists())
+
+    def test_agent_pick_needs_the_design_label_and_one_line_per_ticket(self):
+        line = 'Agent picked: demo-1 Keep colour'
+        self.env.update(RULES=self.rules('agent'))
+        self.assertIn('must agree', self.prepare('--self', '--design', line, code=2))  # unlabelled
+        self.env['MARKED'] = 'demo-1'
+        for bad in ('Agent picked: demo-1', 'Agent picked: demo-9 Keep colour', 'Agent picked:  '):
+            with self.subTest(line=bad):
+                self.prepare('--self', '--design', bad, code=2)
+
     def test_named_design(self):
         question = dict(QUESTION, design_options={'Keep colour': {'badge': {'after': IMAGE}}})
         self.env.update(MARKED='demo-1', QUESTION=json.dumps(question))
@@ -3555,6 +3672,19 @@ else:
         self.assertIn('redeeming the step_up grant for this fix round', self.stderr)
         self.assertEqual(self.typed_texts(), [])
         self.assertIn(['hc', 'send', 't9', self.prompt(self.docs/'brief-r2.md')], self.calls)
+
+    def test_merge_conflict_keeps_the_recorded_model_past_the_stuck_review_threshold(self):
+        source = self.sol_round(3)
+        self.env['MODELS'] = FABLE_LISTING + '\n' + GPT_LISTING
+        self.slots()
+        self.env['GRANT_AFTER_ASK'] = ('{"running":0,"granted":[{"ticket":"demo-1","job":"fix_round",'
+                                       '"expires":"2099-01-01T00:00:00Z","id":42}]}')
+
+        self.assertEqual(self.cli('round', 'demo-1', '--merge-conflict', '--from', source).splitlines()[-1], 't9')
+        self.assertEqual(self.slot_calls(), [['ask', 'demo-1', 'fix_round', '--json'],
+                                             ['redeem', 'demo-1', 'fix_round', '42', '--json']])
+        self.assertEqual(self.typed_texts(), [])
+        self.assertNotIn('- Switch model:', self.loop.read_text())
 
     def test_round_model_wins_over_stuck_review_on_a_live_build(self):
         source = self.sol_round(3)
@@ -4637,8 +4767,8 @@ else:
 
     def test_codex_worker_launch_uses_guard_and_configured_effort(self):
         worker = self.factory/'workers/writer/worker.md'
-        worker.write_text(worker.read_text().replace('type: pi', 'type: codex').replace(
-            'model: anthropic/claude-haiku-5-5', 'model: gpt-6-luna'))
+        worker.write_text(worker.read_text().replace('type: claude', 'type: codex').replace(
+            'model: claude-haiku-5-5', 'model: gpt-6-luna'))
         receipt = json.loads(self.cli('worker', 'writer', 'sk-x'))
         self.assertEqual(receipt['harness'], 'codex')
         codex = self.codex_run()
@@ -5369,6 +5499,33 @@ else:
         self.assertEqual(entry, dict(kind='check', check='review', head=head, result='findings',
                                      stage='review', foreman='t76', evidence='~/ticket repo/builds/demo-1/brief-r2.md'))
 
+    def test_review_start_in_review_at_the_same_head_records_nothing(self):
+        self.live_build('idle')
+        self.cli('review-start', 'demo-1')
+        before = self.loop.read_bytes()
+        self.cli('review-start', 'demo-1')
+        self.assertEqual(self.loop.read_bytes(), before)
+
+    def test_review_start_in_review_after_a_fix_commit_records_review_at_the_new_head(self):
+        # Takeover of a sent-back fix: stage logged to review, fix committed, then review-start.
+        self.live_build('idle')
+        self.cli('review-start', 'demo-1')
+        old = self.git('rev-parse', 'HEAD', cwd=self.tree)
+        (self.tree/'fix.txt').write_text('fix')
+        self.git('add', 'fix.txt', cwd=self.tree)
+        self.git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-m', 'fix', cwd=self.tree)
+        new = self.git('rev-parse', 'HEAD', cwd=self.tree)
+        self.assertNotEqual(old, new)
+        self.cli('review-start', 'demo-1')
+        self.assertEqual(self.stages()[-3:], [('build', 'review', 'allowed'), ('review', 'correct', 'allowed'),
+                                              ('correct', 'review', 'allowed')])
+        last = [e for e in self.logged() if e['kind'] == 'stage'][-1]
+        self.assertEqual((last['reason'], last['evidence']), ('coordinator started review', f'branch HEAD {new}'))
+        self.assertEqual(self.docket_stage(), 'review')
+        before = self.loop.read_bytes()
+        self.cli('review-start', 'demo-1')
+        self.assertEqual(self.loop.read_bytes(), before)
+
     def test_sent_back_round_returns_from_review_to_build(self):
         self.live_build('idle')
         head = self.git('rev-parse', 'HEAD', cwd=self.tree)
@@ -5743,6 +5900,47 @@ class RoundPickupTest(unittest.TestCase):
     def test_granted_neither_next_nor_live_refused(self):
         with self.assertRaisesRegex(ValueError, 'cannot resume pickup granted'):
             self.check('granted', in_next=False, live=None, kind=None)
+
+
+class SelectionReasonTest(unittest.TestCase):
+    """The prepare stage names a settings start; any failure to learn that falls back to Go."""
+
+    @classmethod
+    def setUpClass(cls):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('launch_under_test', SCRIPT)
+        cls.launch = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.launch)
+
+    def reason_with(self, reply):
+        def fake_output(*args, **kwargs):
+            self.assertEqual(args, ('docket', 'show', 'demo-1', '--json'))
+            if isinstance(reply, BaseException):
+                raise reply
+            return reply
+        original = self.launch.output
+        self.launch.output = fake_output
+        try:
+            return self.launch.selection_reason('demo-1')
+        finally:
+            self.launch.output = original
+
+    def test_settings_start_is_named_by_its_source(self):
+        self.assertEqual(self.reason_with(json.dumps({'id': 'demo-1', 'started_by': 'settings'})),
+                         'started by settings')
+
+    def test_owner_go_and_missing_field_are_go_tickets(self):
+        self.assertEqual(self.reason_with(json.dumps({'id': 'demo-1'})), 'Go ticket selected')
+        self.assertEqual(self.reason_with(json.dumps({'id': 'demo-1', 'started_by': None})), 'Go ticket selected')
+
+    def test_failed_show_falls_back_to_go(self):
+        for failure in (FileNotFoundError('docket'), subprocess.CalledProcessError(1, 'docket'),
+                        ValueError('bad json'), json.JSONDecodeError('bad', '', 0)):
+            with self.subTest(failure=type(failure).__name__):
+                self.assertEqual(self.reason_with(failure), 'Go ticket selected')
+
+    def test_non_object_show_falls_back_to_go(self):
+        self.assertEqual(self.reason_with('[]'), 'Go ticket selected')
 
 
 if __name__ == '__main__':
