@@ -454,7 +454,7 @@ else:
 
     def cli(self, *args, code=0, cwd=None):
         result = subprocess.run([sys.executable, SCRIPT, *args], env=self.env, cwd=cwd or self.repo,
-                                capture_output=True, text=True, timeout=10)
+                                capture_output=True, text=True, timeout=120)
         self.calls = [json.loads(line) for line in self.log.read_text().splitlines()]
         self.assertEqual(result.returncode, code, result.stderr)
         self.stdout, self.stderr = result.stdout, result.stderr

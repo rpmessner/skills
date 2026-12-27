@@ -2,7 +2,7 @@
 id: sk-04s.4
 title: "Let the agent pick a design when settings allow it"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: sk-04s
 blocked_by: ["docket-n0r.3"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-25
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-26
+close_reason: "Merged in PR 396"
+stage: "end"
 ---
 
 ## For you
