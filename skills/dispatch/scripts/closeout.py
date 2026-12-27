@@ -963,6 +963,7 @@ def check_publish(a):
     require_custom_steps(a)
     a.publish_start = a.head
     a.base_moves = 0
+    a.skipped_try_it = False
     a.owner_after_skip = True
     a.deletions = set()
     a.files = [a.report] if a.terminal else []
@@ -1317,6 +1318,7 @@ def carry_pass(a, tip):
 
 
 REVIEW_REQUIRED = 'no review recorded for this head; run review before publishing'
+TRY_IT_REQUIRED = 'try it is not skipped by settings for this ticket; run try it before publishing'
 TRY_IT_STALE = 'try-it was recorded at an earlier head and a base merge changed its paths; run try-it again before publishing'
 
 
@@ -1418,6 +1420,19 @@ def review_skip(ticket):
     return (setting, value, owner_needed) if not applies and value in loop_record.SKIP_VALUES else None
 
 
+def try_it_skip(ticket):
+    """(setting, value) when docket's settings skip try it for ticket; None when try it runs.
+
+    Try it has no older routing: without docket's answer it always runs.
+    """
+    rules = LAUNCH['stage_rules'](ticket)
+    if rules is None:
+        return None
+    stages, _ = rules
+    applies, setting, value = stages.get('try-it', (True, 'try_it', 'always'))
+    return (setting, value) if not applies and value in loop_record.SKIP_VALUES else None
+
+
 def visual_review_skip(ticket):
     """The review skip docket's settings give a visible change, as review_skip; None otherwise.
 
@@ -1431,8 +1446,9 @@ def visual_review_skip(ticket):
 def publish_skips_review(a):
     """True when publish goes on without review; a skip by settings is logged before the move.
 
-    A visible change skips review only by settings, and its try-it still runs: it may be at build,
-    try-it or publish. A non-visible change skips at build or publish, as before.
+    A visible change skips review only by settings. Its try it still runs unless docket also skips
+    it; with both skipped, publish comes straight from build. A non-visible change skips at build
+    or publish, as before.
     """
     entries = loop_record.parse_stage_log(document(a.ticket, 'loop').read_text())
     current = loop_record.current_stage(entries)
@@ -1448,6 +1464,23 @@ def publish_skips_review(a):
     if skip[0] and current != 'publish':  # A publish retry already logged the skip with its move.
         LAUNCH['factory_event'](a.ticket, 'skipped', skipped='review', setting=skip[0], value=skip[1],
                                 reason=loop_record.SKIP_REASON, evidence=f'docket repo rules {a.ticket}')
+    return True
+
+
+def publish_skips_try_it(a):
+    """True when a visible publish goes on without try it; a skip by settings is logged before the move."""
+    if not a.marked:
+        return False
+    entries = loop_record.parse_stage_log(document(a.ticket, 'loop').read_text())
+    current = loop_record.current_stage(entries)
+    # At review, try it is the next stage. At build, a review skip by settings also reaches here, and try it is skipped only when docket skips it.
+    if current != 'review' and not (current == 'build' and a.skipped_review):
+        return False  # Try it already ran, or a publish retry already logged the skip.
+    skip = try_it_skip(a.ticket)
+    if skip is None:
+        return False
+    LAUNCH['factory_event'](a.ticket, 'skipped', skipped='try-it', setting=skip[0], value=skip[1],
+                            reason=loop_record.SKIP_REASON, evidence=f'docket repo rules {a.ticket}')
     return True
 
 
@@ -1472,13 +1505,16 @@ def gates(a, *, record_path=None):
         if a.skipped_review:
             still = visual_review_skip if a.marked else review_skip
             require(still(a.ticket) is not None, REVIEW_REQUIRED)
+        if a.skipped_try_it:
+            require(try_it_skip(a.ticket) is not None, TRY_IT_REQUIRED)
         return  # The initial gates already logged publish.
     a.skipped_review = publish_skips_review(a)
+    a.skipped_try_it = publish_skips_try_it(a)
     LAUNCH['factory_step'](a.ticket, 'publish visible' if a.marked else 'publish',
-                           reason=('gates pass; publishing' if a.skipped_review
+                           reason=('gates pass; publishing' if a.skipped_review or a.skipped_try_it
                                    else 'review passed and the gates pass; publishing'),
                            evidence=f'head {a.head}', head=a.head, review=('pass', a.pr),
-                           skip_review=a.skipped_review)
+                           skip_review=a.skipped_review, skip_try_it=a.skipped_try_it)
 
 
 class GateFailure(ValueError):
