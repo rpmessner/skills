@@ -1,0 +1,6 @@
+check_gate sk-04s.12: ok
+failed at gates feat/sk-04s.12-approve-install: Command '('sh', '-ec', 'nice -n 19 python3 skills/dispatch/scripts/run_tests.py -s skills/dispatch/scripts')' returned non-zero exit status 1.
+log: ~/dev/utils/skills/builds/sk-04s.12/gate-fail-1.log
+ERROR: test_gate_timeout_sigkills_stubborn_group (test_closeout.CloseoutTest.test_gate_timeout_sigkills_stubborn_group)
+completed: check_gate
+remaining: gates
