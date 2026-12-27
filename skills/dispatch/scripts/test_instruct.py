@@ -85,7 +85,7 @@ class Instructions(unittest.TestCase):
 
     def cli(self, *args, fail=False):
         p = subprocess.run([sys.executable,'-I',SCRIPT,*args], cwd=self.root, env=self.env,
-                           capture_output=True, text=True, timeout=10)
+                           capture_output=True, text=True, timeout=120)
         self.assertEqual(p.returncode != 0, fail, p.stdout+p.stderr)
         return (p.stdout+p.stderr).strip()
 

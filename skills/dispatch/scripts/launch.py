@@ -361,6 +361,8 @@ NO_DESIGN = 'None: nothing a user sees changes.'
 SPECIFIED = 'Specified: the owner described the look'
 DESIGN_ROUND = 'Design round: mockups only'
 DESIGN_FORM = 'TICKET QUESTION PROPOSAL OPTION'
+AGENT_PICK_FORM = 'Agent picked: TICKET OPTION'
+AGENT_PICK_MARK = 'agent picked'  # approved[ticket] for an agent pick: not an owner quote, not a question record
 
 
 def design_error(reason):
@@ -379,6 +381,20 @@ def verified(line):
     if code or verdict.get('complete') is not True:
         design_error('incomplete verify-design result')
     return True
+
+
+def agent_may_pick(ticket):
+    """Does docket say the project lets the agent pick this ticket's design?
+
+    Only an explicit "agent" in `docket repo rules` counts. A docket without the command, an
+    unreadable project, a design step that does not apply or any failure means the owner picks.
+    """
+    try:
+        data = docket_query.query('repo', 'rules', ticket)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return False
+    answer = data.get('answer') if data else None
+    return isinstance(answer, dict) and answer.get('design_pick') == 'agent'
 
 
 def check_approval(lines, tickets, *, launching=False, records=True):
@@ -403,6 +419,14 @@ def check_approval(lines, tickets, *, launching=False, records=True):
     if not mockups and not (len(lines) == 1 and lines[0] in none):
         for index, line in enumerate(lines):
             if per_ticket and line in (SPECIFIED, *none):
+                continue
+            picked = re.fullmatch(r'Agent picked: ([\w.-]+) (\S(?:.*\S)?)', line)
+            if picked:
+                if picked[1] in requests or picked[1] not in tickets:
+                    design_error(f'expected "{AGENT_PICK_FORM}" for a ticket of this build, once')
+                if per_ticket and picked[1] != tickets[index]:
+                    raise ValueError('expected Design lines in ticket order')
+                requests[picked[1]] = None
                 continue
             match = re.fullmatch(r'([\w.-]+) ([\w][\w.-]*) ([0-9a-f]{64}) (\S(?:.*\S)?)', line)
             if not match or match[1] in requests or match[1] not in tickets or len(line.splitlines()) != 1:
@@ -432,6 +456,11 @@ def check_approval(lines, tickets, *, launching=False, records=True):
         if ('design' in labels) != (ticket in requests):
             design_error(f'{ticket}: design label and {DESIGN_FORM} must agree')
         if ticket not in requests:
+            continue
+        if requests[ticket] is None:
+            if not agent_may_pick(ticket):
+                design_error(f"{ticket}: docket does not say the agent may pick this design")
+            approved[ticket] = AGENT_PICK_MARK
             continue
         question, proposal, option = requests[ticket]
         if verified(f'{ticket} {question} {proposal} {option}'):
@@ -635,6 +664,10 @@ def available_model(ticket, requested, *, prefer=None, harness=None, retry_build
     return fallback.choose(ticket, fallback.catalog(harnesses), marks, requested, harness=harness, prefer=prefer)
 
 
+def valid_agy_spec(entry):
+    return isinstance(entry, str) and entry.startswith('agy:') and fallback.valid(entry)
+
+
 def launch_worker(name, ticket, round_number, packet, *, scratch):
     if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9.-]*', ticket) or round_number < 1:
         raise ValueError('worker requires a valid ticket and positive round')
@@ -672,7 +705,22 @@ def launch_worker(name, ticket, round_number, packet, *, scratch):
     if not fallback.valid(selected) or fallback.parse(selected) != (harness, model):
         raise ValueError(f'{name}: invalid {harness} model {model!r}')
     marks = fallback.limits()
-    if selected in marks:
+    own = fm['x-house'].get('fallback')
+    if own is not None:
+        # A worker that lists its own fallback (the runner's seven) never uses the factory's list,
+        # which carries Codex; sk-0kq.12. Only agy entries are accepted.
+        if (not isinstance(own, list) or not own
+                or any(not valid_agy_spec(entry) for entry in own)):
+            raise ValueError(f'{name}: x-house.fallback must be a list of agy:<model> entries')
+        if selected in marks:
+            listed = fallback.catalog(['agy'])
+            options = [entry for entry in own if entry in listed and entry not in marks]
+            if not options:
+                raise ValueError(f'{name}: {selected} and every agy fallback ({", ".join(own)}) are limited or '
+                                 f'unlisted; not falling back to another harness. Wait for a reset or ask Ryan')
+            selected = options[0]
+            harness, model = fallback.parse(selected)
+    elif selected in marks:
         rules = fallback.house()
         prefer = rules['complex_fallback'] if selected == rules['complex'] else None
         entries = rules['fallback'] + ([prefer] if prefer else [])
@@ -729,6 +777,8 @@ FACTORY_STEPS = {
     ('review-start', 'publish'): ('review',),
     ('review-start', 'merge-approval'): ('review',),
     ('review-start', 'integrate'): ('review',),
+    # Already in review with the branch head moved (a sent-back fix): close that review, then start it at the new head.
+    ('review-start', 'review'): ('correct', 'review'),
     ('after-pick round', 'design'): ('build',),
     # The coordinator reviews a report before it sends findings, so a round closes that review.
     ('round', 'build'): ('review', 'correct'),
@@ -2069,7 +2119,8 @@ def stopped_step_up_grant(ticket, fields, raw_fields, head, capacity):
     return grant
 
 
-def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=None, permit=None):
+def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=None, permit=None,
+          merge_conflict=False):
     event = 'restart' if restart else 'start'
     with ExitStack() as build, ExitStack() as registration:
         registration.enter_context(ask.git_lock())
@@ -2159,7 +2210,8 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
                 selected = available_model(ticket, recorded_spec, retry_builder=True)
                 if selected != recorded_spec:
                     print(f'launch: restart: {recorded_spec} is limited; using {selected}', file=sys.stderr)
-        stuck = resuming and model is None and int(fields['Fix rounds']) > house['stuck_after']
+        automatic_round_model = resuming and model is None and not merge_conflict
+        stuck = automatic_round_model and int(fields['Fix rounds']) > house['stuck_after']
         fable_step = False
         if stuck:
             fable = fallback.newest_fable(fallback.fable_models(house['fable_query']), house['fable_query'])
@@ -2175,7 +2227,7 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
                 action = 'stays on' if selected == recorded_spec else 'uses fallback'
                 print(f'launch: stuck-review target {fable} is limited; round {action} {selected}', file=sys.stderr)
         # Step-up: a build on the cheaper tier moves up on its second fix round instead of spending more there.
-        step_up = (resuming and model is None and not stuck and recorded_spec == house['step_from']
+        step_up = (automatic_round_model and not stuck and recorded_spec == house['step_from']
                    and int(fields['Fix rounds']) >= house['step_at'])
         if step_up and house['step_to'] in fallback.limits():
             print(f'launch: step-up target {house["step_to"]} is limited; round stays on {selected}', file=sys.stderr)
@@ -3145,12 +3197,27 @@ def launch_error(record, exc):
     return 1
 
 
+def _review_head(entries):
+    """The branch head the current review stage was started or recorded at, if the log says."""
+    for entry in reversed(entries):
+        if entry.get('kind') == 'check' and entry.get('check') == 'review':
+            return entry.get('head')
+        if entry.get('kind') != 'stage':
+            continue
+        if entry['to'] != 'review':
+            return None
+        match = re.fullmatch(r'branch HEAD ([0-9a-f]{40})', entry.get('evidence', ''))
+        return entry.get('head') or (match[1] if match else None)
+    return None
+
+
 def review_start(ticket):
     loop = document(ticket, 'loop')
     text = loop.read_text()
-    current = loop_record.current_stage(loop_record.parse_stage_log(text))
-    if current in (None, 'review'):
-        return  # Legacy build with no stage log, or review already started.
+    entries = loop_record.parse_stage_log(text)
+    current = loop_record.current_stage(entries)
+    if current is None:
+        return  # Legacy build with no stage log.
     if not _steps_after('review-start', current):
         raise ValueError(f'{ticket}: cannot start review from {current}')
     fields = loop_record.read(ticket, text)
@@ -3159,8 +3226,20 @@ def review_start(ticket):
     if not tree.is_dir() or tree.resolve() != tree:
         raise ValueError(f'inspect missing or invalid worktree: {tree}')
     head = check_tree(tree, fields['Branch'])
+    if current == 'review' and head == _review_head(entries):
+        return  # Review already started at this head.
     factory_step(ticket, 'review-start', reason='coordinator started review', evidence=f'branch HEAD {head}',
                  head=head)
+
+
+def selection_reason(ticket):
+    # A settings start is never the owner's Go. If docket cannot say, the stage log keeps the Go wording.
+    try:
+        shown = json.loads(output('docket', 'show', ticket, '--json'))
+        started_by = shown.get('started_by')
+    except (OSError, subprocess.SubprocessError, ValueError, AttributeError):
+        started_by = None
+    return 'started by settings' if started_by == 'settings' else 'Go ticket selected'
 
 
 def prepare_build(args, permit, *, ranked_slots=False):
@@ -3172,7 +3251,8 @@ def prepare_build(args, permit, *, ranked_slots=False):
         factory_step(args.ticket, 'prepare research revision', reason='owner sent back the retired research build',
                      evidence=f'{sent_back}; {evidence}')
     else:
-        factory_step(args.ticket, 'prepare', reason='Go ticket selected; worktree, branch and loop record prepared',
+        selected = selection_reason(args.ticket)
+        factory_step(args.ticket, 'prepare', reason=f'{selected}; worktree, branch and loop record prepared',
                      evidence=evidence)
     if args.self:
         round_ = (args.design or [None])[0] in ('round', DESIGN_ROUND)
@@ -3348,8 +3428,11 @@ def main():
     round_cmd = commands.add_parser('round', help='prepare a fix round, or fill and start it with --from')
     round_cmd.add_argument('--from', dest='source', type=Path, help='findings under ## This round; other fills optional')
     round_cmd.add_argument('--sent-back', action='store_true', help='return to build instead of correcting review findings')
-    round_cmd.add_argument('--model', help='run this round on provider/model, agy:model, claude:model or codex:model; '
-                                           'wins over stuck-review and step-up for this round')
+    round_model = round_cmd.add_mutually_exclusive_group()
+    round_model.add_argument('--model', help='run this round on provider/model, agy:model, claude:model or codex:model; '
+                                             'wins over stuck-review and step-up for this round')
+    round_model.add_argument('--merge-conflict', action='store_true',
+                             help='keep the recorded model for a tip-merge conflict (requires --from)')
     fallback_cmd = commands.add_parser('fallback', help='switch a stopped Pi build on provider limit evidence')
     hold_limit_cmd = commands.add_parser('hold-limit', help='hold a ticket until a limited model resets')
     hold_limit_cmd.add_argument('ticket')
@@ -3414,6 +3497,8 @@ def main():
     elif args.command == 'review-start':
         return review_start(args.ticket)
     elif args.command == 'round':
+        if args.merge_conflict and not args.source:
+            raise ValueError('--merge-conflict requires --from')
         refuse_open_hold(args.ticket)
         if args.model is not None:
             # Refuse before the round is written: an explicit model is never silently swapped.
@@ -3451,7 +3536,7 @@ def main():
         # Log only once the round is committed. A refusal before that restores loop.md
         # byte for byte, which would drop the entry after the docket stage had moved.
         try:
-            code = start(args.ticket, model=args.model, round_guard=guard)
+            code = start(args.ticket, model=args.model, round_guard=guard, merge_conflict=args.merge_conflict)
         except BaseException as exc:
             if guard['committed']:
                 log_round()
@@ -3459,8 +3544,9 @@ def main():
             restore_round(args.ticket, original, brief)
             if isinstance(exc, ValueError):
                 sent_back = ' --sent-back' if args.sent_back else ''
+                conflict = ' --merge-conflict' if args.merge_conflict else ''
                 raise ValueError(f'{exc}; round rolled back, loop.md unchanged; when the cause clears, rerun: '
-                                 f'launch.py round {args.ticket}{sent_back} --from {args.source}') from exc
+                                 f'launch.py round {args.ticket}{sent_back}{conflict} --from {args.source}') from exc
             raise
         log_round()
         return code
