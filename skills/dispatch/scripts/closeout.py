@@ -2859,30 +2859,45 @@ def install(a):
 STEP_POINTS = ('before_pull_request', 'after_merge')
 
 
-def custom_steps(a, point):
-    """The project's steps at point that this build started with (custom-steps.json beside its loop).
-
-    Only a build whose launch recorded saved steps runs them. A build launched before the project
-    had settings has no record and runs no steps, even if a file is there."""
+def has_saved_steps(a):
     recorded = loop_record.fields(document(a.ticket, 'loop').read_text()).get('Custom steps') or ''
-    if not recorded.startswith('saved '):
-        return []
+    return recorded.startswith('saved ')
+
+
+def saved_steps(a):
     path = safe_path(Path.cwd(), a.pr.parent/'custom-steps.json')
-    if not path.exists():
-        return []  # require_custom_steps refuses this before any step would run.
     try:
         data = json.loads(path.read_text(encoding='utf-8'))
     except ValueError as error:
         raise ValueError(f'{path} is not JSON: {error}') from error
+    return read_steps(data, path)
+
+
+def read_steps(data, source):
     steps = data.get('custom_steps') if isinstance(data, dict) else None
-    require(isinstance(steps, list), f'{path} needs a custom_steps list')
+    require(isinstance(steps, list), f'{source} needs a custom_steps list')
     for step in steps:
         require(isinstance(step, dict) and step.get('point') in STEP_POINTS
                 and isinstance(step.get('name'), str) and step['name'].strip()
                 and isinstance(step.get('command'), str) and step['command'].strip()
                 and type(step.get('limit_seconds')) is int and step['limit_seconds'] > 0,
-                f'{path} has a custom step without name, point, command and a positive limit_seconds')
-    return [step for step in steps if step['point'] == point]
+                f'{source} has a custom step without name, point, command and a positive limit_seconds')
+    return steps
+
+
+def current_steps():
+    """Read current steps from docket in the ticket checkout; always keep the saved side on failure."""
+    args = ('docket', 'settings', 'show', '--json')
+    try:
+        raw = subprocess.check_output(args, stderr=subprocess.PIPE, timeout=10)
+        data = json.loads(raw)
+        require(isinstance(data, dict) and type(data.get('version')) is int and data['version'] == 1,
+                'unsupported settings answer')
+        require(data.get('unreadable') is None, 'docket reported unreadable settings')
+        return read_steps(data, ' '.join(args))
+    except (OSError, subprocess.SubprocessError, ValueError) as error:
+        print(f"warning: couldn't check current settings; using saved custom steps: {error}", file=sys.stderr)
+        return []
 
 
 def require_custom_steps(a):
@@ -2902,7 +2917,7 @@ def require_custom_steps(a):
         return
     require(path.exists(), f'{path} is missing although launch recorded "{recorded}"; '
             f'copy that rule copy\'s custom_steps into {path} as {{"custom_steps": [...]}}, then run this again')
-    custom_steps(a, 'before_pull_request')  # Raises with the file's name when it cannot be read.
+    saved_steps(a)  # Raises with the file's name when it cannot be read.
 
 
 def run_custom_step(step, cwd):
@@ -2924,9 +2939,14 @@ def run_custom_steps(a, point, cwd):
     """Run the build's steps at point in order; the first failure stops the command.
 
     Each step's outcome goes to steps-<point>.json; a failing step's output goes to a gate-fail log."""
-    steps = custom_steps(a, point)
+    if not has_saved_steps(a):
+        return False
+    steps = saved_steps(a)
+    names = {step['name'] for step in steps}
+    steps.extend(step for step in current_steps() if step['name'] not in names)
+    steps = [step for step in steps if step['point'] == point]
     if not steps:
-        return
+        return False
     record = safe_path(Path.cwd(), a.pr.parent/f'steps-{point}.json')
     done = []
     for step in steps:
@@ -2944,16 +2964,18 @@ def run_custom_steps(a, point, cwd):
         done.append(dict(name=step['name'], point=point, status='ok', time=started))
         save_record(record, dict(point=point, steps=done))
         print(f'custom step {label}: ok', flush=True)
+    return True
 
 
 def before_pull_request_steps(a):
-    run_custom_steps(a, 'before_pull_request', a.tree)
-    if custom_steps(a, 'before_pull_request'):
+    ran = run_custom_steps(a, 'before_pull_request', a.tree)
+    if ran:
         clean_tree(a.tree, a.branch)  # Like the gates: a step must not leave changes the pull request lacks.
+    return ran
 
 
 def after_merge_steps(a):
-    run_custom_steps(a, 'after_merge', CODE or Path.cwd())
+    return run_custom_steps(a, 'after_merge', CODE or Path.cwd())
 
 
 def check_regate(a):
@@ -3410,13 +3432,7 @@ def main():
         return 1
 
 
-def without_empty_steps(a, plan, index):
-    """Drop the project-step effects after index that this build has no steps for, so a project without steps sees the plan it always had.
-
-    Runs after the build is read (its first effect), since the steps file sits beside its pull request document."""
-    points = {before_pull_request_steps: 'before_pull_request', after_merge_steps: 'after_merge'}
-    start = index + 1
-    return plan[:start] + tuple(f for f in plan[start:] if f not in points or custom_steps(a, points[f]))
+PROJECT_STEP_EFFECTS = (before_pull_request_steps, after_merge_steps)
 
 
 def execute(a):
@@ -3441,6 +3457,12 @@ def execute(a):
                 checkout_phase = a.locks.enter_context(ExitStack())
                 checkout_phase.enter_context(git_phase(a))
             detail = effect(a)
+            if effect in PROJECT_STEP_EFFECTS and not detail:
+                plan = plan[:index] + plan[index + 1:]
+                index, effect = step(plan, index - 1, True)
+                continue
+            if effect in (check_publish, check_install) and not has_saved_steps(a):
+                plan = tuple(f for f in plan if f not in PROJECT_STEP_EFFECTS)
             if effect is check_records and a.list:
                 print(*a.files, a.counts, sep='\n')
                 return 0
@@ -3496,7 +3518,6 @@ def execute(a):
             for label, steps in [('completed', plan[:index]), ('remaining', plan[index:])]:
                 print(label + ':', ', '.join(f.__name__ for f in steps) or 'none', file=sys.stderr)
             return 2 if state == 'refused' else 1
-        plan = without_empty_steps(a, plan, index)
         index, effect = step(plan, index, True)
     return 0
 
