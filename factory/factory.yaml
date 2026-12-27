@@ -39,7 +39,7 @@ blueprint:
         - stage: design
           when: Ticket carries a visible change needing a design round before build.
         - stage: build
-          when: No visible change, or visual change is already approved or specified.
+          when: No visible change, visual change is already approved or specified, or design is skipped by settings (docket repo rules, stage design applies false with value never or risky).
 
     design:
       worker: builder
@@ -66,9 +66,11 @@ blueprint:
       prompt: Implement the briefed slice using tdd, verify-before-claiming, and code-review, record the required gates, and send the report to the coordinator.
       to:
         - stage: publish
-          when: Docket review routing returns needs_review false for a non-visible build and the publish gates pass.
+          when: Docket review routing returns needs_review false for a non-visible build and the publish gates pass, or a visible build whose review and try-it are both skipped by settings and the publish gates pass.
         - stage: review
           when: Review is required, routing is unknown, the change is visible, or findings send the build back.
+        - stage: try-it
+          when: The change is visible, docket's settings skip its review, and try-it applies (not skipped by settings), so the trial runs before publish. A visible build whose review and try-it are both skipped goes to publish instead (first entry above).
 
     review:
       worker: coordinator
@@ -82,9 +84,9 @@ blueprint:
         - stage: build
           when: Sent back due to failed checks or conflicts with base.
         - stage: try-it
-          when: Review passes and the ticket has a user-visible change.
+          when: Review passes, the ticket has a user-visible change, and try-it applies (not skipped by settings).
         - stage: publish
-          when: Review passes and the ticket has no user-visible change.
+          when: Review passes and the ticket has no user-visible change, or its try-it is skipped by settings (docket repo rules, stage try-it applies false with value never or risky).
         - stage: prepare
           when: The owner sends back the research results after the earlier build's resources were retired.
           x-house:
@@ -204,6 +206,12 @@ x-runner:
     asked: return_to
     held: return_to
   # Lists in from/event mean alternatives; a list in guard means all must pass.
+  # Review and try-it guards read docket's repo rules (`docket repo rules <ticket> --json`, answer.stages[]:
+  # applies, why.setting, why.value). Missing or failing answers fail closed: review runs and try it runs.
+  #   review_skipped: stage review applies false with value never or risky.
+  #   review_in_effect: not review_skipped.
+  #   try_it_skipped: stage try-it applies false with value never or risky.
+  #   try_it_applies: not try_it_skipped.
   rows:
     # 1: launch_prepare traverses both start -> select and select -> prepare.
     - from: waiting
@@ -236,7 +244,17 @@ x-runner:
       guard:
         - clear
         - visible_and_not_picked
+        - design_applies
       to: designing
+      effects: []
+    - from: launching
+      event: started
+      source: runner
+      guard:
+        - clear
+        - visible_and_not_picked
+        - design_skipped
+      to: building
       effects: []
     - from: designing
       event: images # build message
@@ -305,7 +323,9 @@ x-runner:
     - from: building
       event: reported # build message and report file
       source: world
-      guard: review_required_or_visible
+      guard:
+        - review_in_effect
+        - review_required_or_visible
       to: reviewing
       effects:
         - log_review
@@ -317,6 +337,29 @@ x-runner:
       to: writing_pr
       effects:
         - start_pr_writer # publish logs the stage only after gates pass.
+    # Visible build, review skipped by settings: try-it runs unless its setting skips it too.
+    - from: building
+      event: reported
+      source: world
+      guard:
+        - review_skipped
+        - visible
+        - try_it_applies
+      to: trying
+      effects:
+        - log_try_it
+        - start_presenter
+    # Visible build, review and try-it both skipped by settings: straight to the pull request.
+    - from: building
+      event: reported # visible build; review and try-it both skipped by settings
+      source: agent
+      guard:
+        - review_skipped
+        - visible
+        - try_it_skipped
+      to: writing_pr
+      effects:
+        - start_pr_writer
     # A question and its answers stay in the interrupted stage.
     - from:
         - designing
@@ -342,11 +385,23 @@ x-runner:
     - from: reviewing
       event: verdict_pass
       source: agent
-      guard: visible
+      guard:
+        - visible
+        - try_it_applies
       to: trying
       effects:
         - log_try_it
         - start_presenter
+    - from: reviewing
+      event: verdict_pass
+      source: agent
+      guard:
+        - visible
+        - try_it_skipped
+      to: writing_pr
+      effects:
+        - log_publish
+        - start_pr_writer
     - from: reviewing
       event: verdict_pass
       source: agent
