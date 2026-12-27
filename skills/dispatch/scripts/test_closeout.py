@@ -759,6 +759,76 @@ class CloseoutTest(unittest.TestCase):
         self.publish()
         self.assertEqual(self.git(self.remote, 'rev-parse', 'pr-assets^'), tip)
 
+    def race_picture_pushes(self, moves, *, known_tips=False):
+        racer = self.root/'racer'
+        self.git(self.root, 'clone', '-q', self.remote, racer)
+        self.git(racer, 'config', 'user.name', 'racer')
+        self.git(racer, 'config', 'user.email', 'racer@example.org')
+        self.git(racer, 'switch', '-q', '--orphan', 'pr-assets')
+        folder = racer/'x-0/badge'
+        folder.mkdir(parents=True)
+        pins = []
+        for i in range(moves + 1):
+            (folder/f'{i}.png').write_bytes(b'\x89PNG\r\n\x1a\n' + str(i).encode())
+            self.git(racer, 'add', '.')
+            self.git(racer, 'commit', '-qm', f'other pictures {i}')
+            pins.append(self.git(racer, 'rev-parse', 'HEAD'))
+        self.git(racer, 'push', '-q', 'origin', f'{pins[0]}:refs/heads/pr-assets')
+        if known_tips:
+            self.git(self.repo, 'fetch', '-q', racer, 'pr-assets')
+        (self.root/'racing-pins').write_text('\n'.join(pins[1:]))
+        wrapper = self.root/'git'
+        wrapper.write_text(f'#!{sys.executable}\n' + '''import os, subprocess, sys
+from pathlib import Path
+root = Path.home()
+args = sys.argv[1:]
+if args[0] == 'push' and args[-1].endswith(':refs/heads/pr-assets'):
+    attempts = root/'picture-pushes'
+    index = len(attempts.read_text().splitlines()) if attempts.exists() else 0
+    with attempts.open('a') as log:
+        print(args[-1].split(':')[0], file=log)
+    pins = (root/'racing-pins').read_text().splitlines()
+    if index < len(pins):
+        subprocess.run(['/usr/bin/git', '-C', root/'racer', 'push', '-q', 'origin',
+                        pins[index] + ':refs/heads/pr-assets'], check=True)
+os.execv('/usr/bin/git', ['git', *args])
+''')
+        wrapper.chmod(0o755)
+        return pins[-1]
+
+    def test_picture_publish_retries_and_posts_the_landed_pin(self):
+        self.pictures()
+        other = self.race_picture_pushes(1)
+        self.env['CHECK_BODY'] = '{"version":1,"complete":true,"gaps":[]}'
+
+        self.assertIn(URL, self.publish())
+
+        pin = self.git(self.remote, 'rev-parse', 'pr-assets')
+        self.assertEqual(self.git(self.remote, 'rev-parse', f'{pin}^'), other)
+        self.assertEqual(self.git(self.remote, 'ls-tree', '-r', '--name-only', pin).splitlines(), [
+            'x-0/badge/0.png', 'x-0/badge/1.png', 'x-1/badge/after.png', 'x-1/badge/before.png',
+            'x-1/badge/detail.png', 'x-1/text/after.png'])
+        stale, retried = (self.root/'picture-pushes').read_text().splitlines()
+        self.assertEqual(retried, pin)
+        self.assertNotEqual(stale, pin)
+        body = (self.root/'body').read_text()
+        self.assertIn(f'https://github.com/test/demo/blob/{pin}/x-1/badge/after.png?raw=true', body)
+        self.assertNotIn(stale, body)
+        self.assertEqual((self.root/'checked').read_text().split('\n', 1)[1], body)
+
+    def test_picture_publish_refuses_a_retried_body_that_fails_recheck(self):
+        self.pictures()
+        self.race_picture_pushes(1)
+        self.env['CHECK_BODY'] = '{"version":1,"complete":false,"gaps":[{"reason":"invalid evidence"}]}'
+
+        out = self.publish(code=1)
+
+        self.assertIn('docket pull check-body: invalid evidence', out)
+        pin = self.git(self.remote, 'rev-parse', 'pr-assets')
+        self.assertIn(f'/blob/{pin}/x-1/badge/after.png?raw=true', (self.root/'checked').read_text())
+        self.assertFalse(self.git(self.remote, 'branch', '--list', 'feat/demo'))
+        self.assertNotIn('gh pr create', self.calls.read_text())
+
     def test_design_publish_merges_work_and_adds_documents_once(self):
         base = self.work_branch()
         (self.tree/'code').write_text('new')
@@ -1499,6 +1569,54 @@ class CloseoutTest(unittest.TestCase):
         self.assertEqual(data, b'\x89PNG\r\n\x1a\nplan')
         self.assertEqual(self.git(self.remote, 'ls-tree', '-r', '--name-only', pin), 'x-1/badge/plan.png')
         self.assertFalse(self.git(self.remote, 'branch', '--list', 'feat/demo'))
+
+    def test_design_images_prints_the_retried_pin(self):
+        self.mockups()
+        self.report.write_text('Draft report\n')
+        args = self.design_image_args()
+        other = self.race_picture_pushes(1)
+
+        out = self.cli(*args)
+
+        pin = self.git(self.remote, 'rev-parse', 'pr-assets')
+        self.assertEqual(self.git(self.remote, 'rev-parse', f'{pin}^'), other)
+        self.assertEqual(self.git(self.remote, 'ls-tree', '-r', '--name-only', pin).splitlines(),
+                         ['x-0/badge/0.png', 'x-0/badge/1.png', 'x-1/badge/plan.png'])
+        stale, retried = (self.root/'picture-pushes').read_text().splitlines()
+        self.assertEqual(retried, pin)
+        self.assertNotEqual(stale, pin)
+        self.assertEqual([line for line in out.splitlines() if line.startswith('Image:')],
+                         [f'Image: https://github.com/test/demo/blob/{pin}/x-1/badge/plan.png?raw=true'])
+
+    def test_design_images_stops_after_two_consecutive_rejections(self):
+        self.mockups()
+        self.report.write_text('Draft report\n')
+        args = self.design_image_args()
+        other = self.race_picture_pushes(2, known_tips=True)
+
+        out = self.cli(*args, code=1)
+
+        self.assertIn('failed at publish_design_images', out)
+        self.assertIn('refs/heads/pr-assets\t[rejected] (non-fast-forward)', out)
+        self.assertEqual(len((self.root/'picture-pushes').read_text().splitlines()), 2)
+        self.assertEqual(self.git(self.remote, 'rev-parse', 'pr-assets'), other)
+        self.assertNotIn('Image:', out)
+
+    def test_design_images_does_not_retry_a_remote_hook_rejection(self):
+        self.mockups()
+        self.report.write_text('Draft report\n')
+        args = self.design_image_args()
+        other = self.race_picture_pushes(0)
+        hook = self.remote/'hooks/pre-receive'
+        hook.write_text('#!/bin/sh\necho "fetch first" >&2\nexit 1\n')
+        hook.chmod(0o755)
+
+        out = self.cli(*args, code=1)
+
+        self.assertIn('[remote rejected] (pre-receive hook declined)', out)
+        self.assertEqual(len((self.root/'picture-pushes').read_text().splitlines()), 1)
+        self.assertEqual(self.git(self.remote, 'rev-parse', 'pr-assets'), other)
+        self.assertNotIn('Image:', out)
 
     def test_design_images_refuses_unlabelled_live_build(self):
         args = self.start_nonvisual_for_design_images()
