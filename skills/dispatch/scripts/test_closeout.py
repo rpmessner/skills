@@ -55,7 +55,8 @@ if tool == 'docket' and args[:1] == ['slot']:
         print(' '.join(args), file=calls)
     if args == ['slot', '--help']:
         sys.exit(0 if os.getenv('SLOT') else 2)
-    if args[:3] == ['slot', 'ask', 'x-1'] and args[3:] in (['fix_round', '--json'], ['after_pick', '--json']):
+    if (args[:3] == ['slot', 'ask', 'x-1'] and len(args) == 5 and args[4] == '--json'
+            and args[3] in ('fix_round', 'after_pick', 'step_up')):
         reply = os.environ['SLOT_REPLY']
         (root/'finishing-ask').write_text(json.dumps(dict(ticket=args[2], job=args[3],
                                                        state=json.loads(reply)['state'])))
@@ -3433,20 +3434,23 @@ fi
         self.assertEqual(self.tip, self.git(self.tree, 'rev-parse', 'HEAD'))
         self.assertEqual(receipt, json.loads(self.receipt.read_text()))
 
-    def prepare_tip_merge_round(self, *, conflict):
+    def prepare_tip_merge_round(self, *, conflict, model=None, fix_rounds=0):
         self.use_real_documents()
-        brief = Path(self.prepare())
+        brief = Path(self.prepare('--model', model) if model else self.prepare())
         brief.write_text(re.sub(r'<<FILL: (.*?)>>', 'Verified fixture.', brief.read_text())
                          .replace('## Design\nVerified fixture.', NONVISUAL.rstrip()))
         self.launch('start', 'x-1')
+        if fix_rounds:
+            loop = self.docs/'loop.md'
+            loop.write_text(loop.read_text().replace('- Fix rounds: 0\n', f'- Fix rounds: {fix_rounds}\n'))
         self.report.write_text('tested before the base moved')
         self.advance_base(conflict=conflict, review=True)
         self.terms.write_text('[]')  # The original build has ended; round must restart it.
         self.env.update(SLOT='1', SLOT_JOB='fix_round', SLOT_REPLY='{"state":"granted"}')
 
-    def assert_tip_merge_sent_round_without_pushing(self, out):
+    def assert_tip_merge_sent_round_without_pushing(self, out, *, job='fix_round'):
         self.assertIn('Sent a fix round to x-1', out)
-        self.assertIn('slot ask x-1 fix_round --json', (self.root/'slot-calls').read_text().splitlines())
+        self.assertIn(f'slot ask x-1 {job} --json', (self.root/'slot-calls').read_text().splitlines())
         self.assertTrue(json.loads(self.terms.read_text()))
         self.assertEqual(self.tip, self.git(self.remote, 'rev-parse', 'feat/demo'))
         self.assertEqual(self.tip, self.git(self.tree, 'rev-parse', 'HEAD'))
@@ -3460,6 +3464,23 @@ fi
         self.tip_merge_view('DIRTY')
         out = self.cli('tip-merge', 'x-1', code=1)
         self.assertIn('CONFLICT (content): Merge conflict in code', self.assert_tip_merge_sent_round_without_pushing(out))
+
+    def test_tip_merge_conflict_keeps_sol_on_the_second_fix_round(self):
+        self.prepare_tip_merge_round(conflict=True, model='openai-codex/gpt-6.2-sol', fix_rounds=1)
+        self.tip_merge_view('DIRTY')
+        (self.root/'slot-calls').write_text('')
+
+        out = self.cli('tip-merge', 'x-1', code=1)
+
+        self.assertIn('CONFLICT (content): Merge conflict in code', self.assert_tip_merge_sent_round_without_pushing(out))
+        slot_calls = (self.root/'slot-calls').read_text()
+        self.assertNotIn('step_up', slot_calls)
+        loop = (self.docs/'loop.md').read_text()
+        self.assertIn('- Fix rounds: 2\n', loop)
+        self.assertIn('- Model: openai-codex/gpt-6.2-sol\n', loop)
+        self.assertNotIn('- Switch model:', loop)
+        run = [line for line in self.calls.read_text().splitlines() if line.startswith('hc run ')][-1]
+        self.assertIn('pi --model openai-codex/gpt-6.2-sol ', run)
 
     def test_tip_merge_hook_refusal_does_not_send_a_fix_round(self):
         self.prepare_tip_merge_round(conflict=False)
@@ -3479,7 +3500,8 @@ fi
         self.assertEqual(self.worktrees, self.git(self.repo, 'worktree', 'list', '--porcelain'))
 
     def test_tip_merge_failing_gate_aborts_and_sends_the_log(self):
-        self.prepare_tip_merge_round(conflict=False)
+        self.prepare_tip_merge_round(conflict=False, model='openai-codex/gpt-6.2-sol', fix_rounds=1)
+        self.env['SLOT_JOB'] = 'step_up'
         self.tip_merge_view('BEHIND', [dict(status='COMPLETED', conclusion='FAILURE')])
         receipt = json.loads(self.receipt.read_text())
         receipt['gates'].append(dict(command='touch dirt; echo broken >&2; exit 7', exit=0,
@@ -3487,7 +3509,8 @@ fi
         self.receipt.write_text(json.dumps(receipt))
         out = self.cli('tip-merge', 'x-1', code=1)
         log = self.docs/'gate-fail-1.log'
-        self.assertIn(str(log), self.assert_tip_merge_sent_round_without_pushing(out))
+        self.assertIn(str(log), self.assert_tip_merge_sent_round_without_pushing(out, job='step_up'))
+        self.assertIn('- Switch model: openai-codex/gpt-6.3-astra\n', (self.docs/'loop.md').read_text())
         self.assertIn('stderr:\nbroken', log.read_text())
         self.assertEqual(self.tip, json.loads(self.receipt.read_text())['tip'])
 

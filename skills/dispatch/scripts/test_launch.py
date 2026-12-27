@@ -3731,6 +3731,19 @@ else:
         self.assertEqual(self.typed_texts(), [])
         self.assertIn(['hc', 'send', 't9', self.prompt(self.docs/'brief-r2.md')], self.calls)
 
+    def test_merge_conflict_keeps_the_recorded_model_past_the_stuck_review_threshold(self):
+        source = self.sol_round(3)
+        self.env['MODELS'] = FABLE_LISTING + '\n' + GPT_LISTING
+        self.slots()
+        self.env['GRANT_AFTER_ASK'] = ('{"running":0,"granted":[{"ticket":"demo-1","job":"fix_round",'
+                                       '"expires":"2099-01-01T00:00:00Z","id":42}]}')
+
+        self.assertEqual(self.cli('round', 'demo-1', '--merge-conflict', '--from', source).splitlines()[-1], 't9')
+        self.assertEqual(self.slot_calls(), [['ask', 'demo-1', 'fix_round', '--json'],
+                                             ['redeem', 'demo-1', 'fix_round', '42', '--json']])
+        self.assertEqual(self.typed_texts(), [])
+        self.assertNotIn('- Switch model:', self.loop.read_text())
+
     def test_round_model_wins_over_stuck_review_on_a_live_build(self):
         source = self.sol_round(3)
         self.env['MODELS'] = FABLE_LISTING + '\n' + GPT_LISTING
