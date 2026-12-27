@@ -39,3 +39,6 @@ Medium: factory edges, foreman's model and mutants.
 
 ## Visual change
 No
+
+## Notes
+- 2026-12-27 user: Foreman notes for the merge notice to t807 (from report-r3): Runner.tla PublishOnlyReviewedHead lets visible builds publish without a review head only when review_skipped holds, and build→writing_pr is the only visible path from build. VisibleTriedBeforePublish accepts tried = head or tryItSkipped. VisibleDesignFirst accepts picked or designSkipped. The visible_skips_try_it mutant still applies.
