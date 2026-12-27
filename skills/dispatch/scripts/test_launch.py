@@ -5889,5 +5889,46 @@ class RoundPickupTest(unittest.TestCase):
             self.check('granted', in_next=False, live=None, kind=None)
 
 
+class SelectionReasonTest(unittest.TestCase):
+    """The prepare stage names a settings start; any failure to learn that falls back to Go."""
+
+    @classmethod
+    def setUpClass(cls):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('launch_under_test', SCRIPT)
+        cls.launch = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.launch)
+
+    def reason_with(self, reply):
+        def fake_output(*args, **kwargs):
+            self.assertEqual(args, ('docket', 'show', 'demo-1', '--json'))
+            if isinstance(reply, BaseException):
+                raise reply
+            return reply
+        original = self.launch.output
+        self.launch.output = fake_output
+        try:
+            return self.launch.selection_reason('demo-1')
+        finally:
+            self.launch.output = original
+
+    def test_settings_start_is_named_by_its_source(self):
+        self.assertEqual(self.reason_with(json.dumps({'id': 'demo-1', 'started_by': 'settings'})),
+                         'started by settings')
+
+    def test_owner_go_and_missing_field_are_go_tickets(self):
+        self.assertEqual(self.reason_with(json.dumps({'id': 'demo-1'})), 'Go ticket selected')
+        self.assertEqual(self.reason_with(json.dumps({'id': 'demo-1', 'started_by': None})), 'Go ticket selected')
+
+    def test_failed_show_falls_back_to_go(self):
+        for failure in (FileNotFoundError('docket'), subprocess.CalledProcessError(1, 'docket'),
+                        ValueError('bad json'), json.JSONDecodeError('bad', '', 0)):
+            with self.subTest(failure=type(failure).__name__):
+                self.assertEqual(self.reason_with(failure), 'Go ticket selected')
+
+    def test_non_object_show_falls_back_to_go(self):
+        self.assertEqual(self.reason_with('[]'), 'Go ticket selected')
+
+
 if __name__ == '__main__':
     unittest.main()

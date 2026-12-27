@@ -3225,6 +3225,16 @@ def review_start(ticket):
                  head=head)
 
 
+def selection_reason(ticket):
+    # A settings start is never the owner's Go. If docket cannot say, the stage log keeps the Go wording.
+    try:
+        shown = json.loads(output('docket', 'show', ticket, '--json'))
+        started_by = shown.get('started_by')
+    except (OSError, subprocess.SubprocessError, ValueError, AttributeError):
+        started_by = None
+    return 'started by settings' if started_by == 'settings' else 'Go ticket selected'
+
+
 def prepare_build(args, permit, *, ranked_slots=False):
     with SYNC['locked_project']() as project:
         picked = prepare_slot(args, permit) if ranked_slots else False
@@ -3234,7 +3244,8 @@ def prepare_build(args, permit, *, ranked_slots=False):
         factory_step(args.ticket, 'prepare research revision', reason='owner sent back the retired research build',
                      evidence=f'{sent_back}; {evidence}')
     else:
-        factory_step(args.ticket, 'prepare', reason='Go ticket selected; worktree, branch and loop record prepared',
+        selected = selection_reason(args.ticket)
+        factory_step(args.ticket, 'prepare', reason=f'{selected}; worktree, branch and loop record prepared',
                      evidence=evidence)
     if args.self:
         round_ = (args.design or [None])[0] in ('round', DESIGN_ROUND)
