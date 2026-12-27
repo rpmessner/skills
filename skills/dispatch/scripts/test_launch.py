@@ -424,7 +424,7 @@ elif name == 'docket' and args[:2] == ['settings', 'rule-copy']:
     elif mode == 'fail':
         sys.exit('error: boom')
     else:
-        path = '/data/docket/rule-copies/demo/' + args[2] + '.json'
+        path = os.getenv('RULE_COPY_FILE') or '/data/docket/rule-copies/demo/' + args[2] + '.json'
         print(json.dumps(dict(
             saved=dict(ticket=args[2], saved=True, existing=False, source='saved', settings_version=3, path=path),
             existing=dict(ticket=args[2], saved=False, existing=True, source='saved', settings_version=3, path=path),
@@ -678,6 +678,64 @@ else:
         self.cli('round', 'demo-1')
         self.assertEqual(re.findall(r'^- Rule copy: (.+)$', self.loop.read_text(), re.M), [before])
         self.assertNotIn(['docket', 'settings', 'rule-copy', 'demo-1', '--json'], self.calls)
+
+    def test_prepare_saves_the_rule_copy_custom_steps_beside_the_loop(self):
+        copy = self.root/'rule-copy.json'
+        step = dict(name='lint', point='before_pull_request', command='echo lint', limit_seconds=30)
+        copy.write_text(json.dumps(dict(custom_steps=[step])))
+        self.env.update(RULE_COPY='saved', RULE_COPY_FILE=str(copy))
+        self.prepare()
+        self.assertEqual(json.loads((self.docs/'custom-steps.json').read_text()), dict(custom_steps=[step]))
+        self.assertIn('- Custom steps: saved 1\n', self.loop.read_text())
+
+    def test_round_that_first_gets_the_rule_copy_records_the_steps_it_saved(self):
+        copy = self.root/'rule-copy.json'
+        step = dict(name='lint', point='before_pull_request', command='echo lint', limit_seconds=30)
+        copy.write_text(json.dumps(dict(custom_steps=[step])))
+        self.env.update(RULE_COPY='saved', RULE_COPY_FILE=str(copy))
+        self.park()
+        self.loop.write_text(re.sub(r'^- (Rule copy|Custom steps): .*\n', '', self.loop.read_text(), flags=re.M))
+        (self.docs/'custom-steps.json').unlink()
+        self.env.update(ADDRESS='t9', LIVE='idle', RULE_COPY='saved',
+                        TERMINALS=json.dumps([dict(address='t9', name='demo-1-build', state='live', cwd=str(self.tree))]),
+                        READY='[{"id":"demo-1","pickup":"turn_ended"}]',
+                        STALLED='{"tickets":[{"id":"demo-1","accounted":{"kind":"turn_ended","terminal":"t9"}}]}',
+                        CAPACITY='{"running":1,"next":[],"remaining":0,"status":"limit reached"}')
+        self.log.write_text('')
+        self.cli('round', 'demo-1')
+        self.assertIn('- Custom steps: saved 1\n', self.loop.read_text())
+        self.assertEqual(json.loads((self.docs/'custom-steps.json').read_text()), dict(custom_steps=[step]))
+
+    def test_unreadable_rule_copy_is_recorded_and_saves_no_custom_steps(self):
+        copy = self.root/'rule-copy.json'
+        copy.write_text('not json')
+        self.env.update(RULE_COPY='saved', RULE_COPY_FILE=str(copy))
+        self.prepare()
+        self.assertIn('- Custom steps: unreadable (cannot read the rule copy: JSONDecodeError)\n',
+                      self.loop.read_text())
+        self.assertIn('- Rule copy: saved settings version 3 ', self.loop.read_text())
+        self.assertFalse((self.docs/'custom-steps.json').exists())
+
+    def test_build_without_a_copy_saves_no_custom_steps(self):
+        self.env['RULE_COPY'] = 'none'
+        self.prepare()
+        self.assertFalse((self.docs/'custom-steps.json').exists())
+
+    def test_round_keeps_the_custom_steps_a_build_started_with(self):
+        copy = self.root/'rule-copy.json'
+        first = dict(name='lint', point='before_pull_request', command='echo first', limit_seconds=30)
+        changed = dict(first, command='echo changed')
+        copy.write_text(json.dumps(dict(custom_steps=[first])))
+        self.env.update(RULE_COPY='saved', RULE_COPY_FILE=str(copy))
+        self.park()
+        copy.write_text(json.dumps(dict(custom_steps=[changed])))
+        self.env.update(ADDRESS='t9', LIVE='idle', RULE_COPY='existing',
+                        TERMINALS=json.dumps([dict(address='t9', name='demo-1-build', state='live', cwd=str(self.tree))]),
+                        READY='[{"id":"demo-1","pickup":"turn_ended"}]',
+                        STALLED='{"tickets":[{"id":"demo-1","accounted":{"kind":"turn_ended","terminal":"t9"}}]}',
+                        CAPACITY='{"running":1,"next":[],"remaining":0,"status":"limit reached"}')
+        self.cli('round', 'demo-1')
+        self.assertEqual(json.loads((self.docs/'custom-steps.json').read_text()), dict(custom_steps=[first]))
 
     def test_prepare_uses_full_build_name_for_git_worktree(self):
         for ticket, name in (

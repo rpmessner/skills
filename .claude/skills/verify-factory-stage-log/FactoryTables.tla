@@ -6,6 +6,7 @@ EXTENDS TLC
 Edges == {
   <<"build", "publish">>,
   <<"build", "review">>,
+  <<"build", "try-it">>,
   <<"close-out", "end">>,
   <<"correct", "review">>,
   <<"design", "build">>,
@@ -57,13 +58,16 @@ StepRows ==
   (<<"publish", "review">> :> <<"publish">>) @@
   (<<"publish", "try-it">> :> <<"publish">>) @@
   (<<"publish visible", "build">> :> <<"review", "try-it", "publish">>) @@
+  (<<"publish visible", "build", "skip review">> :> <<"try-it", "publish">>) @@
   (<<"publish visible", "build", "skip review and skip try it">> :> <<"publish">>) @@
   (<<"publish visible", "correct">> :> <<"review", "try-it", "publish">>) @@
   (<<"publish visible", "integrate">> :> <<"review", "try-it", "publish">>) @@
   (<<"publish visible", "merge-approval">> :> <<"review", "try-it", "publish">>) @@
+  (<<"publish visible", "publish", "skip review">> :> <<>>) @@
   (<<"publish visible", "review">> :> <<"try-it", "publish">>) @@
   (<<"publish visible", "review", "skip try it">> :> <<"publish">>) @@
   (<<"publish visible", "try-it">> :> <<"publish">>) @@
+  (<<"publish visible", "try-it", "skip review">> :> <<"publish">>) @@
   (<<"published", "publish">> :> <<"merge-approval">>) @@
   (<<"research accepted", "build">> :> <<"review", "close-out", "end">>) @@
   (<<"research accepted", "close-out">> :> <<"end">>) @@
