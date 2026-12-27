@@ -5521,10 +5521,12 @@ class FactoryStageTest(CloseoutTest):
         self.assertEqual(self.stages()[-1][:2], ('prepare', 'build'))
 
     @staticmethod
-    def rules(review, applies, owner_needed=True, try_it=('try_it', 'visual only', False)):
+    def rules(review, applies, owner_needed=True, install=None, try_it=('try_it', 'visual only', False)):
+        # install is (applies, value) for docket's install row; None is a docket with no install row.
         # try_it is (setting, value, applies); a skip value with applies False is a skip by settings.
         def row(stage, applies, setting, value):
             return dict(stage=stage, applies=applies, why=dict(setting=setting, value=value, risks=[]))
+        install_row = [] if install is None else [row('install', install[0], 'install', install[1])]
         return json.dumps(dict(version=1, project_type='personal', ticket='x-1', pull=None, answer=dict(
             start='epic_mark', start_why=dict(setting='go', value='epics cover their tickets', risks=[]),
             design_pick=None, approval=dict(owner_needed=owner_needed, because=[], review_needed=applies,
@@ -5533,7 +5535,8 @@ class FactoryStageTest(CloseoutTest):
                     row('design', False, 'design', 'visual only'), row('build', True, 'fixed', 'always'),
                     row('review', applies, 'review', review), row('try-it', try_it[2], try_it[0], try_it[1]),
                     row('publish', True, 'fixed', 'always'), row('merge-approval', True, 'approve', 'always'),
-                    row('integrate', True, 'fixed', 'always'), row('close-out', True, 'fixed', 'always')])))
+                    row('integrate', True, 'fixed', 'always'), row('close-out', True, 'fixed', 'always'),
+                    *install_row])))
 
     def skipped(self):
         return [e for e in self.stage_log() if e['kind'] == 'event' and e['event'] == 'skipped']
@@ -6085,6 +6088,93 @@ class FactoryStageTest(CloseoutTest):
         self.assertIn('gh pr merge', self.cli('approved', 'x-1'))
         self.assertEqual(self.stages()[-1], ('merge-approval', 'integrate', 'allowed'))
         self.assertIn('"reason": "docket allowed this head by the project settings"', (self.docs/'loop.md').read_text())
+
+    def declare_on_main(self, command):
+        # The build branch is not main here, so the declaration goes on main in the main checkout.
+        config = self.repo/'.agents/closeout.toml'
+        config.parent.mkdir()
+        config.write_text(f'target = "demo"\ninstall = "{command}"\n')
+        self.git(self.repo, 'add', '.agents')
+        self.git(self.repo, 'commit', '-qm', 'declare install')
+        self.git(self.repo, 'push', '-q', 'origin', 'HEAD:main')
+        self.env['MERGED_SHA'] = self.git(self.repo, 'rev-parse', 'HEAD')
+        self.env.pop('VIEW', None)  # approval_build's fake view is for approved; install reads the merged PR.
+        self.env.update(STATE='MERGED', PRS='[]')
+
+    def install_ready(self, rules, *, copy='saved settings version 3 ~/copy.toml'):
+        # A merged build whose docket answer is `rules`, with its install declared at the merged head.
+        self.approval_build()
+        self.by_hand('review', 'publish', 'merge-approval')
+        self.rule_copy(copy)
+        if rules is None:
+            self.env.pop('RULES', None)
+        else:
+            self.env['RULES'] = rules
+        self.declare_on_main('touch $HOME/installed')
+
+    def install_skips(self):
+        return [e for e in self.skipped() if e['skipped'] == 'install']
+
+    def test_install_never_on_a_non_risky_merge_is_skipped_by_settings(self):
+        # sk-04s.12 (a): approve risky, install never, a change docket finds not risky merges on the rule.
+        self.approval_build()
+        self.by_hand('review', 'publish', 'merge-approval')
+        self.rule_copy('saved settings version 3 ~/copy.toml')
+        self.env['RULES'] = self.rules('risky', False, owner_needed=False, install=(False, 'never'))
+        self.env['RECORD'] = json.dumps(dict(json.loads(RECORD), reason='settings_allowed', approved_at=None))
+        self.assertIn('gh pr merge', self.cli('approved', 'x-1'))
+        self.declare_on_main('touch $HOME/installed')
+        self.assertIn('skipped by settings', self.cli('install', 'x-1'))
+        self.assertFalse((self.root/'installed').exists())
+        self.assertFalse((self.docs/'install.json').exists())
+        event, = self.install_skips()
+        self.assertEqual({key: event[key] for key in ('skipped', 'setting', 'value', 'reason', 'evidence')},
+                         dict(skipped='install', setting='install', value='never', reason='skipped by settings',
+                              evidence='docket repo rules x-1'))
+
+    def test_risky_install_runs_for_a_risky_merge(self):
+        self.install_ready(self.rules('risky', True, owner_needed=True, install=(True, 'risky')))
+        self.cli('install', 'x-1')
+        self.assertTrue((self.root/'installed').exists())
+        self.assertEqual(self.install_skips(), [])
+
+    def test_risky_merge_waits_for_the_owner_approve(self):
+        # sk-04s.12 (b): docket says a risky change needs Approve; a rule copy does not lift that.
+        self.approval_build()
+        self.by_hand('review', 'publish', 'merge-approval')
+        self.rule_copy('saved settings version 3 ~/copy.toml')
+        self.env['RULES'] = self.rules('risky', True, owner_needed=True, install=(True, 'risky'))
+        self.env['RECORD'] = json.dumps(dict(json.loads(RECORD), approved=False, reason='missing'))
+        self.assertNotIn('gh pr merge', self.cli('approved', 'x-1', code=2))
+
+    def test_install_never_runs_without_a_saved_rule_copy(self):
+        # sk-04s.12 (c): no copy of the rules, so settings do not reach install.
+        self.install_ready(self.rules('risky', False, owner_needed=False, install=(False, 'never')), copy=None)
+        self.cli('install', 'x-1')
+        self.assertTrue((self.root/'installed').exists())
+        self.assertEqual(self.install_skips(), [])
+
+    def assert_install_runs_unsettled(self, rules):
+        self.install_ready(rules)
+        self.cli('install', 'x-1')
+        self.assertTrue((self.root/'installed').exists())
+        self.assertEqual(self.install_skips(), [])
+
+    def test_install_runs_when_docket_is_from_before_settings(self):
+        # sk-04s.12 (c): a docket with no `repo rules` command fails the call; install runs as before.
+        self.assert_install_runs_unsettled(None)
+
+    def test_install_runs_when_docket_answers_garbage(self):
+        self.assert_install_runs_unsettled('not json')
+
+    def test_install_runs_when_docket_has_no_answer(self):
+        self.assert_install_runs_unsettled('{"version":1,"answer":null}')
+
+    def test_install_runs_when_docket_has_no_install_row(self):
+        self.install_ready(self.rules('risky', False, owner_needed=False, install=None))
+        self.cli('install', 'x-1')
+        self.assertTrue((self.root/'installed').exists())
+        self.assertEqual(self.install_skips(), [])
 
     def test_republish_after_approval_logs_integrate_back_through_review(self):
         self.approval_build()
