@@ -202,6 +202,14 @@ elif tool == 'docket':
         else:
             print(os.environ['RULES'])
         sys.exit(0)
+    if args == ['repo', 'rules', 'x-1', '--pull', os.environ['URL'], '--json']:
+        # docket's answer for the open pull request. Unset PULL_RULES is a docket that cannot answer it.
+        assert Path.cwd() == root/'demo'
+        if 'PULL_RULES' not in os.environ:
+            print('error: pull request unreadable', file=sys.stderr)
+            sys.exit(2)
+        print(os.environ['PULL_RULES'])
+        sys.exit(int(os.getenv('PULL_RULES_EXIT', '0')))
     if args == ['guard','paths','--json'] or args == ['pull','checkout',os.environ['URL'],'--json']:
         key = 'GUARD' if args[0] == 'guard' else 'CHECKOUT'
         if key not in os.environ:
@@ -5344,10 +5352,119 @@ class FactoryStageTest(CloseoutTest):
     def test_review_set_to_risky_skips_a_change_docket_finds_not_risky(self):
         self.prepare('--self')
         self.env['RULES'] = self.rules('risky', False, owner_needed=False)
+        self.env['PULL_RULES'] = self.pull_rules(False)  # docket finds this pull request not risky too.
         out = self.cli(*PUBLISH, '--gate', 'true')
         self.assertIn('merges on the project’s rule', out)
         self.assertEqual([e['value'] for e in self.skipped()], ['risky'])
         self.assertEqual(self.stages()[-1][:2], ('publish', 'merge-approval'))
+
+    def pull_rules(self, applies):
+        return json.dumps(dict(version=1, project_type='personal', ticket='x-1', pull=URL, answer=dict(
+            start=None, start_why=None, design_pick=None,
+            approval=dict(owner_needed=False, because=[], review_needed=applies, without_owner=None),
+            stages=[dict(stage='review', applies=applies, why=dict(setting='review', value='risky', risks=[]))])))
+
+    def risky_publish(self, *, pull_applies, code=1):
+        # Review skipped as not risky at build; the pull request then reads as risky (or unreadable).
+        self.prepare('--self')
+        self.env['RULES'] = self.rules('risky', False, owner_needed=False)
+        if pull_applies is not None:
+            self.env['PULL_RULES'] = self.pull_rules(pull_applies)
+        return self.cli(*PUBLISH, '--gate', 'true', code=code)
+
+    def test_risky_skip_goes_back_to_review_when_the_pull_request_is_risky(self):
+        out = self.risky_publish(pull_applies=True)
+        self.assertIn('went back to review', out)
+        self.assertNotIn('merges on the project’s rule', out)
+        self.assertEqual(self.stages()[-2:], [('build', 'publish', 'allowed'), ('publish', 'review', 'allowed')])
+        self.assertNotIn('merge-approval', [to for _, to, _ in self.stages()])
+        head = self.git(self.tree, 'rev-parse', 'HEAD')
+        self.assertEqual(self.stage_log()[-1]['evidence'], f'branch HEAD {head}')
+
+    def test_risky_skip_keeps_publishing_when_docket_says_the_pull_request_is_not_risky(self):
+        self.risky_publish(pull_applies=False, code=0)
+        self.assertEqual(self.stages()[-1], ('publish', 'merge-approval', 'allowed'))
+
+    def test_risky_skip_goes_back_to_review_when_docket_cannot_read_the_pull_request(self):
+        self.risky_publish(pull_applies=None)
+        self.assertEqual(self.stages()[-1][:2], ('publish', 'review'))
+
+    def test_risky_skip_goes_back_to_review_when_docket_fails_on_the_pull_request(self):
+        # Fails closed: a nonzero exit keeps review even when its text says the change is not risky.
+        self.prepare('--self')
+        self.env.update(RULES=self.rules('risky', False, owner_needed=False), PULL_RULES=self.pull_rules(False),
+                        PULL_RULES_EXIT='2')
+        self.cli(*PUBLISH, '--gate', 'true', code=1)
+        self.assertEqual(self.stages()[-1][:2], ('publish', 'review'))
+
+    def test_risky_skip_goes_back_to_review_when_docket_answers_an_unknown_version(self):
+        # Fails closed: an answer in a version this code does not read keeps review, even if it says not to.
+        self.prepare('--self')
+        answer = json.loads(self.pull_rules(False))
+        answer['version'] = 2
+        self.env.update(RULES=self.rules('risky', False, owner_needed=False), PULL_RULES=json.dumps(answer))
+        self.cli(*PUBLISH, '--gate', 'true', code=1)
+        self.assertEqual(self.stages()[-1][:2], ('publish', 'review'))
+
+    def test_risky_skip_review_passing_at_the_pull_request_head_publishes(self):
+        self.risky_publish(pull_applies=True)
+        self.report.write_text('Reviewed after going back')
+        self.launch('review-start', 'x-1')
+        self.cli(*PUBLISH, '--gate', 'true')
+        self.assertEqual(self.stages()[-2:], [('review', 'publish', 'allowed'),
+                                              ('publish', 'merge-approval', 'allowed')])
+
+    def test_never_skip_does_not_ask_docket_about_the_pull_request(self):
+        self.prepare('--self')
+        self.env['RULES'] = self.rules('never', False)
+        self.env.pop('PULL_RULES', None)  # An unanswered recheck would send the change back.
+        self.cli(*PUBLISH, '--gate', 'true')
+        self.assertEqual(self.stages()[-1], ('publish', 'merge-approval', 'allowed'))
+
+    def risky_skip_event(self):
+        subprocess.run([sys.executable, SCRIPT.with_name('loop_record.py'), 'event', 'x-1', 'skipped',
+                        '--skipped', 'review', '--setting', 'review', '--value', 'risky',
+                        '--reason', 'skipped by settings', '--evidence', 'docket repo rules x-1',
+                        '--foreman', 't9'], cwd=self.repo, env=self.env, check=True, capture_output=True)
+
+    def test_approved_refuses_a_risky_skip_that_now_applies_to_the_pull_request(self):
+        self.approval_build()
+        self.risky_skip_event()
+        self.by_hand('publish', 'merge-approval')
+        self.env['PULL_RULES'] = self.pull_rules(True)
+        self.assertIn('risky after review was skipped', self.cli('approved', 'x-1', code=2))
+        self.assertEqual(self.stages()[-1][:2], ('publish', 'merge-approval'))
+
+    def test_approved_refuses_a_risky_skip_when_docket_cannot_answer(self):
+        self.approval_build()
+        self.risky_skip_event()
+        self.by_hand('publish', 'merge-approval')
+        self.env['PULL_RULES'] = self.pull_rules(False)
+        self.env['PULL_RULES_EXIT'] = '2'
+        self.assertIn('risky after review was skipped', self.cli('approved', 'x-1', code=2))
+
+    def test_approved_takes_a_risky_skip_docket_no_longer_finds_risky(self):
+        self.approval_build()
+        self.risky_skip_event()
+        self.by_hand('publish', 'merge-approval')
+        self.env['PULL_RULES'] = self.pull_rules(False)
+        self.assertIn('gh pr merge', self.cli('approved', 'x-1'))
+
+    def test_approved_accepts_a_risky_skip_once_review_passes_at_the_pull_request_head(self):
+        self.approval_build()
+        self.risky_skip_event()
+        self.by_hand('publish', 'merge-approval')
+        self.env['PULL_RULES'] = self.pull_rules(True)
+        self.cli('approved', 'x-1', code=2)
+        self.launch('review-start', 'x-1')
+        self.report.write_text('Reviewed after the risky skip')
+        self.cli(*PUBLISH, '--gate', 'true')
+        reviewed = [e['head'] for e in self.stage_log() if e['kind'] == 'check' and e['check'] == 'review'][-1]
+        pr = dict(self.view, headRefOid=reviewed)  # the PR at the reviewed head, checks passing
+        self.env.update(VIEW=json.dumps(pr), PRS=json.dumps([pr]), QUEUE=json.dumps([pr]),
+                        APPROVED_AT=json.dumps({PULL: '2026-12-17T01:00:00.000000001Z'}))
+        self.env['RECORD'] = self.env['RECORD'].replace(HEAD, reviewed)  # the checks ran at that head
+        self.assertIn('gh pr merge', self.cli('approved', 'x-1'))
 
     def test_settings_that_keep_review_win_over_the_older_routing(self):
         self.prepare('--self')
