@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from types import SimpleNamespace
 import unittest
 from unittest import mock
 
@@ -202,6 +203,14 @@ elif tool == 'docket':
         else:
             print(os.environ['RULES'])
         sys.exit(0)
+    if args == ['repo', 'rules', 'x-1', '--pull', os.environ['URL'], '--json']:
+        # docket's answer for the open pull request. Unset PULL_RULES is a docket that cannot answer it.
+        assert Path.cwd() == root/'demo'
+        if 'PULL_RULES' not in os.environ:
+            print('error: pull request unreadable', file=sys.stderr)
+            sys.exit(2)
+        print(os.environ['PULL_RULES'])
+        sys.exit(int(os.getenv('PULL_RULES_EXIT', '0')))
     if args == ['guard','paths','--json'] or args == ['pull','checkout',os.environ['URL'],'--json']:
         key = 'GUARD' if args[0] == 'guard' else 'CHECKOUT'
         if key not in os.environ:
@@ -5345,10 +5354,119 @@ class FactoryStageTest(CloseoutTest):
     def test_review_set_to_risky_skips_a_change_docket_finds_not_risky(self):
         self.prepare('--self')
         self.env['RULES'] = self.rules('risky', False, owner_needed=False)
+        self.env['PULL_RULES'] = self.pull_rules(False)  # docket finds this pull request not risky too.
         out = self.cli(*PUBLISH, '--gate', 'true')
         self.assertIn('merges on the project’s rule', out)
         self.assertEqual([e['value'] for e in self.skipped()], ['risky'])
         self.assertEqual(self.stages()[-1][:2], ('publish', 'merge-approval'))
+
+    def pull_rules(self, applies):
+        return json.dumps(dict(version=1, project_type='personal', ticket='x-1', pull=URL, answer=dict(
+            start=None, start_why=None, design_pick=None,
+            approval=dict(owner_needed=False, because=[], review_needed=applies, without_owner=None),
+            stages=[dict(stage='review', applies=applies, why=dict(setting='review', value='risky', risks=[]))])))
+
+    def risky_publish(self, *, pull_applies, code=1):
+        # Review skipped as not risky at build; the pull request then reads as risky (or unreadable).
+        self.prepare('--self')
+        self.env['RULES'] = self.rules('risky', False, owner_needed=False)
+        if pull_applies is not None:
+            self.env['PULL_RULES'] = self.pull_rules(pull_applies)
+        return self.cli(*PUBLISH, '--gate', 'true', code=code)
+
+    def test_risky_skip_goes_back_to_review_when_the_pull_request_is_risky(self):
+        out = self.risky_publish(pull_applies=True)
+        self.assertIn('went back to review', out)
+        self.assertNotIn('merges on the project’s rule', out)
+        self.assertEqual(self.stages()[-2:], [('build', 'publish', 'allowed'), ('publish', 'review', 'allowed')])
+        self.assertNotIn('merge-approval', [to for _, to, _ in self.stages()])
+        head = self.git(self.tree, 'rev-parse', 'HEAD')
+        self.assertEqual(self.stage_log()[-1]['evidence'], f'branch HEAD {head}')
+
+    def test_risky_skip_keeps_publishing_when_docket_says_the_pull_request_is_not_risky(self):
+        self.risky_publish(pull_applies=False, code=0)
+        self.assertEqual(self.stages()[-1], ('publish', 'merge-approval', 'allowed'))
+
+    def test_risky_skip_goes_back_to_review_when_docket_cannot_read_the_pull_request(self):
+        self.risky_publish(pull_applies=None)
+        self.assertEqual(self.stages()[-1][:2], ('publish', 'review'))
+
+    def test_risky_skip_goes_back_to_review_when_docket_fails_on_the_pull_request(self):
+        # Fails closed: a nonzero exit keeps review even when its text says the change is not risky.
+        self.prepare('--self')
+        self.env.update(RULES=self.rules('risky', False, owner_needed=False), PULL_RULES=self.pull_rules(False),
+                        PULL_RULES_EXIT='2')
+        self.cli(*PUBLISH, '--gate', 'true', code=1)
+        self.assertEqual(self.stages()[-1][:2], ('publish', 'review'))
+
+    def test_risky_skip_goes_back_to_review_when_docket_answers_an_unknown_version(self):
+        # Fails closed: an answer in a version this code does not read keeps review, even if it says not to.
+        self.prepare('--self')
+        answer = json.loads(self.pull_rules(False))
+        answer['version'] = 2
+        self.env.update(RULES=self.rules('risky', False, owner_needed=False), PULL_RULES=json.dumps(answer))
+        self.cli(*PUBLISH, '--gate', 'true', code=1)
+        self.assertEqual(self.stages()[-1][:2], ('publish', 'review'))
+
+    def test_risky_skip_review_passing_at_the_pull_request_head_publishes(self):
+        self.risky_publish(pull_applies=True)
+        self.report.write_text('Reviewed after going back')
+        self.launch('review-start', 'x-1')
+        self.cli(*PUBLISH, '--gate', 'true')
+        self.assertEqual(self.stages()[-2:], [('review', 'publish', 'allowed'),
+                                              ('publish', 'merge-approval', 'allowed')])
+
+    def test_never_skip_does_not_ask_docket_about_the_pull_request(self):
+        self.prepare('--self')
+        self.env['RULES'] = self.rules('never', False)
+        self.env.pop('PULL_RULES', None)  # An unanswered recheck would send the change back.
+        self.cli(*PUBLISH, '--gate', 'true')
+        self.assertEqual(self.stages()[-1], ('publish', 'merge-approval', 'allowed'))
+
+    def risky_skip_event(self):
+        subprocess.run([sys.executable, SCRIPT.with_name('loop_record.py'), 'event', 'x-1', 'skipped',
+                        '--skipped', 'review', '--setting', 'review', '--value', 'risky',
+                        '--reason', 'skipped by settings', '--evidence', 'docket repo rules x-1',
+                        '--foreman', 't9'], cwd=self.repo, env=self.env, check=True, capture_output=True)
+
+    def test_approved_refuses_a_risky_skip_that_now_applies_to_the_pull_request(self):
+        self.approval_build()
+        self.risky_skip_event()
+        self.by_hand('publish', 'merge-approval')
+        self.env['PULL_RULES'] = self.pull_rules(True)
+        self.assertIn('risky after review was skipped', self.cli('approved', 'x-1', code=2))
+        self.assertEqual(self.stages()[-1][:2], ('publish', 'merge-approval'))
+
+    def test_approved_refuses_a_risky_skip_when_docket_cannot_answer(self):
+        self.approval_build()
+        self.risky_skip_event()
+        self.by_hand('publish', 'merge-approval')
+        self.env['PULL_RULES'] = self.pull_rules(False)
+        self.env['PULL_RULES_EXIT'] = '2'
+        self.assertIn('risky after review was skipped', self.cli('approved', 'x-1', code=2))
+
+    def test_approved_takes_a_risky_skip_docket_no_longer_finds_risky(self):
+        self.approval_build()
+        self.risky_skip_event()
+        self.by_hand('publish', 'merge-approval')
+        self.env['PULL_RULES'] = self.pull_rules(False)
+        self.assertIn('gh pr merge', self.cli('approved', 'x-1'))
+
+    def test_approved_accepts_a_risky_skip_once_review_passes_at_the_pull_request_head(self):
+        self.approval_build()
+        self.risky_skip_event()
+        self.by_hand('publish', 'merge-approval')
+        self.env['PULL_RULES'] = self.pull_rules(True)
+        self.cli('approved', 'x-1', code=2)
+        self.launch('review-start', 'x-1')
+        self.report.write_text('Reviewed after the risky skip')
+        self.cli(*PUBLISH, '--gate', 'true')
+        reviewed = [e['head'] for e in self.stage_log() if e['kind'] == 'check' and e['check'] == 'review'][-1]
+        pr = dict(self.view, headRefOid=reviewed)  # the PR at the reviewed head, checks passing
+        self.env.update(VIEW=json.dumps(pr), PRS=json.dumps([pr]), QUEUE=json.dumps([pr]),
+                        APPROVED_AT=json.dumps({PULL: '2026-12-17T01:00:00.000000001Z'}))
+        self.env['RECORD'] = self.env['RECORD'].replace(HEAD, reviewed)  # the checks ran at that head
+        self.assertIn('gh pr merge', self.cli('approved', 'x-1'))
 
     def test_settings_that_keep_review_win_over_the_older_routing(self):
         self.prepare('--self')
@@ -6385,6 +6503,114 @@ class FactoryStageTest(CloseoutTest):
         self.assertEqual(self.stages()[-1][1], 'design')
         self.cli('retire', 'x-1', '--design-round', '--discard-design-branch')
         self.assertEqual(self.stages()[-1][1], 'design')
+
+
+class TrialCarryTest(unittest.TestCase):
+    """The try-it record at head T still counts at the publish head over change documents and clean base merges
+    that leave the build's changed paths alone; gate receipts are never carried across a base merge."""
+
+    @classmethod
+    def setUpClass(cls):
+        sys.path.insert(0, str(SCRIPT.parent))
+        cls.closeout = runpy.run_path(str(SCRIPT), run_name='closeout_under_test')
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.repo = self.root/'repo'
+        self.docs = self.root/'docs'
+        self.repo.mkdir()
+        self.docs.mkdir()
+        cwd = os.getcwd()
+        self.addCleanup(os.chdir, cwd)
+        os.chdir(self.repo)
+        self.git('init', '-q', '-b', 'main')
+        self.git('config', 'user.email', 'test@example.com')
+        self.git('config', 'user.name', 'Test')
+        self.write('code.py', 'a\nb\nc\n')
+        self.write('other.py', 'base\n')
+        self.git('add', '-A')
+        self.git('commit', '-qm', 'base')
+        self.main = self.git('rev-parse', 'main')
+        self.git('checkout', '-qb', 'feat/demo')
+        self.write('code.py', 'feature\nb\nc\n')
+        self.git('commit', '-qam', 'feature')
+        self.tested = self.git('rev-parse', 'HEAD')
+        self.record()
+
+    def git(self, *args):
+        return subprocess.check_output(['git', *args], cwd=self.repo, text=True).strip()
+
+    def write(self, path, text):
+        target = self.repo/path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text)
+        return target
+
+    def record(self):
+        data = dict(base=self.main, base_source='local_tracking_ref', tip=self.tested,
+                    gates=[dict(command='true', exit=0, time='2026-12-26T00:00:00Z')])
+        (self.docs/'gates.json').write_text(json.dumps(data))
+
+    def covers(self, reviewed, stage, target=None):
+        """Whether a `stage` record at `reviewed` still covers the current HEAD."""
+        a = SimpleNamespace(pr=self.docs/'pr.md', ticket='x-1', tickets=['x-1'], base='main',
+                            branch='feat/demo', target=target or self.main, tree=self.repo,
+                            publish_start=self.git('rev-parse', 'HEAD'))
+        return self.closeout['review_covers_start'](a, reviewed, stage)
+
+    def trial_holds(self, reviewed, target=None):
+        return self.covers(reviewed, 'try-it', target)
+
+    def gate(self, head, target=None):
+        a = SimpleNamespace(pr=self.docs/'pr.md', ticket='x-1', tickets=['x-1'], base='main',
+                            branch='feat/demo', target=target or self.main, tree=self.repo)
+        return self.closeout['gate_record'](a, head)
+
+    def test_documents_only_commit_keeps_the_trial(self):
+        self.write('builds/x-1/report.md', 'report\n')
+        self.git('add', '-A')
+        self.git('commit', '-qm', 'docs(x-1): publish change documents')
+        self.assertTrue(self.trial_holds(self.tested))
+
+    def test_clean_base_merge_leaving_tried_files_keeps_the_trial(self):
+        self.git('checkout', '-q', 'main')
+        self.write('other.py', 'moved\n')
+        self.git('commit', '-qam', 'main moves')
+        main = self.git('rev-parse', 'HEAD')
+        self.git('checkout', '-q', 'feat/demo')
+        self.git('merge', '--no-ff', '-qm', 'chore(x-1): merge main into feat/demo', 'main')
+        self.assertTrue(self.trial_holds(self.tested, target=main))
+
+    def test_clean_base_merge_changing_a_tried_file_makes_the_trial_stale(self):
+        self.git('checkout', '-q', 'main')
+        self.write('code.py', 'a\nb\nmain\n')
+        self.git('commit', '-qam', 'main moves code')
+        main = self.git('rev-parse', 'HEAD')
+        self.git('checkout', '-q', 'feat/demo')
+        self.git('merge', '--no-ff', '-qm', 'chore(x-1): merge main into feat/demo', 'main')
+        self.assertFalse(self.trial_holds(self.tested, target=main))
+
+    def test_review_still_covers_after_a_clean_base_merge_changing_a_build_path(self):
+        self.git('checkout', '-q', 'main')
+        self.write('code.py', 'a\nb\nmain\n')
+        self.git('commit', '-qam', 'main moves code')
+        main = self.git('rev-parse', 'HEAD')
+        self.git('checkout', '-q', 'feat/demo')
+        self.git('merge', '--no-ff', '-qm', 'chore(x-1): merge main into feat/demo', 'main')
+        self.assertTrue(self.covers(self.tested, 'review', target=main))
+        self.assertFalse(self.covers(self.tested, 'try-it', target=main))
+
+    def test_gate_receipt_is_not_carried_across_a_base_merge(self):
+        self.git('checkout', '-q', 'main')
+        self.write('other.py', 'moved\n')
+        self.git('commit', '-qam', 'main moves')
+        main = self.git('rev-parse', 'HEAD')
+        self.git('checkout', '-q', 'feat/demo')
+        self.git('merge', '--no-ff', '-qm', 'chore(x-1): merge main into feat/demo', 'main')
+        with self.assertRaises(ValueError):
+            self.gate(self.git('rev-parse', 'HEAD'), target=main)
 
 
 class ScratchParentTest(unittest.TestCase):
