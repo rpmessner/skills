@@ -131,6 +131,8 @@ class Checker:
         pin = pin[1]
         if pin not in world.was_allowed:
             yield 'pins a commit without an allowing verdict from docket'
+        elif world.allowed_by[pin] == {w.SETTINGS} and not (ticket and world.rule_copy):
+            yield "pins a commit docket allowed only by the project settings, for a build without a saved rule copy"
         if pin not in world.was_head:
             yield f'pins a commit that was never the head of the open pull request into {w.BASE}'
         if pin not in world.was_green:
@@ -167,9 +169,11 @@ class Checker:
 
     # Rules checked for every answer in a list, in a world where everything else is in order.
 
-    def one(self, rule, label, exact, setup, *, ticket, guard=False, guard_may_refuse=False):
+    def one(self, rule, label, exact, setup, *, ticket, guard=False, guard_may_refuse=False, rule_copy=False,
+            guard_exact=None):
+        """guard_exact: what the merge guard should do when it differs from closeout (default exact)."""
         good = w.Start((A, True, w.BASE, frozenset({A}), frozenset({A}), A, frozenset(), False, 'open', 'none', None,
-                        False))
+                        False, rule_copy))
         world = w.World(good, self.folder)
         setup(world)
         self.answer_result(rule, label, 'closeout.py approved', self.approved(world, ticket)[0], exact, world)
@@ -177,8 +181,8 @@ class Checker:
             world = w.World(good, self.folder)
             setup(world)
             command = f'gh pr merge {w.NUMBER} --merge --repo {w.OWNER_REPO} --match-head-commit {A}'
-            self.answer_result(rule, label, 'the merge guard', self.guard(world, command), exact, world,
-                               may_refuse=guard_may_refuse)
+            self.answer_result(rule, label, 'the merge guard', self.guard(world, command),
+                               exact if guard_exact is None else guard_exact, world, may_refuse=guard_may_refuse)
 
     def answer_result(self, rule, label, who, accepted, exact, world, *, may_refuse=False):
         self.count(f'{rule:<14} {who}', accepted)
@@ -219,6 +223,18 @@ class Checker:
                 for ticket in (False, True):
                     self.one('ExactRecord', text, exact, lambda world: setattr(world, 'docket_answer', text.encode()),
                              ticket=ticket, guard=not ticket)
+        # settings_allowed: closeout takes it only from `approved <ticket>` with a saved rule copy. The guard
+        # has no build record and relies on docket, which answers it only for a build with a copy.
+        settings = dict(ok, reason=w.SETTINGS)
+        for change, form in (({}, True), (dict(approved_at=None), True), (dict(approved_at=w.AT), False),
+                             (dict(head=B), False), (dict(pull=URL + '0'), False), (dict(approved=False), False),
+                             (dict(reason='settings_unknown'), False), (dict(reason='Settings_allowed'), False),
+                             (dict(approved_head=B), False), (dict(why='approve=never'), False)):
+            text = json.dumps(dict(settings, **change))
+            for ticket, copy in ((True, True), (True, False), (False, True), (False, False)):
+                self.one('ExactRecord', f'{text} (ticket: {ticket}, rule copy: {copy})', form and ticket and copy,
+                         lambda world: setattr(world, 'docket_answer', text.encode()),
+                         ticket=ticket, rule_copy=copy, guard=not ticket, guard_exact=form)
         carried = dict(ok, reason='approval_carried', approved_head=B, approved_at=w.AT)
         variants = [carried, dict(carried, approved_at=None), {k: v for k, v in carried.items() if k != 'approved_at'}]
         invalid = [dict(carried, approved_head=s) for s in (None, '', B[:39], B.upper(), 'g' * 40, True)]

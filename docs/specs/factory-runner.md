@@ -616,10 +616,15 @@ What moves to the runner, from that evidence:
 36. **(owner, sk-q-8720a367463d706a, D3: B) form-engine is parked.** Phase 2 is done over the repos
     that are not parked (decision 30). form-engine's first runner build is its own ticket, for when it
     returns.
-37. **(owner, sk-q-b2c2b95c77fbcfac, D4: A) The reviewer's model.** The `reviewer` worker starts on pi
-    with a strong model at high reasoning, on the metered API. Its cost is unknown (efficiency note,
-    unknown 2). Tokens per review are measured from the `agent` lines before this is revisited. A change
-    stays a one-line edit (decision 17).
+37. **(owner, sk-q-b2c2b95c77fbcfac, D4: A; changed by sk-0kq.12, 2026-12-25) The runner agents' harness.**
+    The seven runner workers (recovery, reviewer, briefer, answerer, follow-up, writer, presenter) start
+    on Claude Code (`harness.type: claude`), not pi on the metered API: Opus 5.5 at high reasoning for the
+    first five, Haiku 5.5 at medium for writer and presenter. They share Ryan's Claude subscription limit
+    and its 70% weekly reserve. If the Claude model is marked limited, the worker's own
+    `x-house.fallback` (agy models at the same reasoning level) applies, in order; if every entry is
+    limited, `launch.py worker` refuses and names both harnesses. It never falls back to Codex or to the
+    factory's fallback list, which ordinary builds still use. The reviewer's cost is still unmeasured
+    (efficiency note, unknown 2). A change stays a one-line edit (decision 17).
 38. **(owner, sk-q-849f577131bcf441, D5: A) Covered-repo notices.** Once the runner replaces the
     global coordinator (decision 27), the runner sends what the global coordinator told the owner in
     chat in two places: a docket Inbox message (`docket message`) and a line in the runner terminal.

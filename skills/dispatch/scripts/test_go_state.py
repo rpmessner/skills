@@ -21,9 +21,12 @@ SEND_BACK = dict(id='a-q-28a5193e18c43196', ticket='a-1', kind='review', status=
                      dict(note='notes/research/probe.md', section='Summary', text='Add a comparison')]}})
 
 
-def ticket(ticket_id, status, go=None, kind='task', blocked_by=(), labels=()):
-    return {'id': ticket_id, 'title': ticket_id, 'status': status, 'type': kind,
-            'go': go, 'blocked_by': list(blocked_by), 'labels': list(labels)}
+def ticket(ticket_id, status, go=None, kind='task', blocked_by=(), labels=(), started_by=None):
+    row = {'id': ticket_id, 'title': ticket_id, 'status': status, 'type': kind,
+           'go': go, 'blocked_by': list(blocked_by), 'labels': list(labels)}
+    if started_by is not None:  # docket adds started_by only to a ticket that started alone
+        row['started_by'] = started_by
+    return row
 
 
 def board_with_reports(root, keys, report_name='report-r2.md'):
@@ -39,7 +42,7 @@ class GoStateTest(unittest.TestCase):
                    reviewed=(), limits=None, preparations=(), capacity=None, read_grants=False,
                    report_time=None, report_name='report-r2.md', review_files=(), publishing=(),
                    live_builds=(), live_report_times=None, loop_addresses=None, hc_failure=None,
-                   instructions=(), home_paths=False):
+                   instructions=(), home_paths=False, tmp_warn='2'):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         subprocess.run(['git', 'init', '-q', temp.name], check=True)
@@ -188,11 +191,11 @@ else:
             'elif sys.argv[1:4]==["doc","path","loop"]:\n'
             f'    print(json.dumps({{"path": "{root}/builds/" + sys.argv[4] + "/loop.md"}}))\n'
             'elif sys.argv[1:]==["ready","--go","--json"]:\n'
-            '    if queued is None: sys.exit(2)\n'
+            f'    if queued is None and {board is None!r}: sys.exit(2)\n'  # a board read lists no queue
             f'    why = {why or {}!r}\n'
             '    print(json.dumps([dict(t, pickup=pickup.get(t["id"], "unclaimed"),\n'
             '                           **({"why": why[t["id"]]} if t["id"] in why else {}))\n'
-            '                      for t in tickets if t["id"] in queued]))\n'
+            '                      for t in tickets if t["id"] in (queued or ())]))\n'
             'elif sys.argv[1:]==["ready","--json"]:\n'
             '    if ready is None: sys.exit(2)\n'
             '    if ready == {}: print("{}"); sys.exit()\n'
@@ -217,12 +220,20 @@ else:
             text = limits if isinstance(limits, str) else json.dumps(limits)
             (state / 'limited.json').write_text(text)
         command = [sys.executable, str(SCRIPT)] + (['--grants'] if read_grants else [])
+        # A fraction above 1 never warns, so the host's /tmp fill level can't change the board.
         result = subprocess.run(command, capture_output=True, text=True,
                                 cwd=temp.name, env={**env, 'PATH': temp.name, 'HOME': temp.name,
                                                     'XDG_DATA_HOME': temp.name,
                                                     'XDG_STATE_HOME': str(root / 'state'),
-                                                    'XDG_CONFIG_HOME': str(root / 'config')})
+                                                    'XDG_CONFIG_HOME': str(root / 'config'),
+                                                    'GO_STATE_TMP_WARN_FRACTION': tmp_warn})
         return result, (json.loads(result.stdout) if result.stdout else None)
+
+    def test_subprocess_warning_reaches_the_report_when_the_threshold_is_forced(self):
+        result, out = self.run_script([], tmp_warn='0')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(out['board'], 'work')
+        self.assertEqual(out['tmp_pressure']['path'], '/tmp')
 
     def test_session_scope(self):
         repo = dict(role='coordinator')
@@ -717,7 +728,7 @@ else:
             f'    print(json.dumps({{"path": "{root}/builds/" + sys.argv[4] + "/loop.md"}}))\n'
             'else: sys.exit(2)\n')
         docket.chmod(0o755)
-        env = dict(os.environ, PATH=f'{root}:{os.environ["PATH"]}')
+        env = dict(os.environ, PATH=f'{root}:{os.environ["PATH"]}', GO_STATE_TMP_WARN_FRACTION='2')
         env.pop('HC_TERMINAL_ID', None)
         result = subprocess.run([sys.executable, SCRIPT], cwd=root, env=env,
                                 capture_output=True, text=True, timeout=10)
@@ -1153,6 +1164,39 @@ else:
         result, out = self.run_script([ticket('a-1', 'open')], ready=['a-1'])
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(out['board'], 'work')
+
+    def test_settings_start_is_startable_and_labelled_settings_never_go(self):
+        row = ticket('a-1', 'open', started_by='settings')
+        result, out = self.run_script([row], queued=['a-1'], pickup={'a-1': 'unclaimed'})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(out['board'], 'work')
+        self.assertEqual(out['startable'], [{'id': 'a-1', 'title': 'a-1', 'label': 'started by settings'}])
+        self.assertEqual(out['go_outside_queue'], [])
+        self.assertNotIn('Go', json.dumps(out['startable']))
+        self.assertNotIn('"go": true', json.dumps(out))
+
+    def test_settings_start_is_startable_on_the_board_path(self):
+        board = dict(board='empty', stale_holds=[], finished_epics=[], go_outside_queue=[], needs_design=[],
+                     needs_attention=[], skipped_builds=[], unreported=[], unreported_reason=None)
+        result, out = self.run_script([ticket('a-1', 'open', started_by='settings')], queued=['a-1'], board=board)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(out['board'], 'work')
+        self.assertEqual(out['startable'], [{'id': 'a-1', 'title': 'a-1', 'label': 'started by settings'}])
+
+    def test_settings_start_held_or_running_is_not_startable(self):
+        for pickup in ('held', 'building'):
+            with self.subTest(pickup=pickup):
+                result, out = self.run_script([ticket('a-1', 'open', started_by='settings')], queued=['a-1'],
+                                              pickup={'a-1': pickup})
+                self.assertNotIn('startable', out)
+                self.assertEqual(out['board'], 'empty')  # nothing to start: exit 4, not a read failure
+                self.assertEqual(result.returncode, 4, result.stderr)
+
+    def test_owner_go_and_no_settings_field_are_unchanged(self):
+        result, out = self.run_script([ticket('a-1', 'open', go=GO)], queued=['a-1'])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn('startable', out)
+        self.assertEqual(out['board'], 'work')  # unclaimed queue work, as before
 
     def test_unreadable_ready_or_unknown_pickup_is_not_empty(self):
         for args in ({'ready': None}, {'ready': {}}, {'queued': ['a-1'], 'pickup': {'a-1': 'unknown'}}):

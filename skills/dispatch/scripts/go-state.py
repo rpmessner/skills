@@ -62,6 +62,20 @@ PICKUPS = {'unclaimed', 'building', 'held', 'waiting_on_you', 'waiting_for_slot'
            'in_review', 'waiting_for_undo', 'map', *STOPPED}
 
 
+START_PICKUPS = ('unclaimed', 'granted', 'waiting_for_slot')
+
+
+def settings_start(row):
+    # Labelled by its source, never as Go: started_by "settings" is not the owner's Go.
+    return {'id': row['id'], 'title': row.get('title'), 'label': 'started by settings'}
+
+
+def settings_starts(rows):
+    # docket's own answer: started_by "settings" marks a ticket the project's settings let start alone.
+    return [settings_start(row) for row in rows
+            if row.get('started_by') == 'settings' and row.get('pickup') in START_PICKUPS]
+
+
 def read(command, cwd=None):
     result = subprocess.run(command, cwd=cwd, text=True, capture_output=True, timeout=30)
     if result.returncode:
@@ -513,7 +527,8 @@ def build_prepared(ticket):
 
 
 TMP = Path('/tmp')
-TMP_WARN_FRACTION = 0.70
+# GO_STATE_TMP_WARN_FRACTION overrides the warn fraction; tests set it above 1 so the host's /tmp can't decide the board.
+TMP_WARN_FRACTION = float(os.environ.get('GO_STATE_TMP_WARN_FRACTION', '0.70'))
 TMP_LARGEST = 5
 
 
@@ -561,9 +576,9 @@ def tmp_pressure(root=TMP, fraction=TMP_WARN_FRACTION):
 
 def emit(pending, work, outside, needs_design, attention, skipped, reports, stale, finished,
          limit_holds=(), ready_to_resume=(), maps=(), slot_waits=(), grants=(), questions=None,
-         capacity=None, abandons=()):
+         capacity=None, abandons=(), startable=()):
     tmp = tmp_pressure()
-    work = work or bool(grants or abandons or tmp)
+    work = work or bool(grants or abandons or tmp or startable)
     reports = [row for row in reports if not publishing(row['id']) and not reviewed(row['id'])]
     send_back = {}
     if reports:
@@ -583,6 +598,7 @@ def emit(pending, work, outside, needs_design, attention, skipped, reports, stal
                       **({'tmp_pressure': tmp} if tmp else {}),
                       **({'pending_abandons': abandons} if abandons else {}),
                       **({'granted': grants} if grants else {}),
+                      **({'startable': list(startable)} if startable else {}),
                       **({'waiting_for_slot': waiting_for_slot} if waiting_for_slot else {}),
                       **({'map': list(maps)} if maps else {}),
                       **({'needs_design': needs_design} if needs_design else {}),
@@ -669,10 +685,12 @@ def main():
             work = report['board'] == 'work' or bool(ready_to_resume or abandoned or extra_attention)
             slot_waits = (row['id'] for row in stalled_rows
                           if (row.get('accounted') or {}).get('kind') == 'waiting_for_slot')
+            startable = settings_starts(ticket_rows("ready", "--go", *flags))
             return emit(pending, work, report['go_outside_queue'], report['needs_design'],
                         report['needs_attention'] + extra_attention, report['skipped_builds'], reports, stale,
                         report['finished_epics'], limit_holds=limit_holds, ready_to_resume=ready_to_resume,
-                        slot_waits=slot_waits, grants=grants, capacity=capacity, abandons=abandons)
+                        slot_waits=slot_waits, grants=grants, capacity=capacity, abandons=abandons,
+                        startable=startable)
 
         # Legacy docket: reconstruct the board from the original stalled rows.
         if all_tickets is None:
@@ -682,6 +700,7 @@ def main():
         queued = {}
         needs_design = []
         maps = []
+        startable = []
         for row in ticket_rows("ready", "--go", *flags):
             key, pickup = row["id"], row["pickup"]
             # Until docket emits `map`, a wayfinder label on an unclaimed or slot-waiting row is the map session's.
@@ -690,6 +709,8 @@ def main():
             if pickup not in PICKUPS:
                 raise ValueError(f"unknown pickup for {key}: {pickup}")
             queued[key] = pickup
+            if row.get("started_by") == "settings" and pickup in START_PICKUPS:
+                startable.append(settings_start(row))
             if pickup == "map":
                 maps.append({"id": key, "title": row["title"]})
                 continue
@@ -756,7 +777,7 @@ def main():
         return emit(pending, work, outside, needs_design, attention, skipped, reports, stale, finished,
                     limit_holds=limit_holds, ready_to_resume=ready_to_resume, maps=maps,
                     slot_waits=slot_waits, grants=grants, questions=questions, capacity=capacity,
-                    abandons=abandons)
+                    abandons=abandons, startable=startable)
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
         print(f"go-state: {error}", file=sys.stderr)
         return 1

@@ -328,35 +328,83 @@ def rate_limit_wait(stderr, headers, exhausted):
     return 'wait a few minutes; GitHub did not say when'
 
 
-def check_gh_rate_limit(error):
+GH_BACKOFF = (30, 60, 120, 240)
+GH_RETRY_BUDGET = 600
+# Tests replace this; CLOSEOUT_GH_SLEEP_SCALE=0 skips real waiting in a child process.
+SLEEP = time.sleep
+
+
+def gh_rate_limit(error):
+    """Return (kind, wait text, headers) for a gh rate-limit refusal, else None.
+    kind is 'burst' when retrying can help, 'quota' when only the reset helps."""
     if error.cmd[0] != 'gh':
-        return
+        return None
     stderr = os.fsdecode(error.stderr or b'')
     if not re.search(r'\brate limit(?: already)? exceeded\b|\bexceeded (?:the |a |your )?'
                      r'(?:(?:primary|secondary|API) )?rate limit\b', stderr, re.I):
-        return
+        return None
     response = os.fsdecode(error.stdout or b'') + '\n' + stderr
     headers = {name.lower(): int(value) for name, value in re.findall(
         r'^(retry-after|x-ratelimit-(?:reset|remaining)):[ \t]*([0-9]{1,12})[ \t\r]*$', response, re.I | re.M)}
     exhausted = headers.get('x-ratelimit-remaining') == 0
+    stated = re.search(r'\brate limit resets? at \d{4}-\d\d-\d\dT', stderr, re.I)
     if re.search(r'\bsecondary rate limit\b', stderr, re.I):
         limit = 'secondary rate limit'
     elif exhausted or re.search(r'\bprimary rate limit\b', stderr, re.I):
         limit = 'primary rate limit'
     else:
         limit = 'API rate limit'
+    # The hourly quota is spent only when GitHub says so; a bare "API rate limit
+    # exceeded" with quota left is the short-burst limit.
+    quota = limit == 'primary rate limit' or bool(stated)
     api = ' GraphQL' if re.search(r'\bGraphQL:', stderr, re.I) else ''
     wait = rate_limit_wait(stderr, headers, exhausted or limit == 'primary rate limit')
-    command = shlex.join([sys.executable, *sys.argv])
-    raise ValueError(f'GitHub{api} {limit} exceeded; {wait}. Then rerun: {command}') from error
+    return ('quota' if quota else 'burst'), f'GitHub{api} {limit} exceeded; {wait}.', headers
+
+
+def check_gh_rate_limit(error):
+    found = gh_rate_limit(error)
+    if found:
+        command = shlex.join([sys.executable, *sys.argv])
+        raise ValueError(f'{found[1]} Then rerun: {command}') from error
+
+
+def burst_delay(error, attempt, spent):
+    """Seconds to wait before retrying a burst refusal, or None to refuse."""
+    found = gh_rate_limit(error)
+    if not found or found[0] != 'burst' or attempt >= len(GH_BACKOFF):
+        return None
+    headers = found[2]
+    if 'retry-after' in headers:
+        delay = headers['retry-after']
+    elif 'x-ratelimit-reset' in headers and headers.get('x-ratelimit-remaining') != 0:
+        delay = headers['x-ratelimit-reset'] - time.time()
+        delay = delay if 0 < delay <= GH_RETRY_BUDGET else GH_BACKOFF[attempt]
+    else:
+        delay = GH_BACKOFF[attempt]
+    delay = max(delay, 1)
+    return delay if spent + delay <= GH_RETRY_BUDGET else None
+
+
+def gh_retry(call, args):
+    """Call a gh command, waiting out the short-burst rate limit for a bounded time."""
+    spent = 0
+    for attempt in range(len(GH_BACKOFF) + 1):
+        try:
+            return call()
+        except subprocess.CalledProcessError as error:
+            delay = burst_delay(error, attempt, spent) if args[0] == 'gh' else None
+            if delay is None:
+                check_gh_rate_limit(error)
+                raise
+            spent += delay
+            print(f'GitHub burst rate limit; retrying in {delay:g}s ({spent:g}s of {GH_RETRY_BUDGET}s)',
+                  file=sys.stderr, flush=True)
+            SLEEP(delay * float(os.environ.get('CLOSEOUT_GH_SLEEP_SCALE', '1')))
 
 
 def output(*args, cwd=None):
-    try:
-        data = subprocess.check_output(args, cwd=command_dir(args, cwd), stderr=subprocess.PIPE)
-    except subprocess.CalledProcessError as error:
-        check_gh_rate_limit(error)
-        raise
+    data = gh_retry(lambda: subprocess.check_output(args, cwd=command_dir(args, cwd), stderr=subprocess.PIPE), args)
     return os.fsdecode(data).removesuffix('\n')
 
 
@@ -524,6 +572,8 @@ def read_build(a):
         require(LAUNCH['DESIGN_ROUND'] not in a.design,
                 'a design round never publishes; file the design question with its images')
     a.brief = fields.get('Brief')
+    # Same test launch.py uses when it reads the line back (rule_copy_note writes it).
+    a.rule_copy = RULE_COPY.search(loop) is not None
     require(a.branch not in ('main', 'master', a.default, a.base), 'never operate on a default branch or work branch')
     require(not a.branch.startswith(('-', 'refs/')), 'invalid branch')
     git('.', 'check-ref-format', 'refs/heads/' + a.branch)
@@ -1454,16 +1504,18 @@ def submit(a, *args, cwd=None):
         return output(*args, cwd=cwd)
     # Serialize only submission. A gate, network wait or installer must not
     # prevent chat from saving a stop against the next operation.
-    with ask.checkout_lock():
-        instruct.check_stops(a.tickets)
-        child = subprocess.Popen(args, cwd=command_dir(args, cwd), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    with child:
-        stdout, stderr = child.communicate()
-        if child.returncode:
-            error = subprocess.CalledProcessError(child.returncode, args, stdout, stderr)
-            check_gh_rate_limit(error)
-            raise error
-        return os.fsdecode(stdout).removesuffix('\n')
+
+    def attempt():
+        with ask.checkout_lock():
+            instruct.check_stops(a.tickets)
+            child = subprocess.Popen(args, cwd=command_dir(args, cwd),
+                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        with child:
+            stdout, stderr = child.communicate()
+            if child.returncode:
+                raise subprocess.CalledProcessError(child.returncode, args, stdout, stderr)
+            return os.fsdecode(stdout).removesuffix('\n')
+    return gh_retry(attempt, args)
 
 
 def push_pictures(a, pin, files):
@@ -1729,6 +1781,10 @@ TYPED_REASONS = ('type_personal', 'type_prototyping')
 MERGE_NOTICE_TITLES = {'type_personal': 'Merged by the personal rule',
                        'type_prototyping': 'Merged by the prototyping rule'}
 WITHOUT_APPROVE = (RECORDS_ONLY, *TYPED_REASONS)
+# Docket allows a head by the project's settings only for a build with a saved copy of its rules
+# (decision 38). Close-out takes it only from `approved <ticket>` whose loop.md records that copy.
+SETTINGS_ALLOWED = 'settings_allowed'
+RULE_COPY = re.compile(r'^- Rule copy: (?:saved|existing) ', re.M)
 
 
 def pull_target(url):
@@ -1765,7 +1821,8 @@ def report_blockers(record, url, head):
 
 def require_approval(a, url, *, listed_head=None):
     """Return the pinned command and the owner time (parsed for queue), or an approved verdict marker.
-    Only `approved` gets a merge command for RECORDS_ONLY.
+    Only `approved` gets a merge command for RECORDS_ONLY, and only `approved <ticket>` with a saved
+    rule copy takes SETTINGS_ALLOWED.
     """
     repo, number = pull_target(url)
     view = json.loads(output('gh', 'pr', 'view', number, '--repo', repo, '--json',
@@ -1802,6 +1859,8 @@ def require_approval(a, url, *, listed_head=None):
     # Only `approved` prints a merge for them or for a carried approval. hand-over and queue
     # skip a records-only pull (docket-0my) and otherwise need the owner's Approve.
     allowed = ('owner_approved', APPROVAL_CARRIED, *WITHOUT_APPROVE) if a.command == 'approved' else ('owner_approved', RECORDS_ONLY)
+    if a.command == 'approved' and getattr(a, 'rule_copy', False) is True:
+        allowed += (SETTINGS_ALLOWED,)
     carried = isinstance(record, dict) and record.get('reason') == APPROVAL_CARRIED
     optional = {'approved_at', 'approved_head'} if carried else {'approved_at'}
     require(isinstance(record, dict) and record.keys() - optional == required
@@ -1810,9 +1869,9 @@ def require_approval(a, url, *, listed_head=None):
             and record['head'] == view['headRefOid']
             and record['approved'] is True and record['reason'] in allowed, need)
     at = record.get('approved_at')
-    if record['reason'] in WITHOUT_APPROVE:
+    if record['reason'] in (*WITHOUT_APPROVE, SETTINGS_ALLOWED):
         require(at is None, need)
-        if a.command != 'approved':
+        if a.command != 'approved':  # only RECORDS_ONLY gets here: `allowed` holds no other for them
             return None, RECORDS_ONLY
         at = record['reason']
     elif a.command == 'queue' or at is not None:
@@ -1900,7 +1959,8 @@ def approved(a):
         reason = {RECORDS_ONLY: 'docket allowed this head as records only',
                   APPROVAL_CARRIED: 'docket carried owner approval to this head',
                   'type_personal': 'docket allowed this head by the personal rule',
-                  'type_prototyping': 'docket allowed this head by the prototyping rule'}.get(at, 'owner approved this head')
+                  'type_prototyping': 'docket allowed this head by the prototyping rule',
+                  SETTINGS_ALLOWED: 'docket allowed this head by the project settings'}.get(at, 'owner approved this head')
         LAUNCH['factory_step'](a.ticket, 'approved', reason=reason, evidence=f'{url} at {head}')
         loop_record.finish_approval(a.ticket, require_receipt=stage == 'merge-approval')
     print(f'approved {url}')
@@ -2706,8 +2766,18 @@ def check_records(a):
             require(src.is_file(), f'not a record file: {src}')
 
 
+def scratch_parent(env=os.environ, var_tmp='/var/tmp'):
+    """Parent folder for a close-out worktree. An explicit TMPDIR wins; otherwise /var/tmp keeps
+    the checkout off the /tmp RAM disk; None means tempfile's default."""
+    if env.get('TMPDIR'):
+        return env['TMPDIR']
+    if Path(var_tmp).is_dir() and os.access(var_tmp, os.W_OK):
+        return var_tmp
+    return None
+
+
 def records_tree(a):
-    a.tree = Path(tempfile.mkdtemp(prefix='closeout-')).resolve()
+    a.tree = Path(tempfile.mkdtemp(prefix='closeout-', dir=scratch_parent())).resolve()
     run('git', 'worktree', 'add', '-b', a.branch, a.tree, a.target)
 
 
@@ -2907,7 +2977,7 @@ def check_regate(a):
 
 @contextmanager
 def trial_tree(a, start):
-    with tempfile.TemporaryDirectory() as folder:
+    with tempfile.TemporaryDirectory(dir=scratch_parent()) as folder:
         tree = Path(folder).resolve()/'trial'
         try:
             with git_phase(a):
