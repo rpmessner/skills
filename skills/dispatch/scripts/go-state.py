@@ -699,7 +699,7 @@ def main():
         queued = {}
         needs_design = []
         maps = []
-        startable = settings_starts(ticket_rows("ready", "--go", *flags))
+        startable = []
         for row in ticket_rows("ready", "--go", *flags):
             key, pickup = row["id"], row["pickup"]
             # Until docket emits `map`, a wayfinder label on an unclaimed or slot-waiting row is the map session's.
@@ -708,6 +708,8 @@ def main():
             if pickup not in PICKUPS:
                 raise ValueError(f"unknown pickup for {key}: {pickup}")
             queued[key] = pickup
+            if row.get("started_by") == "settings" and pickup in START_PICKUPS:
+                startable.append(settings_start(row))
             if pickup == "map":
                 maps.append({"id": key, "title": row["title"]})
                 continue
