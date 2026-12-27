@@ -2,7 +2,7 @@
 id: sk-0kq.12
 title: "Runner agents run on Claude Code with agy as the fallback"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: sk-0kq
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-25
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-26
+close_reason: "Merged in PR 385: factory workers start on Claude Code with agy as fallback"
+stage: "end"
 ---
 
 ## For you
