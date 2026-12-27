@@ -17,6 +17,8 @@ For `docket ready` and `docket stalled` throughout dispatch, use `--scope <epic>
 
 Build without asking again. Use [Slots](#slots) to start the jobs docket grants this coordinator. Never set Go or limits.
 
+A ticket with `"started_by": "settings"` in `docket ready --go` or `docket show` JSON started alone under the project's settings. It is startable like any unclaimed ticket; `go-state.py` lists it under `startable` as "started by settings". It is never the owner's Go, so never call it Go. An owner Go or Approve always wins.
+
 - `map` pickups (Go'd `wayfinder:*` tickets and their map epics) are worked by the map session: don't launch, hold or count them. Its owner card is the map session's to file: see `wayfinder` → Owner step. Until docket-pvj ships, hold one with `--waits-on <map id>`, never `--waits-on owner`, which files a meaningless owner step.
 
 ### Slots

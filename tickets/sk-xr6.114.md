@@ -2,7 +2,7 @@
 id: sk-xr6.114
 title: "Close-out's trial merge builds in /var/tmp by default"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-26
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-26
+close_reason: "Merged in PR 401: close-out trial and records worktrees default to /var/tmp; an explicit TMPDIR wins"
+stage: "end"
 ---
 
 ## For you

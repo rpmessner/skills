@@ -74,6 +74,7 @@ StepRows ==
   (<<"review-start", "integrate">> :> <<"review">>) @@
   (<<"review-start", "merge-approval">> :> <<"review">>) @@
   (<<"review-start", "publish">> :> <<"review">>) @@
+  (<<"review-start", "review">> :> <<"correct", "review">>) @@
   (<<"round", "build">> :> <<"review", "correct">>) @@
   (<<"round", "correct">> :> <<"review", "correct">>) @@
   (<<"round", "integrate">> :> <<"review", "correct">>) @@
