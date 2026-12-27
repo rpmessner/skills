@@ -90,7 +90,11 @@ with (root/'calls').open('a') as f:
 if 'QUEUE' in os.environ:
     pulls = json.loads(os.environ['QUEUE'])
     if tool == 'gh' and args[:2] == ['pr','view']:
-        print(json.dumps(next(p for p in pulls if p['url'].endswith('/'+args[2]))))
+        pr = next(p for p in pulls if p['url'].endswith('/'+args[2]))
+        result = root/f'merged-{args[2]}'
+        if result.exists():
+            pr.update(state='MERGED', mergeCommit=dict(oid=result.read_text()))
+        print(json.dumps(pr))
         sys.exit()
     if tool == 'docket' and args[0] == 'pull':
         pr = next(p for p in pulls if p['url'] == args[2])
@@ -3804,10 +3808,28 @@ fi
             for event in {event for _, event in pairs}:
                 target, effects = step(state, event)
                 self.assertEqual(target, expected.get(state, {}).get(event, 'invalid'))
-                self.assertEqual('command' in effects, target == 'ready')
-                self.assertEqual('advance' in effects, target == 'ready')
+                self.assertEqual('record' in effects, target == 'ready')
 
-    def queue_builds(self, breaks=False):
+    def test_queue_handoff_transition_matrix(self):
+        from merge_queue import HANDOFF, handoff_step
+        states = ('checked', 'offered', 'verified', 'complete')
+        matrix = {
+            'nonempty': ('offered', 'invalid', 'offered', 'invalid'),
+            'same-tip': ('invalid', 'offered', 'invalid', 'invalid'),
+            'prefix-verified': ('invalid', 'verified', 'invalid', 'invalid'),
+            'empty': ('invalid', 'invalid', 'complete', 'invalid'),
+            'mismatch': ('invalid', 'invalid', 'invalid', 'invalid'),
+        }
+        effects = {'offered': ('offer',), 'verified': ('consume',), 'complete': ('clear',), 'invalid': ()}
+        for event, targets in matrix.items():
+            self.assertEqual([handoff_step(state, event) for state in states], [
+                (target, ('save', 'offer') if (state, event) == ('verified', 'nonempty') else effects[target])
+                for state, target in zip(states, targets)])
+        diagram = '\n'.join(f'    {state} --> {target}: {event}' for (state, event), (target, _) in HANDOFF.items())
+        reference = Path(__file__).resolve().parents[3]/'.claude/skills/verify-merge-approval/SKILL.md'
+        self.assertIn(f'```mermaid\nstateDiagram-v2\n{diagram}\n```', reference.read_text())
+
+    def queue_builds(self, breaks=False, conflict=False):
         pulls = []
         times = {}
         base = self.git(self.repo, 'rev-parse', 'HEAD')
@@ -3818,6 +3840,9 @@ fi
             self.git(self.repo, 'worktree', 'add', '-qb', branch, tree)
             (tree/ticket).touch()
             self.git(tree, 'add', ticket)
+            if conflict and n in (1, 2):
+                (tree/'code').write_text(ticket)
+                self.git(tree, 'add', 'code')
             self.git(tree, 'commit', '-qm', ticket)
             self.git(tree, 'push', '-q', 'origin', branch)
             tip = self.git(tree, 'rev-parse', 'HEAD')
@@ -3828,7 +3853,7 @@ fi
                                        f'- Build name: {ticket}\n- Branch: {branch}\n- Worktree: {tree}\n{scope}')
             check = 'test ! -e x-1 || test ! -e x-2' if breaks and n == 2 else 'true'
             if n == 3:
-                check = 'test -e x-2 && test ! -e x-1' if breaks else 'test -e x-1 && test -e x-2'
+                check = 'test -e x-2 && test ! -e x-1' if breaks or conflict else 'test -e x-1 && test -e x-2'
             (docs/'gates.json').write_text(json.dumps(dict(base=base, tip=tip, gates=[
                 dict(command=check, exit=0, time='2026-12-17T01:00:00Z')])))
             url = PULL[:-1] + str(n)
@@ -3918,10 +3943,54 @@ fi
         before = self.git(self.repo, 'worktree', 'list', '--porcelain')
         output = self.cli('queue', '--gate')
         self.assertEqual([s for s in output.splitlines() if s.startswith('gh pr merge')], [
-            f"gh pr merge {n} --merge --repo demo/alpha --match-head-commit {pr['headRefOid']}"
-            for n, pr in [(2, two), (1, one), (3, own)]])
+            f"gh pr merge 2 --merge --repo demo/alpha --match-head-commit {two['headRefOid']}"])
         self.assertNotIn('gh pr merge', self.calls.read_text())
         self.assertEqual(self.git(self.repo, 'worktree', 'list', '--porcelain'), before)
+
+    def queue_merge(self, output, pr, *, different_tree=False):
+        number = pr['url'].rsplit('/', 1)[1]
+        pin = pr['headRefOid']
+        self.assertEqual([line for line in output.splitlines() if line.startswith('gh pr merge')],
+                         [f'gh pr merge {number} --merge --repo demo/alpha --match-head-commit {pin}'])
+        # Act as the coordinator and forge outside closeout, with real Git trees on a bare origin.
+        if different_tree:
+            subprocess.run(['git', 'merge', '--no-ff', '--no-commit', pin], check=True, capture_output=True,
+                           cwd=self.repo, env=self.env)
+            (self.repo/'code').write_text('unexpected merge result')
+            self.git(self.repo, 'add', 'code')
+            self.git(self.repo, 'commit', '-qm', 'forge merge')
+        else:
+            self.git(self.repo, 'merge', '-q', '--no-ff', '-m', 'forge merge', pin)
+        self.git(self.repo, 'push', '-q', 'origin', 'main')
+        (self.root/f'merged-{number}').write_text(self.git(self.repo, 'rev-parse', 'HEAD'))
+
+    def test_queue_hands_off_one_pinned_merge_at_a_time_and_verifies_final_tree(self):
+        one, two, three = self.queue_builds()
+        self.hand_over()
+        output = self.cli('queue', '--gate')
+        for pr in (two, one, three):
+            self.queue_merge(output, pr)
+            output = self.cli('queue', '--next')
+        self.assertIn('checked tree', output)
+        self.assertNotIn('gh pr merge', output)
+        self.assertIn('no checked queue', self.cli('queue', '--next', code=2))
+        self.assertNotIn('gh pr merge', self.calls.read_text())
+
+    def test_queue_runs_each_distinct_gate_once_on_the_combined_tree(self):
+        self.queue_builds()
+        self.hand_over()
+        commands = [
+            'test -f x-1 && test -f x-2 && test -f x-3 && echo shared >> "$HOME/gate-runs"',
+            'test -f x-1 && test -f x-2 && test -f x-3 && echo third >> "$HOME/gate-runs"',
+        ]
+        for n, command in enumerate([commands[0], *commands], 1):
+            receipt = self.docs.parent/f'x-{n}'/'gates.json'
+            record = json.loads(receipt.read_text())
+            record['gates'][0]['command'] = command
+            receipt.write_text(json.dumps(record))
+        result = self.cli('queue', '--gate')
+        runs = self.root/'gate-runs'
+        self.assertEqual(runs.read_text().splitlines() if runs.exists() else [], ['shared', 'third'], result)
 
     def test_queue_gates_with_a_conventional_trial_merge_subject(self):
         _, _, own = self.queue_builds()
@@ -3939,16 +4008,78 @@ fi
     def test_queue_combined_failure(self):
         one, two, own = self.queue_builds(breaks=True)
         self.hand_over()
+        self.queue_replace_gate(2, 'echo probe >> "$HOME/gate-runs"; test ! -e x-1 || test ! -e x-2')
         output = self.cli('queue', '--gate')
-        self.assertIn('gh pr merge 2 ', output)
-        self.assertNotIn('gh pr merge 1 ', output)
-        self.assertIn('gh pr merge 3 ', output)
-        self.assertLess(output.index('gh pr merge 2 '), output.index('breaks'))
-        self.assertLess(output.index('breaks'), output.index('gh pr merge 3 '))
+        self.assertIn(f"x-1 {one['url']} {one['headRefOid']} breaks", output)
+        self.assertLessEqual(len((self.root/'gate-runs').read_text().splitlines()), 4)
+        self.queue_merge(output, two)
+        self.queue_merge(self.cli('queue', '--next'), own)
+        self.assertIn('checked tree', self.cli('queue', '--next'))
         log = self.docs/'gate-fail-1.log'
         self.assertIn('test ! -e x-1', log.read_text())
         self.assertIn(str(log), (self.root/'notes').read_text())
         self.assertEqual(self.calls.read_text().count('hc send t3 '), 1)
+
+    def test_queue_notes_conflicting_pr_and_never_runs_its_gates(self):
+        one, two, three = self.queue_builds(conflict=True)
+        self.hand_over()
+        self.queue_replace_gate(1, 'touch "$HOME/conflict-gate-ran"; exit 1')
+        self.queue_replace_gate(2, 'echo pass >> "$HOME/gate-runs"')
+        output = self.cli('queue', '--gate')
+        self.assertIn(f"x-1 {one['url']} {one['headRefOid']} breaks", output)
+        self.assertIn('CONFLICT', (self.docs/'gate-fail-1.log').read_text())
+        self.assertFalse((self.root/'conflict-gate-ran').exists())
+        self.assertEqual((self.root/'gate-runs').read_text(), 'pass\n')
+        self.queue_merge(output, two)
+        self.queue_merge(self.cli('queue', '--next'), three)
+        self.assertIn('checked tree', self.cli('queue', '--next'))
+
+    def queue_replace_gate(self, n, command):
+        receipt = self.docs.parent/f'x-{n}'/'gates.json'
+        record = json.loads(receipt.read_text())
+        record['gates'][0]['command'] = command
+        receipt.write_text(json.dumps(record))
+
+    def test_queue_refuses_a_base_move_during_combined_gates(self):
+        self.queue_builds()
+        self.hand_over()
+        self.git(self.repo, 'commit', '-qm', 'external change', '--allow-empty')
+        self.queue_replace_gate(1, 'git -C "$HOME/demo" push -q origin main')
+        output = self.cli('queue', '--gate', code=2)
+        self.assertIn('base moved', output)
+        self.assertNotIn('gh pr merge', output)
+        self.assertIn('no checked queue', self.cli('queue', '--next', code=2))
+
+    def test_queue_refuses_checking_a_different_final_tree(self):
+        _, _, three = self.queue_builds()
+        self.queue_replace_gate(3, 'true')
+        output = self.cli('queue', '--gate')
+        self.queue_merge(output, three, different_tree=True)
+        output = self.cli('queue', '--next', code=2)
+        self.assertIn('merged tree differs from checked tree', output)
+        self.assertNotIn('queue complete', output)
+        self.assertNotIn('gh pr merge', output)
+
+    def test_queue_next_rechecks_even_the_last_remaining_approval_before_offering_any_merge(self):
+        one, two, three = self.queue_builds()
+        self.hand_over()
+        self.queue_merge(self.cli('queue', '--gate'), two)
+        self.env['DENIED'] = three['url']
+        output = self.cli('queue', '--next', code=2)
+        self.assertIn('approval changed', output)
+        self.assertNotIn('gh pr merge', output)
+        del self.env['DENIED']
+        self.queue_merge(self.cli('queue', '--next'), one)
+
+    def test_queue_next_refuses_an_unrelated_base_move_even_with_the_expected_tree(self):
+        _, two, _ = self.queue_builds()
+        self.hand_over()
+        self.queue_merge(self.cli('queue', '--gate'), two)
+        self.git(self.repo, 'commit', '-qm', 'unrelated same-tree change', '--allow-empty')
+        self.git(self.repo, 'push', '-q', 'origin', 'main')
+        output = self.cli('queue', '--next', code=2)
+        self.assertIn('base moved without the expected pinned merge', output)
+        self.assertNotIn('gh pr merge', output)
 
     def test_queue_refuses_changed_gate_plan_before_printing_commands(self):
         self.queue_builds()
