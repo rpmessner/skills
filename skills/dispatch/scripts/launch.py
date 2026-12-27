@@ -641,6 +641,20 @@ def check_provider(model):
         raise ValueError(f'pi lists no models for {provider}; choose another model')
 
 
+def docket_build_model():
+    """Read Docket's resolved baseline, not the saved choice or its status."""
+    try:
+        data = json.loads(output('docket', 'model-defaults', 'show', '--json',
+                                 stderr=subprocess.PIPE, timeout=8), object_pairs_hook=docket_query.unique_keys)
+        if type(data['version']) is int and data['version'] == 1:
+            spec = data['next']['builds']['model']['id']
+            if fallback.valid(spec):
+                return spec
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
+        pass
+    return None
+
+
 def launch_model(ticket, complex_slice=False):
     house = fallback.house()
     preferred = house['complex'] if complex_slice else house['builder']
@@ -1171,12 +1185,14 @@ def prepare(args, project, *, after_pick_granted=False, permit=None):
         if brief.exists():
             raise ValueError(f'existing build documents in {loop.parent}; inspect before preparing')
     header, template = TEMPLATE.read_text().split('\n\n', 1)
-    model = args.model or (None if args.self else launch_model(args.ticket, complex_slice=args.complex))
+    resolved = None if args.model or args.self or args.complex else docket_build_model()
+    model = args.model or resolved or (None if args.self else launch_model(args.ticket, complex_slice=args.complex))
     coordinator = os.environ['HC_TERMINAL_ID']
     if any('\n' in str(v) or '\r' in str(v) for v in (tree, repo, model, coordinator, *tickets)):
         raise ValueError('multiline loop field')
     if args.command == 'go' and not args.self:
-        check_provider(model)
+        if not resolved:
+            check_provider(model)
         if fallback.parse(model)[0] == 'agy':
             agy_guard_payload()
     if not args.worktree or not tree.exists():
@@ -1232,7 +1248,7 @@ def prepare(args, project, *, after_pick_granted=False, permit=None):
         with brief.open('x') as file:
             file.write(text)
         print(brief)
-    return model, sent_back
+    return (None if resolved else model), sent_back
 
 
 def note(record, key, value):
@@ -1606,8 +1622,10 @@ def adopt(ticket, source, model=None):
         if brief.exists():
             raise ValueError(f'existing build documents in {brief.parent}; inspect before briefing')
         explicit = model is not None
-        model = model if explicit else launch_model(ticket, header)
-        check_provider(model)
+        resolved = None if explicit else docket_build_model()
+        model = model if explicit else resolved or launch_model(ticket, header)
+        if not resolved:
+            check_provider(model)
         if fallback.parse(model)[0] == 'agy':
             agy_guard_payload()
         harness, model_name = fallback.parse(model)
@@ -2186,12 +2204,17 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
             _, live = available(name, tickets, tree, previous=fields.get('Previous terminal'),
                                 previous_paths=previous_paths)
             _, effect = lifecycle_step('checking start', 'live' if live else 'gone')
+        resolved = None
         if recovery_grant:
             if model is not None:
                 raise ValueError(f'{ticket}: retry restart without --model to choose an unlimited Pi model')
             selected = available_model(ticket, recorded_spec, harness='pi')
         elif model is None and not resuming:
-            if not restart:
+            if policy == 'default' and 'Switch model' not in raw_fields and (not restart or 'Round HEAD' not in fields):
+                resolved = docket_build_model()
+            if resolved:
+                selected = resolved
+            elif not restart:
                 requested = recorded_spec
                 if 'Switch model' not in raw_fields and policy in ('default', 'complex'):
                     requested = house['complex'] if policy == 'complex' else house['builder']
@@ -2233,7 +2256,7 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
         requested_switch = resuming and model is not None and selected != recorded_spec
         switch_round_model = step_up or requested_switch or (
             stuck and (recorded_harness == 'pi' or selected != recorded_spec))
-        if selected != checked_model:
+        if not resolved and selected != checked_model:
             check_provider(selected)
         harness, model_name = fallback.parse(selected)
         if harness == 'agy':
@@ -2372,6 +2395,8 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
         elif adopted:
             if design != fields['Design']:
                 design_error('brief must match loop.md')
+            if resolved and selected != recorded_spec:
+                loop_text = record_model(record, loop_text, fields, harness, model_name)
         else:
             if selected != recorded_spec and not startup_fallback:
                 loop_text = record_model(record, loop_text, fields, harness, model_name)

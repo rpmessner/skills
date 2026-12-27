@@ -47,6 +47,11 @@ if name == 'docket' and args[0] == 'show' and args[2:] == ['--json']:
                           parent='demo-a' if args[1]=='demo-child' else None)))
 elif name == 'docket' and args == ['coordinator', '--json']:
     print(os.environ['DOCKET_REPLY'])
+elif name == 'docket' and args == ['model-defaults', 'show', '--json']:
+    if not os.environ['MODEL_DEFAULTS']:
+        sys.exit("error: unknown command 'model-defaults'")
+    print(os.environ['MODEL_DEFAULTS'])
+    sys.exit(int(os.environ['MODEL_DEFAULTS_EXIT']))
 elif name == 'hc' and args == ['--version']:
     print(os.environ['HC_VERSION'])
 elif name == 'hc' and args == ['ls', '--json']:
@@ -142,7 +147,7 @@ else:
 
     def launch(self, *args, listing='{"terminals":[]}', app='on', caller=None,
                help_text='  --session-id <uuid>', verify=None, run_error='', concurrent=False,
-               hc_version='hc 0.1.23', spaces=None, deadline=None):
+               hc_version='hc 0.1.23', spaces=None, deadline=None, defaults='', defaults_exit=0):
         (self.root / 'launched').unlink(missing_ok=True)
         if spaces is None:
             spaces = [
@@ -154,7 +159,7 @@ else:
                    HOME=str(self.root), HELP=help_text, TZ='UTC',
                    VERIFY=json.dumps(verify or {}), RUN_ERROR=run_error,
                    LIST=listing, LOG=str(self.log), APP=app, LAYOUT=json.dumps({'spaces': spaces}),
-                   HC_VERSION=hc_version)
+                   HC_VERSION=hc_version, MODEL_DEFAULTS=defaults, MODEL_DEFAULTS_EXIT=str(defaults_exit))
         env.pop('HC_TERMINAL_ID', None)
         env.pop('COORDINATOR_START_ISSUE_DEADLINE', None)
         if deadline is not None:
@@ -208,12 +213,55 @@ else:
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stderr, '')
 
+    def docket_defaults(self):
+        return dict(version=1, saved=dict(coordinators='claude:claude-opus-5-5', chats='automatic'),
+                    next={role: dict(status=status, model={'id': f'claude:{model}'})
+                          for role, status, model in [
+                              ('coordinators', 'limited', 'claude-haiku-5-5'),
+                              ('owner_chat', 'available', 'claude-opus-5-5'),
+                              ('issue_chat', 'available', 'claude-sonnet-5-5')]})
+
+    def test_new_issue_chat_uses_its_resolved_model(self):
+        _, run = self.after(args=('--issue', 'demo-task', '--headless', '--json'),
+                            defaults=json.dumps(self.docket_defaults()))
+        self.assertEqual(run[run.index('--') + 1:][:3], ['claude', '--model', 'claude-sonnet-5-5'])
+
+    def test_project_pair_uses_coordinator_and_owner_chat_models(self):
+        result = self.launch('--pair', '--headless', '--json', defaults=json.dumps(self.docket_defaults()))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        coordinator, chat = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertIn('role=coordinator', coordinator)
+        self.assertIn('role=owner-chat', chat)
+        self.assertEqual(coordinator[coordinator.index('--') + 1:][:3], ['claude', '--model', 'claude-haiku-5-5'])
+        self.assertEqual(chat[chat.index('--') + 1:][:3], ['claude', '--model', 'claude-opus-5-5'])
+
+    def test_new_global_coordinator_uses_the_resolved_coordinator_model(self):
+        _, run = self.after(args=('--global', '--headless', '--json'), defaults=json.dumps(self.docket_defaults()))
+        self.assertEqual(run[run.index('--') + 1:][:3], ['claude', '--model', 'claude-haiku-5-5'])
+
+    def test_without_a_docket_answer_issue_chat_uses_the_existing_claude_default(self):
+        v1 = self.docket_defaults()
+        null = self.docket_defaults()
+        null['next']['issue_chat']['model'] = None
+        for reply, code in [('', 0), (json.dumps(null), 0), ('not JSON', 0),
+                            (json.dumps(dict(v1, version=2)), 0), (json.dumps(v1), 1)]:
+            with self.subTest(reply=reply, code=code):
+                _, run = self.after(args=('--issue', 'demo-task', '--headless', '--json'),
+                                    defaults=reply, defaults_exit=code)
+                self.assertEqual(run[run.index('--') + 1:][:2], ['claude', '--session-id'])
+
+    def test_explicit_coordinator_model_wins_over_docket(self):
+        _, run = self.after(args=('--headless', '--json', '--model', 'one-off'),
+                            defaults=json.dumps(self.docket_defaults()))
+        self.assertEqual(run[run.index('--') + 1:][:3], ['claude', '--model', 'one-off'])
+
     def test_issue_start_and_reuse(self):
         coord = self.live('coordinator', 't4')
         other = self.live('issue-chat', 't5')
         other['labels']['ticket'] = 'demo-other'
         args = ('--issue', 'demo-task', '--headless', '--json', '--chat-agent', 'pi', '--chat-model', 'm')
-        out, run = self.after(coord, other, args=args, concurrent=True)
+        defaults = json.dumps(self.docket_defaults())
+        out, run = self.after(coord, other, args=args, concurrent=True, defaults=defaults)
         self.assertEqual(json.loads(out), {'chat': dict(address='t9', role='issue-chat', ticket='demo-task')})
         self.assertIn('herdr.space=custom', run)
         self.assertIn('ticket=demo-task', run)
@@ -225,9 +273,10 @@ else:
         listing = json.dumps({'terminals': list(json.loads((self.root/'launched').read_text()).values())})
         self.assertEqual(self.launch(*args, listing=listing).stdout, out)
         self.assertFalse(any('run' in c for c in self.calls))
-        result = self.launch('--issue', 'demo-task', '--focus', listing=listing)
+        result = self.launch('--issue', 'demo-task', '--focus', listing=listing, defaults=defaults)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(any('run' in c for c in self.calls))
+        self.assertNotIn(['docket', 'model-defaults', 'show', '--json'], self.calls)
         self.assertIn(['herdr-app', 'do', 'agent.focus', '--terminal', 't9'], self.calls)
         self.assertIn(['herdr-app', 'do', 'tab.rename', '--id', 'tab-t9', '--name', 'chat demo-task'], self.calls)
 
