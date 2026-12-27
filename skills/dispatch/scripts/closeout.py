@@ -3349,68 +3349,215 @@ def candidates(a):
         yield item
 
 
-def trial_merge(item, base, commands):
-    with trial_tree(item, base) as tree:
-        short = git(tree, 'rev-parse', '--short', item.head)
-        subject = merge_subject(item.ticket, short, item.base, trial=True)
-        try:
-            run('git', 'merge', '--no-ff', '-m', subject, item.head, cwd=tree)
-        except subprocess.CalledProcessError as error:
-            path = gate_log(item, f'git merge {item.head} into {base}', error)
-            raise GateFailure(path, error, 'trial merge failed') from error
-        commit = git(tree, 'rev-parse', 'HEAD')
-        combined = list(dict.fromkeys(commands + item.gate))
-        run_gates(item, tree, '', commit, commands=combined)
-        return commit, combined
+def trial_batch(a, items):
+    prefixes, conflicts = [], []
+    with trial_tree(a, a.target) as tree:
+        for item in items:
+            short = git(tree, 'rev-parse', '--short', item.head)
+            subject = merge_subject(item.ticket, short, item.base, trial=True)
+            try:
+                run('git', '-c', 'rerere.enabled=false', 'merge', '--no-ff', '-m', subject, item.head, cwd=tree)
+            except subprocess.CalledProcessError as error:
+                if not git(tree, 'ls-files', '--unmerged'):
+                    raise  # A failing hook or Git error isn't a candidate conflict.
+                path = gate_log(item, f'git merge {item.head} into the queue trial', error)
+                run('git', 'merge', '--abort', cwd=tree)
+                conflicts.append((item, path))
+                continue
+            prefixes.append((item, git(tree, 'rev-parse', 'HEAD^{tree}')))
+        failure = None
+        if prefixes:
+            commands = list(dict.fromkeys(command for item, _ in prefixes for command in item.gate))
+            try:
+                run_gates(prefixes[-1][0], tree, '', git(tree, 'rev-parse', 'HEAD'), commands=commands)
+            except GateFailure as error:
+                failure = error.path
+    return prefixes, conflicts, failure
+
+
+def gated_batch(a, items):
+    """Find a passing batch in queue order; reuse the pass that closes each search branch."""
+    rejected = {}
+    failed = {}
+
+    def select(accepted, pending):
+        key = tuple(item.url for item, _ in accepted) + tuple(item.url for item in pending)
+        if key in failed:
+            failure = failed[key]
+        else:
+            prefixes, conflicts, failure = trial_batch(a, [item for item, _ in accepted] + pending)
+            require(prefixes[:len(accepted)] == accepted, 'accepted queue prefix changed during trial')
+            for item, path in conflicts:
+                rejected[item.url] = path
+            if failure is None:
+                return prefixes
+            pending = [item for item, _ in prefixes[len(accepted):]]
+            failed[tuple(item.url for item, _ in prefixes)] = failure
+        require(pending, 'previously passing queue prefix failed; rerun queue --gate')
+        if len(pending) == 1:
+            rejected[pending[0].url] = failure
+            return accepted
+        middle = (len(pending) + 1) // 2
+        return select(select(accepted, pending[:middle]), pending[middle:])
+
+    return select([], items), rejected
+
+
+def queue_pin(item):
+    return f'{item.ticket} {item.url} {item.head}'
+
+
+def queue_entry(item, tree):
+    return dict(ticket=item.ticket, url=item.url, branch=item.branch, head=item.head, approval=queue_time(item.at),
+                gates=item.gate, tree=tree)
+
+
+def queue_time(at):
+    return [at[0].isoformat(), at[1]] if isinstance(at, tuple) else None
+
+
+def queue_approval(item, entry):
+    command, at = require_approval(item, entry['url'], listed_head=entry['head'])
+    pin = f"{entry['ticket']} {entry['url']} {entry['head']}"
+    require(command and queue_time(at) == entry['approval'], f'{pin}: approval changed; rerun queue --gate')
+    require(require_gates(item, entry['head']) == entry['gates'], f'{pin}: gates changed; rerun queue --gate')
+    instruct.check_stops(item.tickets)
+    return command
+
+
+def queue_base_unchanged(a):
+    with git_phase(a):
+        require(checkout_base(a, refresh=True) == (a.default, a.base, a.target), 'base moved; rerun queue --gate')
+
+
+def queue_offer(entry, command):
+    print(f"{entry['ticket']} {entry['url']} {entry['head']} ready to merge")
+    print(command)
+
+
+def queue_gate(a, path, items):
+    if not items:
+        return
+    checking = []
+    for item in items:
+        item.state, effects = merge_queue.step(item.state, 'gate')
+        if 'trial' in effects:
+            checking.append(item)
+    prefixes, rejected = gated_batch(a, checking)
+    trees = {item.url: tree for item, tree in prefixes}
+    commands, entries, returns = [], [], []
+    for item in checking:
+        entry = queue_entry(item, trees.get(item.url))
+        command = queue_approval(item, entry)
+        failure = rejected.get(item.url)
+        _, effects = merge_queue.step(item.state, 'fail' if failure else 'pass')
+        if 'record' in effects:
+            require(entry['tree'], 'queue candidate has no passing trial')
+            entries.append(entry)
+            commands.append(command)
+        if 'note' in effects:
+            message = f'{queue_pin(item)} breaks; log: {failure}'
+            run('docket', 'note', item.ticket, message)
+            returns.append(message)
+        if 'notify' in effects and item.scope:
+            notify(item.scope, message)
+    # Re-read origin after gates and approval reads. Never offer from the earlier snapshot.
+    queue_base_unchanged(a)
+    for message in returns:
+        print(message)
+    if entries:
+        _, effects = merge_queue.handoff_step('checked', 'nonempty')
+        if 'offer' in effects:
+            save_record(path, dict(version=1, base=a.base, tip=a.target, entries=entries))
+            queue_offer(entries[0], commands[0])
+
+
+def load_queue(a, path):
+    require(path.exists(), 'no checked queue; run queue --gate')
+    plan = json.loads(path.read_text(), object_pairs_hook=unique_keys)
+    invalid = 'invalid checked queue; rerun queue --gate'
+
+    def oid(value):
+        return isinstance(value, str) and re.fullmatch('[a-f0-9]{40}', value)
+
+    require(isinstance(plan, dict) and plan.keys() == {'version', 'base', 'tip', 'entries'}
+            and type(plan['version']) is int and plan['version'] == 1 and plan['base'] == a.base
+            and oid(plan['tip']) and isinstance(plan['entries'], list) and plan['entries'], invalid)
+    for entry in plan['entries']:
+        require(isinstance(entry, dict) and entry.keys() == {'ticket', 'url', 'branch', 'head', 'tree', 'approval', 'gates'}
+                and all(isinstance(entry[k], str) for k in ('ticket', 'url', 'branch'))
+                and re.fullmatch(r'[a-zA-Z0-9][\w.-]*', entry['ticket']) and oid(entry['head']) and oid(entry['tree'])
+                and isinstance(entry['approval'], list) and len(entry['approval']) == 2
+                and all(isinstance(value, str) for value in entry['approval']) and isinstance(entry['gates'], list)
+                and entry['gates'] and all(isinstance(value, str) for value in entry['gates']), invalid)
+    return plan
+
+
+def verify_queue_prefix(a, tip, entry):
+    repo, number = pull_target(entry['url'])
+    view = json.loads(output('gh', 'pr', 'view', number, '--repo', repo, '--json',
+                             'state,baseRefName,headRefName,headRefOid,mergeCommit'))
+    merge = view.get('mergeCommit')
+    require(view['state'] == 'MERGED' and view['baseRefName'] == a.base and view['headRefName'] == entry['branch']
+            and view['headRefOid'] == entry['head'] and isinstance(merge, dict) and merge.get('oid') == a.target,
+            'base moved without the expected pinned merge; rerun queue --gate')
+    require(git('.', 'rev-list', '--parents', '-n', '1', a.target).split() == [a.target, tip, entry['head']],
+            'merge parents differ from the checked queue; rerun queue --gate')
+    require(commit_tree('.', a.target) == entry['tree'], 'merged tree differs from checked tree; stop and inspect main')
+
+
+def queue_next(a, path):
+    plan = load_queue(a, path)
+    entries = plan['entries']
+    event = 'same-tip'
+    if a.target != plan['tip']:
+        verify_queue_prefix(a, plan['tip'], entries[0])
+        event = 'prefix-verified'
+    state, effects = merge_queue.handoff_step('offered', event)
+    if 'consume' in effects:
+        entries = entries[1:]
+        _, effects = merge_queue.handoff_step(state, 'nonempty' if entries else 'empty')
+    commands = []
+    for entry in entries:
+        item = argparse.Namespace(**vars(a))
+        item.ticket = entry['ticket']
+        read_build(item)
+        require(item.branch == entry['branch'], f'{item.ticket}: build branch changed; rerun queue --gate')
+        commands.append(queue_approval(item, entry))
+    queue_base_unchanged(a)
+    if 'save' in effects:
+        save_record(path, dict(plan, tip=a.target, entries=entries))
+    if 'clear' in effects:
+        path.unlink()
+        print(f'queue complete: {a.base} matches the checked tree')
+    if 'offer' in effects:
+        queue_offer(entries[0], commands[0])
 
 
 def queue(a):
     repo_only()
     with git_phase(a):
         checkout(a)
+    if a.gate or a.next:
+        root = Path.cwd()
+        path = safe_path(root, Path('.git/dispatch-queue.json'))
+        lock = a.locks.enter_context(safe_path(root, Path('.git/dispatch-queue.lock')).open('a'))
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise ValueError('queue check or handoff already running') from error
+        if a.next:
+            queue_next(a, path)
+            return
+        # An explicit regate supersedes the earlier handoff even if discovery fails.
+        path.unlink(missing_ok=True)
     items = sorted(candidates(a), key=lambda item: (item.at, item.url))
-    base, commands = a.target, []
-    results = []
-    for item in items:
-        pin = f'{item.ticket} {item.url} {item.head}'
-        state, effects = merge_queue.step(item.state, 'gate' if a.gate else 'list')
-        if 'pin' in effects:
-            print(pin)
-            continue
-        if 'trial' in effects:
-            try:
-                trial = trial_merge(item, base, commands)
-                event = 'pass'
-            except GateFailure as error:
-                event = 'fail'
-                message = f'{pin} breaks; log: {error.path}'
-            state, effects = merge_queue.step(state, event)
-        if 'advance' in effects:
-            base, commands = trial
-        if 'command' in effects:
-            results.append((item, pin, None))
-        if 'note' in effects:
-            run('docket', 'note', item.ticket, message)
-            results.append((item, pin, message))
-        if 'notify' in effects and item.scope:
-            notify(item.scope, message)
-    if not results:
-        return
-    # A gate can take minutes. Never emit a command from the earlier snapshot.
-    with git_phase(a):
-        require(checkout_base(a, refresh=True) == (a.default, a.base, a.target), 'base moved; rerun queue --gate')
-    lines = []
-    for item, pin, failure in results:
-        if failure:
-            lines.append(failure)
-            continue
-        command, at = require_approval(item, item.url, listed_head=item.head)
-        require(command and at == item.at,
-                f'{pin}: approval changed; rerun queue --gate')
-        require(require_gates(item, item.head) == item.gate, f'{pin}: gates changed; rerun queue --gate')
-        instruct.check_stops(item.tickets)
-        lines.extend((f'{pin} ready to merge', command))
-    print(*lines, sep='\n')
+    if a.gate:
+        queue_gate(a, path, items)
+    else:
+        for item in items:
+            if 'pin' in merge_queue.step(item.state, 'list')[1]:
+                print(queue_pin(item))
 
 
 # Each plan starts with a read-only guard. Later failures leave work for a retry.
@@ -3480,7 +3627,9 @@ def main():
     handover.set_defaults(pull=None)
     waiting = commands.add_parser('queue')
     waiting.set_defaults(ticket=None, pull=None)
-    waiting.add_argument('--gate', action='store_true')
+    mode = waiting.add_mutually_exclusive_group()
+    mode.add_argument('--gate', action='store_true', help='check a batch and print its first pinned merge')
+    mode.add_argument('--next', action='store_true', help='verify the last merge and print the next one')
     approval = commands.add_parser('approved').add_mutually_exclusive_group(required=True)
     approval.add_argument('ticket', nargs='?')
     approval.add_argument('--pull', metavar='URL', help='check a pull request without a build loop')

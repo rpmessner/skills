@@ -9,9 +9,10 @@ could not run or checked nothing.
   ExactRecord    both guards take only the exact approval record docket documents
   ExactGates     `approved <ticket>` takes only a passing gates.json for that commit and main's current base
   ChecksPass     `approved` takes only a check list with no failed or unfinished check
+  CheckedQueue   `queue --next` only advances a checked prefix with the same remaining approvals
 """
 import argparse
-from contextlib import redirect_stdout
+from contextlib import ExitStack, nullcontext, redirect_stdout
 import io
 import itertools
 import json
@@ -22,12 +23,13 @@ import shlex
 import subprocess
 import sys
 import tempfile
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import world as w  # noqa: E402
 from world import A, B, NAME, URL  # noqa: E402
 
-RULES = ('VerifiedPin', 'ApprovedMerge', 'ExactRecord', 'ExactGates', 'ChecksPass')
+RULES = ('VerifiedPin', 'ApprovedMerge', 'ExactRecord', 'ExactGates', 'ChecksPass', 'CheckedQueue')
 ABSENT = object()
 
 
@@ -333,12 +335,67 @@ class Checker:
             label = 'no statusCheckRollup' if rollup is ABSENT else f'statusCheckRollup {json.dumps(rollup)}'
             self.one('ChecksPass', label, good, setup(rollup), ticket=False)
 
+    def checked_queue(self):
+        path = self.folder / '.git' / 'dispatch-queue.json'
+        closeout = self.closeout
+        a = argparse.Namespace(command='queue', pull=None, default=w.BASE, base=w.BASE, target=w.MAINS[1])
+        gates = [w.GATES_OK[0]['command']]
+        (self.folder / 'builds' / w.TICKET / 'loop.md').write_text(f'- Tickets: {w.TICKET}\n')
+        first = dict(ticket='first', url=w.QueueWorld.FIRST_URL, branch='feat/first', head=B,
+                     tree=w.QueueWorld.TREE, approval=['2026-12-19T10:00:00+00:00', '123456789'], gates=gates)
+        second = dict(first, ticket=w.TICKET, url=URL, branch=w.BRANCH, head=A)
+
+        def read_build(item):
+            item.branch, item.tickets = w.BRANCH, [w.TICKET]
+            item.pr = Path('builds') / w.TICKET / 'pr.md'
+
+        for prefix, pending, moved in itertools.product(
+                ('correct', 'wrong tree', 'wrong parent', 'other merge'),
+                ('same', 'reapproved', 'revoked', 'pushed', 'none'), (False, True)):
+            world = w.Patched.world = w.QueueWorld(self.folder, prefix, pending, moved)
+            original = dict(version=1, base=w.BASE, tip=w.MAINS[0],
+                            entries=[first] if pending == 'none' else [first, second])
+            path.write_text(json.dumps(original))
+
+            def checkout_base(_args, *, refresh):
+                tip = w.MAINS[2] if moved else w.MAINS[1]
+                world.trace.append(f'fetch before offer -> {w.NAME_MAIN[tip]}')
+                return w.BASE, w.BASE, tip
+
+            out = io.StringIO()
+            with ExitStack() as stack:
+                stack.enter_context(patch.object(closeout, 'read_build', read_build))
+                stack.enter_context(patch.object(closeout, 'git_phase', nullcontext))
+                stack.enter_context(patch.object(closeout, 'checkout_base', checkout_base))
+                stack.enter_context(patch.object(closeout.instruct, 'check_stops', lambda tickets: None))
+                stack.enter_context(redirect_stdout(out))
+                try:
+                    closeout.queue_next(a, path)
+                except self.refusals as exc:
+                    world.trace.append(f'queue --next refuses: {exc}')
+            lines = out.getvalue().splitlines()
+            world.trace.extend(lines)
+            record = json.loads(path.read_text()) if path.exists() else None
+            good = prefix == 'correct' and pending in ('same', 'none') and not moved
+            commands = [line for line in lines if line.startswith('gh pr merge ')]
+            self.count('CheckedQueue   queue --next', commands or record is None)
+            if good and pending == 'none':
+                if commands or record is not None or not any('matches the checked tree' in line for line in lines):
+                    self.report('CheckedQueue', 'verified final tree does not clear the handoff', world)
+            elif good:
+                command = f'gh pr merge {w.NUMBER} --merge --repo {w.OWNER_REPO} --match-head-commit {A}'
+                if commands != [command] or record != dict(original, tip=w.MAINS[1], entries=[second]):
+                    self.report('CheckedQueue', 'verified prefix does not advance to exactly the next pin', world)
+            elif commands or record != original:
+                self.report('CheckedQueue', f'advances despite {prefix}/{pending}/base moved={moved}', world)
+
     def run(self, rules):
         if 'VerifiedPin' in rules:
             self.verified_pin(ticket=True)
             self.verified_pin(ticket=False)
         for rule, part in (('ApprovedMerge', self.approved_merge), ('ExactRecord', self.exact_record),
-                           ('ExactGates', self.exact_gates), ('ChecksPass', self.checks_pass)):
+                           ('ExactGates', self.exact_gates), ('ChecksPass', self.checks_pass),
+                           ('CheckedQueue', self.checked_queue)):
             if rule in rules:
                 part()
         return self
