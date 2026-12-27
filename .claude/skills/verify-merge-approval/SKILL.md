@@ -14,7 +14,7 @@ Run everything from the repo root. `V` below is `.claude/skills/verify-merge-app
 | Rule | Promise | Harm when it breaks |
 |---|---|---|
 | `ApprovedMerge` | Whatever head an agent pins, a `gh pr merge` that the guard lets through lands only on a commit docket allowed by direct approval, carried approval, records-only permission, a typed project or the project settings. | Code the owner never saw is merged into main. |
-| `VerifiedPin` | `closeout.py approved` prints a merge command only when it pins a commit docket allowed, that was the head of the open pull request into the base, whose PR checks passed, and (with a ticket) that `gates.json` recorded as passing against main’s SHA as fetched. The guard reads the printed command as that pull request and pin, and the `approved` stage is logged once, for that commit. | The coordinator is handed a merge command for a commit whose gates or checks never ran, or the stage log says a commit was approved that was not. |
+| `VerifiedPin` | `closeout.py approved` prints a merge command only when it pins a commit docket allowed, that was the head of the open pull request into the base, whose PR checks passed, and (with a ticket) that `gates.json` recorded as passing against main’s SHA as fetched; and, after a risky review skip, that docket does not say review applies to the pull request, or that review is recorded at its head. The guard reads the printed command as that pull request and pin, and the `approved` stage is logged once, for that commit. | The coordinator is handed a merge command for a commit whose gates or checks never ran, or the stage log says a commit was approved that was not. |
 | `ExactRecord` | Both guards take a `docket pull show` answer only with exact `version` 1, this `pull`, `head` equal to the pin and `approved` true. `owner_approved` permits an optional valid `approved_at`; `records_only`, `type_personal`, `type_prototyping` and `settings_allowed` permit only null or absent `approved_at`; close-out takes `settings_allowed` only from `approved <ticket>` whose `loop.md` records a saved rule copy. `approval_carried` adds a required 40-hex `approved_head` and uses the owner time format. No extra fields or other reasons count, including `blocked`. | A refusal, an error report or a changed docket format is read as approval. |
 | `ExactGates` | `approved <ticket>` takes `gates.json` only with `tip` equal to the head, `base` equal to the main SHA it fetched at that approval, and a non-empty list of gates that all exited 0. A reused pass may differ from the tested tree only at the exact paths recorded from publish’s documents commit. | A failed or stale gate run counts as passed, or a pass from before main moved is merged into the new main untested. |
 | `ChecksPass` | `approved` takes a `statusCheckRollup` only when it is a list in which every check run completed with success, neutral or skipped and every commit status is success. | A pull request with failing or unfinished CI is called ready. |
@@ -24,6 +24,7 @@ Run everything from the repo root. `V` below is `.claude/skills/verify-merge-app
 | Code | Where | Rules |
 |---|---|---|
 | `approved`, `require_approval`, `build_pull` | `skills/dispatch/scripts/closeout.py` | `VerifiedPin`, `ExactRecord` |
+| `review_due_at_pull`, `review_applies_at_pull` | `skills/dispatch/scripts/closeout.py`, `skills/dispatch/scripts/launch.py` | `VerifiedPin` |
 | `gate_record`, `require_gates` | `skills/dispatch/scripts/closeout.py` | `VerifiedPin`, `ExactGates` |
 | `passing` | `skills/dispatch/scripts/closeout.py` | `ChecksPass` |
 | `require_approval`, `valid_approved_at`, `target`, `checkout`, `read_json`, `checker` | `~/dev/dotfiles/agents/claude-hooks/merge-approval.py` (installed at `~/.claude/hooks/merge-approval.py`) | `ApprovedMerge`, `ExactRecord`, `VerifiedPin` (reads the printed command) |
@@ -104,6 +105,7 @@ What a pass does not say:
 Not covered:
 
 - `closeout.py queue` and `hand-over`, which also call `require_approval` (the `queue` branches inside it never run here) and refuse `records_only` (unit tests cover that), and the legacy branch for a docket without `pull checkout`.
+- Review passes recorded after a risky send-back (the stage-log review checks and the verdict that sets the head). The model supplies only the answer of docket's `repo rules --pull` and the risky-skip event; `review_due_at_pull` and the send-back path are covered by unit tests in `test_closeout.py`.
 - How docket reads work-branch records, checks linked-repo freshness, classifies files or checks, or proves a carry from Git and the visual-change rule. The model supplies those facts; it tests the consumers of docket's verdict.
 - The shell walker in `block-dangerous-shell.sh` that finds `gh pr merge` inside a command line and calls the guard, and pi's house-guard wiring.
 - docket itself: the Approve button, the record files, `docket pull checkout`.
