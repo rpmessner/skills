@@ -619,6 +619,41 @@ def launch_model(ticket, complex_slice=False):
     return available_model(ticket, preferred, prefer=prefer)
 
 
+def jev_model(ticket):
+    """Read the starting model from docket without making scores an admission requirement."""
+    try:
+        capacity = capacity_snapshot(timeout=10)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    scores = capacity.get('scores')
+    row = scores.get(ticket) if isinstance(scores, dict) else None
+    if not isinstance(row, dict):
+        return None
+    pick = row.get('model')  # Docket's effective pick, including any coordinator override.
+    if not isinstance(pick, str):
+        return None
+    model = {'haiku': 'openai-codex/gpt-6-luna', 'sonnet': 'openai-codex/gpt-6.2-sol',
+             'opus': 'openai-codex/gpt-6.3-astra'}.get(pick)
+    if not model:
+        return None
+    override = row.get('override')
+    if isinstance(override, dict) and override.get('model') == pick:
+        reason = override.get('reason')
+        reason = ' '.join(reason.split()) if isinstance(reason, str) else ''
+        if reason and reason.isprintable():
+            return model, f'Docket override picked {pick}: {reason}'
+        return None
+    score = row.get('score')
+    if not isinstance(score, dict) or pick != score.get('model_pick'):
+        return None
+    confidence = score.get('model_confidence')
+    version = score.get('jev_model')
+    if (type(confidence) not in (int, float) or not 0.55 <= confidence <= 1
+            or not isinstance(version, str) or not version.strip() or not version.isprintable()):
+        return None
+    return model, f'Jev picked {pick} (confidence {confidence}, jev_model {version})'
+
+
 def available_model(ticket, requested, *, prefer=None, harness=None, retry_builder=False):
     """Keep an unlimited pin, else pick a listed fallback on the required harness, if any."""
     marks = fallback.limits()
@@ -1142,7 +1177,13 @@ def prepare(args, project, *, after_pick_granted=False, permit=None):
         if brief.exists():
             raise ValueError(f'existing build documents in {loop.parent}; inspect before preparing')
     header, template = TEMPLATE.read_text().split('\n\n', 1)
-    model = args.model or (None if args.self else launch_model(args.ticket, complex_slice=args.complex))
+    selection = None if args.model or args.self or args.complex else jev_model(args.ticket)
+    model_reason = None
+    if selection:
+        requested, model_reason = selection
+        model = available_model(args.ticket, requested)
+    else:
+        model = args.model or (None if args.self else launch_model(args.ticket, complex_slice=args.complex))
     coordinator = os.environ['HC_TERMINAL_ID']
     if any('\n' in str(v) or '\r' in str(v) for v in (tree, repo, model, coordinator, *tickets)):
         raise ValueError('multiline loop field')
@@ -1177,7 +1218,9 @@ def prepare(args, project, *, after_pick_granted=False, permit=None):
                                branch=args.branch, base=base, name=args.name, model=test_model,
                                **brief_paths(tree, repo, report))
         fields.update({'Harness': harness, 'Model': model_name, 'Brief': brief, 'Report': report, 'Fix rounds': 0})
-        if not args.model:
+        if model_reason:
+            fields.update({'Model policy': 'jev', 'Model reason': model_reason})
+        elif not args.model:
             fields['Model policy'] = 'complex' if args.complex else 'default'
     fields['Rule copy'] = rule_copy_note(args.ticket, checkout)
     loop.parent.mkdir(parents=True, exist_ok=True)
@@ -1645,8 +1688,8 @@ SLOT_RETRY = 'wait for the [docket] Slot granted notice and rerun the same comma
 REPUBLISHED_SLOT_HOLD = 'The new pull request head superseded the finishing slot request'
 
 
-def capacity_snapshot():
-    capacity = json.loads(output('docket', 'capacity', '--json'))
+def capacity_snapshot(*, timeout=None):
+    capacity = json.loads(output('docket', 'capacity', '--json', timeout=timeout))
     if not isinstance(capacity, dict):
         raise ValueError('unreadable docket capacity')
     return capacity
@@ -2169,7 +2212,7 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
                 selected = available_model(ticket, requested, prefer=prefer)
                 if selected != requested:
                     startup_fallback = f'{requested} -> {selected}: requested model is limited'
-            elif policy in ('default', 'complex'):
+            elif policy in ('default', 'complex', 'jev'):
                 selected = launch_model(ticket, complex_slice=policy == 'complex')
             else:
                 selected = available_model(ticket, recorded_spec, retry_builder=True)

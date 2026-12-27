@@ -289,6 +289,9 @@ elif name == 'docket' and args[:1] == ['slot']:
         Path('checked-launch').unlink(missing_ok=True)
     sys.exit(code)
 elif name == 'docket' and args == ['capacity', '--json']:
+    if 'CAPACITY_RAW' in os.environ:
+        print(os.environ['CAPACITY_RAW'])
+        sys.exit(int(os.getenv('CAPACITY_EXIT', '0')))
     path = Path('granted-capacity')
     capacity = json.loads(path.read_text() if path.exists() else os.getenv('CAPACITY', '{"running":0,"next":["demo-1"]}'))
     if Path('checked-launch').exists():
@@ -1722,7 +1725,88 @@ else:
         self.assertEqual(run[run.index('--model') + 1], 'openai-codex/gpt-6.1-sol')
         self.assertIn('- Model: openai-codex/gpt-6.1-sol\n', self.loop.read_text())
 
+    def set_jev_score(self, pick, confidence=0.8):
+        self.env['CAPACITY'] = json.dumps({'running': 0, 'next': ['demo-1'], 'scores': {'demo-1': {
+            'size': 'medium', 'model': pick if confidence >= 0.55 else None, 'override': None,
+            'score': {'model_pick': pick, 'model_confidence': confidence, 'jev_model': 'jev-1.16.0'},
+        }}})
+
+    def test_go_starts_on_luna_for_jev_haiku(self):
+        self.env['MODELS'] = GPT_LISTING + '\nopenai-codex gpt-6-luna 128K'
+        self.set_jev_score('haiku')
+        self.assert_go_launches('openai-codex/gpt-6-luna')
+
+    def test_start_keeps_prepared_jev_sonnet_at_the_confidence_boundary(self):
+        self.env['MODELS'] = GPT_LISTING + '\nopenai-codex gpt-6.2-sol 128K'
+        self.set_jev_score('sonnet', confidence=0.55)
+        self.prepare()
+        self.assertIn('- Model: openai-codex/gpt-6.2-sol\n', self.loop.read_text())
+        del self.env['CAPACITY']
+        self.fill()
+        self.cli('start', 'demo-1')
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertEqual(run[run.index('--model') + 1], 'openai-codex/gpt-6.2-sol')
+
+    def test_go_records_jev_reason_for_starting_on_astra(self):
+        self.env['MODELS'] = GPT_LISTING
+        self.set_jev_score('opus', confidence=0.74)
+        self.assert_go_launches('openai-codex/gpt-6.3-astra')
+        self.assertIn('- Model reason: Jev picked opus (confidence 0.74, jev_model jev-1.16.0)\n',
+                      self.loop.read_text())
+
+    def assert_prepares_factory_builder(self):
+        self.prepare()
+        record = self.loop.read_text()
+        self.assertIn('- Model: anthropic/claude-haiku-5-5\n', record)
+        self.assertIn('- Model policy: default\n', record)
+        self.assertNotIn('- Model reason:', record)
+
+    def test_below_threshold_jev_score_uses_factory_builder(self):
+        self.set_jev_score('opus', confidence=0.549)
+        self.assert_prepares_factory_builder()
+
+    def test_scores_without_this_ticket_use_factory_builder(self):
+        self.set_jev_score('opus')
+        capacity = json.loads(self.env['CAPACITY'])
+        capacity['scores']['demo-2'] = capacity['scores'].pop('demo-1')
+        self.env['CAPACITY'] = json.dumps(capacity)
+        self.assert_prepares_factory_builder()
+
+    def test_capacity_without_scores_uses_factory_builder(self):
+        self.assert_prepares_factory_builder()
+
+    def test_capacity_command_failure_uses_factory_builder(self):
+        self.set_jev_score('opus')
+        self.env.update(CAPACITY_RAW=self.env['CAPACITY'], CAPACITY_EXIT='1')
+        self.assert_prepares_factory_builder()
+
+    def test_capacity_invalid_json_uses_factory_builder(self):
+        self.env['CAPACITY_RAW'] = 'not JSON'
+        self.assert_prepares_factory_builder()
+
+    def test_docket_model_override_wins_over_jev(self):
+        self.env['MODELS'] = GPT_LISTING
+        self.set_jev_score('haiku')
+        capacity = json.loads(self.env['CAPACITY'])
+        capacity['scores']['demo-1'].update(model='opus', override={'model': 'opus', 'reason': 'Cross-layer migration'})
+        self.env['CAPACITY'] = json.dumps(capacity)
+        self.assert_go_launches('openai-codex/gpt-6.3-astra')
+        self.assertIn('- Model reason: Docket override picked opus: Cross-layer migration\n', self.loop.read_text())
+
+    def test_limited_prepared_jev_model_uses_factory_fallback(self):
+        self.env['MODELS'] = GPT_LISTING
+        self.set_fallback('anthropic/claude-opus-5-5', 'anthropic/claude-haiku-5-5')
+        self.set_jev_score('opus')
+        self.prepare()
+        self.fill()
+        self.mark_limited('openai-codex/gpt-6.3-astra')
+        self.cli('start', 'demo-1')
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertEqual(run[run.index('--model') + 1], 'anthropic/claude-opus-5-5')
+        self.assertEqual(self.events(), [('fallback', 'prepare')])
+
     def test_model_flag_overrides_one_launch(self):
+        self.set_jev_score('opus')
         self.prepare('--model', 'provider/one-off')
         self.fill()
         self.cli('start', 'demo-1')
@@ -1777,6 +1861,7 @@ else:
         self.assertFalse(self.loop.exists())
 
     def test_complex_slice_flag_starts_on_factory_opus(self):
+        self.set_jev_score('haiku')
         self.prepare('--complex')
         self.assertIn('- Model: anthropic/claude-opus-5-5\n', self.loop.read_text())
         self.assertIn('- Model policy: complex\n', self.loop.read_text())
@@ -2260,7 +2345,8 @@ else:
         for part in ('missing:', 'fill demo-1 --from', 'start demo-1'):
             self.assertIn(part, error)
         self.assertTrue(self.tree.exists())
-        self.assertFalse(any(c[:2] == ['docket', 'capacity'] for c in self.calls))
+        self.assertEqual(sum(c[:2] == ['docket', 'capacity'] for c in self.calls), 1)
+        self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
         self.fill_from(dict(self.sections(), Design=NONE))
         self.assertEqual(self.cli('start', 'demo-1'), 't9')
 
