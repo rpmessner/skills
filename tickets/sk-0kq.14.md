@@ -2,7 +2,7 @@
 id: sk-0kq.14
 title: "Builds start on Codex Sol, with agy and the Codex CLI in the automatic fallback list"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: sk-0kq
 blocked_by: ["sk-0kq.12"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: sk-0kq.4
 labels: []
 created: 2026-12-25
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-27
+close_reason: "Merged in PR 414: new builds go on GPT Sol first, with the updated fallback order"
+stage: "end"
 ---
 
 ## For you
