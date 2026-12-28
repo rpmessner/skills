@@ -727,16 +727,22 @@ def prepare_pictures(a):
             files[dest] = picture_blob(path)
 
     pin = picture_commit(a.ticket, files)
-    repo = output('gh', 'repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner')
+    a.picture_repo = output('gh', 'repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner')
+    a.picture_rows = rows
+    a.picture_body = render_picture_body(a, pin)
+    return pin, files
+
+
+def render_picture_body(a, pin):
     table = ['| Change | Before | After |', '| --- | --- | --- |']
     extras = []
 
     def image(key, source):
         if source == 'new':
             return 'new'
-        return f'![](https://github.com/{repo}/blob/{pin}/{key}/{Path(source).name}?raw=true)'
+        return f'![](https://github.com/{a.picture_repo}/blob/{pin}/{key}/{Path(source).name}?raw=true)'
 
-    for row in rows:
+    for row in a.picture_rows:
         key = row['change']
         table.append(f"| {key} | {image(key, row['before'])} | {image(key, row['after'])} |")
         for source in row.get('extra', []):
@@ -744,8 +750,7 @@ def prepare_pictures(a):
     headings = list(re.finditer(r'^## Evidence[ \t]*$', a.reviewed_body, re.M))
     require(len(headings) == 1, 'need one unambiguous Evidence heading')
     pos = headings[0].end()
-    a.picture_body = a.reviewed_body[:pos] + '\n\n' + '\n'.join(table + extras) + '\n' + a.reviewed_body[pos:]
-    return pin, files
+    return a.reviewed_body[:pos] + '\n\n' + '\n'.join(table + extras) + '\n' + a.reviewed_body[pos:]
 
 
 def picture_blob(path):
@@ -803,7 +808,7 @@ def publish_design_images(a):
     files = {name: picture_blob(path) for name, path in a.reviewed_pngs.items()}
     pin = picture_commit(a.ticket, files)
     repo = output('gh', 'repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner')
-    push_pictures(a, pin, files)
+    pin = push_pictures(a, pin, files)
     for name in files:
         print(f'Image: https://github.com/{repo}/blob/{pin}/{name}?raw=true')
 
@@ -1685,11 +1690,41 @@ def submit(a, *args, cwd=None):
     return gh_retry(attempt, args)
 
 
+PICTURE_PUSH_TRANSITIONS = {
+    ('initial', 'pushed'): ('done', 'verify'),
+    ('initial', 'tip moved'): ('retry', 'rebuild'),
+    ('initial', 'failed'): ('failed', 'raise'),
+    ('retry', 'pushed'): ('done', 'verify'),
+    ('retry', 'tip moved'): ('failed', 'raise'),
+    ('retry', 'failed'): ('failed', 'raise'),
+}
+
+
+def picture_push_event(error, refspec):
+    prefix = f'!\t{refspec}\t[rejected] '
+    # Git reports "fetch first" when the competing tip is not in the local object store.
+    rejections = {prefix + '(fetch first)', prefix + '(non-fast-forward)'}
+    return 'tip moved' if rejections.intersection(os.fsdecode(error.stdout or b'').splitlines()) else 'failed'
+
+
 def push_pictures(a, pin, files):
-    submit(a, 'git', 'push', 'origin', f'{pin}:refs/heads/pr-assets')
-    tip = assets_tip()
-    for image in files:
-        verify_picture(pin, tip, image)
+    state = 'initial'
+    while True:
+        refspec = f'{pin}:refs/heads/pr-assets'
+        try:
+            submit(a, 'git', 'push', '--porcelain', 'origin', refspec)
+        except subprocess.CalledProcessError as error:
+            state, effect = PICTURE_PUSH_TRANSITIONS[state, picture_push_event(error, refspec)]
+            if effect == 'raise':
+                raise
+            pin = picture_commit(a.ticket, files)
+        else:
+            state, effect = PICTURE_PUSH_TRANSITIONS[state, 'pushed']
+            if effect == 'verify':
+                tip = assets_tip()
+                for image in files:
+                    verify_picture(pin, tip, image)
+                return pin
 
 
 def push(a):
@@ -1711,7 +1746,12 @@ def push(a):
             require(a.pr.read_text() == a.reviewed_body, 'pr.md changed; review again')
             check_posted_body(a)
     if a.command == 'publish' and a.pictures:
-        push_pictures(a, *a.pictures)
+        original, files = a.pictures
+        pin = push_pictures(a, original, files)
+        if pin != original:
+            a.pictures = pin, files
+            a.picture_body = render_picture_body(a, pin)
+            check_posted_body(a)
     if a.command == 'publish':
         result = submit(a, 'git', 'push', '--porcelain', '-u', 'origin', f'{a.branch}:{a.branch}', cwd=a.tree)
         ref = f'refs/heads/{a.branch}'
