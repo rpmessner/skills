@@ -19,14 +19,14 @@ Start with `flow` if you don't know which step comes next. For a bug, start with
 
 ## Supported harnesses
 
-| Harness | Builds | Coordinators | Chats |
+| Harness | Legacy builds | Coordinators | Chats |
 | --- | --- | --- | --- |
 | Claude Code | yes | yes | yes |
 | Pi | yes | yes | yes |
 | agy | yes | no | no |
 | Codex | yes | no | no |
 
-Builds follow `HARNESSES` in `model_fallback.py`. Coordinators and chats follow the `--agent` and `--chat-agent` choices of `coordinator-start`. Model names and fallback order live in the factory and `models.md`.
+For new builds, follow the [coordinator guide](skills/dispatch/SKILL.md). Coordinators and chats follow the `--agent` and `--chat-agent` choices of `coordinator-start`.
 
 ## Find a skill
 
@@ -181,10 +181,10 @@ Each repo runs two sessions in its Herdr space. `coordinator-start --pair <repo>
 - **Chat** (tab `chat`) is where Ryan talks. It answers from the records: tickets, questions, pull requests and build reports. It files work he asks for in his own words, and passes instructions such as "stop that build" to the coordinator. It never launches, steers or merges.
 - **Coordinator** (tab `coordinator`) runs the loop: it launches builds, reviews reports, publishes, merges PRs once Ryan approves them or docket's project rule allows it, and retires builds. A build's question reaches docket's Questions screen through the coordinator whether or not chat is open.
 
-Either session can be closed and started again without losing work, because instructions and asks live in docket. `coordinator-start <repo> --issue <ticket>` opens a chat about one ticket; it ends when the ticket closes. [The trial](skills/dispatch/trial.md) records what has been checked and what is still unproven.
+Either session can be closed and started again without losing work, because instructions and asks live in docket. `coordinator-start <repo> --issue <ticket>` opens a chat about one ticket; it ends when the ticket closes.
 
 ## Find a build
 
 On a far machine, `coordinator-start --headless --json [--fresh | --resume-from ADDRESS] REPO` (or `--global` instead of `REPO`) returns the live terminal’s address without opening or focusing Herdr.
 
-Start with the ticket ID in [tickets/](tickets/). The coordinator keeps the brief, builder's report, and review in `builds/<ticket-id>/`. Each build is started and finished by commands in [skills/dispatch/scripts/](skills/dispatch/scripts/): `launch.py` writes the brief from [one template](skills/dispatch/brief-template.md) and starts the session, `closeout.py` opens the PR, and after Ryan approves it retires the build, and `sync-main.py` brings the main checkout level after a merge. `coordinator-start <repo>` starts a repo's coordinator, or brings back the session of one whose terminal was closed (`--fresh` starts a new one); docket's window uses the same command. Ticket and question records reach `main` in their own PR at epic close or handoff, not in feature PRs. See [one build with review rounds](builds/sk-fol.1/). [Project specs](docs/specs/) describe the intended behavior across tickets. Older records also live in [briefs](docs/briefs/) and [sessions](docs/sessions/).
+Start with the ticket ID in [tickets/](tickets/). The coordinator keeps the brief, builder's report, and review in `builds/<ticket-id>/`. The [coordinator guide](skills/dispatch/SKILL.md) explains how to start and finish a build. The brief starts with the [builder guide](skills/dispatch/builder.md). `coordinator-start <repo>` starts a repo's coordinator, or brings back the session of one whose terminal was closed (`--fresh` starts a new one); docket's window uses the same command. Ticket and question records reach `main` in their own PR at epic close or handoff, not in feature PRs. See [one build with review rounds](builds/sk-fol.1/). [Project specs](docs/specs/) describe the intended behavior across tickets. Older records also live in [briefs](docs/briefs/) and [sessions](docs/sessions/).
