@@ -610,6 +610,7 @@ def clean_tree(tree, branch):
 
 
 def publication_design(a):
+    a.design_skipped = ()
     if not a.design and a.brief:
         brief = Path(a.brief)
         require(brief.parent == Path.cwd()/a.pr.parent and brief.resolve() == brief
@@ -620,7 +621,11 @@ def publication_design(a):
     if not a.design:
         print('warning: no Design line in legacy build; check screenshots manually', file=sys.stderr)
         return {}
-    return LAUNCH['check_approval'](a.design, a.tickets)
+    # A later explicit pick must still be verified, even if launch skipped design.
+    if not any(line.startswith((f'{a.ticket} ', f'Agent picked: {a.ticket} ')) for line in a.design):
+        if LAUNCH['design_skip'](a.ticket, loop=document(a.ticket, 'loop').read_text()) is not None:
+            a.design_skipped = (a.ticket,)
+    return LAUNCH['check_approval'](a.design, a.tickets, skipped=a.design_skipped)
 
 
 def template_lines(body):
@@ -979,6 +984,7 @@ def check_publish(a):
     a.reviewed_body = a.pr.read_text()
     approvals = publication_design(a)
     a.marked = bool(approvals)
+    a.visible = a.marked or bool(a.design_skipped)
     a.pictures = prepare_pictures(a)
     text = (a.picture_body if a.pictures else a.reviewed_body).rstrip()
     body = list(template_lines(text)) if a.marked else text.splitlines()
@@ -1460,7 +1466,7 @@ def publish_skips_review(a):
     current = loop_record.current_stage(entries)
     if current is None or review_covers_start(a, reviewed_head(entries, current), current):
         return False
-    if a.marked:
+    if a.visible:
         skip = visual_review_skip(a.ticket) if current in ('build', 'try-it', 'publish') else None
     else:
         skip = review_skip(a.ticket) if current in ('build', 'publish') and a.design else None
@@ -1475,7 +1481,7 @@ def publish_skips_review(a):
 
 def publish_skips_try_it(a):
     """True when a visible publish goes on without try it; a skip by settings is logged before the move."""
-    if not a.marked:
+    if not a.visible:
         return False
     entries = loop_record.parse_stage_log(document(a.ticket, 'loop').read_text())
     current = loop_record.current_stage(entries)
@@ -1567,14 +1573,14 @@ def gates(a, *, record_path=None):
         return
     if a.base_moves:
         if a.skipped_review:
-            still = visual_review_skip if a.marked else review_skip
+            still = visual_review_skip if a.visible else review_skip
             require(still(a.ticket) is not None, REVIEW_REQUIRED)
         if a.skipped_try_it:
             require(try_it_skip(a.ticket) is not None, TRY_IT_REQUIRED)
         return  # The initial gates already logged publish.
     a.skipped_review = publish_skips_review(a)
     a.skipped_try_it = publish_skips_try_it(a)
-    LAUNCH['factory_step'](a.ticket, 'publish visible' if a.marked else 'publish',
+    LAUNCH['factory_step'](a.ticket, 'publish visible' if a.visible else 'publish',
                            reason=('gates pass; publishing' if a.skipped_review or a.skipped_try_it
                                    else 'review passed and the gates pass; publishing'),
                            evidence=f'head {a.head}', head=a.head, review=('pass', a.pr),
@@ -1706,7 +1712,7 @@ def push(a):
         a.next_base = target
         raise BaseMoved(f'base moved to {target}; merging it and rerunning the gates')
     if a.command == 'publish' and a.design:
-        approvals = LAUNCH['check_approval'](a.design, a.tickets)
+        approvals = LAUNCH['check_approval'](a.design, a.tickets, skipped=a.design_skipped)
         if approvals:
             require(a.pr.read_text() == a.reviewed_body, 'pr.md changed; review again')
             check_posted_body(a)
@@ -1817,7 +1823,7 @@ def post_pull_request(a):
     require(isinstance(prs, list) and len(prs) <= 1, 'ambiguous pull requests')
     previous = prs[0].get('headRefOid') if prs else None
     if a.command == 'publish' and a.design:
-        LAUNCH['check_approval'](a.design, a.tickets)
+        LAUNCH['check_approval'](a.design, a.tickets, skipped=a.design_skipped)
     if prs:
         require(prs[0]['baseRefName'] == a.base, 'existing PR targets a different base')
         url = prs[0]['url']
