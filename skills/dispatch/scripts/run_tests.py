@@ -11,8 +11,7 @@ without a list) runs as parts of about PART_SIZE tests: part i of N runs every N
 at i, as its own process with its own timeout. The parts add up to the module's tests.
 
 A module or part still running after its timeout is killed with its whole process group and
-fails the run by name (a part as "module part i/N"). The default is generous enough for
-test_closeout under load.
+fails the run by name (a part as "module part i/N").
 
 Usage: run_tests.py [-s FOLDER] [-j JOBS] [--timeout SECONDS]
 """

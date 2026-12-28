@@ -9,7 +9,7 @@ __pycache__/
 # statechart test deps (npm install in scripts/)
 skills/statechart/scripts/node_modules/
 builds/*/evidence/
-# check results and failed-check logs stay local; clear_checks.py clears them 14 days after close and merge
+# Check results and failed-check logs stay local.
 builds/*/gates.json
 builds/*/gate-fail-*.log
 builds/**/*.png

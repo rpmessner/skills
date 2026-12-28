@@ -5,7 +5,6 @@ from pathlib import Path
 
 # python -I (as the Stop hook runs these) leaves the script's folder off the import path.
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-import check_factory
 import house_toml
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -102,7 +101,7 @@ def outside_skills(home, house_names):
 
 
 def home_path_errors(root, home=None):
-    """Tracked records must write the home prefix as ~. Same boundary rule as dispatch's sync-main.py scrub."""
+    """Tracked records must write the home prefix as ~."""
     home = str(Path.home()) if home is None else home
     if home in ("", "/"):
         return []
@@ -250,8 +249,6 @@ def main():
     if budget and always_on > budget:
         errors.append(f"budget: always-on ~{always_on} tokens exceeds {budget}")
 
-    errors.extend(check_factory.check_factory(os.path.join(ROOT, "factory")))
-    errors.extend(check_own_repo_file())
     errors.extend(home_path_errors(ROOT))
 
     for e in errors:
@@ -261,18 +258,6 @@ def main():
     print(f"{len(dirs)} skills, always-on {chars} chars = ~{always_on}/{budget} tokens "
           f"(old measure {legacy}), {len(errors)} errors")
     return 1 if errors else 0
-
-
-def check_own_repo_file():
-    """Skills carries its own repo factory file, naming itself, like every tracked repo (decision 2)."""
-    path = os.path.join(ROOT, check_factory.REPO_FILE)
-    if not os.path.isfile(path):
-        return [f"factory: missing this repo's factory file {path}"]
-    data, errors = check_factory.check_repo_file(path, os.path.join(ROOT, "factory"))
-    repo = ((data or {}).get("x-house") or {}).get("repo")
-    if not errors and isinstance(repo, dict) and (repo.get("owner"), repo.get("name")) != check_factory.SHARED_SOURCE:
-        errors.append(f"factory: {path}: x-house.repo must name this repo, {'/'.join(check_factory.SHARED_SOURCE)}")
-    return errors
 
 
 if __name__ == "__main__":

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Link exactly the house skills into each harness skill dir.
 
-Dry run by default; --apply checks Docket and declares launcher compatibility
-after linking. Real directories in the harness dirs are left alone.
+Dry run by default; --apply makes the changes.
+Real directories in the harness dirs are left alone.
 --replace-from PATH also removes links that point into PATH (an old skill repo).
 """
 import argparse, os, sys
@@ -54,16 +54,6 @@ def main():
             if kind in ("link", "relink"):
                 os.symlink(src, link)
     print(f"{len(actions)} actions{'' if args.apply else ' (dry run; pass --apply)'}")
-    if args.apply:
-        sys.path.insert(0, os.path.join(SKILLS, 'dispatch', 'scripts'))
-        import docket_contract
-
-        try:
-            version = docket_contract.check()
-            docket_contract.declare(version)
-        except docket_contract.ContractError as exc:
-            print(f'link: launcher not declared: {exc}', file=sys.stderr)
-            return 1
     return 0
 
 

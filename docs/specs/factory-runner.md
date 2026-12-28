@@ -1,5 +1,7 @@
 # Factory runner: the Elixir foreman (phase 2)
 
+Historical design for the scripted route. For current build instructions, use [Dispatch](../../skills/dispatch/SKILL.md).
+
 Status: draft for owner approval, 2026-12-19. Ticket: sk-xr6.7 (epic sk-xr6). Pack:
 `docs/specs/factory-runner.design.md`. Extends `docs/specs/factory.md` (phase 1). Interview: Q1 to Q10 on
 sk-xr6.7, answered by the owner in docket. No build tickets are filed until the owner approves this spec.
@@ -360,11 +362,11 @@ What moves to the runner, from that evidence:
     | 33 | closing | retired (runner) | | done | |
     | 34 | any but waiting and the end states | abandoned (owner: typed Docket instruction) | `pending_abandon_for_current_build` | abandoned | log `end`; `closeout.py retire T --keep REASON --abandon` with the owner's reason; verify retirement and record the typed outcome. Create no ask or hold. |
     | 35 | any but waiting and the end states | no row; timeout; result unknown; agent-failed; launch-failed; install-failed; usage limit | | held | log hold; `docket hold`; start recovery |
-    | 36 | any but waiting and the end states | owner hold (owner) | | held | log hold; for a stop instruction, `instruct.py stop` |
+    | 36 | any but waiting and the end states | owner hold (owner) | | held | log hold; for a stop instruction, record transitions with `docket instruction stop` |
     | 37 | held | recovery resume (agent) | `resume_at` matches `return_to` | `return_to` | `docket release`; log recovery |
     | 38 | held | recovery owner (agent: validated result names the Docket question or step on this ticket in `waits_on`) | | held | wait on that ID |
     | 39 | held | owner released or answered (owner) | No active Docket hold remains. For an answer, the exact `waits_on` question is answered or step is done; use the recovery result's `waits_on`, or the hold's linked ask if there is no recovery owner result. | return_to | log recovery |
-    | 40 | held | owner resume (owner: pending `resume` instruction) | `matching_owner_stop` | return_to | record resume with `instruct.py outcome` and verify the stop hold cleared; log recovery |
+    | 40 | held | owner resume (owner: pending `resume` instruction) | `matching_owner_stop` | return_to | record resume with `docket instruction outcome` and verify the stop hold cleared; log recovery |
 
     A writer started via row 13a returns via row 24a if the review waiver is no longer available,
     including an unknown routing read. This also applies if `closeout.py publish` detects the change
@@ -378,10 +380,10 @@ What moves to the runner, from that evidence:
     retirement lock, re-read and match the ID, build and acceptance before acting; record the outcome only
     after verifying retirement.
 
-    Row 36 starts no recovery agent. `instruct.py stop` owns the interrupt, instruction-linked
-    Docket hold, and stop outcome. For row 40, `matching_owner_stop` requires a pending resume
+    Row 36 starts no recovery agent. The dispatcher owns the interrupt and instruction-linked
+    hold; `docket instruction stop` records the transitions. For row 40, `matching_owner_stop` requires a pending resume
     recorded after this build's completed stop, with the ticket still held on `instruction:<stop-id>`
-    for that stop and no newer binding stop. Recheck before acting. Use `instruct.py outcome` for
+    for that stop and no newer binding stop. Recheck before acting. Use `docket instruction outcome` for
     acknowledgement, attempt, completion and reconciliation; it releases the matching hold on
     completion. Confirm the hold cleared before logging recovery or advancing. Row 39 is for a
     release or linked answer already observed, not a request to release. While held, leave other
@@ -495,11 +497,11 @@ What moves to the runner, from that evidence:
     rule merges them without Approve where the repo allows it. When: at epic close (`finished_epic` from
     retire, `finished_epics` from `go-state.py`), as coordinators do today. That keeps the owner's
     Approve clicks for records to one per epic.
-25. **(agent call) Owner instructions.** `go-state.py` lists `pending_instructions`. A `stop` is
-    mechanical: the runner holds the ticket's build with cause `owner` and records the outcome with
-    `instruct.py`. Any other instruction is free text from the owner, so it has no rule. The runner holds
+25. **(agent call) Owner instructions.** `docket instruction pending` lists pending instructions. A `stop` is
+    mechanical: the runner holds the ticket's build with cause `owner` and records the transition with
+    `docket instruction stop`. Any other instruction is free text from the owner, so it has no rule. The runner holds
     the build and starts a recovery agent with the instruction, and that agent records `seen`,
-    `acting` and `done` with `instruct.py`. Why: Q2 sends anything without a rule to an agent, and an
+    `acting` and `done` with `docket instruction outcome`. Why: Q2 sends anything without a rule to an agent, and an
     instruction is the owner talking (Q3).
 26. **(agent call) The per-repo machine.** States: `watching` (records only), `driving` and `paused`
     (docket park). The repo drives only when its mode is drive, it is not parked and no repo coordinator

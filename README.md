@@ -19,12 +19,7 @@ Start with `flow` if you don't know which step comes next. For a bug, start with
 
 ## Supported harnesses
 
-| Harness | Legacy builds | Coordinators | Chats |
-| --- | --- | --- | --- |
-| Claude Code | yes | yes | yes |
-| Pi | yes | yes | yes |
-| agy | yes | no | no |
-| Codex | yes | no | no |
+Coordinators and chats can run in Claude Code or Pi.
 
 For new builds, follow the [coordinator guide](skills/dispatch/SKILL.md). Coordinators and chats follow the `--agent` and `--chat-agent` choices of `coordinator-start`.
 
@@ -130,7 +125,7 @@ From the repo root, preview the links with Python 3:
 python scripts/link.py
 ```
 
-Claude Code reads `~/.claude/skills/`. Pi, agy and Codex read `~/.agents/skills/`. Skills marked `disable-model-invocation: true`, such as `implement` and `tight-spec`, run only when you name them: Claude Code and agy don't offer them to the agent on their own. After checking the preview, add `--apply` to apply the links, then check the installed Docket contract and record launcher compatibility. If the check fails, the links stay installed and the command exits nonzero. The script skips real directories but replaces same-name symlinks. It also removes broken links and stale links into this checkout.
+Claude Code reads `~/.claude/skills/`. Pi, agy and Codex read `~/.agents/skills/`. Skills marked `disable-model-invocation: true`, such as `implement` and `tight-spec`, run only when you name them: Claude Code and agy don't offer them to the agent on their own. After checking the preview, add `--apply` to apply the links. The script skips real directories but replaces same-name symlinks. It also removes broken links and stale links into this checkout.
 
 Start a fresh session and ask the agent to use `flow` to pick a skill for a task. The links install instructions, not the tools they call. For example, `dispatch` needs Herdr. The optional [house-guard extension](pi/house-guard/) runs Claude Code's Bash hooks in pi, stops pi's edit and write tools from changing the docket owner's records, and requires separate setup. Dispatch also installs hook adapters in `pi/house-guard/` (`agy-hook.py`, `codex-hook.py`) into agy and Codex builds.
 

@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Codex PreToolUse hook adapter for the shared ~/.claude/hooks/ guards (Python 3.9+).
 
-launch.py wires this for Codex build sessions only (-c hooks.PreToolUse, matcher ^(Bash|apply_patch)$).
 Bash runs the same shell guards as agy-hook.py (bare rm, sensitive commit, dangerous push). apply_patch
 runs docket-owner.py on every file the patch names. A refusal exits 2 with the reason on stderr, which
 Codex returns to the model. Unknown tools, unreadable input and internal errors are refused as well, so

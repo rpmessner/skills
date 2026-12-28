@@ -85,7 +85,7 @@ class RunTestsTest(unittest.TestCase):
         self.assertIn('timed out after 2s', done.stdout)
         self.assertIn('FAILED: test_hang', done.stdout)
 
-    def test_default_timeout_is_generous_enough_for_test_closeout(self):
+    def test_default_timeout_allows_slow_modules(self):
         self.assertEqual(run_tests.DEFAULT_TIMEOUT, 1800)
 
     def test_timeout_must_be_positive(self):
