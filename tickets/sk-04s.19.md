@@ -2,7 +2,7 @@
 id: sk-04s.19
 title: "A visible build whose design step settings skip can publish"
 type: bug
-status: in_progress
+status: closed
 priority: 1
 parent: sk-04s
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-27
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-27
+close_reason: "Merged in PR 423: visible builds whose design step settings skip can publish"
+stage: "end"
 ---
 
 ## For you

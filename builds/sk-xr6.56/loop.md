@@ -1,0 +1,39 @@
+# Loop: sk-xr6.56
+
+- Build name: sk-xr6.56-fallback-after-design
+- Tickets: sk-xr6.56
+- Worktree: ~/dev/utils/sk-xr6.56-fallback-after-design
+- Branch: fix/sk-xr6.56-fallback-after-design
+- Base SHA: b70f38a729e906137362430bcf57ffdf4a0b83b3
+- Coordinator: t5c8
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Brief: ~/dev/utils/skills/builds/sk-xr6.56/brief.md
+- Report: ~/dev/utils/skills/builds/sk-xr6.56/report.md
+- Fix rounds: 0
+- Model policy: default
+- Stage log: {"at": "2026-12-21T18:12:10Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name sk-xr6.56-fallback-after-design --branch fix/sk-xr6.56-fallback-after-design", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-21T18:12:11Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name sk-xr6.56-fallback-after-design --branch fix/sk-xr6.56-fallback-after-design", "foreman": "t5c8"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t5sg
+- Fallback: anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-21T18:54:42Z", "kind": "event", "event": "fallback", "stage": "prepare", "foreman": "t5c8", "reason": "requested model is limited", "evidence": "t5sg anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited"}
+- Stage log: {"at": "2026-12-21T18:54:42Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t5sg", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-21T19:23:32Z", "kind": "check", "check": "gate", "head": "27b6755d3b8e83b583b8a111b42d9fd5d5d5d2ad", "result": "pass", "stage": "build", "foreman": "t5sk", "evidence": "builds/sk-xr6.56/gates.json"}
+- Stage log: {"at": "2026-12-21T19:45:29Z", "kind": "check", "check": "gate", "head": "7a41aa8aafc9f1d7fc4206dda8af383717f1f8b5", "result": "pass", "stage": "build", "foreman": "t5th", "evidence": "builds/sk-xr6.56/gates.json"}
+- Stage log: {"at": "2026-12-21T20:01:04Z", "kind": "check", "check": "gate", "head": "9984b404cea1277c048a294956cff3339c718cc1", "result": "fail", "stage": "build", "foreman": "t5v7", "evidence": "builds/sk-xr6.56/gate-fail-1.log"}
+- Stage log: {"at": "2026-12-21T20:27:21Z", "kind": "check", "check": "gate", "head": "0cb888cb07ec3bae279324de447cf4dcf5cf3cbf", "result": "pass", "stage": "build", "foreman": "t5w6", "evidence": "builds/sk-xr6.56/gates.json"}
+- Stage log: {"at": "2026-12-21T20:28:14Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD 0cb888cb07ec3bae279324de447cf4dcf5cf3cbf", "foreman": "t5c8", "head": "0cb888cb07ec3bae279324de447cf4dcf5cf3cbf"}
+- Reviewed: ~/dev/utils/skills/builds/sk-xr6.56/report.md at 2026-12-21T20:28:32Z
+- Stage log: {"at": "2026-12-21T20:28:33Z", "kind": "check", "check": "gate", "head": "7681be36d1335fc6a9fa4ae82db161138db43ac1", "result": "pass", "stage": "review", "foreman": "t5wv", "evidence": "builds/sk-xr6.56/gates.json", "tested": "0cb888cb07ec3bae279324de447cf4dcf5cf3cbf"}
+- Stage log: {"at": "2026-12-21T20:28:33Z", "kind": "check", "check": "review", "head": "7681be36d1335fc6a9fa4ae82db161138db43ac1", "result": "pass", "stage": "review", "foreman": "t5wv", "evidence": "builds/sk-xr6.56/pr.md"}
+- Stage log: {"at": "2026-12-21T20:28:33Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 7681be36d1335fc6a9fa4ae82db161138db43ac1", "foreman": "t5wv", "head": "7681be36d1335fc6a9fa4ae82db161138db43ac1"}
+- Stage log: {"at": "2026-12-21T20:28:40Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/skills/pull/307 at 7681be36d1335fc6a9fa4ae82db161138db43ac1", "foreman": "t5wv"}
+- Stage log: {"at": "2026-12-21T20:38:09Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/skills/pull/307 at 7681be36d1335fc6a9fa4ae82db161138db43ac1", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-21T20:38:28Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/307", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-21T20:38:32Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged in PR 307 at 7681be3: startup fallback after a design round logs design to build; finding D closed, known-findings empty; seven gates passed at the published head.", "foreman": "t5c8"}
+- Scores: {"first_pass_clean": true, "fix_rounds": 0, "minutes_to_publish": 93.85, "model_switches": 0}

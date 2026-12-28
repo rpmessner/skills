@@ -1,0 +1,40 @@
+# Loop: sk-xr6.85
+
+- Build name: sk-xr6.85-answerer-fields
+- Tickets: sk-xr6.85
+- Worktree: ~/dev/utils/skills-worktrees/sk-xr6.85-answerer-fields
+- Branch: feat/sk-xr6.85-answerer-fields
+- Base SHA: 9f532f24e527a72b6d50d1e93d2c42bb62af9f98
+- Coordinator: t5c8
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Brief: ~/dev/utils/skills/builds/sk-xr6.85/brief.md
+- Report: ~/dev/utils/skills/builds/sk-xr6.85/report.md
+- Fix rounds: 0
+- Model policy: default
+- Stage log: {"at": "2026-12-23T05:00:02Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name sk-xr6.85-answerer-fields --branch feat/sk-xr6.85-answerer-fields", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-23T05:00:02Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name sk-xr6.85-answerer-fields --branch feat/sk-xr6.85-answerer-fields", "foreman": "t5c8"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t76d
+- Fallback: anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-23T05:00:33Z", "kind": "event", "event": "fallback", "stage": "prepare", "foreman": "t5c8", "reason": "requested model is limited", "evidence": "t76d anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited"}
+- Stage log: {"at": "2026-12-23T05:00:33Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t76d", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-23T05:24:07Z", "kind": "check", "check": "gate", "head": "435fd9c3510cb6e16cd2b363d2c7bedce32a8520", "result": "pass", "stage": "build", "foreman": "t76f", "evidence": "builds/sk-xr6.85/gates.json"}
+- Stage log: {"at": "2026-12-23T05:24:47Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD 435fd9c3510cb6e16cd2b363d2c7bedce32a8520", "foreman": "t5c8", "head": "435fd9c3510cb6e16cd2b363d2c7bedce32a8520"}
+- Reviewed: ~/dev/utils/skills/builds/sk-xr6.85/report.md at 2026-12-23T06:45:57Z
+- Stage log: {"at": "2026-12-23T06:45:58Z", "kind": "check", "check": "gate", "head": "c5f7de25cb91486d6b2add1fc82d7058a58126e2", "result": "pass", "stage": "review", "foreman": "t76t", "evidence": "builds/sk-xr6.85/gates.json", "tested": "435fd9c3510cb6e16cd2b363d2c7bedce32a8520"}
+- Stage log: {"at": "2026-12-23T06:45:58Z", "kind": "check", "check": "review", "head": "c5f7de25cb91486d6b2add1fc82d7058a58126e2", "result": "pass", "stage": "review", "foreman": "t76t", "evidence": "builds/sk-xr6.85/pr.md"}
+- Stage log: {"at": "2026-12-23T06:45:58Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head c5f7de25cb91486d6b2add1fc82d7058a58126e2", "foreman": "t76t", "head": "c5f7de25cb91486d6b2add1fc82d7058a58126e2"}
+- Stage log: {"at": "2026-12-23T06:46:04Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/skills/pull/344 at c5f7de25cb91486d6b2add1fc82d7058a58126e2", "foreman": "t76t", "pull_pin": {"pull": "https://github.com/rpmessner/skills/pull/344", "head": "c5f7de25cb91486d6b2add1fc82d7058a58126e2", "target": "main", "base": "9f532f24e527a72b6d50d1e93d2c42bb62af9f98"}}
+- Stage log: {"at": "2026-12-23T19:47:23Z", "kind": "check", "check": "gate", "head": "fa5917e4e4438b5a8eb6e85dc4821b2172ed988c", "result": "pass", "stage": "merge-approval", "foreman": "t7q8", "evidence": "builds/sk-xr6.85/gates.json"}
+- Approval attempt: {"pull": "https://github.com/rpmessner/skills/pull/344", "head": "c5f7de25cb91486d6b2add1fc82d7058a58126e2", "status": "started"}
+- Stage log: {"at": "2026-12-23T19:47:27Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/skills/pull/344 at c5f7de25cb91486d6b2add1fc82d7058a58126e2", "foreman": "t7q8"}
+- Runner: {"at": "2026-12-23T19:47:47Z", "kind": "watch", "agree": true, "coordinator_to": "integrate", "entry_at": "2026-12-23T19:47:27Z", "factory_digest": "7aac0ec7dd2a1b1be98281604069136d027234c09259969e865b4d8159e3f1ff", "facts": ["stage log index 6", "input approved", "state awaiting_approve", "clear true", "visible false (current ticket; past labels not recoverable)", "approval head c5f7de25cb91486d6b2add1fc82d7058a58126e2", "published head c5f7de25cb91486d6b2add1fc82d7058a58126e2"], "from": "merge-approval", "runner_to": "integrate", "runner_version": "0.1.0"}
+- Stage log: {"at": "2026-12-23T19:47:49Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/344", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-23T19:47:55Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged in PR 344 at 496b456; regated and approved at c5f7de2", "foreman": "t5c8"}
+- Scores: {"first_pass_clean": true, "fix_rounds": 0, "minutes_to_publish": 105.41666666666667, "model_switches": 0}
+- Runner: {"at": "2026-12-23T19:48:47Z", "kind": "watch", "agree": true, "coordinator_to": "close-out", "entry_at": "2026-12-23T19:47:49Z", "factory_digest": "7aac0ec7dd2a1b1be98281604069136d027234c09259969e865b4d8159e3f1ff", "facts": ["stage log index 7", "input merge_verified", "state merging", "clear true", "visible false (current ticket; past labels not recoverable)", "merge verification logged"], "from": "integrate", "runner_to": "close-out", "runner_version": "0.1.0"}
+- Runner: {"at": "2026-12-23T19:48:48Z", "kind": "watch", "agree": true, "coordinator_to": "end", "entry_at": "2026-12-23T19:47:55Z", "factory_digest": "7aac0ec7dd2a1b1be98281604069136d027234c09259969e865b4d8159e3f1ff", "facts": ["stage log index 8", "input retired", "state closing", "clear true", "visible false (current ticket; past labels not recoverable)", "outcome recorded by coordinator"], "from": "close-out", "runner_to": "end", "runner_version": "0.1.0"}

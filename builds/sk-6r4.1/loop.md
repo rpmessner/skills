@@ -1,0 +1,37 @@
+# Loop: sk-6r4.1
+
+- Build name: sk-6r4.1-combined-queue
+- Tickets: sk-6r4.1
+- Worktree: ~/dev/utils/skills-worktrees/sk-6r4.1-combined-queue
+- Branch: feat/sk-6r4.1-combined-queue
+- Base SHA: c584dd9c7cc887d00987d4f1a86e8efc8c7351ca
+- Coordinator: t82n
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Brief: ~/dev/utils/skills/builds/sk-6r4.1/brief.md
+- Report: ~/dev/utils/skills/builds/sk-6r4.1/report.md
+- Fix rounds: 0
+- Rule copy: saved settings version 0 ~/.local/share/docket/rule-copies/skills/sk-6r4.1.json
+- Custom steps: saved 0
+- Stage log: {"at": "2026-12-27T21:08:47Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name sk-6r4.1-combined-queue --branch feat/sk-6r4.1-combined-queue", "foreman": "t82n"}
+- Stage log: {"at": "2026-12-27T21:08:47Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name sk-6r4.1-combined-queue --branch feat/sk-6r4.1-combined-queue", "foreman": "t82n"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t9wn
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-27T21:09:04Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t9wn", "foreman": "t82n"}
+- Stage log: {"at": "2026-12-27T21:32:42Z", "kind": "event", "event": "check-start", "stage": "build", "foreman": "t9x4", "check": "gate", "head": "2479c2767c6bbbde88a8e1d26e72fc2466ec8d0e", "evidence": "gates started for feat/sk-6r4.1-combined-queue by t9x4"}
+- Stage log: {"at": "2026-12-27T22:02:48Z", "kind": "check", "check": "gate", "head": "2479c2767c6bbbde88a8e1d26e72fc2466ec8d0e", "result": "pass", "stage": "build", "foreman": "t9x4", "evidence": "builds/sk-6r4.1/gates.json"}
+- Stage log: {"at": "2026-12-27T22:03:26Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD 2479c2767c6bbbde88a8e1d26e72fc2466ec8d0e", "foreman": "t82n", "head": "2479c2767c6bbbde88a8e1d26e72fc2466ec8d0e"}
+- Reviewed: ~/dev/utils/skills/builds/sk-6r4.1/report.md at 2026-12-27T22:37:38Z
+- Stage log: {"at": "2026-12-27T22:37:40Z", "kind": "event", "event": "check-start", "stage": "review", "foreman": "t82n", "check": "gate", "head": "9d579f7a9fb13327667be990e7a827a7a8f9e265", "evidence": "gates started for feat/sk-6r4.1-combined-queue by t82n"}
+- Stage log: {"at": "2026-12-27T23:00:10Z", "kind": "check", "check": "gate", "head": "9d579f7a9fb13327667be990e7a827a7a8f9e265", "result": "pass", "stage": "review", "foreman": "t82n", "evidence": "builds/sk-6r4.1/gates.json"}
+- Stage log: {"at": "2026-12-27T23:00:10Z", "kind": "check", "check": "review", "head": "9d579f7a9fb13327667be990e7a827a7a8f9e265", "result": "pass", "stage": "review", "foreman": "t82n", "evidence": "builds/sk-6r4.1/pr.md"}
+- Stage log: {"at": "2026-12-27T23:00:10Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 9d579f7a9fb13327667be990e7a827a7a8f9e265", "foreman": "t82n", "head": "9d579f7a9fb13327667be990e7a827a7a8f9e265"}
+- Stage log: {"at": "2026-12-27T23:00:17Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/skills/pull/419 at 9d579f7a9fb13327667be990e7a827a7a8f9e265", "foreman": "t82n", "pull_pin": {"pull": "https://github.com/rpmessner/skills/pull/419", "head": "9d579f7a9fb13327667be990e7a827a7a8f9e265", "target": "main", "base": "02e6a90ae441b3423c57cbafc8d053ae34b86ad5"}}
+- Approval attempt: {"pull": "https://github.com/rpmessner/skills/pull/419", "head": "9d579f7a9fb13327667be990e7a827a7a8f9e265", "status": "started"}
+- Stage log: {"at": "2026-12-27T23:41:34Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/skills/pull/419 at 9d579f7a9fb13327667be990e7a827a7a8f9e265", "foreman": "t82n"}
+- Stage log: {"at": "2026-12-27T23:41:56Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/419", "foreman": "t82n"}
+- Stage log: {"at": "2026-12-27T23:42:02Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged in PR 419: approved pull requests are checked together in one run", "foreman": "t82n"}

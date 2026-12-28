@@ -42,3 +42,7 @@ No
 - 2026-12-26 user: 2026-12-26 18:30: PR 386's second regate failed test_gate_times_out_during_check_after_acquisition at load average 53 (builds/sk-xr6.108/gate-fail-2.log).
 - 2026-12-26 user: [instruction 888399896a5e] The owner accepted sk-q-eabb990ecba88ece: put sk-xr6.118 at the front of the skills merge queue. Let the PR 396 regate that is running finish and merge first. Then publish and merge sk-xr6.118, with whatever approval it needs under the usual rules, before PR 398 and the other finished builds. PR 398 keeps its place right after it. Every merge still gets its full gate. Afterwards, note here whether the next regates pass the first time.
 - 2026-12-26 user: [instruction 888399896a5e acting] PR 396 regate running; sk-xr6.118 publishes next, then PR 398
+- 2026-12-26 user: Instruction 888399896a5e follow-up: the first full gate run after PR 402 merged (PR 398 / sk-4v2.2 republish on base 0f939785) passed all eight gates first time.
+- 2026-12-26 user: Regate follow-up: sk-04s.7's publish failed gate 5 on a real test fixture gap (contract fixture lacked started_by), not on timing. No load flake seen so far.
+- 2026-12-27 user: Regate follow-up: sk-04s.8's regate on bc0aa6f7 passed first time.
+- 2026-12-27 user: Regate follow-up: sk-04s.10's regate on d19d9d92 passed first time.

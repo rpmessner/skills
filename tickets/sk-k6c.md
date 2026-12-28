@@ -2,8 +2,8 @@
 id: sk-k6c
 title: "Retire foreman; keep its main on a protected legacy branch for the runner"
 type: task
-status: open
-priority: 3
+status: closed
+priority: 0
 parent: null
 blocked_by: ["docket-to0","sk-u5k"]
 related: []
@@ -11,8 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
+closed: 2026-12-19
+close_reason: "Out of scope, deleted by the owner (2026-12-19, via docket-chat): delete all of sk-k6c: no legacy branch, no ui-o-matic migration, no planned uninstall. The runner goes into rpmessner/foreman by pull request on top of the old main. Docket has no delete verb, so this closes it. No build ran."
+stage: "prepare"
 ---
 
 ## For you
@@ -40,3 +41,6 @@ No
 ## Notes
 - 2026-12-19 user: 2026-12-19: blocked by docket-to0 (docket stops using foreman's registry, author and lock names; cross-repo, so not a dep edge) and sk-u5k (copy the fork's spec docs before main is reused).
 - 2026-12-19 user: 2026-12-19 owner renamed the old local checkout to ~/dev/utils/foreman.old (registry entry updated). ~/dev/utils/foreman is reserved for the new runner's checkout (sk-xr6.7).
+- 2026-12-19 user: Dotfiles parts routed: dot-7zo.17.2 (dev-root and dotfiles AGENTS.md migrate-first rule; ui-o-matic line). dotfiles installs no foreman binary; ~/.local/bin/foreman came from elsewhere and is removed once ui-o-matic is on docket.
+- 2026-12-19 user: No dep edge on dot-7zo.17.2, so the skills build isn't held back; sk-k6c closes only after dot-7zo.17.2 merges.
+- 2026-12-19 user: dotfiles part is PR 139 (dot-7zo.17.2): migrate-first rule; the ui-o-matic line states the rule without claiming a move (owner: no ui-o-matic migration).

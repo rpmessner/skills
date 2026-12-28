@@ -1,0 +1,28 @@
+# Loop: sk-xr6.120
+
+- Build name: sk-xr6.120-regate-round
+- Tickets: sk-xr6.120
+- Worktree: ~/dev/utils/skills-worktrees/sk-xr6.120-regate-round
+- Branch: fix/sk-xr6.120-regate-round
+- Base SHA: bc0aa6f79599d966dd02cac2bf32f2a2de80a5d2
+- Coordinator: t82n
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Brief: ~/dev/utils/skills/builds/sk-xr6.120/brief.md
+- Report: ~/dev/utils/skills/builds/sk-xr6.120/report.md
+- Fix rounds: 0
+- Rule copy: saved settings version 0 ~/.local/share/docket/rule-copies/skills/sk-xr6.120.json
+- Custom steps: saved 0
+- Stage log: {"at": "2026-12-27T16:22:14Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name sk-xr6.120-regate-round --branch fix/sk-xr6.120-regate-round", "foreman": "t82n"}
+- Stage log: {"at": "2026-12-27T16:22:15Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name sk-xr6.120-regate-round --branch fix/sk-xr6.120-regate-round", "foreman": "t82n"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t98z
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-27T16:22:28Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t98z", "foreman": "t82n"}
+- Runner: {"at": "2026-12-27T16:22:52Z", "kind": "watch", "agree": true, "coordinator_to": "select", "entry_at": "2026-12-27T16:22:14Z", "factory_digest": "24c536dcf971ad68e432fc6cad6dab63722b45ce84f30e23bc568f83cd32b8b7", "facts": ["stage log index 0", "input go_ready", "state waiting", "clear true", "visible false (current ticket; past labels not recoverable)", "selection launch recorded true", "historical Go, claim and capacity not independently recoverable", "compiled digest currently matches true"], "from": "start", "runner_to": "select", "runner_version": "0.1.0"}
+- Runner: {"at": "2026-12-27T16:22:52Z", "kind": "watch", "agree": true, "coordinator_to": "prepare", "entry_at": "2026-12-27T16:22:15Z", "factory_digest": "24c536dcf971ad68e432fc6cad6dab63722b45ce84f30e23bc568f83cd32b8b7", "facts": ["stage log index 1", "input go_ready", "state waiting", "clear true", "visible false (current ticket; past labels not recoverable)", "selection launch recorded true", "historical Go, claim and capacity not independently recoverable", "compiled digest currently matches true"], "from": "select", "runner_to": "prepare", "runner_version": "0.1.0"}
+- Runner: {"at": "2026-12-27T16:22:53Z", "kind": "watch", "agree": true, "coordinator_to": "build", "entry_at": "2026-12-27T16:22:28Z", "factory_digest": "24c536dcf971ad68e432fc6cad6dab63722b45ce84f30e23bc568f83cd32b8b7", "facts": ["stage log index 2", "input started", "state launching", "clear true", "visible false (current ticket; past labels not recoverable)", "start recorded; historical brief and design pick not independently recoverable"], "from": "prepare", "runner_to": "build", "runner_version": "0.1.0"}
+- Stage log: {"at": "2026-12-27T17:05:35Z", "kind": "check", "check": "gate", "head": "8654875a2184ca18d1684fc8a77e7f66781c0072", "result": "pass", "stage": "build", "foreman": "t99q", "evidence": "builds/sk-xr6.120/gates.json"}
+- Stage log: {"at": "2026-12-27T17:06:12Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD 8654875a2184ca18d1684fc8a77e7f66781c0072", "foreman": "t82n", "head": "8654875a2184ca18d1684fc8a77e7f66781c0072"}

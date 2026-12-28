@@ -31,3 +31,5 @@
 - Stage log: {"at": "2026-12-19T20:10:03Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/skills/pull/234 at eef944e6d1abde93d75affb6c3ad7f8851b66d62", "foreman": "t2j7"}
 - Stage log: {"at": "2026-12-19T20:12:35Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/skills/pull/234 at eef944e6d1abde93d75affb6c3ad7f8851b66d62", "foreman": "t2j7"}
 - Stage log: {"at": "2026-12-19T20:12:55Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/234", "foreman": "t2j7"}
+- Switch coordinator: t4dx
+- Recovery: 2026-12-20 reboot: coordinator moved t2j7 -> t4dx; build terminal t30j still live

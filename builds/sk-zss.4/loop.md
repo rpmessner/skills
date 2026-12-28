@@ -1,0 +1,36 @@
+# Loop: sk-zss.4
+
+- Build name: sk-zss.4-prototype-skip-review
+- Tickets: sk-zss.4
+- Worktree: ~/dev/utils/sk-zss.4-prototype-skip-review
+- Branch: feat/sk-zss.4-prototype-skip-review
+- Base SHA: 2ba46a23dd4509f22770ec01a303281c872fe6dd
+- Coordinator: t5c8
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Brief: ~/dev/utils/skills/builds/sk-zss.4/brief.md
+- Report: ~/dev/utils/skills/builds/sk-zss.4/report.md
+- Fix rounds: 0
+- Model policy: complex
+- Stage log: {"at": "2026-12-21T15:50:37Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name sk-zss.4-prototype-skip-review --branch feat/sk-zss.4-prototype-skip-review", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-21T15:50:37Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name sk-zss.4-prototype-skip-review --branch feat/sk-zss.4-prototype-skip-review", "foreman": "t5c8"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t5fh
+- Fallback: anthropic/claude-opus-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-21T16:27:04Z", "kind": "event", "event": "fallback", "stage": "prepare", "foreman": "t5c8", "reason": "requested model is limited", "evidence": "t5fh anthropic/claude-opus-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited"}
+- Stage log: {"at": "2026-12-21T16:27:04Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t5fh", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-21T16:49:02Z", "kind": "check", "check": "gate", "head": "d7764f3c6200d70dec236ebbab39db7abc5bc995", "result": "pass", "stage": "build", "foreman": "t5fq", "evidence": "builds/sk-zss.4/gates.json"}
+- Stage log: {"at": "2026-12-21T16:50:01Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD d7764f3c6200d70dec236ebbab39db7abc5bc995", "foreman": "t5c8", "head": "d7764f3c6200d70dec236ebbab39db7abc5bc995"}
+- Reviewed: ~/dev/utils/skills/builds/sk-zss.4/report.md at 2026-12-21T16:50:23Z
+- Stage log: {"at": "2026-12-21T16:50:24Z", "kind": "check", "check": "gate", "head": "fb0abb26de59108a5677fd5a5410b969b25ff129", "result": "pass", "stage": "review", "foreman": "t5hv", "evidence": "builds/sk-zss.4/gates.json", "tested": "d7764f3c6200d70dec236ebbab39db7abc5bc995"}
+- Stage log: {"at": "2026-12-21T16:50:24Z", "kind": "check", "check": "review", "head": "fb0abb26de59108a5677fd5a5410b969b25ff129", "result": "pass", "stage": "review", "foreman": "t5hv", "evidence": "builds/sk-zss.4/pr.md"}
+- Stage log: {"at": "2026-12-21T16:50:24Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head fb0abb26de59108a5677fd5a5410b969b25ff129", "foreman": "t5hv", "head": "fb0abb26de59108a5677fd5a5410b969b25ff129"}
+- Stage log: {"at": "2026-12-21T16:50:30Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/skills/pull/291 at fb0abb26de59108a5677fd5a5410b969b25ff129", "foreman": "t5hv"}
+- Stage log: {"at": "2026-12-21T16:53:21Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/skills/pull/291 at fb0abb26de59108a5677fd5a5410b969b25ff129", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-21T16:53:40Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/291", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-21T16:53:45Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged in PR 291 at fb0abb2: non-visible builds in a prototyping project go build -> publish on the factory graph with head-bound gate evidence; seven gates passed at the published head. The live form-engine prototyping merge is the owner check after form-engine returns.", "foreman": "t5c8"}
+- Scores: {"first_pass_clean": true, "fix_rounds": 0, "minutes_to_publish": 23.333333333333332, "model_switches": 0}

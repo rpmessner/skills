@@ -1,0 +1,37 @@
+# Loop: sk-xr6.113
+
+- Build name: sk-xr6.113-tmp-hermetic
+- Tickets: sk-xr6.113
+- Worktree: ~/dev/utils/skills-worktrees/sk-xr6.113-tmp-hermetic
+- Branch: fix/sk-xr6.113-tmp-hermetic
+- Base SHA: 06ffe736f6bb1dbd9e92ddd29d26c10aca8805e4
+- Coordinator: t82n
+- Harness: claude
+- Model: claude-haiku-5-5
+- Brief: ~/dev/utils/skills/builds/sk-xr6.113/brief.md
+- Report: ~/dev/utils/skills/builds/sk-xr6.113/report.md
+- Fix rounds: 0
+- Model policy: default
+- Rule copy: saved settings version 0 ~/.local/share/docket/rule-copies/skills/sk-xr6.113.json
+- Stage log: {"at": "2026-12-26T16:55:44Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name sk-xr6.113-tmp-hermetic --branch fix/sk-xr6.113-tmp-hermetic", "foreman": "t82n"}
+- Stage log: {"at": "2026-12-26T16:55:44Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name sk-xr6.113-tmp-hermetic --branch fix/sk-xr6.113-tmp-hermetic", "foreman": "t82n"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t87q
+- Fallback: anthropic/claude-haiku-5-5 -> claude:claude-haiku-5-5: requested model is limited
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-26T16:56:00Z", "kind": "event", "event": "fallback", "stage": "prepare", "foreman": "t82n", "reason": "requested model is limited", "evidence": "t87q anthropic/claude-haiku-5-5 -> claude:claude-haiku-5-5: requested model is limited"}
+- Stage log: {"at": "2026-12-26T16:56:00Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "claude build started on claude-haiku-5-5", "evidence": "terminal t87q", "foreman": "t82n"}
+- Stage log: {"at": "2026-12-26T17:32:20Z", "kind": "check", "check": "gate", "head": "b7fefb9e333733d14264cf171d3af93323f35e64", "result": "pass", "stage": "build", "foreman": "t87y", "evidence": "builds/sk-xr6.113/gates.json"}
+- Stage log: {"at": "2026-12-26T17:33:11Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD b7fefb9e333733d14264cf171d3af93323f35e64", "foreman": "t82n", "head": "b7fefb9e333733d14264cf171d3af93323f35e64"}
+- Reviewed: ~/dev/utils/skills/builds/sk-xr6.113/report.md at 2026-12-26T17:33:33Z
+- Stage log: {"at": "2026-12-26T17:33:35Z", "kind": "check", "check": "gate", "head": "6ad90456fe4d0f432e9f1f09176cab613eb72ad0", "result": "pass", "stage": "review", "foreman": "t82n", "evidence": "builds/sk-xr6.113/gates.json", "tested": "b7fefb9e333733d14264cf171d3af93323f35e64"}
+- Stage log: {"at": "2026-12-26T17:33:35Z", "kind": "check", "check": "review", "head": "6ad90456fe4d0f432e9f1f09176cab613eb72ad0", "result": "pass", "stage": "review", "foreman": "t82n", "evidence": "builds/sk-xr6.113/pr.md"}
+- Stage log: {"at": "2026-12-26T17:33:35Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 6ad90456fe4d0f432e9f1f09176cab613eb72ad0", "foreman": "t82n", "head": "6ad90456fe4d0f432e9f1f09176cab613eb72ad0"}
+- Stage log: {"at": "2026-12-26T17:33:43Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/skills/pull/400 at 6ad90456fe4d0f432e9f1f09176cab613eb72ad0", "foreman": "t82n", "pull_pin": {"pull": "https://github.com/rpmessner/skills/pull/400", "head": "6ad90456fe4d0f432e9f1f09176cab613eb72ad0", "target": "main", "base": "06ffe736f6bb1dbd9e92ddd29d26c10aca8805e4"}}
+- Stage log: {"at": "2026-12-26T18:22:22Z", "kind": "check", "check": "gate", "head": "b46bc8abe1409d996c3f8569220d9be1993ca51d", "result": "pass", "stage": "merge-approval", "foreman": "t82n", "evidence": "builds/sk-xr6.113/gates.json"}
+- Approval attempt: {"pull": "https://github.com/rpmessner/skills/pull/400", "head": "6ad90456fe4d0f432e9f1f09176cab613eb72ad0", "status": "started"}
+- Stage log: {"at": "2026-12-26T18:22:26Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/skills/pull/400 at 6ad90456fe4d0f432e9f1f09176cab613eb72ad0", "foreman": "t82n"}
+- Stage log: {"at": "2026-12-26T19:49:04Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/400", "foreman": "t82n"}
+- Stage log: {"at": "2026-12-26T19:49:08Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged in PR 400: go-state tests pin GO_STATE_TMP_WARN_FRACTION so the host /tmp fill level cannot change the board", "foreman": "t82n"}

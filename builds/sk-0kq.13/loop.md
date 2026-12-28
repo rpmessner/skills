@@ -1,0 +1,38 @@
+# Loop: sk-0kq.13
+
+- Build name: sk-0kq.13-fallback-check
+- Tickets: sk-0kq.13
+- Worktree: ~/dev/utils/skills-worktrees/sk-0kq.13-fallback-check
+- Branch: feat/sk-0kq.13-fallback-check
+- Base SHA: a30f996be55d7fa9d443768cdd4544420ce6c594
+- Coordinator: t82n
+- Harness: claude
+- Model: claude-haiku-5-5
+- Brief: ~/dev/utils/skills/builds/sk-0kq.13/brief.md
+- Report: ~/dev/utils/skills/builds/sk-0kq.13/report.md
+- Fix rounds: 0
+- Model policy: default
+- Rule copy: saved settings version 0 ~/.local/share/docket/rule-copies/skills/sk-0kq.13.json
+- Stage log: {"at": "2026-12-26T21:06:30Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name sk-0kq.13-fallback-check --branch feat/sk-0kq.13-fallback-check", "foreman": "t82n"}
+- Stage log: {"at": "2026-12-26T21:06:30Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name sk-0kq.13-fallback-check --branch feat/sk-0kq.13-fallback-check", "foreman": "t82n"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t89c
+- Fallback: anthropic/claude-haiku-5-5 -> claude:claude-haiku-5-5: requested model is limited
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-26T21:06:41Z", "kind": "event", "event": "fallback", "stage": "prepare", "foreman": "t82n", "reason": "requested model is limited", "evidence": "t89c anthropic/claude-haiku-5-5 -> claude:claude-haiku-5-5: requested model is limited"}
+- Stage log: {"at": "2026-12-26T21:06:41Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "claude build started on claude-haiku-5-5", "evidence": "terminal t89c", "foreman": "t82n"}
+- Stage log: {"at": "2026-12-26T21:07:41Z", "kind": "event", "event": "needs-coordinator", "stage": "build", "foreman": "t82n", "reason": "no source of known agy model names", "evidence": "build question by hc; answered (A) one shared KNOWN_AGY_MODELS set"}
+- Stage log: {"at": "2026-12-26T21:43:24Z", "kind": "check", "check": "gate", "head": "8f610bc9bf8ab2d8c22fbaa82255e7b6639f9f5c", "result": "pass", "stage": "build", "foreman": "t89f", "evidence": "builds/sk-0kq.13/gates.json"}
+- Stage log: {"at": "2026-12-26T21:48:42Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD 8f610bc9bf8ab2d8c22fbaa82255e7b6639f9f5c", "foreman": "t82n", "head": "8f610bc9bf8ab2d8c22fbaa82255e7b6639f9f5c"}
+- Reviewed: ~/dev/utils/skills/builds/sk-0kq.13/report.md at 2026-12-27T07:56:44Z
+- Stage log: {"at": "2026-12-27T08:11:37Z", "kind": "check", "check": "gate", "head": "009d57e58a9531895329994a252fd23a6a1be4ed", "result": "pass", "stage": "review", "foreman": "t82n", "evidence": "builds/sk-0kq.13/gates.json"}
+- Stage log: {"at": "2026-12-27T08:11:37Z", "kind": "check", "check": "review", "head": "009d57e58a9531895329994a252fd23a6a1be4ed", "result": "pass", "stage": "review", "foreman": "t82n", "evidence": "builds/sk-0kq.13/pr.md"}
+- Stage log: {"at": "2026-12-27T08:11:37Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 009d57e58a9531895329994a252fd23a6a1be4ed", "foreman": "t82n", "head": "009d57e58a9531895329994a252fd23a6a1be4ed"}
+- Stage log: {"at": "2026-12-27T08:11:43Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/skills/pull/413 at 009d57e58a9531895329994a252fd23a6a1be4ed", "foreman": "t82n", "pull_pin": {"pull": "https://github.com/rpmessner/skills/pull/413", "head": "009d57e58a9531895329994a252fd23a6a1be4ed", "target": "main", "base": "de83781e4eac77ef8a3237db87fcc8b3f8291e67"}}
+- Runner: {"at": "2026-12-27T08:11:48Z", "kind": "watch", "agree": true, "coordinator_to": "publish", "entry_at": "2026-12-27T08:11:37Z", "factory_digest": "24c536dcf971ad68e432fc6cad6dab63722b45ce84f30e23bc568f83cd32b8b7", "facts": ["stage log index 4", "input verdict_pass", "state reviewing", "clear true", "visible false (current ticket; past labels not recoverable)", "verdict pass (stage check)"], "from": "review", "runner_to": "publish", "runner_version": "0.1.0"}
+- Runner: {"at": "2026-12-27T08:11:48Z", "kind": "watch", "agree": true, "coordinator_to": "merge-approval", "entry_at": "2026-12-27T08:11:43Z", "factory_digest": "24c536dcf971ad68e432fc6cad6dab63722b45ce84f30e23bc568f83cd32b8b7", "facts": ["stage log index 5", "input published", "state publishing", "clear true", "visible false (current ticket; past labels not recoverable)", "outcome recorded by coordinator"], "from": "publish", "runner_to": "merge-approval", "runner_version": "0.1.0"}
+- Stage log: {"at": "2026-12-28T00:19:40Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/413", "foreman": "t82n"}
+- Stage log: {"at": "2026-12-28T00:19:40Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/413", "foreman": "t82n"}
+- Stage log: {"at": "2026-12-28T00:19:48Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged in PR 413", "foreman": "t82n"}

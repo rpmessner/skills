@@ -39,3 +39,7 @@ No
 ## Details
 ## Question
 When an account hits its limit, does a running session switch in place, restart on the next model, or wait for the reset, and does that differ by session type? When is Ryan asked? How does a recorded reset time end a limit (today marks store until: null)?
+
+## Notes
+- 2026-12-26 docket: Backlog: Deferred by request
+- 2026-12-26 user: Paused by the owner (docket-q-17473c1bcaec1cde, instruction b93cab516d7c): returns only when the owner asks.

@@ -1,0 +1,59 @@
+# Loop: sk-0kq.8
+
+- Build name: 0kq8-credit-resume
+- Tickets: sk-0kq.8
+- Worktree: ~/dev/utils/0kq8-credit-resume
+- Branch: fix/sk-0kq.8-credit-resume
+- Base SHA: 178f10dbea0a016088b58b4fd1da929d0f98ab14
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Model policy: default
+- Stage log: {"at": "2026-12-19T22:04:52Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name 0kq8-credit-resume --branch fix/sk-0kq.8-credit-resume", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-19T22:04:52Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name 0kq8-credit-resume --branch fix/sk-0kq.8-credit-resume", "foreman": "t2j7"}
+- Design: None: nothing a user sees changes.
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-19T22:36:29Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t33q", "foreman": "t2j7"}
+- Reviewed: ~/dev/utils/skills/builds/sk-0kq.8/report.md at 2026-12-19T23:02:09Z
+- Stage log: {"at": "2026-12-19T23:02:10Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 860fcfa6372b8ade50f24d8b7b62e9a29a5f173f", "foreman": "t2j7", "head": "860fcfa6372b8ade50f24d8b7b62e9a29a5f173f"}
+- Stage log: {"at": "2026-12-19T23:02:10Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 860fcfa6372b8ade50f24d8b7b62e9a29a5f173f", "foreman": "t2j7", "head": "860fcfa6372b8ade50f24d8b7b62e9a29a5f173f"}
+- Stage log: {"at": "2026-12-19T23:02:16Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/skills/pull/250 at 860fcfa6372b8ade50f24d8b7b62e9a29a5f173f", "foreman": "t2j7"}
+- Startup: state=live status=working turn=1
+- Stage log: {"at": "2026-12-20T02:22:17Z", "kind": "stage", "from": "merge-approval", "to": "review", "graph": "allowed", "reason": "review sent the work back to build", "evidence": "~/dev/utils/skills/builds/sk-0kq.8/brief-r2.md", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-20T02:22:17Z", "kind": "stage", "from": "review", "to": "build", "graph": "allowed", "reason": "review sent the work back to build", "evidence": "~/dev/utils/skills/builds/sk-0kq.8/brief-r2.md", "foreman": "t2j7"}
+- Reviewed: ~/dev/utils/skills/builds/sk-0kq.8/report-r2.md at 2026-12-20T02:54:17Z
+- Stage log: {"at": "2026-12-20T03:21:34Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head f87b36ad968f925879b6d693142870a463ebb085", "foreman": "t2j7", "head": "f87b36ad968f925879b6d693142870a463ebb085"}
+- Stage log: {"at": "2026-12-20T03:21:34Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head f87b36ad968f925879b6d693142870a463ebb085", "foreman": "t2j7", "head": "f87b36ad968f925879b6d693142870a463ebb085"}
+- Startup: state=live status=working turn=2
+- Stage log: {"at": "2026-12-20T03:50:09Z", "kind": "stage", "from": "publish", "to": "review", "graph": "allowed", "reason": "review sent the work back to build", "evidence": "~/dev/utils/skills/builds/sk-0kq.8/brief-r3.md", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-20T03:50:09Z", "kind": "check", "check": "review", "head": "613e5d18d7280dc10e1503631200053a5b484906", "result": "sent-back", "stage": "review", "foreman": "t2j7", "evidence": "~/dev/utils/skills/builds/sk-0kq.8/brief-r3.md"}
+- Stage log: {"at": "2026-12-20T03:50:09Z", "kind": "stage", "from": "review", "to": "build", "graph": "allowed", "reason": "review sent the work back to build", "evidence": "~/dev/utils/skills/builds/sk-0kq.8/brief-r3.md", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-20T04:05:23Z", "kind": "check", "check": "gate", "head": "a14831bb5506c23e52bd92a6a5ddead656d2af5c", "result": "fail", "stage": "build", "foreman": "t3nq", "evidence": "builds/sk-0kq.8/gate-fail-2.log"}
+- Stage log: {"at": "2026-12-20T04:16:23Z", "kind": "check", "check": "gate", "head": "a14831bb5506c23e52bd92a6a5ddead656d2af5c", "result": "fail", "stage": "build", "foreman": "t3p8", "evidence": "builds/sk-0kq.8/gate-fail-3.log"}
+- Reviewed: ~/dev/utils/skills/builds/sk-0kq.8/report-r3.md at 2026-12-20T16:03:59Z
+- Coordinator: t2j7
+- Brief: ~/dev/utils/skills/builds/sk-0kq.8/brief-r4.md
+- Report: ~/dev/utils/skills/builds/sk-0kq.8/report-r4.md
+- Fix rounds: 3
+- Round HEAD: a14831bb5506c23e52bd92a6a5ddead656d2af5c
+- Previous terminal: t33q
+- Launch: attempted
+- Terminal: t33q
+- Startup: state=live status=working turn=3
+- Stage log: {"at": "2026-12-20T16:28:42Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review sent the work back to build", "evidence": "~/dev/utils/skills/builds/sk-0kq.8/brief-r4.md", "foreman": "t2j7", "head": "a14831bb5506c23e52bd92a6a5ddead656d2af5c"}
+- Stage log: {"at": "2026-12-20T16:28:42Z", "kind": "check", "check": "review", "head": "a14831bb5506c23e52bd92a6a5ddead656d2af5c", "result": "sent-back", "stage": "review", "foreman": "t2j7", "evidence": "~/dev/utils/skills/builds/sk-0kq.8/brief-r4.md"}
+- Stage log: {"at": "2026-12-20T16:28:42Z", "kind": "stage", "from": "review", "to": "build", "graph": "allowed", "reason": "review sent the work back to build", "evidence": "~/dev/utils/skills/builds/sk-0kq.8/brief-r4.md", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-20T17:06:36Z", "kind": "check", "check": "gate", "head": "d67482267824c5c2da6853e194e87a1ea2aa4a87", "result": "pass", "stage": "build", "foreman": "t48x", "evidence": "builds/sk-0kq.8/gates.json"}
+- Switch coordinator: t4dx
+- Recovery: 2026-12-20 reboot: coordinator moved t2j7 -> t4dx; build terminal t33q still live
+- Reviewed: ~/dev/utils/skills/builds/sk-0kq.8/report-r4.md at 2026-12-20T17:25:38Z
+- Stage log: {"at": "2026-12-20T17:56:12Z", "kind": "check", "check": "gate", "head": "aa5df632a03b87c6f99033081f7a83df86c3a404", "result": "pass", "stage": "build", "foreman": "t4dx", "evidence": "builds/sk-0kq.8/gates.json"}
+- Stage log: {"at": "2026-12-20T17:56:12Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head aa5df632a03b87c6f99033081f7a83df86c3a404", "foreman": "t4dx", "head": "aa5df632a03b87c6f99033081f7a83df86c3a404"}
+- Stage log: {"at": "2026-12-20T17:56:12Z", "kind": "check", "check": "review", "head": "aa5df632a03b87c6f99033081f7a83df86c3a404", "result": "pass", "stage": "review", "foreman": "t4dx", "evidence": "builds/sk-0kq.8/pr.md"}
+- Stage log: {"at": "2026-12-20T17:56:12Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head aa5df632a03b87c6f99033081f7a83df86c3a404", "foreman": "t4dx", "head": "aa5df632a03b87c6f99033081f7a83df86c3a404"}
+- Stage log: {"at": "2026-12-20T18:24:00Z", "kind": "check", "check": "gate", "head": "261696eba4d3954554f54c884de59374798ecbf3", "result": "pass", "stage": "publish", "foreman": "t4dx", "evidence": "builds/sk-0kq.8/gates.json"}
+- Stage log: {"at": "2026-12-20T18:24:04Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/skills/pull/250 at 261696eba4d3954554f54c884de59374798ecbf3", "foreman": "t4dx"}
+- Stage log: {"at": "2026-12-20T18:29:36Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/250", "foreman": "t4dx"}
+- Stage log: {"at": "2026-12-20T18:29:36Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/250", "foreman": "t4dx"}
+- Stage log: {"at": "2026-12-20T18:29:40Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged in PR #250: a credit-limited build resumes on a fallback model only after docket grants the resume, through the shared resume path.", "foreman": "t4dx"}
+- Scores: {"first_pass_clean": true, "fix_rounds": 3, "minutes_to_publish": 25.683333333333334, "model_switches": 0}

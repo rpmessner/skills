@@ -1,0 +1,36 @@
+# Loop: sk-xr6.22
+
+- Build name: xr6-22-reuse-receipt
+- Tickets: sk-xr6.22
+- Worktree: ~/dev/utils/xr6-22-reuse-receipt
+- Branch: fix/sk-xr6.22-reuse-receipt
+- Base SHA: 82c2f470fbc7cfda7088d7bba3d2c1c4e6a0656b
+- Coordinator: t2j7
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Brief: ~/dev/utils/skills/builds/sk-xr6.22/brief.md
+- Report: ~/dev/utils/skills/builds/sk-xr6.22/report.md
+- Fix rounds: 0
+- Model policy: default
+- Stage log: {"at": "2026-12-20T04:42:04Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name xr6-22-reuse-receipt --branch fix/sk-xr6.22-reuse-receipt", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-20T04:42:04Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name xr6-22-reuse-receipt --branch fix/sk-xr6.22-reuse-receipt", "foreman": "t2j7"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t3sc
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-20T04:42:09Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t3sc", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-20T04:59:19Z", "kind": "check", "check": "gate", "head": "fe7e3ea5d32aa79c5668f8453f283538a99692d1", "result": "fail", "stage": "build", "foreman": "t3tk", "evidence": "builds/sk-xr6.22/gate-fail-1.log"}
+- Stage log: {"at": "2026-12-20T05:21:24Z", "kind": "check", "check": "gate", "head": "fe7e3ea5d32aa79c5668f8453f283538a99692d1", "result": "pass", "stage": "build", "foreman": "t3tp", "evidence": "builds/sk-xr6.22/gates.json"}
+- Switch coordinator: t4dx
+- Recovery: 2026-12-20 reboot: coordinator moved t2j7 -> t4dx; build terminal t3sc still live
+- Reviewed: ~/dev/utils/skills/builds/sk-xr6.22/report.md at 2026-12-20T19:16:26Z
+- Stage log: {"at": "2026-12-20T19:52:10Z", "kind": "check", "check": "gate", "head": "e522b14b7f789cb85ed60b1aae1fe842395ef238", "result": "pass", "stage": "build", "foreman": "t4dx", "evidence": "builds/sk-xr6.22/gates.json"}
+- Stage log: {"at": "2026-12-20T19:52:11Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head e522b14b7f789cb85ed60b1aae1fe842395ef238", "foreman": "t4dx", "head": "e522b14b7f789cb85ed60b1aae1fe842395ef238"}
+- Stage log: {"at": "2026-12-20T19:52:11Z", "kind": "check", "check": "review", "head": "e522b14b7f789cb85ed60b1aae1fe842395ef238", "result": "pass", "stage": "review", "foreman": "t4dx", "evidence": "builds/sk-xr6.22/pr.md"}
+- Stage log: {"at": "2026-12-20T19:52:11Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head e522b14b7f789cb85ed60b1aae1fe842395ef238", "foreman": "t4dx", "head": "e522b14b7f789cb85ed60b1aae1fe842395ef238"}
+- Stage log: {"at": "2026-12-20T19:52:16Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/skills/pull/275 at e522b14b7f789cb85ed60b1aae1fe842395ef238", "foreman": "t4dx"}
+- Stage log: {"at": "2026-12-20T19:53:18Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/275", "foreman": "t4dx"}
+- Stage log: {"at": "2026-12-20T19:53:18Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/275", "foreman": "t4dx"}
+- Stage log: {"at": "2026-12-20T19:53:22Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged in PR #275: approved and regate refuse a legacy reused receipt (tested != tip, no documents) naming the regate command, and regate --gate replaces it.", "foreman": "t4dx"}
+- Scores: {"first_pass_clean": true, "fix_rounds": 0, "minutes_to_publish": 910.0333333333333, "model_switches": 0}
