@@ -81,6 +81,8 @@ MUTANTS = (
      "record.get('tip') == head\n            and ", ''),
     ('ExactGates', C, 'gate_record takes a failed gate',
      "type(g.get('exit')) is int and g['exit'] == 0", "type(g.get('exit')) is int"),
+    ('ExactGates', C, 'gate_record takes a document-only receipt without a full command plan',
+     "    if 'docs_only' in record or 'full_gates' in record:", '    if False:'),
     ('ExactGates', C, 'gate_record takes a reused receipt with no documents when the trees match',
      "if tested != head and 'documents' not in record:", 'if False:'),
     ('ExactGates', C, 'gate_record takes tree differences outside the recorded documents',

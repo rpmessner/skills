@@ -292,6 +292,15 @@ class Checker:
                   (json.dumps(dict(base=w.MAINS[1], tip=A, gates=w.GATES_OK)), False),
                   (json.dumps(dict(base=w.MAINS[0], tip=A, gates=w.GATES_OK)), True)]
         carried = dict(base=w.MAINS[0], tip=A, gates=w.GATES_OK)
+        docs_only = dict(carried, docs_only=True, full_gates=['full check'])
+        texts += [(json.dumps(docs_only), True),
+                  (json.dumps(dict(docs_only, base=w.MAINS[1])), False),
+                  (json.dumps(dict(docs_only, gates=[dict(good, exit=1)])), False),
+                  (json.dumps(dict(docs_only, docs_only=1)), False),
+                  (json.dumps(dict(docs_only, full_gates=[])), False),
+                  (json.dumps(dict(docs_only, full_gates=['  '])), False),
+                  (json.dumps(dict(carried, docs_only=True)), False),
+                  (json.dumps(dict(carried, full_gates=['full check'])), False)]
         for tested, documents, exact in (
             (A, ABSENT, True), (w.SAME_TREE_AS_A, ABSENT, False), (w.SAME_TREE_AS_A, [], True),
             (B, ABSENT, False), (B, [], False),

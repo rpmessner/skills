@@ -15,6 +15,7 @@ import sys
 import time
 from uuid import uuid4
 
+from docket_query import unique_keys
 from hc_version import TESTED_HC_VERSION, hc_version
 
 
@@ -336,6 +337,22 @@ def hc_name(name):
     return derived or 'repo'
 
 
+def docket_claude_model(repo, role):
+    key = {'coordinator': 'coordinators', 'global-coordinator': 'coordinators',
+           'owner-chat': 'owner_chat', 'issue-chat': 'issue_chat'}[role]
+    try:
+        data = json.loads(subprocess.check_output(
+            ['docket', 'model-defaults', 'show', '--json'], cwd=repo, stderr=subprocess.PIPE, timeout=4),
+            object_pairs_hook=unique_keys)
+        if type(data['version']) is int and data['version'] == 1:
+            spec = data['next'][key]['model']['id']
+            if isinstance(spec, str) and re.fullmatch(r'claude:[a-zA-Z0-9_.-]+', spec):
+                return spec.removeprefix('claude:')
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
+        pass
+    return None
+
+
 def start(repo, name, role, space, session, agent, model, headless, scope, *, ticket=None):
     prompt = {
         'global-coordinator': GLOBAL_RESUME_PROMPT if session else GLOBAL_PROMPT,
@@ -344,6 +361,8 @@ def start(repo, name, role, space, session, agent, model, headless, scope, *, ti
         'issue-chat': ISSUE_PROMPT.format(ticket=ticket),
     }[role]
     command = [agent]
+    if model is None and session is None and agent == 'claude':
+        model = docket_claude_model(repo, role)
     if model:
         command.extend(['--model', model])
     if agent == 'pi':
