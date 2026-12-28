@@ -2,7 +2,7 @@
 id: sk-gmv
 title: "Keep skills lean: fewer scripts, smaller dispatch"
 type: epic
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-24
-closed: null
-close_reason: null
+closed: 2026-12-25
+close_reason: "All children closed: scores deleted (sk-gmv.3), capture checks deleted (sk-gmv.5), one-time worktree move deleted (sk-gmv.4), script rule added (sk-gmv.1), dispatch audit done (sk-gmv.2), runner Q4 relaxed for read-only pieces (sk-gmv.6). README names the script rule (sk-gmv.7, PR 387)."
 ---
 
 ## For you

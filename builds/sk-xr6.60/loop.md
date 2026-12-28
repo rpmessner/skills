@@ -1,0 +1,36 @@
+# Loop: sk-xr6.60
+
+- Build name: sk-xr6.60-restart-guard-mutant
+- Tickets: sk-xr6.60
+- Worktree: ~/dev/utils/sk-xr6.60-restart-guard-mutant
+- Branch: fix/sk-xr6.60-restart-guard-mutant
+- Base SHA: b70f38a729e906137362430bcf57ffdf4a0b83b3
+- Coordinator: t5c8
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Brief: ~/dev/utils/skills/builds/sk-xr6.60/brief.md
+- Report: ~/dev/utils/skills/builds/sk-xr6.60/report.md
+- Fix rounds: 0
+- Model policy: default
+- Stage log: {"at": "2026-12-21T18:13:13Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name sk-xr6.60-restart-guard-mutant --branch fix/sk-xr6.60-restart-guard-mutant", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-21T18:13:13Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name sk-xr6.60-restart-guard-mutant --branch fix/sk-xr6.60-restart-guard-mutant", "foreman": "t5c8"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t5tx
+- Fallback: anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-21T19:41:57Z", "kind": "event", "event": "fallback", "stage": "prepare", "foreman": "t5c8", "reason": "requested model is limited", "evidence": "t5tx anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited"}
+- Stage log: {"at": "2026-12-21T19:41:57Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t5tx", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-21T19:47:15Z", "kind": "check", "check": "gate", "head": "3e590cb9c5dcb9f1cd6f0c6f2656c3b2acf9cec0", "result": "pass", "stage": "build", "foreman": "t5v3", "evidence": "builds/sk-xr6.60/gates.json"}
+- Stage log: {"at": "2026-12-21T19:51:14Z", "kind": "check", "check": "gate", "head": "a86347dceb654e4471bb8020ad668288acc2acd0", "result": "pass", "stage": "build", "foreman": "t5vb", "evidence": "builds/sk-xr6.60/gates.json"}
+- Stage log: {"at": "2026-12-21T19:51:39Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD a86347dceb654e4471bb8020ad668288acc2acd0", "foreman": "t5c8", "head": "a86347dceb654e4471bb8020ad668288acc2acd0"}
+- Reviewed: ~/dev/utils/skills/builds/sk-xr6.60/report.md at 2026-12-21T19:51:56Z
+- Stage log: {"at": "2026-12-21T19:51:58Z", "kind": "check", "check": "gate", "head": "20a070d50e8f36eb86e1913fcf578e517aa395fc", "result": "pass", "stage": "review", "foreman": "t5vj", "evidence": "builds/sk-xr6.60/gates.json", "tested": "a86347dceb654e4471bb8020ad668288acc2acd0"}
+- Stage log: {"at": "2026-12-21T19:51:58Z", "kind": "check", "check": "review", "head": "20a070d50e8f36eb86e1913fcf578e517aa395fc", "result": "pass", "stage": "review", "foreman": "t5vj", "evidence": "builds/sk-xr6.60/pr.md"}
+- Stage log: {"at": "2026-12-21T19:51:58Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 20a070d50e8f36eb86e1913fcf578e517aa395fc", "foreman": "t5vj", "head": "20a070d50e8f36eb86e1913fcf578e517aa395fc"}
+- Stage log: {"at": "2026-12-21T19:52:07Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/skills/pull/306 at 20a070d50e8f36eb86e1913fcf578e517aa395fc", "foreman": "t5vj"}
+- Stage log: {"at": "2026-12-21T19:55:18Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/skills/pull/306 at 20a070d50e8f36eb86e1913fcf578e517aa395fc", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-21T19:55:40Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/306", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-21T19:55:45Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged in PR 306 at 20a070d: RestartAfterWork rule and a mutant restoring ~commits on Restart, caught; five gates passed at the published head.", "foreman": "t5c8"}
+- Scores: {"first_pass_clean": true, "fix_rounds": 0, "minutes_to_publish": 10.016666666666667, "model_switches": 0}

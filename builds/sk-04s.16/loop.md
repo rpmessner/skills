@@ -1,0 +1,27 @@
+# Loop: sk-04s.16
+
+- Build name: sk-04s.16-step-attempts
+- Tickets: sk-04s.16
+- Worktree: ~/dev/utils/skills-worktrees/sk-04s.16-step-attempts
+- Branch: feat/sk-04s.16-step-attempts
+- Base SHA: 03cb231e47213be7c738b73fec8695fcb15d24d2
+- Coordinator: t82n
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Brief: ~/dev/utils/skills/builds/sk-04s.16/brief.md
+- Report: ~/dev/utils/skills/builds/sk-04s.16/report.md
+- Fix rounds: 0
+- Model policy: default
+- Rule copy: saved settings version 0 ~/.local/share/docket/rule-copies/skills/sk-04s.16.json
+- Custom steps: saved 0
+- Stage log: {"at": "2026-12-28T01:41:41Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name sk-04s.16-step-attempts --branch feat/sk-04s.16-step-attempts", "foreman": "t82n"}
+- Stage log: {"at": "2026-12-28T01:41:41Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name sk-04s.16-step-attempts --branch feat/sk-04s.16-step-attempts", "foreman": "t82n"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t1040
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-28T01:41:57Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t1040", "foreman": "t82n"}
+- Stage log: {"at": "2026-12-28T01:46:36Z", "kind": "event", "event": "check-start", "stage": "build", "foreman": "t1044", "check": "gate", "head": "66de8fa775977c46e6c58eca850033124dda1df5", "evidence": "gates started for feat/sk-04s.16-step-attempts by t1044"}
+- Stage log: {"at": "2026-12-28T02:24:48Z", "kind": "check", "check": "gate", "head": "66de8fa775977c46e6c58eca850033124dda1df5", "result": "pass", "stage": "build", "foreman": "t1044", "evidence": "builds/sk-04s.16/gates.json"}
+- Stage log: {"at": "2026-12-28T02:25:26Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD 66de8fa775977c46e6c58eca850033124dda1df5", "foreman": "t82n", "head": "66de8fa775977c46e6c58eca850033124dda1df5"}

@@ -2,8 +2,8 @@
 id: sk-zss
 title: "Merge rules follow project type"
 type: epic
-status: open
-priority: 2
+status: closed
+priority: 1
 parent: null
 blocked_by: []
 related: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
+closed: 2026-12-24
+close_reason: "All children merged: typed merge rules by project type (sk-zss.1-.4, .6), live prototyping trial passed (sk-zss.5, form-engine PR 55), notice names its rule (sk-zss.7, PR 361), README names the merge routes (sk-zss.8, PR 363)."
 ---
 
 ## For you
@@ -39,3 +39,4 @@ No
 ## Notes
 - 2026-12-19 docket: Backlog: Created without an approved epic
 - 2026-12-19 user: 2026-12-19 published (sk-q-809b3dae04f211d1): sk-zss.1 (factory table, stage-log head) -> docket-bzn (verdict in docket pull show; blocked by sk-zss.1) -> dot-hfs (merge guard accepts typed verdicts; blocked by docket-bzn) -> sk-zss.2 (dispatch: prototyping skips review, Inbox notice, live trial; blocked by sk-zss.1, docket-bzn, dot-hfs). Owner step to set starting types: filed by the docket coordinator when docket-bzn merges. docket-sux (Pull requests screen shows type; design) blocked by docket-bzn. Cross-repo edges are notes. Spec docs/specs/merge-types.md and pack .design.md, uncommitted, to publish with records.
+- 2026-12-21 user: 2026-12-21 coordinator t5c8: all four children are merged (sk-zss.4 in PR 291). Epic stays open for sk-zss.5, the live form-engine trial, which waits on form-engine returning from park. README pass still owed at close.

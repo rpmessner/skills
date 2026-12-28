@@ -1,0 +1,48 @@
+# Loop: sk-e7g
+
+- Build name: e7g-start-model
+- Tickets: sk-e7g
+- Worktree: ~/dev/utils/e7g-start-model
+- Branch: fix/sk-e7g-start-model
+- Base SHA: 178f10dbea0a016088b58b4fd1da929d0f98ab14
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Model policy: default
+- Stage log: {"at": "2026-12-19T23:22:55Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name e7g-start-model --branch fix/sk-e7g-start-model", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-19T23:22:55Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name e7g-start-model --branch fix/sk-e7g-start-model", "foreman": "t2j7"}
+- Design: None: nothing a user sees changes.
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-19T23:22:59Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t35w", "foreman": "t2j7"}
+- Reviewed: ~/dev/utils/skills/builds/sk-e7g/report.md at 2026-12-19T23:58:56Z
+- Stage log: {"at": "2026-12-19T23:58:57Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 9d7bcecf44742487520e871ded9f5ba39e073aa9", "foreman": "t2j7", "head": "9d7bcecf44742487520e871ded9f5ba39e073aa9"}
+- Stage log: {"at": "2026-12-19T23:58:57Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 9d7bcecf44742487520e871ded9f5ba39e073aa9", "foreman": "t2j7", "head": "9d7bcecf44742487520e871ded9f5ba39e073aa9"}
+- Stage log: {"at": "2026-12-19T23:59:02Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/skills/pull/261 at 9d7bcecf44742487520e871ded9f5ba39e073aa9", "foreman": "t2j7"}
+- Startup: state=live status=working turn=1
+- Stage log: {"at": "2026-12-20T02:36:36Z", "kind": "stage", "from": "merge-approval", "to": "review", "graph": "allowed", "reason": "review sent the work back to build", "evidence": "~/dev/utils/skills/builds/sk-e7g/brief-r2.md", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-20T02:36:36Z", "kind": "stage", "from": "review", "to": "build", "graph": "allowed", "reason": "review sent the work back to build", "evidence": "~/dev/utils/skills/builds/sk-e7g/brief-r2.md", "foreman": "t2j7"}
+- Reviewed: ~/dev/utils/skills/builds/sk-e7g/report-r2.md at 2026-12-20T03:11:55Z
+- Coordinator: t2j7
+- Brief: ~/dev/utils/skills/builds/sk-e7g/brief-r3.md
+- Report: ~/dev/utils/skills/builds/sk-e7g/report-r3.md
+- Fix rounds: 2
+- Round HEAD: c1181facf4c631e3d695b034a4297a4f368428d2
+- Previous terminal: t35w
+- Launch: attempted
+- Terminal: t35w
+- Startup: state=live status=working turn=2
+- Stage log: {"at": "2026-12-20T03:35:39Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review sent the work back to build", "evidence": "~/dev/utils/skills/builds/sk-e7g/brief-r3.md", "foreman": "t2j7", "head": "c1181facf4c631e3d695b034a4297a4f368428d2"}
+- Stage log: {"at": "2026-12-20T03:35:39Z", "kind": "check", "check": "review", "head": "c1181facf4c631e3d695b034a4297a4f368428d2", "result": "sent-back", "stage": "review", "foreman": "t2j7", "evidence": "~/dev/utils/skills/builds/sk-e7g/brief-r3.md"}
+- Stage log: {"at": "2026-12-20T03:35:39Z", "kind": "stage", "from": "review", "to": "build", "graph": "allowed", "reason": "review sent the work back to build", "evidence": "~/dev/utils/skills/builds/sk-e7g/brief-r3.md", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-20T03:51:17Z", "kind": "check", "check": "gate", "head": "991d7de6d1386ff8967c6cc7a612e0b25f96ab67", "result": "fail", "stage": "build", "foreman": "t35w", "evidence": "builds/sk-e7g/gate-fail-2.log"}
+- Stage log: {"at": "2026-12-20T04:15:19Z", "kind": "check", "check": "gate", "head": "2dba71b0ebfca881ad8d1d0232187a2387405178", "result": "pass", "stage": "build", "foreman": "t35w", "evidence": "builds/sk-e7g/gates.json"}
+- Reviewed: ~/dev/utils/skills/builds/sk-e7g/report-r3.md at 2026-12-20T04:16:09Z
+- Stage log: {"at": "2026-12-20T04:16:10Z", "kind": "check", "check": "gate", "head": "5aa4bdfc28a45ca80862b42631389212e88d2632", "result": "pass", "stage": "build", "foreman": "t2j7", "evidence": "builds/sk-e7g/gates.json", "tested": "2dba71b0ebfca881ad8d1d0232187a2387405178"}
+- Stage log: {"at": "2026-12-20T04:16:10Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 5aa4bdfc28a45ca80862b42631389212e88d2632", "foreman": "t2j7", "head": "5aa4bdfc28a45ca80862b42631389212e88d2632"}
+- Stage log: {"at": "2026-12-20T04:16:10Z", "kind": "check", "check": "review", "head": "5aa4bdfc28a45ca80862b42631389212e88d2632", "result": "pass", "stage": "review", "foreman": "t2j7", "evidence": "builds/sk-e7g/pr.md"}
+- Stage log: {"at": "2026-12-20T04:16:10Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 5aa4bdfc28a45ca80862b42631389212e88d2632", "foreman": "t2j7", "head": "5aa4bdfc28a45ca80862b42631389212e88d2632"}
+- Stage log: {"at": "2026-12-20T04:16:14Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/skills/pull/261 at 5aa4bdfc28a45ca80862b42631389212e88d2632", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-20T16:01:40Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/261", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-20T16:01:40Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/261", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-20T16:01:42Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged in PR #261: start honours a recorded model switch and skips limited models, with startup fallback in the stage-log model.", "foreman": "t2j7"}
+- Scores: {"first_pass_clean": true, "fix_rounds": 2, "minutes_to_publish": 35.96666666666667, "model_switches": 0}

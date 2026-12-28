@@ -1,0 +1,63 @@
+# Loop: sk-cez
+
+- Build name: cez-home-paths
+- Tickets: sk-cez
+- Worktree: ~/dev/utils/cez-home-paths
+- Branch: fix/sk-cez-home-paths
+- Base SHA: 178f10dbea0a016088b58b4fd1da929d0f98ab14
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Model policy: default
+- Stage log: {"at": "2026-12-19T23:14:19Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name cez-home-paths --branch fix/sk-cez-home-paths", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-19T23:14:19Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name cez-home-paths --branch fix/sk-cez-home-paths", "foreman": "t2j7"}
+- Design: None: nothing a user sees changes.
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-19T23:14:41Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t35r", "foreman": "t2j7"}
+- Reviewed: ~/dev/utils/skills/builds/sk-cez/report.md at 2026-12-19T23:49:03Z
+- Stage log: {"at": "2026-12-19T23:49:04Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head c475028d28bf19d60317f354079f7ab725741e4a", "foreman": "t2j7", "head": "c475028d28bf19d60317f354079f7ab725741e4a"}
+- Stage log: {"at": "2026-12-19T23:49:04Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head c475028d28bf19d60317f354079f7ab725741e4a", "foreman": "t2j7", "head": "c475028d28bf19d60317f354079f7ab725741e4a"}
+- Stage log: {"at": "2026-12-19T23:49:10Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/skills/pull/256 at c475028d28bf19d60317f354079f7ab725741e4a", "foreman": "t2j7"}
+- Startup: state=live status=working turn=1
+- Stage log: {"at": "2026-12-20T02:34:50Z", "kind": "stage", "from": "merge-approval", "to": "review", "graph": "allowed", "reason": "review sent the work back to build", "evidence": "~/dev/utils/skills/builds/sk-cez/brief-r2.md", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-20T02:34:50Z", "kind": "stage", "from": "review", "to": "build", "graph": "allowed", "reason": "review sent the work back to build", "evidence": "~/dev/utils/skills/builds/sk-cez/brief-r2.md", "foreman": "t2j7"}
+- Reviewed: ~/dev/utils/skills/builds/sk-cez/report-r2.md at 2026-12-20T03:08:25Z
+- Stage log: {"at": "2026-12-20T03:38:24Z", "kind": "check", "check": "gate", "head": "641827f81081a7de6285498039f42794a3b91ce0", "result": "fail", "stage": "build", "foreman": "t2j7", "evidence": "builds/sk-cez/gate-fail-2.log"}
+- Switch coordinator: t4dx
+- Recovery: 2026-12-20 reboot: coordinator moved t2j7 -> t4dx; build terminal t35r still live
+- Switch coordinator: t5c8
+- Recovery: coordinator t5c8 replaced the finished coordinator; build t35r live and idle with a report file, worktree clean
+- Stage log: {"at": "2026-12-21T15:34:01Z", "kind": "event", "event": "recovery", "stage": "build", "foreman": "t5c8", "outcome": "resume", "resume_at": "build", "reason": "new repo coordinator t5c8 took ownership after the previous coordinator finished", "evidence": "hc get t35r: live, idle, ticket=sk-cez, cwd and branch match loop.md; report file exists"}
+- Coordinator: t5c8
+- Brief: ~/dev/utils/skills/builds/sk-cez/brief-r3.md
+- Report: ~/dev/utils/skills/builds/sk-cez/report-r3.md
+- Fix rounds: 2
+- Round HEAD: 641827f81081a7de6285498039f42794a3b91ce0
+- Previous terminal: t35r
+- Launch: attempted
+- Terminal: t35r
+- Startup: state=live status=working turn=4
+- Stage log: {"at": "2026-12-21T19:58:49Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/skills/builds/sk-cez/brief-r3.md", "foreman": "t5c8", "head": "641827f81081a7de6285498039f42794a3b91ce0"}
+- Stage log: {"at": "2026-12-21T19:58:49Z", "kind": "check", "check": "review", "head": "641827f81081a7de6285498039f42794a3b91ce0", "result": "findings", "stage": "review", "foreman": "t5c8", "evidence": "~/dev/utils/skills/builds/sk-cez/brief-r3.md"}
+- Stage log: {"at": "2026-12-21T19:58:49Z", "kind": "stage", "from": "review", "to": "correct", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/skills/builds/sk-cez/brief-r3.md", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-21T20:14:59Z", "kind": "check", "check": "gate", "head": "63e70c6421cbbdec57b6066c7a4516e35c78e205", "result": "fail", "stage": "correct", "foreman": "t5w7", "evidence": "builds/sk-cez/gate-fail-3.log"}
+- Stage log: {"at": "2026-12-21T20:36:25Z", "kind": "check", "check": "gate", "head": "f11dede9be1fe106a1051e645488e3922e56d586", "result": "pass", "stage": "correct", "foreman": "t5wb", "evidence": "builds/sk-cez/gates.json"}
+- Stage log: {"at": "2026-12-21T20:39:26Z", "kind": "stage", "from": "correct", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD f11dede9be1fe106a1051e645488e3922e56d586", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-21T20:43:01Z", "kind": "event", "event": "hold", "stage": "review", "foreman": "t5c8", "cause": "owner", "state": "review", "fact": "sk-cez waits on docket-nwi.42: docket must expand ~/ in loop.md path fields before home-relative records merge (PR 256 open, not republished)", "reason": "review found docket reads loop.md Worktree literally", "evidence": "builds/sk-cez/review.md; docket hold --waits-on docket-nwi.42"}
+- Stage log: {"at": "2026-12-22T18:54:00Z", "kind": "event", "event": "hold", "stage": "review", "foreman": "t5c8", "reason": "installed docket predates docket-nwi.42 (no 'docket contract'); review verdict: publish only once docket reads ~/ records", "evidence": "docket-nwi.42 closed (PR 508); 'docket contract' unknown command; builds/sk-cez/review.md Risk"}
+- Reviewed: ~/dev/utils/skills/builds/sk-cez/report-r3.md at 2026-12-24T05:05:11Z
+- Stage log: {"at": "2026-12-24T05:41:46Z", "kind": "check", "check": "gate", "head": "d49024ed76bf900fe834b5be0ed85fd5c3b79fed", "result": "pass", "stage": "review", "foreman": "t7sd", "evidence": "builds/sk-cez/gates.json"}
+- Stage log: {"at": "2026-12-24T05:41:46Z", "kind": "check", "check": "review", "head": "d49024ed76bf900fe834b5be0ed85fd5c3b79fed", "result": "pass", "stage": "review", "foreman": "t7sd", "evidence": "builds/sk-cez/pr.md"}
+- Stage log: {"at": "2026-12-24T05:41:46Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head d49024ed76bf900fe834b5be0ed85fd5c3b79fed", "foreman": "t7sd", "head": "d49024ed76bf900fe834b5be0ed85fd5c3b79fed"}
+- Runner: {"at": "2026-12-24T05:42:37Z", "kind": "watch", "agree": false, "coordinator_to": "publish", "entry_at": "2026-12-24T05:41:46Z", "factory_digest": "f409a4d522b73b5b6070636e87b62b3bc635e8133f1e15f7818f746030c17651", "facts": ["stage log index 11", "input verdict_pass", "state held", "clear false", "visible false (current ticket; past labels not recoverable)", "hold still recorded", "verdict pass (stage check)"], "from": "review", "runner_to": "review", "runner_version": "0.1.0"}
+- Stage log: {"at": "2026-12-24T06:09:36Z", "kind": "check", "check": "gate", "head": "e1a0c027b8befc03bfb2b5bf1294645e1d836aef", "result": "pass", "stage": "publish", "foreman": "t7sd", "evidence": "builds/sk-cez/gates.json"}
+- Stage log: {"at": "2026-12-24T06:09:40Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/skills/pull/256 at e1a0c027b8befc03bfb2b5bf1294645e1d836aef", "foreman": "t7sd", "pull_pin": {"pull": "https://github.com/rpmessner/skills/pull/256", "head": "e1a0c027b8befc03bfb2b5bf1294645e1d836aef", "target": "main", "base": "789bf7e513bfebad221b221d7f18f6dd7917a51c"}}
+- Runner: {"at": "2026-12-24T06:09:54Z", "kind": "watch", "agree": false, "coordinator_to": "merge-approval", "entry_at": "2026-12-24T06:09:40Z", "factory_digest": "f409a4d522b73b5b6070636e87b62b3bc635e8133f1e15f7818f746030c17651", "facts": ["stage log index 12", "input published", "state held", "clear false", "visible false (current ticket; past labels not recoverable)", "hold still recorded", "outcome recorded by coordinator"], "from": "publish", "runner_to": null, "runner_version": "0.1.0"}
+- Approval attempt: {"pull": "https://github.com/rpmessner/skills/pull/256", "head": "e1a0c027b8befc03bfb2b5bf1294645e1d836aef", "status": "started"}
+- Stage log: {"at": "2026-12-24T15:06:41Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/skills/pull/256 at e1a0c027b8befc03bfb2b5bf1294645e1d836aef", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-24T15:07:02Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/256", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-24T15:07:03Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged in PR 256 at 2ad1e69; approved at e1a0c02", "foreman": "t5c8"}
+- Scores: {"first_pass_clean": true, "fix_rounds": 2, "minutes_to_publish": 34.38333333333333, "model_switches": 0}
+- Runner: {"at": "2026-12-24T15:07:28Z", "kind": "watch", "agree": false, "coordinator_to": "integrate", "entry_at": "2026-12-24T15:06:41Z", "factory_digest": "f409a4d522b73b5b6070636e87b62b3bc635e8133f1e15f7818f746030c17651", "facts": ["stage log index 13", "input approved", "state held", "clear false", "visible false (current ticket; past labels not recoverable)", "hold still recorded", "approval head e1a0c027b8befc03bfb2b5bf1294645e1d836aef", "published head e1a0c027b8befc03bfb2b5bf1294645e1d836aef"], "from": "merge-approval", "runner_to": "merge-approval", "runner_version": "0.1.0"}
+- Runner: {"at": "2026-12-24T15:07:29Z", "kind": "watch", "agree": false, "coordinator_to": "close-out", "entry_at": "2026-12-24T15:07:02Z", "factory_digest": "f409a4d522b73b5b6070636e87b62b3bc635e8133f1e15f7818f746030c17651", "facts": ["stage log index 14", "input merge_verified", "state held", "clear false", "visible false (current ticket; past labels not recoverable)", "hold still recorded", "merge verification logged"], "from": "integrate", "runner_to": null, "runner_version": "0.1.0"}
+- Runner: {"at": "2026-12-24T15:07:30Z", "kind": "watch", "agree": false, "coordinator_to": "end", "entry_at": "2026-12-24T15:07:03Z", "factory_digest": "f409a4d522b73b5b6070636e87b62b3bc635e8133f1e15f7818f746030c17651", "facts": ["stage log index 15", "input retired", "state held", "clear false", "visible false (current ticket; past labels not recoverable)", "hold still recorded", "outcome recorded by coordinator"], "from": "close-out", "runner_to": null, "runner_version": "0.1.0"}

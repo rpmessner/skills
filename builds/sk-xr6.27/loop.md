@@ -1,0 +1,46 @@
+# Loop: sk-xr6.27
+
+- Build name: xr6-27-abandoned-records
+- Tickets: sk-xr6.27
+- Worktree: ~/dev/utils/xr6-27-abandoned-records
+- Branch: fix/sk-xr6.27-abandoned-records
+- Base SHA: 82c2f470fbc7cfda7088d7bba3d2c1c4e6a0656b
+- Coordinator: t2j7
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Brief: ~/dev/utils/skills/builds/sk-xr6.27/brief.md
+- Report: ~/dev/utils/skills/builds/sk-xr6.27/report.md
+- Fix rounds: 0
+- Model policy: default
+- Stage log: {"at": "2026-12-20T05:39:50Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name xr6-27-abandoned-records --branch fix/sk-xr6.27-abandoned-records", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-20T05:39:50Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name xr6-27-abandoned-records --branch fix/sk-xr6.27-abandoned-records", "foreman": "t2j7"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t3xb
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-20T05:39:56Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t3xb", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-20T05:43:15Z", "kind": "check", "check": "gate", "head": "9db4ae81b5d34ac850b9747b9b58daa1ec1fe845", "result": "pass", "stage": "build", "foreman": "t3xb", "evidence": "builds/sk-xr6.27/gates.json"}
+- Stage log: {"at": "2026-12-20T05:53:20Z", "kind": "check", "check": "gate", "head": "9db4ae81b5d34ac850b9747b9b58daa1ec1fe845", "result": "pass", "stage": "build", "foreman": "t413", "evidence": "builds/sk-xr6.27/gates.json"}
+- Stage log: {"at": "2026-12-20T06:12:46Z", "kind": "check", "check": "gate", "head": "9db4ae81b5d34ac850b9747b9b58daa1ec1fe845", "result": "pass", "stage": "build", "foreman": "t43h", "evidence": "builds/sk-xr6.27/gates.json"}
+- Switch coordinator: t4dx
+- Recovery: 2026-12-20 reboot: coordinator moved t2j7 -> t4dx; build terminal t3xb still live
+- Reviewed: ~/dev/utils/skills/builds/sk-xr6.27/report.md at 2026-12-21T03:12:27Z
+- Stage log: {"at": "2026-12-21T03:25:21Z", "kind": "check", "check": "gate", "head": "25e5887412a801e082eb68fb9fdd89d3c35d5216", "result": "fail", "stage": "build", "foreman": "t4dx", "evidence": "builds/sk-xr6.27/gate-fail-1.log"}
+- Switch coordinator: t5c8
+- Recovery: coordinator t5c8 replaced the finished coordinator; build t3xb live and idle with a report file, worktree clean
+- Stage log: {"at": "2026-12-21T15:34:01Z", "kind": "event", "event": "recovery", "stage": "build", "foreman": "t5c8", "outcome": "resume", "resume_at": "build", "reason": "new repo coordinator t5c8 took ownership after the previous coordinator finished", "evidence": "hc get t3xb: live, idle, ticket=sk-xr6.27, cwd and branch match loop.md; report file exists"}
+- Stage log: {"at": "2026-12-21T15:35:48Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD 25e5887412a801e082eb68fb9fdd89d3c35d5216", "foreman": "t5c8", "head": "25e5887412a801e082eb68fb9fdd89d3c35d5216"}
+- Stage log: {"at": "2026-12-21T16:09:28Z", "kind": "check", "check": "gate", "head": "d640ed3cef01af14ead5503e4e44d2180b8f9ed5", "result": "pass", "stage": "review", "foreman": "t5cq", "evidence": "builds/sk-xr6.27/gates.json"}
+- Stage log: {"at": "2026-12-21T16:09:28Z", "kind": "check", "check": "review", "head": "d640ed3cef01af14ead5503e4e44d2180b8f9ed5", "result": "pass", "stage": "review", "foreman": "t5cq", "evidence": "builds/sk-xr6.27/pr.md"}
+- Stage log: {"at": "2026-12-21T16:09:28Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head d640ed3cef01af14ead5503e4e44d2180b8f9ed5", "foreman": "t5cq", "head": "d640ed3cef01af14ead5503e4e44d2180b8f9ed5"}
+- Stage log: {"at": "2026-12-21T16:31:50Z", "kind": "check", "check": "gate", "head": "76bb13409e12066c05a4a668de1fb9163b9b9018", "result": "pass", "stage": "publish", "foreman": "t5cq", "evidence": "builds/sk-xr6.27/gates.json"}
+- Stage log: {"at": "2026-12-21T17:07:14Z", "kind": "check", "check": "gate", "head": "b01074bf5e51e86f14d7366486a9a93239edcf69", "result": "pass", "stage": "publish", "foreman": "t5fr", "evidence": "builds/sk-xr6.27/gates.json"}
+- Stage log: {"at": "2026-12-21T17:42:48Z", "kind": "check", "check": "gate", "head": "2e5046079f1a7c69184f1f67ebcacf1d38e6154f", "result": "pass", "stage": "publish", "foreman": "t5kr", "evidence": "builds/sk-xr6.27/gates.json"}
+- Stage log: {"at": "2026-12-21T18:22:28Z", "kind": "check", "check": "gate", "head": "eb376eaafd2bd73c4cd5d24494d07bdd15988d90", "result": "pass", "stage": "publish", "foreman": "t5kr", "evidence": "builds/sk-xr6.27/gates.json"}
+- Stage log: {"at": "2026-12-21T19:01:38Z", "kind": "check", "check": "gate", "head": "100e57ec4d68d36dc729d3b38269763762785eaf", "result": "pass", "stage": "publish", "foreman": "t5rh", "evidence": "builds/sk-xr6.27/gates.json"}
+- Stage log: {"at": "2026-12-21T19:01:46Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/skills/pull/300 at 100e57ec4d68d36dc729d3b38269763762785eaf", "foreman": "t5rh"}
+- Stage log: {"at": "2026-12-21T19:11:51Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/skills/pull/300 at 100e57ec4d68d36dc729d3b38269763762785eaf", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-21T19:12:13Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/300", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-21T19:12:19Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged in PR 300 at 100e57e: says where an abandoned attempt records go; gates passed at the published head.", "foreman": "t5c8"}
+- Scores: {"first_pass_clean": true, "fix_rounds": 0, "minutes_to_publish": 2069.5333333333333, "model_switches": 0}

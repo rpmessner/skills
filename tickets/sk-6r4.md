@@ -2,7 +2,7 @@
 id: sk-6r4
 title: "Approved pull requests merge sooner"
 type: epic
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-27
-closed: null
-close_reason: null
+closed: 2026-12-28
+close_reason: "All five tickets closed; sk-6r4.3-.5 stopped for good under f3f641ac5b40 (scripts being deleted in sk-biw). No README change for a reader."
 ---
 
 ## For you

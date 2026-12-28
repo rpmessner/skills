@@ -1,0 +1,40 @@
+# Loop: sk-04s.10
+
+- Build name: sk-04s.10-risky-sendback
+- Tickets: sk-04s.10
+- Worktree: ~/dev/utils/skills-worktrees/sk-04s.10-risky-sendback
+- Branch: feat/sk-04s.10-risky-sendback
+- Base SHA: 69924057e38989c56beb0b1caf8085fe07475b8c
+- Coordinator: t82n
+- Harness: claude
+- Model: claude-haiku-5-5
+- Brief: ~/dev/utils/skills/builds/sk-04s.10/brief.md
+- Report: ~/dev/utils/skills/builds/sk-04s.10/report.md
+- Fix rounds: 0
+- Model policy: default
+- Rule copy: saved settings version 0 ~/.local/share/docket/rule-copies/skills/sk-04s.10.json
+- Stage log: {"at": "2026-12-26T17:54:03Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name sk-04s.10-risky-sendback --branch feat/sk-04s.10-risky-sendback", "foreman": "t82n"}
+- Stage log: {"at": "2026-12-26T17:54:04Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name sk-04s.10-risky-sendback --branch feat/sk-04s.10-risky-sendback", "foreman": "t82n"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t885
+- Fallback: anthropic/claude-haiku-5-5 -> claude:claude-haiku-5-5: requested model is limited
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-26T17:54:17Z", "kind": "event", "event": "fallback", "stage": "prepare", "foreman": "t82n", "reason": "requested model is limited", "evidence": "t885 anthropic/claude-haiku-5-5 -> claude:claude-haiku-5-5: requested model is limited"}
+- Stage log: {"at": "2026-12-26T17:54:17Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "claude build started on claude-haiku-5-5", "evidence": "terminal t885", "foreman": "t82n"}
+- Stage log: {"at": "2026-12-26T21:32:15Z", "kind": "check", "check": "gate", "head": "366c4146af23d1cea38d1e3f9e257cf2745c559a", "result": "pass", "stage": "build", "foreman": "t89b", "evidence": "builds/sk-04s.10/gates.json"}
+- Stage log: {"at": "2026-12-26T21:33:05Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD 366c4146af23d1cea38d1e3f9e257cf2745c559a", "foreman": "t82n", "head": "366c4146af23d1cea38d1e3f9e257cf2745c559a"}
+- Reviewed: ~/dev/utils/skills/builds/sk-04s.10/report.md at 2026-12-27T06:47:56Z
+- Stage log: {"at": "2026-12-27T07:07:37Z", "kind": "check", "check": "gate", "head": "56061eefcf2f8bdd22cba6d44ad2189f4fa354fe", "result": "pass", "stage": "review", "foreman": "t82n", "evidence": "builds/sk-04s.10/gates.json"}
+- Stage log: {"at": "2026-12-27T07:07:37Z", "kind": "check", "check": "review", "head": "56061eefcf2f8bdd22cba6d44ad2189f4fa354fe", "result": "pass", "stage": "review", "foreman": "t82n", "evidence": "builds/sk-04s.10/pr.md"}
+- Stage log: {"at": "2026-12-27T07:07:37Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 56061eefcf2f8bdd22cba6d44ad2189f4fa354fe", "foreman": "t82n", "head": "56061eefcf2f8bdd22cba6d44ad2189f4fa354fe"}
+- Stage log: {"at": "2026-12-27T07:07:44Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/skills/pull/408 at 56061eefcf2f8bdd22cba6d44ad2189f4fa354fe", "foreman": "t82n", "pull_pin": {"pull": "https://github.com/rpmessner/skills/pull/408", "head": "56061eefcf2f8bdd22cba6d44ad2189f4fa354fe", "target": "main", "base": "de83781e4eac77ef8a3237db87fcc8b3f8291e67"}}
+- Runner: {"at": "2026-12-27T07:08:15Z", "kind": "watch", "agree": true, "coordinator_to": "publish", "entry_at": "2026-12-27T07:07:37Z", "factory_digest": "24c536dcf971ad68e432fc6cad6dab63722b45ce84f30e23bc568f83cd32b8b7", "facts": ["stage log index 4", "input verdict_pass", "state reviewing", "clear true", "visible false (current ticket; past labels not recoverable)", "verdict pass (stage check)"], "from": "review", "runner_to": "publish", "runner_version": "0.1.0"}
+- Runner: {"at": "2026-12-27T07:08:15Z", "kind": "watch", "agree": true, "coordinator_to": "merge-approval", "entry_at": "2026-12-27T07:07:44Z", "factory_digest": "24c536dcf971ad68e432fc6cad6dab63722b45ce84f30e23bc568f83cd32b8b7", "facts": ["stage log index 5", "input published", "state publishing", "clear true", "visible false (current ticket; past labels not recoverable)", "outcome recorded by coordinator"], "from": "publish", "runner_to": "merge-approval", "runner_version": "0.1.0"}
+- Stage log: {"at": "2026-12-27T17:22:42Z", "kind": "check", "check": "gate", "head": "89ad039df6dc8d916780551f096b598206cc5e4c", "result": "pass", "stage": "merge-approval", "foreman": "t82n", "evidence": "builds/sk-04s.10/gates.json"}
+- Approval attempt: {"pull": "https://github.com/rpmessner/skills/pull/408", "head": "56061eefcf2f8bdd22cba6d44ad2189f4fa354fe", "status": "started"}
+- Stage log: {"at": "2026-12-27T17:22:46Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/skills/pull/408 at 56061eefcf2f8bdd22cba6d44ad2189f4fa354fe", "foreman": "t82n"}
+- Stage log: {"at": "2026-12-27T17:23:16Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/408", "foreman": "t82n"}
+- Stage log: {"at": "2026-12-27T17:23:23Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged in PR 408: a PR found risky after a skip goes back to the skipped stage", "foreman": "t82n"}

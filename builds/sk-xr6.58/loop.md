@@ -1,0 +1,49 @@
+# Loop: sk-xr6.58
+
+- Build name: sk-xr6.58-parked-repo-hold
+- Tickets: sk-xr6.58
+- Worktree: ~/dev/utils/sk-xr6.58-parked-repo-hold
+- Branch: fix/sk-xr6.58-parked-repo-hold
+- Base SHA: db165e140dea7e5c70ac310bcccfe84dcb186aaa
+- Coordinator: t5c8
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Brief: ~/dev/utils/skills/builds/sk-xr6.58/brief-r2.md
+- Report: ~/dev/utils/skills/builds/sk-xr6.58/report-r2.md
+- Fix rounds: 0
+- Model policy: default
+- Stage log: {"at": "2026-12-21T17:58:20Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name sk-xr6.58-parked-repo-hold --branch fix/sk-xr6.58-parked-repo-hold", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-21T17:58:20Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name sk-xr6.58-parked-repo-hold --branch fix/sk-xr6.58-parked-repo-hold", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-21T19:03:03Z", "kind": "event", "event": "fallback", "stage": "prepare", "foreman": "t5c8", "reason": "requested model is limited", "evidence": "t5sp anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited"}
+- Stage log: {"at": "2026-12-21T19:03:03Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t5sp", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-21T19:06:24Z", "kind": "event", "event": "hold", "stage": "build", "foreman": "t5c8", "cause": "owner", "fact": "sk-xr6.58 waits on docket-nwi.39: Needs docket-nwi.39 first: a hold target for a parked repo. The build changed nothing; its report gives the docket contract and the skills work to do after it ships.", "state": "build", "evidence": "closeout.py retire --keep --waits-on"}
+- Stage log: {"at": "2026-12-21T19:06:25Z", "kind": "stage", "from": "build", "to": "end", "graph": "allowed", "reason": "retired without a pull request", "evidence": "retire --keep Needs docket-nwi.39 first: a hold target for a parked repo. The build changed nothing; its report gives the docket contract and the skills work to do after it ships.", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-21T20:37:42Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name sk-xr6.58-parked-repo-hold --branch fix/sk-xr6.58-parked-repo-hold", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-21T20:37:42Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name sk-xr6.58-parked-repo-hold --branch fix/sk-xr6.58-parked-repo-hold", "foreman": "t5c8"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t5xr
+- Fallback: anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-21T20:38:00Z", "kind": "event", "event": "fallback", "stage": "prepare", "foreman": "t5c8", "reason": "requested model is limited", "evidence": "t5xr anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited"}
+- Stage log: {"at": "2026-12-21T20:38:00Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t5xr", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-21T21:06:59Z", "kind": "check", "check": "gate", "head": "4d6b7784a0a6d38f6e53aa6fd6ae2efc1b574a8e", "result": "pass", "stage": "build", "foreman": "t5xy", "evidence": "builds/sk-xr6.58/gates.json"}
+- Stage log: {"at": "2026-12-21T21:07:37Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD 4d6b7784a0a6d38f6e53aa6fd6ae2efc1b574a8e", "foreman": "t5c8", "head": "4d6b7784a0a6d38f6e53aa6fd6ae2efc1b574a8e"}
+- Reviewed: ~/dev/utils/skills/builds/sk-xr6.58/report-r2.md at 2026-12-21T21:08:11Z
+- Stage log: {"at": "2026-12-21T21:28:16Z", "kind": "check", "check": "gate", "head": "598b27d67df09fcbc06c329b672a6a0145b65b9b", "result": "pass", "stage": "review", "foreman": "t5zn", "evidence": "builds/sk-xr6.58/gates.json"}
+- Stage log: {"at": "2026-12-21T21:28:17Z", "kind": "check", "check": "review", "head": "598b27d67df09fcbc06c329b672a6a0145b65b9b", "result": "pass", "stage": "review", "foreman": "t5zn", "evidence": "builds/sk-xr6.58/pr.md"}
+- Stage log: {"at": "2026-12-21T21:28:17Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 598b27d67df09fcbc06c329b672a6a0145b65b9b", "foreman": "t5zn", "head": "598b27d67df09fcbc06c329b672a6a0145b65b9b"}
+- Stage log: {"at": "2026-12-21T21:58:20Z", "kind": "check", "check": "gate", "head": "21381bea931ab6ec53e807b2cf94f37ac18433a3", "result": "pass", "stage": "publish", "foreman": "t5zn", "evidence": "builds/sk-xr6.58/gates.json"}
+- Stage log: {"at": "2026-12-21T21:58:27Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/skills/pull/311 at 21381bea931ab6ec53e807b2cf94f37ac18433a3", "foreman": "t5zn"}
+- Stage log: {"at": "2026-12-21T22:10:07Z", "kind": "event", "event": "recovery", "stage": "merge-approval", "foreman": "t5c8", "outcome": "resume", "resume_at": "publish", "reason": "PR 311 sent back for conflicts with main (PR 310 in go-state.py); coordinator kept both sides", "evidence": "merge commit 008d4a4; test_go_state.py 68 tests pass"}
+- Stage log: {"at": "2026-12-21T22:35:26Z", "kind": "check", "check": "gate", "head": "1f730c8cf9ce98aee702dd6deb32b9987cc2d42e", "result": "pass", "stage": "merge-approval", "foreman": "t61h", "evidence": "builds/sk-xr6.58/gates.json"}
+- Stage log: {"at": "2026-12-21T22:35:27Z", "kind": "stage", "from": "merge-approval", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 1f730c8cf9ce98aee702dd6deb32b9987cc2d42e", "foreman": "t61h"}
+- Stage log: {"at": "2026-12-21T22:35:27Z", "kind": "check", "check": "review", "head": "1f730c8cf9ce98aee702dd6deb32b9987cc2d42e", "result": "pass", "stage": "review", "foreman": "t61h", "evidence": "builds/sk-xr6.58/pr.md"}
+- Stage log: {"at": "2026-12-21T22:35:27Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 1f730c8cf9ce98aee702dd6deb32b9987cc2d42e", "foreman": "t61h", "head": "1f730c8cf9ce98aee702dd6deb32b9987cc2d42e"}
+- Stage log: {"at": "2026-12-21T22:35:33Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/skills/pull/311 at 1f730c8cf9ce98aee702dd6deb32b9987cc2d42e", "foreman": "t61h"}
+- Stage log: {"at": "2026-12-22T00:56:55Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/skills/pull/311 at 1f730c8cf9ce98aee702dd6deb32b9987cc2d42e", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-22T00:57:12Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/311", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-22T00:57:16Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged in PR 311: parked-repo holds", "foreman": "t5c8"}
+- Scores: {"first_pass_clean": true, "fix_rounds": 0, "minutes_to_publish": 50.28333333333333, "model_switches": 0}

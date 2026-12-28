@@ -1,0 +1,29 @@
+# Loop: sk-fbr
+
+- Build name: fbr-index-lock
+- Tickets: sk-fbr
+- Worktree: ~/dev/utils/fbr-index-lock
+- Branch: fix/sk-fbr-index-lock
+- Base SHA: 178f10dbea0a016088b58b4fd1da929d0f98ab14
+- Coordinator: t2j7
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Brief: ~/dev/utils/skills/builds/sk-fbr/brief.md
+- Report: ~/dev/utils/skills/builds/sk-fbr/report.md
+- Fix rounds: 0
+- Model policy: default
+- Stage log: {"at": "2026-12-19T23:35:13Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name fbr-index-lock --branch fix/sk-fbr-index-lock", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-19T23:35:13Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name fbr-index-lock --branch fix/sk-fbr-index-lock", "foreman": "t2j7"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t372
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-19T23:57:51Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t372", "foreman": "t2j7"}
+- Reviewed: ~/dev/utils/skills/builds/sk-fbr/report.md at 2026-12-20T00:04:32Z
+- Stage log: {"at": "2026-12-20T00:04:34Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 1e0ed8456839369faeeb637748c9b97ac9560a73", "foreman": "t2j7", "head": "1e0ed8456839369faeeb637748c9b97ac9560a73"}
+- Stage log: {"at": "2026-12-20T00:04:34Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 1e0ed8456839369faeeb637748c9b97ac9560a73", "foreman": "t2j7", "head": "1e0ed8456839369faeeb637748c9b97ac9560a73"}
+- Stage log: {"at": "2026-12-20T00:04:40Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/skills/pull/264 at 1e0ed8456839369faeeb637748c9b97ac9560a73", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-20T01:34:37Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/264", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-20T01:34:37Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/264", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-20T01:34:40Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged in PR #264", "foreman": "t2j7"}

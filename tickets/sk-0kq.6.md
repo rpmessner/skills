@@ -39,3 +39,7 @@ No
 ## Details
 ## Question
 Round 1 decided limits are shared across desktop, work_mac and my_mac. Decide where that shared state lives and who writes it (a git-tracked file, hc across machines, one host as the source of truth), given Herdr runs and docket records.
+
+## Notes
+- 2026-12-26 docket: Backlog: Deferred by request
+- 2026-12-26 user: Paused by the owner (docket-q-17473c1bcaec1cde, instruction b93cab516d7c): returns only when the owner asks.

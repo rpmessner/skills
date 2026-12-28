@@ -1,0 +1,34 @@
+# Loop: sk-04s.1
+
+- Build name: sk-04s.1-protect-approval-code
+- Tickets: sk-04s.1
+- Worktree: ~/dev/utils/skills-worktrees/sk-04s.1-protect-approval-code
+- Branch: fix/sk-04s.1-protect-approval-code
+- Base SHA: aa7472c5c8f5d1422103b6ae5f493cd874409d93
+- Coordinator: t82n
+- Harness: claude
+- Model: claude-sonnet-5-5
+- Brief: ~/dev/utils/skills/builds/sk-04s.1/brief.md
+- Report: ~/dev/utils/skills/builds/sk-04s.1/report.md
+- Fix rounds: 0
+- Stage log: {"at": "2026-12-25T18:44:04Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name sk-04s.1-protect-approval-code --branch fix/sk-04s.1-protect-approval-code", "foreman": "t82n"}
+- Stage log: {"at": "2026-12-25T18:44:05Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name sk-04s.1-protect-approval-code --branch fix/sk-04s.1-protect-approval-code", "foreman": "t82n"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t83m
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-25T18:44:17Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "claude build started on claude-sonnet-5-5", "evidence": "terminal t83m", "foreman": "t82n"}
+- Stage log: {"at": "2026-12-25T18:51:26Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD 4162e3addf790ff00ddb65989fb63a03c80d4ba8", "foreman": "t82n", "head": "4162e3addf790ff00ddb65989fb63a03c80d4ba8"}
+- Reviewed: ~/dev/utils/skills/builds/sk-04s.1/report.md at 2026-12-25T20:22:22Z
+- Stage log: {"at": "2026-12-25T20:43:39Z", "kind": "check", "check": "gate", "head": "c61489fd4e15060ced6ddd4221f92941620df568", "result": "pass", "stage": "review", "foreman": "t83r", "evidence": "builds/sk-04s.1/gates.json"}
+- Stage log: {"at": "2026-12-25T20:43:39Z", "kind": "check", "check": "review", "head": "c61489fd4e15060ced6ddd4221f92941620df568", "result": "pass", "stage": "review", "foreman": "t83r", "evidence": "builds/sk-04s.1/pr.md"}
+- Stage log: {"at": "2026-12-25T20:43:39Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head c61489fd4e15060ced6ddd4221f92941620df568", "foreman": "t83r", "head": "c61489fd4e15060ced6ddd4221f92941620df568"}
+- Stage log: {"at": "2026-12-25T20:43:44Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/skills/pull/382 at c61489fd4e15060ced6ddd4221f92941620df568", "foreman": "t83r", "pull_pin": {"pull": "https://github.com/rpmessner/skills/pull/382", "head": "c61489fd4e15060ced6ddd4221f92941620df568", "target": "main", "base": "b843b0b77f4b1d0cc3f96bc99bc0ba223e04da69"}}
+- Stage log: {"at": "2026-12-26T01:29:43Z", "kind": "check", "check": "gate", "head": "c7a39b063d8836b17f36cf599d49215934775f01", "result": "fail", "stage": "merge-approval", "foreman": "t85b", "evidence": "builds/sk-04s.1/gate-fail-1.log"}
+- Stage log: {"at": "2026-12-26T01:58:57Z", "kind": "check", "check": "gate", "head": "97f925db84b2c5761c941147751238d09a36fd6c", "result": "pass", "stage": "merge-approval", "foreman": "t85f", "evidence": "builds/sk-04s.1/gates.json"}
+- Approval attempt: {"pull": "https://github.com/rpmessner/skills/pull/382", "head": "c61489fd4e15060ced6ddd4221f92941620df568", "status": "started"}
+- Stage log: {"at": "2026-12-26T01:59:00Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/skills/pull/382 at c61489fd4e15060ced6ddd4221f92941620df568", "foreman": "t85f"}
+- Stage log: {"at": "2026-12-26T01:59:29Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/382", "foreman": "t82n"}
+- Stage log: {"at": "2026-12-26T01:59:32Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged PR 382: protectedPaths adds docket's crates/docket-core/src/pull/ and pull.rs, closeout.py, loop_record.py and agents/claude-hooks.json; check_factory requires them.", "foreman": "t82n"}

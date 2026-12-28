@@ -1,0 +1,26 @@
+# Loop: sk-xr6.123
+
+- Build name: sk-xr6.123-grant-jobs
+- Tickets: sk-xr6.123
+- Worktree: ~/dev/utils/skills-worktrees/sk-xr6.123-grant-jobs
+- Branch: fix/sk-xr6.123-grant-jobs
+- Base SHA: 6b5573010ea6ad95f593b0728f5d4c1ac856bb65
+- Coordinator: t82n
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Brief: ~/dev/utils/skills/builds/sk-xr6.123/brief.md
+- Report: ~/dev/utils/skills/builds/sk-xr6.123/report.md
+- Fix rounds: 0
+- Rule copy: saved settings version 0 ~/.local/share/docket/rule-copies/skills/sk-xr6.123.json
+- Custom steps: saved 0
+- Stage log: {"at": "2026-12-27T18:58:46Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name sk-xr6.123-grant-jobs --branch fix/sk-xr6.123-grant-jobs", "foreman": "t82n"}
+- Stage log: {"at": "2026-12-27T18:58:46Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name sk-xr6.123-grant-jobs --branch fix/sk-xr6.123-grant-jobs", "foreman": "t82n"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t9mx
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-27T18:59:00Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t9mx", "foreman": "t82n"}
+- Stage log: {"at": "2026-12-27T19:36:00Z", "kind": "check", "check": "gate", "head": "4ad047f3c54e478f8138b950da2a71b00c0a72e5", "result": "pass", "stage": "build", "foreman": "t9n6", "evidence": "builds/sk-xr6.123/gates.json"}
+- Stage log: {"at": "2026-12-27T19:36:44Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD 4ad047f3c54e478f8138b950da2a71b00c0a72e5", "foreman": "t82n", "head": "4ad047f3c54e478f8138b950da2a71b00c0a72e5"}

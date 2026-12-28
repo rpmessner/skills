@@ -19,3 +19,10 @@
 - Startup: state=live status=None turn=0
 - Startup: state=live status=working turn=0
 - Stage log: {"at": "2026-12-19T20:05:12Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on anthropic/claude-sonnet-5-5", "evidence": "terminal t30m", "foreman": "t2j7"}
+- Reviewed: ~/dev/utils/skills/builds/sk-zss.1/report.md at 2026-12-19T21:21:32Z
+- Stage log: {"at": "2026-12-19T21:21:32Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head c671967d3eab0008aa9dd482d739094b84c89d98", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-19T21:21:33Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head c671967d3eab0008aa9dd482d739094b84c89d98", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-19T21:21:38Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/skills/pull/240 at c671967d3eab0008aa9dd482d739094b84c89d98", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-19T21:22:54Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/240", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-19T21:22:54Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/240", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-19T21:22:57Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged in PR 240: factory merge-types table and protected paths, checked by check_factory; stage log records head on build->review and review->publish.", "foreman": "t2j7"}

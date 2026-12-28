@@ -1,0 +1,36 @@
+# Loop: sk-xr6.70
+
+- Build name: sk-xr6.70-review-file
+- Tickets: sk-xr6.70
+- Worktree: ~/dev/utils/sk-xr6.70-review-file
+- Branch: fix/sk-xr6.70-review-file
+- Base SHA: 6538341aac230397d1986f8af09e4bffe7465e00
+- Coordinator: t5c8
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Brief: ~/dev/utils/skills/builds/sk-xr6.70/brief.md
+- Report: ~/dev/utils/skills/builds/sk-xr6.70/report.md
+- Fix rounds: 0
+- Model policy: default
+- Stage log: {"at": "2026-12-21T23:30:51Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name sk-xr6.70-review-file --branch fix/sk-xr6.70-review-file", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-21T23:30:51Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name sk-xr6.70-review-file --branch fix/sk-xr6.70-review-file", "foreman": "t5c8"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t646
+- Fallback: anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-21T23:31:07Z", "kind": "event", "event": "fallback", "stage": "prepare", "foreman": "t5c8", "reason": "requested model is limited", "evidence": "t646 anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited"}
+- Stage log: {"at": "2026-12-21T23:31:07Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t646", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-21T23:50:24Z", "kind": "check", "check": "gate", "head": "5f765a207cffac799e7a399ff2680ac60d8f022b", "result": "pass", "stage": "build", "foreman": "t648", "evidence": "builds/sk-xr6.70/gates.json"}
+- Stage log: {"at": "2026-12-21T23:50:54Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD 5f765a207cffac799e7a399ff2680ac60d8f022b", "foreman": "t5c8", "head": "5f765a207cffac799e7a399ff2680ac60d8f022b"}
+- Reviewed: ~/dev/utils/skills/builds/sk-xr6.70/report.md at 2026-12-21T23:51:10Z
+- Stage log: {"at": "2026-12-21T23:51:11Z", "kind": "check", "check": "gate", "head": "9c3368f222dfb6dafba951ce4ac6490b9a306a25", "result": "pass", "stage": "review", "foreman": "t64s", "evidence": "builds/sk-xr6.70/gates.json", "tested": "5f765a207cffac799e7a399ff2680ac60d8f022b"}
+- Stage log: {"at": "2026-12-21T23:51:11Z", "kind": "check", "check": "review", "head": "9c3368f222dfb6dafba951ce4ac6490b9a306a25", "result": "pass", "stage": "review", "foreman": "t64s", "evidence": "builds/sk-xr6.70/pr.md"}
+- Stage log: {"at": "2026-12-21T23:51:11Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 9c3368f222dfb6dafba951ce4ac6490b9a306a25", "foreman": "t64s", "head": "9c3368f222dfb6dafba951ce4ac6490b9a306a25"}
+- Stage log: {"at": "2026-12-21T23:51:18Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/skills/pull/324 at 9c3368f222dfb6dafba951ce4ac6490b9a306a25", "foreman": "t64s"}
+- Approval attempt: {"pull": "https://github.com/rpmessner/skills/pull/324", "head": "9c3368f222dfb6dafba951ce4ac6490b9a306a25", "status": "started"}
+- Stage log: {"at": "2026-12-22T01:00:47Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/skills/pull/324 at 9c3368f222dfb6dafba951ce4ac6490b9a306a25", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-22T01:01:05Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/324", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-22T01:01:10Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged in PR 324: any saved review newer than the report takes it off unreported", "foreman": "t5c8"}
+- Scores: {"first_pass_clean": true, "fix_rounds": 0, "minutes_to_publish": 20.066666666666666, "model_switches": 0}

@@ -1,0 +1,32 @@
+# Loop: sk-xr6.122
+
+- Build name: sk-xr6.122-stale-ask
+- Tickets: sk-xr6.122
+- Worktree: ~/dev/utils/skills-worktrees/sk-xr6.122-stale-ask
+- Branch: fix/sk-xr6.122-stale-ask
+- Base SHA: 6b5573010ea6ad95f593b0728f5d4c1ac856bb65
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Rule copy: saved settings version 0 ~/.local/share/docket/rule-copies/skills/sk-xr6.122.json
+- Custom steps: saved 0
+- Stage log: {"at": "2026-12-27T18:58:26Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name sk-xr6.122-stale-ask --branch fix/sk-xr6.122-stale-ask", "foreman": "t82n"}
+- Stage log: {"at": "2026-12-27T18:58:26Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name sk-xr6.122-stale-ask --branch fix/sk-xr6.122-stale-ask", "foreman": "t82n"}
+- Design: None: nothing a user sees changes.
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-27T18:58:41Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t9mw", "foreman": "t82n"}
+- Stage log: {"at": "2026-12-27T19:43:32Z", "kind": "check", "check": "gate", "head": "b91c568acc0e113b604925e2c289999463b3e1f7", "result": "pass", "stage": "build", "foreman": "t9nt", "evidence": "builds/sk-xr6.122/gates.json"}
+- Stage log: {"at": "2026-12-27T19:44:50Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD b91c568acc0e113b604925e2c289999463b3e1f7", "foreman": "t82n", "head": "b91c568acc0e113b604925e2c289999463b3e1f7"}
+- Coordinator: t82n
+- Brief: ~/dev/utils/skills/builds/sk-xr6.122/brief-r2.md
+- Report: ~/dev/utils/skills/builds/sk-xr6.122/report-r2.md
+- Fix rounds: 1
+- Round HEAD: b91c568acc0e113b604925e2c289999463b3e1f7
+- Previous terminal: t9mw
+- Launch: attempted
+- Terminal: t9mw
+- Startup: state=live status=working turn=1
+- Stage log: {"at": "2026-12-27T19:45:59Z", "kind": "check", "check": "review", "head": "b91c568acc0e113b604925e2c289999463b3e1f7", "result": "findings", "stage": "review", "foreman": "t82n", "evidence": "~/dev/utils/skills/builds/sk-xr6.122/brief-r2.md"}
+- Stage log: {"at": "2026-12-27T19:45:59Z", "kind": "stage", "from": "review", "to": "correct", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/skills/builds/sk-xr6.122/brief-r2.md", "foreman": "t82n"}
+- Stage log: {"at": "2026-12-27T20:21:07Z", "kind": "check", "check": "gate", "head": "92306e924969062ee720d6271ea4596b9100d3cb", "result": "pass", "stage": "correct", "foreman": "t9qv", "evidence": "builds/sk-xr6.122/gates.json"}
+- Stage log: {"at": "2026-12-27T20:21:44Z", "kind": "stage", "from": "correct", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD 92306e924969062ee720d6271ea4596b9100d3cb", "foreman": "t82n"}

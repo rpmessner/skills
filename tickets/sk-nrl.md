@@ -2,17 +2,17 @@
 id: sk-nrl
 title: "verify-merge-approval mutants: one mutant's text no longer matches the installed merge guard"
 type: bug
-status: open
+status: closed
 priority: 2
 parent: null
-blocked_by: []
+blocked_by: ["sk-czw"]
 related: []
 supersedes: []
 discovered_from: sk-ujc
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
+closed: 2026-12-20
+close_reason: "Fixed by sk-czw (PR 247): its mutant anchors follow the installed merge guard. On main 8009d69, verify-merge-approval/mutants.py exits 0 with 25 caught and none missed."
 ---
 
 ## For you
@@ -38,3 +38,4 @@ No
 
 ## Notes
 - 2026-12-19 docket: Backlog: Created without an approved epic
+- 2026-12-20 user: 2026-12-20 coordinator: sk-czw (PR 247, commit 79090ef) updates this mutant anchor, along with two others, to match the installed merge guard. I won't start a build that would conflict with it. Blocked on sk-czw. Close it once mutants.py exits 0 on main after PR 247 merges.

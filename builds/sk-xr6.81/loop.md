@@ -1,0 +1,45 @@
+# Loop: sk-xr6.81
+
+- Build name: sk-xr6.81-owner-name
+- Tickets: sk-xr6.81
+- Worktree: ~/dev/utils/skills-worktrees/sk-xr6.81-owner-name
+- Branch: fix/sk-xr6.81-owner-name
+- Base SHA: 6dc28d37a1827b9ff99b829056d803cbd66db29d
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Model policy: default
+- Stage log: {"at": "2026-12-22T22:49:53Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name sk-xr6.81-owner-name --branch fix/sk-xr6.81-owner-name", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-22T22:49:53Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name sk-xr6.81-owner-name --branch fix/sk-xr6.81-owner-name", "foreman": "t5c8"}
+- Design: None: nothing a user sees changes.
+- Fallback: anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-22T22:50:25Z", "kind": "event", "event": "fallback", "stage": "prepare", "foreman": "t5c8", "reason": "requested model is limited", "evidence": "t6tr anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited"}
+- Stage log: {"at": "2026-12-22T22:50:26Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t6tr", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-22T23:25:18Z", "kind": "check", "check": "gate", "head": "7abebd9c7baf7516fc3c703e848a6fdfc9fb3712", "result": "pass", "stage": "build", "foreman": "t6vf", "evidence": "builds/sk-xr6.81/gates.json"}
+- Stage log: {"at": "2026-12-22T23:25:57Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD 7abebd9c7baf7516fc3c703e848a6fdfc9fb3712", "foreman": "t5c8", "head": "7abebd9c7baf7516fc3c703e848a6fdfc9fb3712"}
+- Coordinator: t5c8
+- Brief: ~/dev/utils/skills/builds/sk-xr6.81/brief-r2.md
+- Report: ~/dev/utils/skills/builds/sk-xr6.81/report-r2.md
+- Fix rounds: 1
+- Round HEAD: 7abebd9c7baf7516fc3c703e848a6fdfc9fb3712
+- Previous terminal: t6tr
+- Launch: attempted
+- Terminal: t6tr
+- Startup: state=live status=working turn=1
+- Stage log: {"at": "2026-12-22T23:27:26Z", "kind": "check", "check": "review", "head": "7abebd9c7baf7516fc3c703e848a6fdfc9fb3712", "result": "findings", "stage": "review", "foreman": "t5c8", "evidence": "~/dev/utils/skills/builds/sk-xr6.81/brief-r2.md"}
+- Stage log: {"at": "2026-12-22T23:27:26Z", "kind": "stage", "from": "review", "to": "correct", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/skills/builds/sk-xr6.81/brief-r2.md", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-22T23:54:04Z", "kind": "check", "check": "gate", "head": "3acfe68ccc52f4956a304b01e9ad5512f904dd28", "result": "pass", "stage": "correct", "foreman": "t6ww", "evidence": "builds/sk-xr6.81/gates.json"}
+- Stage log: {"at": "2026-12-22T23:54:59Z", "kind": "stage", "from": "correct", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD 3acfe68ccc52f4956a304b01e9ad5512f904dd28", "foreman": "t5c8"}
+- Reviewed: ~/dev/utils/skills/builds/sk-xr6.81/report-r2.md at 2026-12-23T03:52:00Z
+- Stage log: {"at": "2026-12-23T04:12:22Z", "kind": "check", "check": "gate", "head": "137c750b5947ab0f318f2f12c4c22cb9e9f27c42", "result": "pass", "stage": "review", "foreman": "t6y8", "evidence": "builds/sk-xr6.81/gates.json"}
+- Stage log: {"at": "2026-12-23T04:12:22Z", "kind": "check", "check": "review", "head": "137c750b5947ab0f318f2f12c4c22cb9e9f27c42", "result": "pass", "stage": "review", "foreman": "t6y8", "evidence": "builds/sk-xr6.81/pr.md"}
+- Stage log: {"at": "2026-12-23T04:12:22Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 137c750b5947ab0f318f2f12c4c22cb9e9f27c42", "foreman": "t6y8", "head": "137c750b5947ab0f318f2f12c4c22cb9e9f27c42"}
+- Stage log: {"at": "2026-12-23T04:32:07Z", "kind": "check", "check": "gate", "head": "d629becfb9a69cfc49dedd0c0123c68f5564a465", "result": "pass", "stage": "publish", "foreman": "t6y8", "evidence": "builds/sk-xr6.81/gates.json"}
+- Stage log: {"at": "2026-12-23T04:32:13Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/skills/pull/336 at d629becfb9a69cfc49dedd0c0123c68f5564a465", "foreman": "t6y8", "pull_pin": {"pull": "https://github.com/rpmessner/skills/pull/336", "head": "d629becfb9a69cfc49dedd0c0123c68f5564a465", "target": "main", "base": "e42337c66f632a4dec4662e065c60e4c79591c57"}}
+- Approval attempt: {"pull": "https://github.com/rpmessner/skills/pull/336", "head": "d629becfb9a69cfc49dedd0c0123c68f5564a465", "status": "started"}
+- Stage log: {"at": "2026-12-23T04:33:56Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/skills/pull/336 at d629becfb9a69cfc49dedd0c0123c68f5564a465", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-23T04:34:16Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/336", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-23T04:34:21Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged in PR 336: public pictures refuse sources that name the owner (DISPATCH_OWNER_NAMES, local only)", "foreman": "t5c8"}
+- Scores: {"first_pass_clean": false, "fix_rounds": 1, "minutes_to_publish": 321.93333333333334, "model_switches": 0}

@@ -1,0 +1,32 @@
+# Loop: sk-va5
+
+- Build name: va5-epic-default
+- Tickets: sk-va5
+- Worktree: ~/dev/utils/va5-epic-default
+- Branch: docs/sk-va5-epic-default
+- Base SHA: 178f10dbea0a016088b58b4fd1da929d0f98ab14
+- Coordinator: t2j7
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Brief: ~/dev/utils/skills/builds/sk-va5/brief.md
+- Report: ~/dev/utils/skills/builds/sk-va5/report.md
+- Fix rounds: 0
+- Model policy: default
+- Stage log: {"at": "2026-12-19T23:26:59Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name va5-epic-default --branch docs/sk-va5-epic-default", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-19T23:26:59Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name va5-epic-default --branch docs/sk-va5-epic-default", "foreman": "t2j7"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t35z
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-19T23:27:02Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t35z", "foreman": "t2j7"}
+- Reviewed: ~/dev/utils/skills/builds/sk-va5/report.md at 2026-12-19T23:30:54Z
+- Stage log: {"at": "2026-12-19T23:30:55Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 0f473f6bd78515788fdcd6e11eeffee532447bb2", "foreman": "t2j7", "head": "0f473f6bd78515788fdcd6e11eeffee532447bb2"}
+- Stage log: {"at": "2026-12-19T23:30:55Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 0f473f6bd78515788fdcd6e11eeffee532447bb2", "foreman": "t2j7", "head": "0f473f6bd78515788fdcd6e11eeffee532447bb2"}
+- Stage log: {"at": "2026-12-19T23:31:00Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/skills/pull/255 at 0f473f6bd78515788fdcd6e11eeffee532447bb2", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-20T01:35:36Z", "kind": "stage", "from": "merge-approval", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 1507186c7359050b041b250529d480a0484bbb3f", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-20T01:35:36Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 1507186c7359050b041b250529d480a0484bbb3f", "foreman": "t2j7", "head": "1507186c7359050b041b250529d480a0484bbb3f"}
+- Stage log: {"at": "2026-12-20T01:35:40Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/skills/pull/255 at 1507186c7359050b041b250529d480a0484bbb3f", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-20T01:53:35Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/255", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-20T01:53:35Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/255", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-20T01:53:37Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged in PR #255", "foreman": "t2j7"}

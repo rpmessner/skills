@@ -1,0 +1,36 @@
+# Loop: sk-xr6.25
+
+- Build name: xr6-25-no-tip-ask
+- Tickets: sk-xr6.25
+- Worktree: ~/dev/utils/xr6-25-no-tip-ask
+- Branch: fix/sk-xr6.25-no-tip-ask
+- Base SHA: 82c2f470fbc7cfda7088d7bba3d2c1c4e6a0656b
+- Coordinator: t2j7
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Brief: ~/dev/utils/skills/builds/sk-xr6.25/brief.md
+- Report: ~/dev/utils/skills/builds/sk-xr6.25/report.md
+- Fix rounds: 0
+- Model policy: default
+- Stage log: {"at": "2026-12-20T05:22:21Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name xr6-25-no-tip-ask --branch fix/sk-xr6.25-no-tip-ask", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-20T05:22:21Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name xr6-25-no-tip-ask --branch fix/sk-xr6.25-no-tip-ask", "foreman": "t2j7"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t3w1
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-20T05:22:26Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t3w1", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-20T05:41:27Z", "kind": "check", "check": "gate", "head": "d09404f8dba1189e43f8bde046e9650aa2e522f8", "result": "pass", "stage": "build", "foreman": "t3ww", "evidence": "builds/sk-xr6.25/gates.json"}
+- Switch coordinator: t4dx
+- Recovery: 2026-12-20 reboot: coordinator moved t2j7 -> t4dx; build terminal t3w1 still live
+- Reviewed: ~/dev/utils/skills/builds/sk-xr6.25/report.md at 2026-12-20T20:31:03Z
+- Stage log: {"at": "2026-12-20T20:45:32Z", "kind": "check", "check": "gate", "head": "6d2f1802652f0eacf4a2228757df1847118ced71", "result": "pass", "stage": "build", "foreman": "t4dx", "evidence": "builds/sk-xr6.25/gates.json"}
+- Stage log: {"at": "2026-12-20T20:45:32Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 6d2f1802652f0eacf4a2228757df1847118ced71", "foreman": "t4dx", "head": "6d2f1802652f0eacf4a2228757df1847118ced71"}
+- Stage log: {"at": "2026-12-20T20:45:32Z", "kind": "check", "check": "review", "head": "6d2f1802652f0eacf4a2228757df1847118ced71", "result": "pass", "stage": "review", "foreman": "t4dx", "evidence": "builds/sk-xr6.25/pr.md"}
+- Stage log: {"at": "2026-12-20T20:45:32Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 6d2f1802652f0eacf4a2228757df1847118ced71", "foreman": "t4dx", "head": "6d2f1802652f0eacf4a2228757df1847118ced71"}
+- Stage log: {"at": "2026-12-20T20:58:27Z", "kind": "check", "check": "gate", "head": "7b83e011199b5c4303ad78ebc6e135be08d0619c", "result": "pass", "stage": "publish", "foreman": "t4dx", "evidence": "builds/sk-xr6.25/gates.json"}
+- Stage log: {"at": "2026-12-20T20:58:32Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/skills/pull/278 at 7b83e011199b5c4303ad78ebc6e135be08d0619c", "foreman": "t4dx"}
+- Stage log: {"at": "2026-12-21T00:05:55Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/278", "foreman": "t4dx"}
+- Stage log: {"at": "2026-12-21T00:05:56Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/278", "foreman": "t4dx"}
+- Stage log: {"at": "2026-12-21T00:06:00Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged in PR #278: builds no longer ask whether the base moved; publish merges the base itself.", "foreman": "t4dx"}
+- Scores: {"first_pass_clean": true, "fix_rounds": 0, "minutes_to_publish": 923.1, "model_switches": 0}

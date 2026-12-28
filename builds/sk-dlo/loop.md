@@ -1,0 +1,42 @@
+# Loop: sk-dlo
+
+- Build name: dlo-build-names
+- Tickets: sk-dlo
+- Worktree: ~/dev/utils/dlo-build-names
+- Branch: feat/sk-dlo-build-names
+- Base SHA: 498a41ffc0e6eb25a355b615c928dbaaec40a7c2
+- Coordinator: t4dx
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Brief: ~/dev/utils/skills/builds/sk-dlo/brief.md
+- Report: ~/dev/utils/skills/builds/sk-dlo/report.md
+- Fix rounds: 0
+- Model policy: default
+- Stage log: {"at": "2026-12-20T21:47:21Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name dlo-build-names --branch feat/sk-dlo-build-names", "foreman": "t4dx"}
+- Stage log: {"at": "2026-12-20T21:47:21Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name dlo-build-names --branch feat/sk-dlo-build-names", "foreman": "t4dx"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t4v9
+- Fallback: anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-20T21:47:30Z", "kind": "event", "event": "fallback", "stage": "prepare", "foreman": "t4dx", "reason": "requested model is limited", "evidence": "t4v9 anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited"}
+- Stage log: {"at": "2026-12-20T21:47:30Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t4v9", "foreman": "t4dx"}
+- Stage log: {"at": "2026-12-20T22:30:45Z", "kind": "check", "check": "gate", "head": "819d87e1e11edbba4faa6d223ea69ac945aeffb1", "result": "pass", "stage": "build", "foreman": "t4ww", "evidence": "builds/sk-dlo/gates.json"}
+- Reviewed: ~/dev/utils/skills/builds/sk-dlo/report.md at 2026-12-21T01:56:45Z
+- Stage log: {"at": "2026-12-21T02:28:26Z", "kind": "check", "check": "gate", "head": "08ff070d45830ff72bb6ce5ba8ef80f09db5b14a", "result": "pass", "stage": "build", "foreman": "t4dx", "evidence": "builds/sk-dlo/gates.json"}
+- Stage log: {"at": "2026-12-21T02:28:26Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 08ff070d45830ff72bb6ce5ba8ef80f09db5b14a", "foreman": "t4dx", "head": "08ff070d45830ff72bb6ce5ba8ef80f09db5b14a"}
+- Stage log: {"at": "2026-12-21T02:28:26Z", "kind": "check", "check": "review", "head": "08ff070d45830ff72bb6ce5ba8ef80f09db5b14a", "result": "pass", "stage": "review", "foreman": "t4dx", "evidence": "builds/sk-dlo/pr.md"}
+- Stage log: {"at": "2026-12-21T02:28:26Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 08ff070d45830ff72bb6ce5ba8ef80f09db5b14a", "foreman": "t4dx", "head": "08ff070d45830ff72bb6ce5ba8ef80f09db5b14a"}
+- Stage log: {"at": "2026-12-21T02:28:32Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/skills/pull/286 at 08ff070d45830ff72bb6ce5ba8ef80f09db5b14a", "foreman": "t4dx"}
+- Runner: {"at": "2026-12-21T02:28:47Z", "kind": "watch", "agree": true, "coordinator_to": "review", "entry_at": "2026-12-21T02:28:26Z", "factory_digest": "0b340d3d4ed3edcda2f8ea15ee25ff0330f745a4071f462c9e0d55d7bb4a624f", "facts": ["stage log index 3", "input reported", "state building", "clear true", "visible false (current ticket; past labels not recoverable)", "input inferred from coordinator destination", "reported input implied by review entry; historical report not linked"], "from": "build", "runner_to": "review", "runner_version": "0.1.0"}
+- Runner: {"at": "2026-12-21T02:28:47Z", "kind": "watch", "agree": true, "coordinator_to": "publish", "entry_at": "2026-12-21T02:28:26Z", "factory_digest": "0b340d3d4ed3edcda2f8ea15ee25ff0330f745a4071f462c9e0d55d7bb4a624f", "facts": ["stage log index 4", "input verdict_pass", "state reviewing", "clear true", "visible false (current ticket; past labels not recoverable)", "verdict pass (stage check)"], "from": "review", "runner_to": "publish", "runner_version": "0.1.0"}
+- Runner: {"at": "2026-12-21T02:28:48Z", "kind": "watch", "agree": true, "coordinator_to": "merge-approval", "entry_at": "2026-12-21T02:28:32Z", "factory_digest": "0b340d3d4ed3edcda2f8ea15ee25ff0330f745a4071f462c9e0d55d7bb4a624f", "facts": ["stage log index 5", "input published", "state publishing", "clear true", "visible false (current ticket; past labels not recoverable)", "outcome recorded by coordinator"], "from": "publish", "runner_to": "merge-approval", "runner_version": "0.1.0"}
+- Stage log: {"at": "2026-12-21T02:33:15Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/skills/pull/286 at 08ff070d45830ff72bb6ce5ba8ef80f09db5b14a", "foreman": "t4dx"}
+- Stage log: {"at": "2026-12-21T02:33:30Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/286", "foreman": "t4dx"}
+- Stage log: {"at": "2026-12-21T02:33:32Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged in PR #286: new builds are named <ticket id>-<slug> (the id keeps its dot), refused early with the pattern and a ticket example; running builds and explicit --worktree paths keep their names.", "foreman": "t4dx"}
+- Scores: {"first_pass_clean": true, "fix_rounds": 0, "minutes_to_publish": 280.93333333333334, "model_switches": 0}
+- Runner: {"at": "2026-12-21T02:33:51Z", "kind": "watch", "agree": true, "coordinator_to": "integrate", "entry_at": "2026-12-21T02:33:15Z", "factory_digest": "0b340d3d4ed3edcda2f8ea15ee25ff0330f745a4071f462c9e0d55d7bb4a624f", "facts": ["stage log index 6", "input approved", "state awaiting_approve", "clear true", "visible false (current ticket; past labels not recoverable)", "approval head 08ff070d45830ff72bb6ce5ba8ef80f09db5b14a", "published head 08ff070d45830ff72bb6ce5ba8ef80f09db5b14a"], "from": "merge-approval", "runner_to": "integrate", "runner_version": "0.1.0"}
+- Runner: {"at": "2026-12-21T02:33:51Z", "kind": "watch", "agree": true, "coordinator_to": "close-out", "entry_at": "2026-12-21T02:33:30Z", "factory_digest": "0b340d3d4ed3edcda2f8ea15ee25ff0330f745a4071f462c9e0d55d7bb4a624f", "facts": ["stage log index 7", "input merge_verified", "state merging", "clear true", "visible false (current ticket; past labels not recoverable)", "merge verification logged"], "from": "integrate", "runner_to": "close-out", "runner_version": "0.1.0"}
+- Runner: {"at": "2026-12-21T02:33:52Z", "kind": "watch", "agree": true, "coordinator_to": "end", "entry_at": "2026-12-21T02:33:32Z", "factory_digest": "0b340d3d4ed3edcda2f8ea15ee25ff0330f745a4071f462c9e0d55d7bb4a624f", "facts": ["stage log index 8", "input retired", "state closing", "clear true", "visible false (current ticket; past labels not recoverable)", "outcome recorded by coordinator"], "from": "close-out", "runner_to": "end", "runner_version": "0.1.0"}

@@ -5,12 +5,30 @@
 - Worktree: ~/dev/utils/qpu-prepare-waiting
 - Branch: docs/sk-qpu-prepare-waiting
 - Base SHA: c8feca1a7d808629949a6a9a408d85054d4c730b
-- Coordinator: t2j7
 - Harness: pi
-- Model: anthropic/claude-haiku-5-5
-- Brief: ~/dev/utils/skills/builds/sk-qpu/brief.md
-- Report: ~/dev/utils/skills/builds/sk-qpu/report.md
-- Fix rounds: 0
+- Model: openai-codex/gpt-6.2-sol
 - Model policy: default
 - Stage log: {"at": "2026-12-19T18:39:13Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name qpu-prepare-waiting --branch docs/sk-qpu-prepare-waiting", "foreman": "t2j7"}
 - Stage log: {"at": "2026-12-19T18:39:13Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name qpu-prepare-waiting --branch docs/sk-qpu-prepare-waiting", "foreman": "t2j7"}
+- Design: None: nothing a user sees changes.
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-19T23:05:33Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t34w", "foreman": "t2j7"}
+- Coordinator: t2j7
+- Brief: ~/dev/utils/skills/builds/sk-qpu/brief-r2.md
+- Report: ~/dev/utils/skills/builds/sk-qpu/report-r2.md
+- Fix rounds: 1
+- Round HEAD: b9235ba11a32151edfd1461026c957c878b8981c
+- Previous terminal: t34w
+- Launch: attempted
+- Terminal: t34w
+- Startup: state=live status=working turn=1
+- Stage log: {"at": "2026-12-19T23:27:28Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/skills/builds/sk-qpu/brief-r2.md", "foreman": "t2j7", "head": "b9235ba11a32151edfd1461026c957c878b8981c"}
+- Stage log: {"at": "2026-12-19T23:27:28Z", "kind": "stage", "from": "review", "to": "correct", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/skills/builds/sk-qpu/brief-r2.md", "foreman": "t2j7"}
+- Reviewed: ~/dev/utils/skills/builds/sk-qpu/report-r2.md at 2026-12-19T23:44:58Z
+- Stage log: {"at": "2026-12-20T00:02:31Z", "kind": "stage", "from": "correct", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head b78b276b6c13548b13c433b39f0c2b5ce85baeb0", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-20T00:02:31Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head b78b276b6c13548b13c433b39f0c2b5ce85baeb0", "foreman": "t2j7", "head": "b78b276b6c13548b13c433b39f0c2b5ce85baeb0"}
+- Stage log: {"at": "2026-12-20T00:02:37Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/skills/pull/262 at b78b276b6c13548b13c433b39f0c2b5ce85baeb0", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-20T01:34:30Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/262", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-20T01:34:30Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/262", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-20T01:34:33Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged in PR #262", "foreman": "t2j7"}

@@ -1,0 +1,26 @@
+# Loop: sk-xr6.121
+
+- Build name: sk-xr6.121-grant-notices
+- Tickets: sk-xr6.121
+- Worktree: ~/dev/utils/skills-worktrees/sk-xr6.121-grant-notices
+- Branch: feat/sk-xr6.121-grant-notices
+- Base SHA: 97cb0fd6086c79b64ff79ce9b594e14e9e630be3
+- Coordinator: t82n
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Brief: ~/dev/utils/skills/builds/sk-xr6.121/brief.md
+- Report: ~/dev/utils/skills/builds/sk-xr6.121/report.md
+- Fix rounds: 0
+- Rule copy: saved settings version 0 ~/.local/share/docket/rule-copies/skills/sk-xr6.121.json
+- Custom steps: saved 0
+- Stage log: {"at": "2026-12-28T00:57:11Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name sk-xr6.121-grant-notices --branch feat/sk-xr6.121-grant-notices", "foreman": "t82n"}
+- Stage log: {"at": "2026-12-28T00:57:11Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name sk-xr6.121-grant-notices --branch feat/sk-xr6.121-grant-notices", "foreman": "t82n"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t102m
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-28T00:57:26Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t102m", "foreman": "t82n"}
+- Stage log: {"at": "2026-12-28T01:06:47Z", "kind": "event", "event": "check-start", "stage": "build", "foreman": "t1030", "check": "gate", "head": "85daf790293af8debf2aa0a162fed2b9d2ff3441", "evidence": "gates started for feat/sk-xr6.121-grant-notices by t1030"}
+- Stage log: {"at": "2026-12-28T01:49:03Z", "kind": "check", "check": "gate", "head": "85daf790293af8debf2aa0a162fed2b9d2ff3441", "result": "pass", "stage": "build", "foreman": "t1030", "evidence": "builds/sk-xr6.121/gates.json"}
+- Stage log: {"at": "2026-12-28T01:49:58Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD 85daf790293af8debf2aa0a162fed2b9d2ff3441", "foreman": "t82n", "head": "85daf790293af8debf2aa0a162fed2b9d2ff3441"}
