@@ -1,0 +1,4 @@
+[document_gates]
+paths = ["tickets/*.md", "docs/*.md", "notes/*.md", "research/*.md", "builds/*.md"]
+exclude = ["*/AGENTS.md", "*/CLAUDE.md", "*/SKILL.md"]
+commands = ["python3 scripts/check.py"]

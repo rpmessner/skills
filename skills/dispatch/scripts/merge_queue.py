@@ -1,4 +1,4 @@
-"""One approved build at a time. Only a passing trial advances the cumulative base."""
+"""Batch checks and the coordinator's one-command-at-a-time merge handoff."""
 from datetime import datetime
 import re
 
@@ -12,13 +12,27 @@ QUEUE = {
     ('candidate', 'unapproved'): ('waiting', ()),
     ('queued', 'list'): ('listed', ('pin',)),
     ('queued', 'gate'): ('checking', ('trial',)),
-    ('checking', 'pass'): ('ready', ('advance', 'command')),
+    ('checking', 'pass'): ('ready', ('record',)),
     ('checking', 'fail'): ('returned', ('note', 'notify')),
+}
+
+# A checked record offers exactly its first remaining PR. A confirmed merge
+# consumes that PR; nothing else can consume or clear the record.
+HANDOFF = {
+    ('checked', 'nonempty'): ('offered', ('offer',)),
+    ('offered', 'same-tip'): ('offered', ('offer',)),
+    ('offered', 'prefix-verified'): ('verified', ('consume',)),
+    ('verified', 'nonempty'): ('offered', ('save', 'offer')),
+    ('verified', 'empty'): ('complete', ('clear',)),
 }
 
 
 def step(state, event):
     return QUEUE.get((state, event), ('invalid', ()))
+
+
+def handoff_step(state, event):
+    return HANDOFF.get((state, event), ('invalid', ()))
 
 
 def parse_approved_at(url, at):

@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from types import SimpleNamespace
 import unittest
 from unittest import mock
 
@@ -89,7 +90,11 @@ with (root/'calls').open('a') as f:
 if 'QUEUE' in os.environ:
     pulls = json.loads(os.environ['QUEUE'])
     if tool == 'gh' and args[:2] == ['pr','view']:
-        print(json.dumps(next(p for p in pulls if p['url'].endswith('/'+args[2]))))
+        pr = next(p for p in pulls if p['url'].endswith('/'+args[2]))
+        result = root/f'merged-{args[2]}'
+        if result.exists():
+            pr.update(state='MERGED', mergeCommit=dict(oid=result.read_text()))
+        print(json.dumps(pr))
         sys.exit()
     if tool == 'docket' and args[0] == 'pull':
         pr = next(p for p in pulls if p['url'] == args[2])
@@ -202,6 +207,14 @@ elif tool == 'docket':
         else:
             print(os.environ['RULES'])
         sys.exit(0)
+    if args == ['repo', 'rules', 'x-1', '--pull', os.environ['URL'], '--json']:
+        # docket's answer for the open pull request. Unset PULL_RULES is a docket that cannot answer it.
+        assert Path.cwd() == root/'demo'
+        if 'PULL_RULES' not in os.environ:
+            print('error: pull request unreadable', file=sys.stderr)
+            sys.exit(2)
+        print(os.environ['PULL_RULES'])
+        sys.exit(int(os.getenv('PULL_RULES_EXIT', '0')))
     if args == ['guard','paths','--json'] or args == ['pull','checkout',os.environ['URL'],'--json']:
         key = 'GUARD' if args[0] == 'guard' else 'CHECKOUT'
         if key not in os.environ:
@@ -2362,6 +2375,12 @@ No'''
         self.assertIn('nothing to install', self.cli('install', 'x-1'))
         self.assertFalse((self.docs/'install.json').exists())
 
+    def test_install_with_document_gates_but_no_install_declaration(self):
+        self.declare_document_gates('true')
+        self.env.update(STATE='MERGED', MERGED_SHA=self.git(self.repo, 'rev-parse', 'HEAD'))
+        self.assertIn('nothing to install', self.cli('install', 'x-1'))
+        self.assertFalse((self.docs/'install.json').exists())
+
     def declare_install(self, command):
         config = self.tree/'.agents/closeout.toml'
         config.parent.mkdir()
@@ -2390,7 +2409,7 @@ No'''
             board = dict(board='empty', stale_holds=[], finished_epics=[], go_outside_queue=[],
                          needs_design=[], needs_attention=[], skipped_builds=[],
                          unreported=[{'id': 'x-1', 'report': str(report)}])
-            env = dict(self.env, BOARD_TEST='1', STALLED=json.dumps(board))
+            env = dict(self.env, BOARD_TEST='1', STALLED=json.dumps(board), GO_STATE_TMP_WARN_FRACTION='2')
             env.pop('HC_TERMINAL_ID')
             result = subprocess.run([sys.executable, SCRIPT.with_name('go-state.py')], cwd=self.repo,
                                     env=env, capture_output=True, text=True)
@@ -2420,8 +2439,8 @@ No'''
         self.prepare('--self')  # No report acknowledgement: isolate the live publish lock.
         board = dict(board='empty', stale_holds=[], finished_epics=[], go_outside_queue=[], needs_design=[],
                      needs_attention=[], skipped_builds=[], unreported=[{'id': 'x-1'}, {'id': 'x-2'}])
-        self.env.pop('HC_TERMINAL_ID', None)
-        self.env.update(BOARD_TEST='1', STALLED=json.dumps(board))
+        # Keep prepare's foreman: a gate run needs one to record its start, so the gate really runs here.
+        self.env.update(BOARD_TEST='1', STALLED=json.dumps(board), GO_STATE_TMP_WARN_FRACTION='2')
         script = SCRIPT.with_name('go-state.py')
         gate = f'cd "$HOME/demo"; {sys.executable} {script} > "$HOME/result" || test $? = 4; exit 9'
         self.cli(*PUBLISH, '--gate', gate, code=1)
@@ -2512,6 +2531,128 @@ No'''
         self.assertEqual((self.root/'attempts').read_text(), 'start\n')
         self.assertEqual(self.status.read_text(), 'in_progress')
         self.assertNotIn('gh pr merge', self.calls.read_text())
+
+    def write_steps(self, *steps):
+        (self.docs/'custom-steps.json').write_text(json.dumps(dict(custom_steps=list(steps))))
+        with (self.docs/'loop.md').open('a') as record:
+            record.write(f'- Custom steps: saved {len(steps)}\n')
+
+    def test_failing_before_pull_request_step_stops_the_pull_request(self):
+        self.write_steps(dict(name='lint', point='before_pull_request',
+                              command='echo lint-out; exit 4', limit_seconds=30))
+        out = self.publish(code=1)
+        log = self.docs/'gate-fail-1.log'
+        self.assertIn('lint (before_pull_request)', out)
+        self.assertIn(str(log), out)
+        self.assertNotIn('feat/demo', self.git(self.remote, 'branch'))
+        self.assertNotIn('gh pr create', self.calls.read_text())
+        self.assertIn('stdout:\nlint-out\n', log.read_text())
+        record = json.loads((self.docs/'steps-before_pull_request.json').read_text())
+        self.assertEqual([(step['name'], step['status'], step['log']) for step in record['steps']],
+                         [('lint', 'exit 4', log.name)])
+
+    def test_passing_before_pull_request_step_runs_before_the_pull_request(self):
+        self.write_steps(dict(name='lint', point='before_pull_request',
+                              command='echo ran >> $HOME/steps', limit_seconds=30))
+        out = self.publish()
+        self.assertIn('custom step lint (before_pull_request): ok', out)
+        self.assertEqual((self.root/'steps').read_text(), 'ran\n')
+        self.assertIn('feat/demo', self.git(self.remote, 'branch'))
+        self.assertIn('gh pr create', self.calls.read_text())
+
+    def test_before_pull_request_step_past_its_limit_is_a_failure(self):
+        self.write_steps(dict(name='slow', point='before_pull_request',
+                              command='sleep 30', limit_seconds=1))
+        started = time.monotonic()
+        out = self.publish(code=1)
+        self.assertLess(time.monotonic() - started, 20)
+        self.assertIn('timeout after 1s', out)
+        self.assertNotIn('feat/demo', self.git(self.remote, 'branch'))
+        self.assertNotIn('gh pr create', self.calls.read_text())
+
+    def test_failing_after_merge_step_keeps_the_merge_and_the_ticket_open(self):
+        self.declare_install('true')
+        self.git(self.repo, 'merge', '-q', '--ff-only', 'origin/main')
+        self.write_steps(dict(name='notify', point='after_merge',
+                              command='echo bad >&2; exit 3', limit_seconds=30))
+        out = self.cli('install', 'x-1', code=1)
+        log = self.docs/'gate-fail-1.log'
+        self.assertIn('notify (after_merge)', out)
+        self.assertIn(str(log), out)
+        self.assertEqual(json.loads((self.docs/'install.json').read_text())['exit'], 0)
+        self.assertEqual(self.status.read_text(), 'in_progress')
+        record = json.loads((self.docs/'steps-after_merge.json').read_text())
+        self.assertEqual([(step['name'], step['status']) for step in record['steps']],
+                         [('notify', 'exit 3')])
+
+    def test_after_merge_step_past_its_limit_is_a_failure(self):
+        self.declare_install('true')
+        self.git(self.repo, 'merge', '-q', '--ff-only', 'origin/main')
+        self.write_steps(dict(name='slow', point='after_merge', command='sleep 30', limit_seconds=1))
+        started = time.monotonic()
+        out = self.cli('install', 'x-1', code=1)
+        self.assertLess(time.monotonic() - started, 20)
+        self.assertIn('slow (after_merge)', out)
+        self.assertIn('timeout after 1s', out)
+        self.assertEqual(self.status.read_text(), 'in_progress')
+        record = json.loads((self.docs/'steps-after_merge.json').read_text())
+        self.assertEqual([(step['name'], step['status']) for step in record['steps']], [('slow', 'timeout after 1s')])
+
+    def require_rule_copy(self, note='saved settings version 3 /data/docket/rule-copies/x/x-1.json', launch='saved 1'):
+        with (self.docs/'loop.md').open('a') as record:
+            record.write(f'- Rule copy: {note}\n')
+            if launch:
+                record.write(f'- Custom steps: {launch}\n')
+
+    def test_pre_feature_rule_copy_without_a_launch_record_publishes_without_steps(self):
+        self.require_rule_copy(launch=None)
+        out = self.publish()
+        self.assertNotIn('custom step', out)
+        self.assertIn('feat/demo', self.git(self.remote, 'branch'))
+        self.assertIn('gh pr create', self.calls.read_text())
+
+    def test_pre_feature_rule_copy_after_merge_installs_without_steps(self):
+        self.declare_install('true')
+        self.git(self.repo, 'merge', '-q', '--ff-only', 'origin/main')
+        self.require_rule_copy(launch=None)
+        out = self.cli('install', 'x-1')
+        self.assertNotIn('custom step', out)
+        self.assertEqual(json.loads((self.docs/'install.json').read_text())['exit'], 0)
+
+    def test_publish_refuses_a_rule_copy_without_its_steps_file(self):
+        self.require_rule_copy()
+        out = self.publish(code=2)
+        self.assertIn('builds/x-1/custom-steps.json is missing', out)
+        self.assertIn('custom_steps', out)
+        self.assertNotIn('feat/demo', self.git(self.remote, 'branch'))
+        self.assertNotIn('gh pr create', self.calls.read_text())
+
+    def test_publish_names_the_launch_record_when_the_rule_copy_was_unreadable(self):
+        self.require_rule_copy()
+        with (self.docs/'loop.md').open('a') as record:
+            record.write('- Custom steps: unreadable (cannot read the rule copy: JSONDecodeError)\n')
+        out = self.publish(code=2)
+        self.assertIn('launch could not read the project steps for this build: '
+                      'unreadable (cannot read the rule copy: JSONDecodeError)', out)
+        self.assertNotIn('feat/demo', self.git(self.remote, 'branch'))
+        self.assertNotIn('gh pr create', self.calls.read_text())
+
+    def test_publish_refuses_a_steps_file_that_is_not_json(self):
+        self.require_rule_copy()
+        (self.docs/'custom-steps.json').write_text('not json')
+        out = self.publish(code=2)
+        self.assertIn(f'{self.docs/"custom-steps.json"} is not JSON', out)
+        self.assertNotIn('feat/demo', self.git(self.remote, 'branch'))
+        self.assertNotIn('gh pr create', self.calls.read_text())
+
+    def test_after_merge_refuses_a_rule_copy_without_its_steps_file(self):
+        self.declare_install('true')
+        self.git(self.repo, 'merge', '-q', '--ff-only', 'origin/main')
+        self.require_rule_copy()
+        out = self.cli('install', 'x-1', code=2)
+        self.assertIn('builds/x-1/custom-steps.json is missing', out)
+        self.assertFalse((self.docs/'install.json').exists())
+        self.assertEqual(self.status.read_text(), 'in_progress')
 
     def test_build_pass_survives_clean_base_merge_and_documents(self):
         command = 'git rev-parse HEAD >> "$HOME/runs"'
@@ -2632,6 +2773,119 @@ No'''
             ('echo quiet', []),
             (command, ['gate: setup 2s', 'gate: build 12s', 'gate: total 30s (including slot wait)']),
         ])
+
+    def declare_document_gates(self, command, *, exclude=''):
+        config = self.repo/'.agents/closeout.toml'
+        config.parent.mkdir(exist_ok=True)
+        config.write_text('[document_gates]\npaths = ["docs/*.md", "builds/*.md"]\n'
+                          f'commands = [{json.dumps(command)}]\n{exclude}')
+        self.git(self.repo, 'add', '.agents/closeout.toml')
+        self.git(self.repo, 'commit', '-qm', 'declare document gates')
+        self.git(self.repo, 'push', '-q', 'origin', 'main')
+        self.git(self.tree, 'merge', '--ff-only', 'origin/main')
+
+    def commit_document(self, path='docs/note.md'):
+        file = self.tree/path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text('A note\n')
+        self.git(self.tree, 'add', path)
+        self.git(self.tree, 'commit', '-qm', 'write note')
+
+    def test_gate_runs_only_the_declared_document_checks_and_marks_the_receipt(self):
+        document = 'echo docs >> "$HOME/runs"'
+        self.declare_document_gates(document)
+        self.commit_document()
+        self.cli('gate', 'x-1', '--gate', 'echo full >> "$HOME/runs"')
+        receipt = json.loads((self.docs/'gates.json').read_text())
+        self.assertEqual((self.root/'runs').read_text().splitlines(), ['docs'])
+        self.assertIs(receipt['docs_only'], True)
+        self.assertEqual([gate['command'] for gate in receipt['gates']], [document])
+
+    def test_gate_ignores_code_that_changed_only_on_the_current_base(self):
+        self.declare_document_gates('echo docs >> "$HOME/runs"')
+        self.commit_document()
+        base = self.move_main('base-only-code')
+        self.cli('gate', 'x-1', '--gate', 'echo full >> "$HOME/runs"')
+        receipt = json.loads((self.docs/'gates.json').read_text())
+        self.assertEqual(receipt['base'], base)
+        self.assertEqual((self.root/'runs').read_text().splitlines(), ['docs'])
+
+    def test_publish_reuses_document_checks_at_the_same_base_and_pins_the_published_head(self):
+        self.declare_document_gates('echo docs >> "$HOME/runs"')
+        self.commit_document()
+        full = 'echo full >> "$HOME/runs"'
+        self.cli('gate', 'x-1', '--gate', full)
+        self.cli(*PUBLISH, '--gate', full)
+        receipt = json.loads((self.docs/'gates.json').read_text())
+        self.assertEqual((self.root/'runs').read_text().splitlines(), ['docs'])
+        self.assertIs(receipt['docs_only'], True)
+        self.assertEqual(receipt['full_gates'], [full])
+        self.assertEqual(receipt['tip'], self.git(self.remote, 'rev-parse', 'feat/demo'))
+        self.assertIn('builds/x-1/pr.md', receipt['documents'])
+
+    def test_regate_reclassifies_against_the_current_base_using_the_saved_full_plan(self):
+        document = 'echo docs >> "$HOME/runs"'
+        self.declare_document_gates(document)
+        self.commit_document()
+        full = 'echo full >> "$HOME/runs"'
+        self.cli(*PUBLISH, '--gate', full)
+        tip = self.git(self.tree, 'rev-parse', 'HEAD')
+        stale = self.git(self.repo, 'rev-parse', 'origin/main')
+        pr = dict(url=PULL, state='OPEN', headRefOid=tip, headRefName='feat/demo', baseRefName='main',
+                  baseRefOid=stale, isCrossRepository=False, statusCheckRollup=[])
+        self.env.update(PRS=json.dumps([pr]), VIEW=json.dumps(pr), URL=PULL, RECORD=RECORD.replace(HEAD, tip),
+                        CHECKOUT=json.dumps(dict(checkout=str(self.repo), reason='tracked')))
+        self.report.write_text('This report claims the change needs the full suite.\n')
+        first_base = self.move_main('another-code-file')
+        self.cli('regate', 'x-1')
+        receipt = json.loads((self.docs/'gates.json').read_text())
+        self.assertEqual((receipt['base'], receipt['tip']), (first_base, tip))
+        self.assertIs(receipt.get('docs_only'), True)
+        self.assertEqual([g['command'] for g in receipt['gates']], [document])
+        self.assertIn('--match-head-commit ' + tip, self.cli('approved', 'x-1'))
+
+        (self.repo/'.agents/closeout.toml').unlink()
+        self.git(self.repo, 'commit', '-qam', 'remove document policy')
+        self.git(self.repo, 'push', '-q', 'origin', 'main')
+        self.cli('regate', 'x-1')
+        receipt = json.loads((self.docs/'gates.json').read_text())
+        self.assertEqual(receipt['base'], self.git(self.repo, 'rev-parse', 'origin/main'))
+        self.assertNotIn('docs_only', receipt)
+        self.assertEqual([g['command'] for g in receipt['gates']], [full])
+        self.assertEqual((self.root/'runs').read_text().splitlines(), ['docs', 'docs', 'full'])
+
+    def test_one_code_line_restores_full_publish_gates_regardless_of_the_report(self):
+        self.declare_document_gates('exit 9')
+        self.commit_document()
+        (self.tree/'code').write_text('new\n')
+        self.git(self.tree, 'commit', '-qam', 'change a line of code')
+        self.report.write_text('Docs only.\n')
+        self.cli(*PUBLISH, '--gate', 'echo first >> "$HOME/runs"', '--gate', 'echo second >> "$HOME/runs"')
+        self.assertEqual((self.root/'runs').read_text().splitlines(), ['first', 'second'])
+        self.assertNotIn('docs_only', json.loads((self.docs/'gates.json').read_text()))
+
+    def test_document_change_without_a_declaration_runs_all_gates(self):
+        self.commit_document()
+        self.cli('gate', 'x-1', '--gate', 'echo first >> "$HOME/runs"', '--gate', 'echo second >> "$HOME/runs"')
+        self.assertEqual((self.root/'runs').read_text().splitlines(), ['first', 'second'])
+        self.assertNotIn('docs_only', json.loads((self.docs/'gates.json').read_text()))
+
+    def test_document_path_used_as_a_test_fixture_runs_the_full_gates(self):
+        self.declare_document_gates('exit 9', exclude='exclude = ["docs/fixtures/*"]\n')
+        self.commit_document('docs/fixtures/expected.md')
+        full = 'test -f docs/fixtures/expected.md && echo full >> "$HOME/runs"'
+        self.cli('gate', 'x-1', '--gate', full)
+        self.assertEqual((self.root/'runs').read_text().splitlines(), ['full'])
+        self.assertNotIn('docs_only', json.loads((self.docs/'gates.json').read_text()))
+
+    def test_publish_reruns_full_gates_when_copying_an_excluded_document(self):
+        self.declare_document_gates('exit 9', exclude='exclude = ["builds/x-1/report.md"]\n')
+        (self.tree/'code').write_text('new\n')
+        self.git(self.tree, 'commit', '-qam', 'change a line of code')
+        full = ('if test -f builds/x-1/report.md; then echo final; else echo before; fi >> "$HOME/runs"')
+        self.cli('gate', 'x-1', '--gate', full)
+        self.cli(*PUBLISH, '--gate', full)
+        self.assertEqual((self.root/'runs').read_text().splitlines(), ['before', 'final'])
 
     def test_gate_uses_local_tracking_ref_when_origin_is_unreachable(self):
         base = self.work_branch()
@@ -3673,10 +3927,28 @@ fi
             for event in {event for _, event in pairs}:
                 target, effects = step(state, event)
                 self.assertEqual(target, expected.get(state, {}).get(event, 'invalid'))
-                self.assertEqual('command' in effects, target == 'ready')
-                self.assertEqual('advance' in effects, target == 'ready')
+                self.assertEqual('record' in effects, target == 'ready')
 
-    def queue_builds(self, breaks=False):
+    def test_queue_handoff_transition_matrix(self):
+        from merge_queue import HANDOFF, handoff_step
+        states = ('checked', 'offered', 'verified', 'complete')
+        matrix = {
+            'nonempty': ('offered', 'invalid', 'offered', 'invalid'),
+            'same-tip': ('invalid', 'offered', 'invalid', 'invalid'),
+            'prefix-verified': ('invalid', 'verified', 'invalid', 'invalid'),
+            'empty': ('invalid', 'invalid', 'complete', 'invalid'),
+            'mismatch': ('invalid', 'invalid', 'invalid', 'invalid'),
+        }
+        effects = {'offered': ('offer',), 'verified': ('consume',), 'complete': ('clear',), 'invalid': ()}
+        for event, targets in matrix.items():
+            self.assertEqual([handoff_step(state, event) for state in states], [
+                (target, ('save', 'offer') if (state, event) == ('verified', 'nonempty') else effects[target])
+                for state, target in zip(states, targets)])
+        diagram = '\n'.join(f'    {state} --> {target}: {event}' for (state, event), (target, _) in HANDOFF.items())
+        reference = Path(__file__).resolve().parents[3]/'.claude/skills/verify-merge-approval/SKILL.md'
+        self.assertIn(f'```mermaid\nstateDiagram-v2\n{diagram}\n```', reference.read_text())
+
+    def queue_builds(self, breaks=False, conflict=False):
         pulls = []
         times = {}
         base = self.git(self.repo, 'rev-parse', 'HEAD')
@@ -3687,6 +3959,9 @@ fi
             self.git(self.repo, 'worktree', 'add', '-qb', branch, tree)
             (tree/ticket).touch()
             self.git(tree, 'add', ticket)
+            if conflict and n in (1, 2):
+                (tree/'code').write_text(ticket)
+                self.git(tree, 'add', 'code')
             self.git(tree, 'commit', '-qm', ticket)
             self.git(tree, 'push', '-q', 'origin', branch)
             tip = self.git(tree, 'rev-parse', 'HEAD')
@@ -3697,7 +3972,7 @@ fi
                                        f'- Build name: {ticket}\n- Branch: {branch}\n- Worktree: {tree}\n{scope}')
             check = 'test ! -e x-1 || test ! -e x-2' if breaks and n == 2 else 'true'
             if n == 3:
-                check = 'test -e x-2 && test ! -e x-1' if breaks else 'test -e x-1 && test -e x-2'
+                check = 'test -e x-2 && test ! -e x-1' if breaks or conflict else 'test -e x-1 && test -e x-2'
             (docs/'gates.json').write_text(json.dumps(dict(base=base, tip=tip, gates=[
                 dict(command=check, exit=0, time='2026-12-17T01:00:00Z')])))
             url = PULL[:-1] + str(n)
@@ -3787,10 +4062,54 @@ fi
         before = self.git(self.repo, 'worktree', 'list', '--porcelain')
         output = self.cli('queue', '--gate')
         self.assertEqual([s for s in output.splitlines() if s.startswith('gh pr merge')], [
-            f"gh pr merge {n} --merge --repo demo/alpha --match-head-commit {pr['headRefOid']}"
-            for n, pr in [(2, two), (1, one), (3, own)]])
+            f"gh pr merge 2 --merge --repo demo/alpha --match-head-commit {two['headRefOid']}"])
         self.assertNotIn('gh pr merge', self.calls.read_text())
         self.assertEqual(self.git(self.repo, 'worktree', 'list', '--porcelain'), before)
+
+    def queue_merge(self, output, pr, *, different_tree=False):
+        number = pr['url'].rsplit('/', 1)[1]
+        pin = pr['headRefOid']
+        self.assertEqual([line for line in output.splitlines() if line.startswith('gh pr merge')],
+                         [f'gh pr merge {number} --merge --repo demo/alpha --match-head-commit {pin}'])
+        # Act as the coordinator and forge outside closeout, with real Git trees on a bare origin.
+        if different_tree:
+            subprocess.run(['git', 'merge', '--no-ff', '--no-commit', pin], check=True, capture_output=True,
+                           cwd=self.repo, env=self.env)
+            (self.repo/'code').write_text('unexpected merge result')
+            self.git(self.repo, 'add', 'code')
+            self.git(self.repo, 'commit', '-qm', 'forge merge')
+        else:
+            self.git(self.repo, 'merge', '-q', '--no-ff', '-m', 'forge merge', pin)
+        self.git(self.repo, 'push', '-q', 'origin', 'main')
+        (self.root/f'merged-{number}').write_text(self.git(self.repo, 'rev-parse', 'HEAD'))
+
+    def test_queue_hands_off_one_pinned_merge_at_a_time_and_verifies_final_tree(self):
+        one, two, three = self.queue_builds()
+        self.hand_over()
+        output = self.cli('queue', '--gate')
+        for pr in (two, one, three):
+            self.queue_merge(output, pr)
+            output = self.cli('queue', '--next')
+        self.assertIn('checked tree', output)
+        self.assertNotIn('gh pr merge', output)
+        self.assertIn('no checked queue', self.cli('queue', '--next', code=2))
+        self.assertNotIn('gh pr merge', self.calls.read_text())
+
+    def test_queue_runs_each_distinct_gate_once_on_the_combined_tree(self):
+        self.queue_builds()
+        self.hand_over()
+        commands = [
+            'test -f x-1 && test -f x-2 && test -f x-3 && echo shared >> "$HOME/gate-runs"',
+            'test -f x-1 && test -f x-2 && test -f x-3 && echo third >> "$HOME/gate-runs"',
+        ]
+        for n, command in enumerate([commands[0], *commands], 1):
+            receipt = self.docs.parent/f'x-{n}'/'gates.json'
+            record = json.loads(receipt.read_text())
+            record['gates'][0]['command'] = command
+            receipt.write_text(json.dumps(record))
+        result = self.cli('queue', '--gate')
+        runs = self.root/'gate-runs'
+        self.assertEqual(runs.read_text().splitlines() if runs.exists() else [], ['shared', 'third'], result)
 
     def test_queue_gates_with_a_conventional_trial_merge_subject(self):
         _, _, own = self.queue_builds()
@@ -3808,16 +4127,78 @@ fi
     def test_queue_combined_failure(self):
         one, two, own = self.queue_builds(breaks=True)
         self.hand_over()
+        self.queue_replace_gate(2, 'echo probe >> "$HOME/gate-runs"; test ! -e x-1 || test ! -e x-2')
         output = self.cli('queue', '--gate')
-        self.assertIn('gh pr merge 2 ', output)
-        self.assertNotIn('gh pr merge 1 ', output)
-        self.assertIn('gh pr merge 3 ', output)
-        self.assertLess(output.index('gh pr merge 2 '), output.index('breaks'))
-        self.assertLess(output.index('breaks'), output.index('gh pr merge 3 '))
+        self.assertIn(f"x-1 {one['url']} {one['headRefOid']} breaks", output)
+        self.assertLessEqual(len((self.root/'gate-runs').read_text().splitlines()), 4)
+        self.queue_merge(output, two)
+        self.queue_merge(self.cli('queue', '--next'), own)
+        self.assertIn('checked tree', self.cli('queue', '--next'))
         log = self.docs/'gate-fail-1.log'
         self.assertIn('test ! -e x-1', log.read_text())
         self.assertIn(str(log), (self.root/'notes').read_text())
         self.assertEqual(self.calls.read_text().count('hc send t3 '), 1)
+
+    def test_queue_notes_conflicting_pr_and_never_runs_its_gates(self):
+        one, two, three = self.queue_builds(conflict=True)
+        self.hand_over()
+        self.queue_replace_gate(1, 'touch "$HOME/conflict-gate-ran"; exit 1')
+        self.queue_replace_gate(2, 'echo pass >> "$HOME/gate-runs"')
+        output = self.cli('queue', '--gate')
+        self.assertIn(f"x-1 {one['url']} {one['headRefOid']} breaks", output)
+        self.assertIn('CONFLICT', (self.docs/'gate-fail-1.log').read_text())
+        self.assertFalse((self.root/'conflict-gate-ran').exists())
+        self.assertEqual((self.root/'gate-runs').read_text(), 'pass\n')
+        self.queue_merge(output, two)
+        self.queue_merge(self.cli('queue', '--next'), three)
+        self.assertIn('checked tree', self.cli('queue', '--next'))
+
+    def queue_replace_gate(self, n, command):
+        receipt = self.docs.parent/f'x-{n}'/'gates.json'
+        record = json.loads(receipt.read_text())
+        record['gates'][0]['command'] = command
+        receipt.write_text(json.dumps(record))
+
+    def test_queue_refuses_a_base_move_during_combined_gates(self):
+        self.queue_builds()
+        self.hand_over()
+        self.git(self.repo, 'commit', '-qm', 'external change', '--allow-empty')
+        self.queue_replace_gate(1, 'git -C "$HOME/demo" push -q origin main')
+        output = self.cli('queue', '--gate', code=2)
+        self.assertIn('base moved', output)
+        self.assertNotIn('gh pr merge', output)
+        self.assertIn('no checked queue', self.cli('queue', '--next', code=2))
+
+    def test_queue_refuses_checking_a_different_final_tree(self):
+        _, _, three = self.queue_builds()
+        self.queue_replace_gate(3, 'true')
+        output = self.cli('queue', '--gate')
+        self.queue_merge(output, three, different_tree=True)
+        output = self.cli('queue', '--next', code=2)
+        self.assertIn('merged tree differs from checked tree', output)
+        self.assertNotIn('queue complete', output)
+        self.assertNotIn('gh pr merge', output)
+
+    def test_queue_next_rechecks_even_the_last_remaining_approval_before_offering_any_merge(self):
+        one, two, three = self.queue_builds()
+        self.hand_over()
+        self.queue_merge(self.cli('queue', '--gate'), two)
+        self.env['DENIED'] = three['url']
+        output = self.cli('queue', '--next', code=2)
+        self.assertIn('approval changed', output)
+        self.assertNotIn('gh pr merge', output)
+        del self.env['DENIED']
+        self.queue_merge(self.cli('queue', '--next'), one)
+
+    def test_queue_next_refuses_an_unrelated_base_move_even_with_the_expected_tree(self):
+        _, two, _ = self.queue_builds()
+        self.hand_over()
+        self.queue_merge(self.cli('queue', '--gate'), two)
+        self.git(self.repo, 'commit', '-qm', 'unrelated same-tree change', '--allow-empty')
+        self.git(self.repo, 'push', '-q', 'origin', 'main')
+        output = self.cli('queue', '--next', code=2)
+        self.assertIn('base moved without the expected pinned merge', output)
+        self.assertNotIn('gh pr merge', output)
 
     def test_queue_refuses_changed_gate_plan_before_printing_commands(self):
         self.queue_builds()
@@ -5027,6 +5408,81 @@ class FactoryStageTest(CloseoutTest):
         self.assertFalse((self.root/'runs').exists())
         self.assertEqual(self.checks(), [])
 
+    def starts(self, rows=None):
+        return [e for e in (self.stage_log() if rows is None else rows)
+                if e['kind'] == 'event' and e.get('event') == 'check-start']
+
+    def assertStartsFinish(self, rows=None):
+        """Each gate start is followed in the log by a gate result at the same head, and nothing else is pending."""
+        rows = [e for e in (self.stage_log() if rows is None else rows)
+                if (e['kind'] == 'check' and e['check'] == 'gate') or e.get('event') == 'check-start']
+        self.assertTrue(rows)
+        self.assertEqual(len(rows) % 2, 0, rows)
+        for start, result in zip(rows[::2], rows[1::2]):
+            self.assertEqual(start.get('event'), 'check-start', rows)
+            self.assertEqual(result['kind'], 'check', rows)
+            self.assertEqual((start['check'], start['head']), (result['check'], result['head']))
+            # Stage logs are committed records: no worktree, home or /var/tmp path in any evidence.
+            self.assertFalse([word for word in start['evidence'].split() if word.startswith(('/', '~'))], start)
+
+    def test_gate_writes_the_start_before_the_run(self):
+        self.prepare('--self')
+        head = self.git(self.tree, 'rev-parse', 'HEAD')
+        seen = self.root / 'seen'
+        log = shlex.quote(str(self.docs / 'loop.md'))
+        self.cli('gate', 'x-1', '--gate', f'grep -c check-start {log} > {shlex.quote(str(seen))}')
+        self.assertEqual(seen.read_text().strip(), '1')  # The start row was already in the log when the gate ran.
+        start, = self.starts()
+        fields = {key: start[key] for key in ('kind', 'event', 'stage', 'foreman', 'check', 'head')}
+        self.assertEqual(fields, dict(kind='event', event='check-start', stage='build', foreman='t9',
+                                      check='gate', head=head))
+        self.assertTrue(start['evidence'].startswith('gates started for '))
+        self.assertNotIn(str(self.root), start['evidence'])
+        entries = self.stage_log()
+        self.assertLess(entries.index(start), entries.index(self.checks()[0]))
+
+    def test_gate_start_and_result_share_a_head(self):
+        self.prepare('--self')
+        self.cli('gate', 'x-1', '--gate', 'false', code=1)
+        self.cli('gate', 'x-1', '--gate', 'true')
+        self.cli('gate', 'x-1', '--gate', 'true')  # Reuse writes neither a start nor a result.
+        self.assertEqual(len(self.starts()), 2)
+        self.assertEqual([c['result'] for c in self.checks()], ['fail', 'pass'])
+        self.assertStartsFinish()
+
+    def test_publish_start_and_result_share_a_head(self):
+        self.prepare('--self')
+        self.launch('review-start', 'x-1')
+        self.cli(*PUBLISH, '--gate', 'false', code=1)
+        self.cli(*PUBLISH, '--gate', 'true')
+        gates = [e for e in self.checks() if e['check'] == 'gate']
+        self.assertEqual(len(self.starts()), len(gates))  # The review check has no start of its own.
+        self.assertStartsFinish()
+
+    def test_regate_start_and_result_share_a_head(self):
+        self.prepare('--self')
+        self.advance_base(review=True)
+        before = len(self.stage_log())
+        self.cli('regate', 'x-1', '--gate', 'false', code=1)
+        self.cli('regate', 'x-1', '--gate', 'true')
+        new = self.stage_log()[before:]
+        self.assertEqual(len(self.starts(new)), 2)
+        self.assertStartsFinish(new)
+        self.assertNotEqual(self.starts(new)[0]['head'], self.tip)  # The trial merge, as the result row records.
+
+    def test_killed_pass_leaves_an_unfinished_start_and_the_next_pass_finishes(self):
+        self.prepare('--self')
+        head = self.git(self.tree, 'rev-parse', 'HEAD')
+        # What a pass writes before its gate runs; the process is killed before any result row.
+        subprocess.run([sys.executable, SCRIPT.with_name('loop_record.py'), 'event', 'x-1', 'check-start',
+                        '--check', 'gate', '--head', head, '--evidence', 'gates started for feat/x by t9',
+                        '--foreman', 't9'], cwd=self.repo, env=self.env, check=True, capture_output=True)
+        self.cli('gate', 'x-1', '--gate', 'true')
+        self.assertEqual(len(self.starts()), 2)
+        self.assertEqual(len(self.checks()), 1)
+        self.assertStartsFinish(self.stage_log()[-2:])
+        self.assertEqual(self.checks()[0]['head'], head)
+
     def test_publish_stops_when_routing_is_unknown(self):
         self.prepare('--self')
         self.assertIn('no review recorded for this head', self.cli(*PUBLISH, '--gate', 'true', code=1))
@@ -5184,18 +5640,22 @@ class FactoryStageTest(CloseoutTest):
         self.assertEqual(self.stages()[-1][:2], ('prepare', 'build'))
 
     @staticmethod
-    def rules(review, applies, owner_needed=True):
+    def rules(review, applies, owner_needed=True, install=None, try_it=('try_it', 'visual only', False)):
+        # install is (applies, value) for docket's install row; None is a docket with no install row.
+        # try_it is (setting, value, applies); a skip value with applies False is a skip by settings.
         def row(stage, applies, setting, value):
             return dict(stage=stage, applies=applies, why=dict(setting=setting, value=value, risks=[]))
+        install_row = [] if install is None else [row('install', install[0], 'install', install[1])]
         return json.dumps(dict(version=1, project_type='personal', ticket='x-1', pull=None, answer=dict(
             start='epic_mark', start_why=dict(setting='go', value='epics cover their tickets', risks=[]),
             design_pick=None, approval=dict(owner_needed=owner_needed, because=[], review_needed=applies,
                                             without_owner=None),
             stages=[row('select', True, 'fixed', 'always'), row('prepare', True, 'fixed', 'always'),
                     row('design', False, 'design', 'visual only'), row('build', True, 'fixed', 'always'),
-                    row('review', applies, 'review', review), row('try-it', False, 'try_it', 'visual only'),
+                    row('review', applies, 'review', review), row('try-it', try_it[2], try_it[0], try_it[1]),
                     row('publish', True, 'fixed', 'always'), row('merge-approval', True, 'approve', 'always'),
-                    row('integrate', True, 'fixed', 'always'), row('close-out', True, 'fixed', 'always')])))
+                    row('integrate', True, 'fixed', 'always'), row('close-out', True, 'fixed', 'always'),
+                    *install_row])))
 
     def skipped(self):
         return [e for e in self.stage_log() if e['kind'] == 'event' and e['event'] == 'skipped']
@@ -5222,10 +5682,119 @@ class FactoryStageTest(CloseoutTest):
     def test_review_set_to_risky_skips_a_change_docket_finds_not_risky(self):
         self.prepare('--self')
         self.env['RULES'] = self.rules('risky', False, owner_needed=False)
+        self.env['PULL_RULES'] = self.pull_rules(False)  # docket finds this pull request not risky too.
         out = self.cli(*PUBLISH, '--gate', 'true')
         self.assertIn('merges on the project’s rule', out)
         self.assertEqual([e['value'] for e in self.skipped()], ['risky'])
         self.assertEqual(self.stages()[-1][:2], ('publish', 'merge-approval'))
+
+    def pull_rules(self, applies):
+        return json.dumps(dict(version=1, project_type='personal', ticket='x-1', pull=URL, answer=dict(
+            start=None, start_why=None, design_pick=None,
+            approval=dict(owner_needed=False, because=[], review_needed=applies, without_owner=None),
+            stages=[dict(stage='review', applies=applies, why=dict(setting='review', value='risky', risks=[]))])))
+
+    def risky_publish(self, *, pull_applies, code=1):
+        # Review skipped as not risky at build; the pull request then reads as risky (or unreadable).
+        self.prepare('--self')
+        self.env['RULES'] = self.rules('risky', False, owner_needed=False)
+        if pull_applies is not None:
+            self.env['PULL_RULES'] = self.pull_rules(pull_applies)
+        return self.cli(*PUBLISH, '--gate', 'true', code=code)
+
+    def test_risky_skip_goes_back_to_review_when_the_pull_request_is_risky(self):
+        out = self.risky_publish(pull_applies=True)
+        self.assertIn('went back to review', out)
+        self.assertNotIn('merges on the project’s rule', out)
+        self.assertEqual(self.stages()[-2:], [('build', 'publish', 'allowed'), ('publish', 'review', 'allowed')])
+        self.assertNotIn('merge-approval', [to for _, to, _ in self.stages()])
+        head = self.git(self.tree, 'rev-parse', 'HEAD')
+        self.assertEqual(self.stage_log()[-1]['evidence'], f'branch HEAD {head}')
+
+    def test_risky_skip_keeps_publishing_when_docket_says_the_pull_request_is_not_risky(self):
+        self.risky_publish(pull_applies=False, code=0)
+        self.assertEqual(self.stages()[-1], ('publish', 'merge-approval', 'allowed'))
+
+    def test_risky_skip_goes_back_to_review_when_docket_cannot_read_the_pull_request(self):
+        self.risky_publish(pull_applies=None)
+        self.assertEqual(self.stages()[-1][:2], ('publish', 'review'))
+
+    def test_risky_skip_goes_back_to_review_when_docket_fails_on_the_pull_request(self):
+        # Fails closed: a nonzero exit keeps review even when its text says the change is not risky.
+        self.prepare('--self')
+        self.env.update(RULES=self.rules('risky', False, owner_needed=False), PULL_RULES=self.pull_rules(False),
+                        PULL_RULES_EXIT='2')
+        self.cli(*PUBLISH, '--gate', 'true', code=1)
+        self.assertEqual(self.stages()[-1][:2], ('publish', 'review'))
+
+    def test_risky_skip_goes_back_to_review_when_docket_answers_an_unknown_version(self):
+        # Fails closed: an answer in a version this code does not read keeps review, even if it says not to.
+        self.prepare('--self')
+        answer = json.loads(self.pull_rules(False))
+        answer['version'] = 2
+        self.env.update(RULES=self.rules('risky', False, owner_needed=False), PULL_RULES=json.dumps(answer))
+        self.cli(*PUBLISH, '--gate', 'true', code=1)
+        self.assertEqual(self.stages()[-1][:2], ('publish', 'review'))
+
+    def test_risky_skip_review_passing_at_the_pull_request_head_publishes(self):
+        self.risky_publish(pull_applies=True)
+        self.report.write_text('Reviewed after going back')
+        self.launch('review-start', 'x-1')
+        self.cli(*PUBLISH, '--gate', 'true')
+        self.assertEqual(self.stages()[-2:], [('review', 'publish', 'allowed'),
+                                              ('publish', 'merge-approval', 'allowed')])
+
+    def test_never_skip_does_not_ask_docket_about_the_pull_request(self):
+        self.prepare('--self')
+        self.env['RULES'] = self.rules('never', False)
+        self.env.pop('PULL_RULES', None)  # An unanswered recheck would send the change back.
+        self.cli(*PUBLISH, '--gate', 'true')
+        self.assertEqual(self.stages()[-1], ('publish', 'merge-approval', 'allowed'))
+
+    def risky_skip_event(self):
+        subprocess.run([sys.executable, SCRIPT.with_name('loop_record.py'), 'event', 'x-1', 'skipped',
+                        '--skipped', 'review', '--setting', 'review', '--value', 'risky',
+                        '--reason', 'skipped by settings', '--evidence', 'docket repo rules x-1',
+                        '--foreman', 't9'], cwd=self.repo, env=self.env, check=True, capture_output=True)
+
+    def test_approved_refuses_a_risky_skip_that_now_applies_to_the_pull_request(self):
+        self.approval_build()
+        self.risky_skip_event()
+        self.by_hand('publish', 'merge-approval')
+        self.env['PULL_RULES'] = self.pull_rules(True)
+        self.assertIn('risky after review was skipped', self.cli('approved', 'x-1', code=2))
+        self.assertEqual(self.stages()[-1][:2], ('publish', 'merge-approval'))
+
+    def test_approved_refuses_a_risky_skip_when_docket_cannot_answer(self):
+        self.approval_build()
+        self.risky_skip_event()
+        self.by_hand('publish', 'merge-approval')
+        self.env['PULL_RULES'] = self.pull_rules(False)
+        self.env['PULL_RULES_EXIT'] = '2'
+        self.assertIn('risky after review was skipped', self.cli('approved', 'x-1', code=2))
+
+    def test_approved_takes_a_risky_skip_docket_no_longer_finds_risky(self):
+        self.approval_build()
+        self.risky_skip_event()
+        self.by_hand('publish', 'merge-approval')
+        self.env['PULL_RULES'] = self.pull_rules(False)
+        self.assertIn('gh pr merge', self.cli('approved', 'x-1'))
+
+    def test_approved_accepts_a_risky_skip_once_review_passes_at_the_pull_request_head(self):
+        self.approval_build()
+        self.risky_skip_event()
+        self.by_hand('publish', 'merge-approval')
+        self.env['PULL_RULES'] = self.pull_rules(True)
+        self.cli('approved', 'x-1', code=2)
+        self.launch('review-start', 'x-1')
+        self.report.write_text('Reviewed after the risky skip')
+        self.cli(*PUBLISH, '--gate', 'true')
+        reviewed = [e['head'] for e in self.stage_log() if e['kind'] == 'check' and e['check'] == 'review'][-1]
+        pr = dict(self.view, headRefOid=reviewed)  # the PR at the reviewed head, checks passing
+        self.env.update(VIEW=json.dumps(pr), PRS=json.dumps([pr]), QUEUE=json.dumps([pr]),
+                        APPROVED_AT=json.dumps({PULL: '2026-12-17T01:00:00.000000001Z'}))
+        self.env['RECORD'] = self.env['RECORD'].replace(HEAD, reviewed)  # the checks ran at that head
+        self.assertIn('gh pr merge', self.cli('approved', 'x-1'))
 
     def test_settings_that_keep_review_win_over_the_older_routing(self):
         self.prepare('--self')
@@ -5249,21 +5818,95 @@ class FactoryStageTest(CloseoutTest):
     def test_garbled_rules_route_as_before_settings_without_a_skip_event(self):
         self.unreadable_rules_route_as_before_settings('not json')
 
-    def test_visible_change_keeps_review_when_settings_skip_it(self):
-        # Skipping review on a visual change also needs a build -> try-it route: split work.
+    def test_unknown_rules_version_keeps_review_even_when_its_answer_says_never(self):
+        # sk-04s.14: a docket answer in a format this code does not read is no answer, so review runs.
+        self.prepare('--self')
+        answer = json.loads(self.rules('never', False))
+        answer['version'] = 2
+        self.env['RULES'] = json.dumps(answer)
+        self.assertIn('no review recorded for this head', self.cli(*PUBLISH, '--gate', 'true', code=1))
+        self.assertEqual(self.stages()[-1][:2], ('prepare', 'build'))
+        self.assertEqual(self.skipped(), [])
+
+    def visible_publish_fixture(self):
         self.prepare('--self')
         loop = self.docs/'loop.md'
         loop.write_text(loop.read_text().replace('- Design: None: nothing a user sees changes.\n', ''))
         self.report.write_text('Visible build report')
-        self.env['RULES'] = self.rules('never', False)
         _, _, body, _, _ = self.design_body(self.git(self.repo, 'rev-parse', 'HEAD'))
         self.body.write_text(body)
+
+    def test_visible_change_skips_review_by_settings_and_still_runs_try_it(self):
+        # docket's settings skip review for a visual change; the trial still runs before publish.
+        self.visible_publish_fixture()
+        self.env['RULES'] = self.rules('never', False)
+        self.cli(*PUBLISH, '--gate', 'true')
+        self.assertEqual(self.stages()[3:], [('build', 'try-it', 'allowed'), ('try-it', 'publish', 'allowed'),
+                                             ('publish', 'merge-approval', 'allowed')])
+        event, = self.skipped()
+        self.assertEqual((event['stage'], event['skipped'], event['setting'], event['value']),
+                         ('build', 'review', 'review', 'never'))
+        self.assertEqual([e['check'] for e in self.checks()], ['gate'])
+
+    def test_visible_change_keeps_review_when_docket_says_review_applies(self):
+        # With visual_skips_review off, docket answers review applies for a visual change.
+        self.visible_publish_fixture()
+        self.env['RULES'] = self.rules('always', True)
+        self.assertIn('no review recorded for this head', self.cli(*PUBLISH, '--gate', 'true', code=1))
+        self.assertEqual(self.stages()[-1][:2], ('prepare', 'build'))
+        self.assertEqual(self.skipped(), [])
+
+    def test_visible_change_fails_closed_when_docket_cannot_answer(self):
+        # Unknown rules must not skip review, even where the older routing would allow a non-visible skip.
+        self.visible_publish_fixture()
+        self.env.update(RULES='{"version":1,"answer":null}',
+                        REVIEW_ROUTING='{"project_type":"prototyping","needs_review":false}')
+        self.assertIn('no review recorded for this head', self.cli(*PUBLISH, '--gate', 'true', code=1))
+        self.assertEqual(self.stages()[-1][:2], ('prepare', 'build'))
+        self.assertEqual(self.skipped(), [])
+
+    def visible_build(self, rules):
+        self.prepare('--self')
+        loop = self.docs/'loop.md'
+        loop.write_text(loop.read_text().replace('- Design: None: nothing a user sees changes.\n', ''))
+        self.report.write_text('Visible build report')
+        self.env['RULES'] = rules
+        _, _, body, _, _ = self.design_body(self.git(self.repo, 'rev-parse', 'HEAD'))
+        self.body.write_text(body)
+
+    def test_visible_change_skips_try_it_by_settings_after_review(self):
+        self.visible_build(self.rules('always', True, try_it=('try_it', 'never', False)))
         self.assertIn('no review recorded for this head', self.cli(*PUBLISH, '--gate', 'true', code=1))
         self.launch('review-start', 'x-1')
         self.cli(*PUBLISH, '--gate', 'true')
-        self.assertEqual(self.stages()[3:], [('build', 'review', 'allowed'), ('review', 'try-it', 'allowed'),
-                                             ('try-it', 'publish', 'allowed'),
+        self.assertEqual(self.stages()[3:], [('build', 'review', 'allowed'), ('review', 'publish', 'allowed'),
                                              ('publish', 'merge-approval', 'allowed')])
+        event, = self.skipped()
+        self.assertEqual((event['skipped'], event['stage'], event['setting'], event['value'], event['reason']),
+                         ('try-it', 'review', 'try_it', 'never', 'skipped by settings'))
+
+    def test_visible_change_skipping_review_and_try_it_publishes_straight_from_build(self):
+        self.visible_build(self.rules('never', False, try_it=('try_it', 'never', False)))
+        self.cli(*PUBLISH, '--gate', 'true')
+        self.assertEqual(self.stages()[3:], [('build', 'publish', 'allowed'),
+                                             ('publish', 'merge-approval', 'allowed')])
+        self.assertEqual([(e['skipped'], e['stage']) for e in self.skipped()],
+                         [('review', 'build'), ('try-it', 'build')])
+        self.assertEqual([e['check'] for e in self.checks()], ['gate'])
+
+    def test_visual_only_try_it_answer_is_not_a_settings_skip_for_a_visible_change(self):
+        # docket answers try-it applies false with 'visual only' for a non-visual ticket; a visible one never skips on it.
+        self.visible_build(self.rules('always', True, try_it=('try_it', 'visual only', False)))
+        self.launch('review-start', 'x-1')
+        self.cli(*PUBLISH, '--gate', 'true')
+        self.assertEqual(self.stages()[3:], [('build', 'review', 'allowed'), ('review', 'try-it', 'allowed'),
+                                             ('try-it', 'publish', 'allowed'), ('publish', 'merge-approval', 'allowed')])
+        self.assertEqual(self.skipped(), [])
+
+    def test_visible_change_with_malformed_try_it_answer_keeps_review_and_try_it(self):
+        self.visible_build(self.rules('never', False, try_it=('try_it', 'never', 'no')))
+        self.assertIn('no review recorded for this head', self.cli(*PUBLISH, '--gate', 'true', code=1))
+        self.assertEqual(self.stages()[-1][:2], ('prepare', 'build'))
         self.assertEqual(self.skipped(), [])
 
     def test_publish_rechecks_settings_after_a_moved_base_gate_rerun(self):
@@ -5564,6 +6207,93 @@ class FactoryStageTest(CloseoutTest):
         self.assertIn('gh pr merge', self.cli('approved', 'x-1'))
         self.assertEqual(self.stages()[-1], ('merge-approval', 'integrate', 'allowed'))
         self.assertIn('"reason": "docket allowed this head by the project settings"', (self.docs/'loop.md').read_text())
+
+    def declare_on_main(self, command):
+        # The build branch is not main here, so the declaration goes on main in the main checkout.
+        config = self.repo/'.agents/closeout.toml'
+        config.parent.mkdir()
+        config.write_text(f'target = "demo"\ninstall = "{command}"\n')
+        self.git(self.repo, 'add', '.agents')
+        self.git(self.repo, 'commit', '-qm', 'declare install')
+        self.git(self.repo, 'push', '-q', 'origin', 'HEAD:main')
+        self.env['MERGED_SHA'] = self.git(self.repo, 'rev-parse', 'HEAD')
+        self.env.pop('VIEW', None)  # approval_build's fake view is for approved; install reads the merged PR.
+        self.env.update(STATE='MERGED', PRS='[]')
+
+    def install_ready(self, rules, *, copy='saved settings version 3 ~/copy.toml'):
+        # A merged build whose docket answer is `rules`, with its install declared at the merged head.
+        self.approval_build()
+        self.by_hand('review', 'publish', 'merge-approval')
+        self.rule_copy(copy)
+        if rules is None:
+            self.env.pop('RULES', None)
+        else:
+            self.env['RULES'] = rules
+        self.declare_on_main('touch $HOME/installed')
+
+    def install_skips(self):
+        return [e for e in self.skipped() if e['skipped'] == 'install']
+
+    def test_install_never_on_a_non_risky_merge_is_skipped_by_settings(self):
+        # sk-04s.12 (a): approve risky, install never, a change docket finds not risky merges on the rule.
+        self.approval_build()
+        self.by_hand('review', 'publish', 'merge-approval')
+        self.rule_copy('saved settings version 3 ~/copy.toml')
+        self.env['RULES'] = self.rules('risky', False, owner_needed=False, install=(False, 'never'))
+        self.env['RECORD'] = json.dumps(dict(json.loads(RECORD), reason='settings_allowed', approved_at=None))
+        self.assertIn('gh pr merge', self.cli('approved', 'x-1'))
+        self.declare_on_main('touch $HOME/installed')
+        self.assertIn('skipped by settings', self.cli('install', 'x-1'))
+        self.assertFalse((self.root/'installed').exists())
+        self.assertFalse((self.docs/'install.json').exists())
+        event, = self.install_skips()
+        self.assertEqual({key: event[key] for key in ('skipped', 'setting', 'value', 'reason', 'evidence')},
+                         dict(skipped='install', setting='install', value='never', reason='skipped by settings',
+                              evidence='docket repo rules x-1'))
+
+    def test_risky_install_runs_for_a_risky_merge(self):
+        self.install_ready(self.rules('risky', True, owner_needed=True, install=(True, 'risky')))
+        self.cli('install', 'x-1')
+        self.assertTrue((self.root/'installed').exists())
+        self.assertEqual(self.install_skips(), [])
+
+    def test_risky_merge_waits_for_the_owner_approve(self):
+        # sk-04s.12 (b): docket says a risky change needs Approve; a rule copy does not lift that.
+        self.approval_build()
+        self.by_hand('review', 'publish', 'merge-approval')
+        self.rule_copy('saved settings version 3 ~/copy.toml')
+        self.env['RULES'] = self.rules('risky', True, owner_needed=True, install=(True, 'risky'))
+        self.env['RECORD'] = json.dumps(dict(json.loads(RECORD), approved=False, reason='missing'))
+        self.assertNotIn('gh pr merge', self.cli('approved', 'x-1', code=2))
+
+    def test_install_never_runs_without_a_saved_rule_copy(self):
+        # sk-04s.12 (c): no copy of the rules, so settings do not reach install.
+        self.install_ready(self.rules('risky', False, owner_needed=False, install=(False, 'never')), copy=None)
+        self.cli('install', 'x-1')
+        self.assertTrue((self.root/'installed').exists())
+        self.assertEqual(self.install_skips(), [])
+
+    def assert_install_runs_unsettled(self, rules):
+        self.install_ready(rules)
+        self.cli('install', 'x-1')
+        self.assertTrue((self.root/'installed').exists())
+        self.assertEqual(self.install_skips(), [])
+
+    def test_install_runs_when_docket_is_from_before_settings(self):
+        # sk-04s.12 (c): a docket with no `repo rules` command fails the call; install runs as before.
+        self.assert_install_runs_unsettled(None)
+
+    def test_install_runs_when_docket_answers_garbage(self):
+        self.assert_install_runs_unsettled('not json')
+
+    def test_install_runs_when_docket_has_no_answer(self):
+        self.assert_install_runs_unsettled('{"version":1,"answer":null}')
+
+    def test_install_runs_when_docket_has_no_install_row(self):
+        self.install_ready(self.rules('risky', False, owner_needed=False, install=None))
+        self.cli('install', 'x-1')
+        self.assertTrue((self.root/'installed').exists())
+        self.assertEqual(self.install_skips(), [])
 
     def test_republish_after_approval_logs_integrate_back_through_review(self):
         self.approval_build()
@@ -6198,6 +6928,114 @@ class FactoryStageTest(CloseoutTest):
         self.assertEqual(self.stages()[-1][1], 'design')
         self.cli('retire', 'x-1', '--design-round', '--discard-design-branch')
         self.assertEqual(self.stages()[-1][1], 'design')
+
+
+class TrialCarryTest(unittest.TestCase):
+    """The try-it record at head T still counts at the publish head over change documents and clean base merges
+    that leave the build's changed paths alone; gate receipts are never carried across a base merge."""
+
+    @classmethod
+    def setUpClass(cls):
+        sys.path.insert(0, str(SCRIPT.parent))
+        cls.closeout = runpy.run_path(str(SCRIPT), run_name='closeout_under_test')
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.repo = self.root/'repo'
+        self.docs = self.root/'docs'
+        self.repo.mkdir()
+        self.docs.mkdir()
+        cwd = os.getcwd()
+        self.addCleanup(os.chdir, cwd)
+        os.chdir(self.repo)
+        self.git('init', '-q', '-b', 'main')
+        self.git('config', 'user.email', 'test@example.com')
+        self.git('config', 'user.name', 'Test')
+        self.write('code.py', 'a\nb\nc\n')
+        self.write('other.py', 'base\n')
+        self.git('add', '-A')
+        self.git('commit', '-qm', 'base')
+        self.main = self.git('rev-parse', 'main')
+        self.git('checkout', '-qb', 'feat/demo')
+        self.write('code.py', 'feature\nb\nc\n')
+        self.git('commit', '-qam', 'feature')
+        self.tested = self.git('rev-parse', 'HEAD')
+        self.record()
+
+    def git(self, *args):
+        return subprocess.check_output(['git', *args], cwd=self.repo, text=True).strip()
+
+    def write(self, path, text):
+        target = self.repo/path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text)
+        return target
+
+    def record(self):
+        data = dict(base=self.main, base_source='local_tracking_ref', tip=self.tested,
+                    gates=[dict(command='true', exit=0, time='2026-12-26T00:00:00Z')])
+        (self.docs/'gates.json').write_text(json.dumps(data))
+
+    def covers(self, reviewed, stage, target=None):
+        """Whether a `stage` record at `reviewed` still covers the current HEAD."""
+        a = SimpleNamespace(pr=self.docs/'pr.md', ticket='x-1', tickets=['x-1'], base='main',
+                            branch='feat/demo', target=target or self.main, tree=self.repo,
+                            publish_start=self.git('rev-parse', 'HEAD'))
+        return self.closeout['review_covers_start'](a, reviewed, stage)
+
+    def trial_holds(self, reviewed, target=None):
+        return self.covers(reviewed, 'try-it', target)
+
+    def gate(self, head, target=None):
+        a = SimpleNamespace(pr=self.docs/'pr.md', ticket='x-1', tickets=['x-1'], base='main',
+                            branch='feat/demo', target=target or self.main, tree=self.repo)
+        return self.closeout['gate_record'](a, head)
+
+    def test_documents_only_commit_keeps_the_trial(self):
+        self.write('builds/x-1/report.md', 'report\n')
+        self.git('add', '-A')
+        self.git('commit', '-qm', 'docs(x-1): publish change documents')
+        self.assertTrue(self.trial_holds(self.tested))
+
+    def test_clean_base_merge_leaving_tried_files_keeps_the_trial(self):
+        self.git('checkout', '-q', 'main')
+        self.write('other.py', 'moved\n')
+        self.git('commit', '-qam', 'main moves')
+        main = self.git('rev-parse', 'HEAD')
+        self.git('checkout', '-q', 'feat/demo')
+        self.git('merge', '--no-ff', '-qm', 'chore(x-1): merge main into feat/demo', 'main')
+        self.assertTrue(self.trial_holds(self.tested, target=main))
+
+    def test_clean_base_merge_changing_a_tried_file_makes_the_trial_stale(self):
+        self.git('checkout', '-q', 'main')
+        self.write('code.py', 'a\nb\nmain\n')
+        self.git('commit', '-qam', 'main moves code')
+        main = self.git('rev-parse', 'HEAD')
+        self.git('checkout', '-q', 'feat/demo')
+        self.git('merge', '--no-ff', '-qm', 'chore(x-1): merge main into feat/demo', 'main')
+        self.assertFalse(self.trial_holds(self.tested, target=main))
+
+    def test_review_still_covers_after_a_clean_base_merge_changing_a_build_path(self):
+        self.git('checkout', '-q', 'main')
+        self.write('code.py', 'a\nb\nmain\n')
+        self.git('commit', '-qam', 'main moves code')
+        main = self.git('rev-parse', 'HEAD')
+        self.git('checkout', '-q', 'feat/demo')
+        self.git('merge', '--no-ff', '-qm', 'chore(x-1): merge main into feat/demo', 'main')
+        self.assertTrue(self.covers(self.tested, 'review', target=main))
+        self.assertFalse(self.covers(self.tested, 'try-it', target=main))
+
+    def test_gate_receipt_is_not_carried_across_a_base_merge(self):
+        self.git('checkout', '-q', 'main')
+        self.write('other.py', 'moved\n')
+        self.git('commit', '-qam', 'main moves')
+        main = self.git('rev-parse', 'HEAD')
+        self.git('checkout', '-q', 'feat/demo')
+        self.git('merge', '--no-ff', '-qm', 'chore(x-1): merge main into feat/demo', 'main')
+        with self.assertRaises(ValueError):
+            self.gate(self.git('rev-parse', 'HEAD'), target=main)
 
 
 class ScratchParentTest(unittest.TestCase):

@@ -6,6 +6,7 @@ import atexit
 from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 import fcntl
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -397,7 +398,7 @@ def agent_may_pick(ticket):
     return isinstance(answer, dict) and answer.get('design_pick') == 'agent'
 
 
-def check_approval(lines, tickets, *, launching=False, records=True):
+def check_approval(lines, tickets, *, launching=False, records=True, skipped=()):
     """Map visible tickets to owner quotes or checked picks (None for unread pick records)."""
     def read(*args):
         try:
@@ -452,6 +453,8 @@ def check_approval(lines, tickets, *, launching=False, records=True):
         if mockups:
             if 'design' not in labels:
                 raise ValueError(f'{ticket}: a design round requires the design label')
+            continue
+        if ticket in skipped:  # docket's settings skip design; the launch logged it.
             continue
         if ('design' in labels) != (ticket in requests):
             design_error(f'{ticket}: design label and {DESIGN_FORM} must agree')
@@ -641,6 +644,20 @@ def check_provider(model):
         raise ValueError(f'pi lists no models for {provider}; choose another model')
 
 
+def docket_build_model():
+    """Read Docket's resolved baseline, not the saved choice or its status."""
+    try:
+        data = json.loads(output('docket', 'model-defaults', 'show', '--json',
+                                 stderr=subprocess.PIPE, timeout=8), object_pairs_hook=docket_query.unique_keys)
+        if type(data['version']) is int and data['version'] == 1:
+            spec = data['next']['builds']['model']['id']
+            if fallback.valid(spec):
+                return spec
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
+        pass
+    return None
+
+
 def launch_model(ticket, complex_slice=False):
     house = fallback.house()
     preferred = house['complex'] if complex_slice else house['builder']
@@ -665,7 +682,11 @@ def available_model(ticket, requested, *, prefer=None, harness=None, retry_build
 
 
 def valid_agy_spec(entry):
-    return isinstance(entry, str) and entry.startswith('agy:') and fallback.valid(entry)
+    # The factory checker owns the agy model list (KNOWN_AGY_MODELS), so commit-time and launch-time agree.
+    spec = importlib.util.spec_from_file_location('check_factory', fallback.CHECK_FACTORY)
+    checker = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(checker)
+    return checker.valid_agy_spec(entry)
 
 
 def launch_worker(name, ticket, round_number, packet, *, scratch):
@@ -804,11 +825,18 @@ FACTORY_STEPS = {
     ('publish', 'merge-approval'): ('review', 'publish'),  # A republish changes the head.
     ('publish visible', 'build'): ('review', 'try-it', 'publish'),
     ('publish visible', 'correct'): ('review', 'try-it', 'publish'),
+    ('publish visible', 'build', 'skip review and skip try it'): ('publish',),  # One row: review and try it both skipped.
     ('publish visible', 'review'): ('try-it', 'publish'),
+    ('publish visible', 'review', 'skip try it'): ('publish',),
     ('publish visible', 'try-it'): ('publish',),
     ('publish visible', 'merge-approval'): ('review', 'try-it', 'publish'),
     ('publish', 'integrate'): ('review', 'publish'),  # A republish after a failed merge changes the head.
     ('publish visible', 'integrate'): ('review', 'try-it', 'publish'),
+    # docket's settings skip review for a visible change; the trial still runs. A skip made at try-it
+    # or publish is logged by closeout before this step; try-it and publish are only logged here.
+    ('publish visible', 'build', 'skip review'): ('try-it', 'publish'),
+    ('publish visible', 'try-it', 'skip review'): ('publish',),
+    ('publish visible', 'publish', 'skip review'): (),
     ('published', 'publish'): ('merge-approval',),
     ('approved', 'merge-approval'): ('integrate',),
     ('merged', 'merge-approval'): ('integrate', 'close-out'),  # Merged through the queue or a hand-over.
@@ -939,7 +967,7 @@ def _retry_unlogged(ticket, pending):
 
 
 def factory_step(ticket, procedure, *, reason, evidence, head=None, review=None, pull_pin=None,
-                 skip_review=False):
+                 skip_review=False, skip_try_it=False):
     """Log the stage changes a procedure made. Phase 1 refuses nothing: a failure only warns.
     A stage this process could not log is retried by the next factory_step in the same process; what is
     still unlogged when the process exits is printed as recovery commands.
@@ -960,14 +988,14 @@ def factory_step(ticket, procedure, *, reason, evidence, head=None, review=None,
         _keep_unlogged(ticket, pending)
         if pending:
             # The log cannot take this procedure's steps yet: plan them behind the pending stages.
-            stages = _steps_after(procedure, pending[-1]['to'], skip_review=skip_review)
+            stages = _steps_after(procedure, pending[-1]['to'], skip_review=skip_review, skip_try_it=skip_try_it)
             entries = _entries(stages, reason, evidence, foreman, pending[-1]['to'], head, review, pull_pin)
             _keep_unlogged(ticket, pending + [dict(e, error='an earlier stage is still unlogged') for e in entries])
             return
         current, recorded = logged_stage(ticket)
     if current is None and procedure != 'prepare':
         return  # A build with an empty log is only ever extended by prepare.
-    stages = _steps_after(procedure, current, skip_review=skip_review)
+    stages = _steps_after(procedure, current, skip_review=skip_review, skip_try_it=skip_try_it)
     entries = _entries(stages, reason, evidence, foreman, current, head, review, pull_pin)
     prev = current
     for index, planned in enumerate(entries):
@@ -987,11 +1015,15 @@ def factory_step(ticket, procedure, *, reason, evidence, head=None, review=None,
         prev = to
 
 
-def _steps_after(procedure, current, *, skip_review=False):
-    if skip_review:
-        row = (procedure, current, 'skip review')
+def _steps_after(procedure, current, *, skip_review=False, skip_try_it=False):
+    if skip_review or skip_try_it:
+        flags = [name for name, on in (('skip review', skip_review), ('skip try it', skip_try_it)) if on]
+        key = ' and '.join(flags)
+        row = (procedure, current, key)
         if row not in FACTORY_STEPS:
-            raise ValueError(f'cannot skip review from {current}; run review before publishing')
+            if skip_review:
+                raise ValueError(f'cannot {key} from {current}; run review before publishing')
+            raise ValueError(f'cannot {key} from {current}; run review and try it before publishing')
         return FACTORY_STEPS[row]
     return FACTORY_STEPS.get((procedure, current), FACTORY_STEPS.get((procedure, '*'), ()))
 
@@ -1070,9 +1102,11 @@ def research_send_back(ticket, previous):
     return None
 
 
-def rule_copy_note(ticket, checkout):
-    """Ask docket to save the build's copy of the project rules; return the loop line for it.
+def rule_copy(ticket, checkout):
+    """Ask docket to save the build's copy of the project rules: (loop line, custom steps or None, unreadable reason or None).
 
+    The steps are the copy's custom_steps; None when there is no copy to read them from, or when
+    the copy is there but its steps cannot be read (then the reason says why).
     docket never replaces a copy, so asking again is safe. Never raises: a docket without
     `settings`, or any failure, is recorded and the launch goes on (such a build has no copy and
     every merge needs the owner's Approve).
@@ -1081,32 +1115,81 @@ def rule_copy_note(ticket, checkout):
         proc = subprocess.run(['docket', 'settings', 'rule-copy', ticket, '--json'], cwd=checkout,
                               capture_output=True, text=True, timeout=30)
     except (OSError, subprocess.SubprocessError) as exc:
-        return f'unavailable: {type(exc).__name__}'
+        return f'unavailable: {type(exc).__name__}', None, None
     if proc.returncode == 2 and proc.stderr.startswith('error: unknown command'):
-        return 'unavailable: docket has no settings command'
+        return 'unavailable: docket has no settings command', None, None
     if proc.returncode:
-        return f'unavailable: docket settings rule-copy exited {proc.returncode}'
+        return f'unavailable: docket settings rule-copy exited {proc.returncode}', None, None
     try:
         data = json.loads(proc.stdout)
         if data.get('saved') or data.get('existing'):
             version, path = data['settings_version'], data['path']
             if not isinstance(version, int) or not isinstance(path, str) or not path.strip():
                 raise ValueError('shape')
-            return f"{'saved' if data['saved'] else 'existing'} settings version {version} {loop_record.home_relative(' '.join(path.split()))}"
+            note = f"{'saved' if data['saved'] else 'existing'} settings version {version} {loop_record.home_relative(' '.join(path.split()))}"
+            steps, reason = copy_custom_steps(path)
+            return note, steps, reason
         if data.get('needs') == 'approve':
             reason = ' '.join(str(data.get('reason') or 'unreadable').split())
-            return f"none: {reason}; every merge needs the owner's Approve"
+            return f"none: {reason}; every merge needs the owner's Approve", None, None
     except (ValueError, KeyError, AttributeError):
         pass
-    return 'unavailable: unreadable docket answer'
+    return 'unavailable: unreadable docket answer', None, None
+
+
+def rule_copy_note(ticket, checkout):
+    """The loop line for the build's rule copy; see rule_copy."""
+    return rule_copy(ticket, checkout)[0]
+
+
+def copy_custom_steps(path):
+    """(custom_steps list, None), or (None, reason) when the rule copy file cannot be read as one."""
+    try:
+        data = json.loads(Path(path).read_text(encoding='utf-8'))
+    except (OSError, ValueError) as exc:
+        return None, f'cannot read the rule copy: {type(exc).__name__}'
+    steps = data.get('custom_steps', []) if isinstance(data, dict) else None
+    if not isinstance(steps, list):
+        return None, 'custom_steps is not a list in the rule copy'
+    return steps, None
+
+
+def custom_steps_record(steps, unreadable):
+    """The loop's Custom steps value: saved N, or unreadable (reason); None when there is no copy.
+
+    closeout.py refuses only an unreadable build or a saved one whose file is missing.
+    A loop without this line was launched before settings existed and runs no steps.
+    """
+    if unreadable:
+        return f'unreadable ({unreadable})'
+    if steps is not None:
+        return f'saved {len(steps)}'
+    return None
+
+
+def keep_custom_steps(folder, steps):
+    """Save the steps a build starts with beside its loop, once.
+
+    A later round keeps this file, so a changed command in docket counts as looser and only
+    reaches builds launched after it. closeout.py reads the file, never docket.
+    """
+    if steps is None:
+        return
+    try:
+        file = (folder / 'custom-steps.json').open('x', encoding='utf-8')
+    except FileExistsError:
+        return
+    with file:
+        json.dump(dict(custom_steps=steps), file, indent=2)
+        file.write('\n')
 
 
 def stage_rules(ticket):
     """docket's answer for ticket: ({stage: (applies, setting, value)}, owner_needed), or None.
 
     owner_needed is False only when docket says the merge needs no owner Approve. Run in the
-    project checkout. None when docket has no `repo rules`, fails, or cannot read the project's
-    rules; the caller then routes as it did before settings.
+    project checkout. None when docket has no `repo rules`, fails, cannot read the project's
+    rules, or answers in a version other than 1; the caller then routes as it did before settings.
     """
     try:
         proc = subprocess.run(['docket', 'repo', 'rules', ticket, '--json'],
@@ -1116,7 +1199,11 @@ def stage_rules(ticket):
     if proc.returncode:
         return None
     try:
-        answer = json.loads(proc.stdout)['answer']
+        verdict = json.loads(proc.stdout)
+        # Only the format this code reads is an answer: any other version is no answer, so review runs.
+        if not isinstance(verdict, dict) or type(verdict.get('version')) is not int or verdict['version'] != 1:
+            return None
+        answer = verdict['answer']
         if answer is None:
             return None
         rules = {}
@@ -1129,6 +1216,51 @@ def stage_rules(ticket):
         return rules, not (isinstance(approval, dict) and approval.get('owner_needed') is False)
     except (ValueError, KeyError, TypeError):
         return None
+
+
+def design_skip(ticket):
+    """(setting, value) when docket's settings skip the design stage for ticket, else None.
+
+    Only docket's applies false with a skip value skips it. Anything else, including an unreadable
+    answer, means design applies.
+    """
+    rules = stage_rules(ticket)
+    if rules is None or 'design' not in rules[0]:
+        return None
+    applies, setting, value = rules[0]['design']
+    if applies or value not in loop_record.SKIP_VALUES:
+        return None
+    return setting, value
+
+
+def unpicked_visible(ticket, design):
+    """True when ticket is visible with no Design line in this build and no specified look.
+
+    Docket reports a visible ticket as unclaimed or needs_design depending on whether design applies,
+    so the design skip is decided from the ticket, not the pickup.
+    """
+    if any(line.startswith(f'{ticket} ') for line in design):
+        return False
+    return json.loads(output('docket', 'show', ticket, '--json')).get('visual') not in ('no', 'specified')
+
+
+def review_applies_at_pull(ticket, url):
+    """Whether docket's answer for the open pull request keeps review. Any failure keeps it (fail closed)."""
+    try:
+        proc = subprocess.run(['docket', 'repo', 'rules', ticket, '--pull', url, '--json'],
+                              capture_output=True, text=True, timeout=30)
+        if proc.returncode:
+            return True
+        verdict = json.loads(proc.stdout)
+        if not isinstance(verdict, dict) or type(verdict.get('version')) is not int or verdict['version'] != 1:
+            return True
+        answer = verdict['answer']
+        rows = [row for row in answer['stages'] if row['stage'] == 'review'] if answer is not None else []
+        if len(rows) == 1 and isinstance(rows[0]['applies'], bool):
+            return rows[0]['applies']
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
+        pass
+    return True
 
 
 def prepare(args, project, *, after_pick_granted=False, permit=None):
@@ -1171,12 +1303,14 @@ def prepare(args, project, *, after_pick_granted=False, permit=None):
         if brief.exists():
             raise ValueError(f'existing build documents in {loop.parent}; inspect before preparing')
     header, template = TEMPLATE.read_text().split('\n\n', 1)
-    model = args.model or (None if args.self else launch_model(args.ticket, complex_slice=args.complex))
+    resolved = None if args.model or args.self or args.complex else docket_build_model()
+    model = args.model or resolved or (None if args.self else launch_model(args.ticket, complex_slice=args.complex))
     coordinator = os.environ['HC_TERMINAL_ID']
     if any('\n' in str(v) or '\r' in str(v) for v in (tree, repo, model, coordinator, *tickets)):
         raise ValueError('multiline loop field')
     if args.command == 'go' and not args.self:
-        check_provider(model)
+        if not resolved:
+            check_provider(model)
         if fallback.parse(model)[0] == 'agy':
             agy_guard_payload()
     if not args.worktree or not tree.exists():
@@ -1208,8 +1342,12 @@ def prepare(args, project, *, after_pick_granted=False, permit=None):
         fields.update({'Harness': harness, 'Model': model_name, 'Brief': brief, 'Report': report, 'Fix rounds': 0})
         if not args.model:
             fields['Model policy'] = 'complex' if args.complex else 'default'
-    fields['Rule copy'] = rule_copy_note(args.ticket, checkout)
+    fields['Rule copy'], steps, unreadable = rule_copy(args.ticket, checkout)
+    custom_record = custom_steps_record(steps, unreadable)
+    if custom_record is not None:
+        fields['Custom steps'] = custom_record
     loop.parent.mkdir(parents=True, exist_ok=True)
+    keep_custom_steps(loop.parent, steps)
     with loop.open('r+' if previous is not None else 'x') as record:
         fcntl.flock(record, fcntl.LOCK_EX | fcntl.LOCK_NB)
         if previous is not None:
@@ -1232,7 +1370,7 @@ def prepare(args, project, *, after_pick_granted=False, permit=None):
         with brief.open('x') as file:
             file.write(text)
         print(brief)
-    return model, sent_back
+    return (None if resolved else model), sent_back
 
 
 def note(record, key, value):
@@ -1510,7 +1648,11 @@ def prepare_round(ticket, source=None):
         # A build that started before its project moved to settings gets that day's rules here.
         if not re.search(r'^- Rule copy: (?:saved|existing) ', text, re.M):
             kept = re.sub(r'^- Rule copy: .*\n?', '', kept, flags=re.M)
-            updates['Rule copy'] = rule_copy_note(ticket, project[0] or Path.cwd())
+            updates['Rule copy'], steps, unreadable = rule_copy(ticket, project[0] or Path.cwd())
+            record_value = custom_steps_record(steps, unreadable)
+            if record_value is not None:
+                updates['Custom steps'] = record_value
+            keep_custom_steps(Path(record.name).parent, steps)
         updated = loop_record.shorten_path_lines(kept.rstrip('\n') + '\n') + loop_record.format_fields(updates)
         original = Path(record.name).read_bytes()
         with brief.open('x') as file:
@@ -1606,8 +1748,10 @@ def adopt(ticket, source, model=None):
         if brief.exists():
             raise ValueError(f'existing build documents in {brief.parent}; inspect before briefing')
         explicit = model is not None
-        model = model if explicit else launch_model(ticket, header)
-        check_provider(model)
+        resolved = None if explicit else docket_build_model()
+        model = model if explicit else resolved or launch_model(ticket, header)
+        if not resolved:
+            check_provider(model)
         if fallback.parse(model)[0] == 'agy':
             agy_guard_payload()
         harness, model_name = fallback.parse(model)
@@ -2186,12 +2330,17 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
             _, live = available(name, tickets, tree, previous=fields.get('Previous terminal'),
                                 previous_paths=previous_paths)
             _, effect = lifecycle_step('checking start', 'live' if live else 'gone')
+        resolved = None
         if recovery_grant:
             if model is not None:
                 raise ValueError(f'{ticket}: retry restart without --model to choose an unlimited Pi model')
             selected = available_model(ticket, recorded_spec, harness='pi')
         elif model is None and not resuming:
-            if not restart:
+            if policy == 'default' and 'Switch model' not in raw_fields and (not restart or 'Round HEAD' not in fields):
+                resolved = docket_build_model()
+            if resolved:
+                selected = resolved
+            elif not restart:
                 requested = recorded_spec
                 if 'Switch model' not in raw_fields and policy in ('default', 'complex'):
                     requested = house['complex'] if policy == 'complex' else house['builder']
@@ -2233,7 +2382,7 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
         requested_switch = resuming and model is not None and selected != recorded_spec
         switch_round_model = step_up or requested_switch or (
             stuck and (recorded_harness == 'pi' or selected != recorded_spec))
-        if selected != checked_model:
+        if not resolved and selected != checked_model:
             check_provider(selected)
         harness, model_name = fallback.parse(selected)
         if harness == 'agy':
@@ -2254,6 +2403,7 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
                                  'question or error; no second build launched')
         mockups = design == [DESIGN_ROUND]
         proposal = pickups == ['needs_design'] and mockups
+        skipped_design = None  # (setting, value) when docket's settings skip the design stage.
         if proposal:
             why = next(row.get('why') for row in ready if row['id'] == ticket)
             if why not in ('missing', 'incomplete', 'not_approved'):
@@ -2262,8 +2412,11 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
                 remaining = capacity.get('remaining')
                 if capacity.get('status') != 'available' or type(remaining) is not int or remaining <= 0:
                     raise ValueError(f'{ticket}: no confirmed free slot for a design round')
-        elif 'needs_design' in pickups:
-            design_error(f'{ticket} needs design approval')
+        elif 'needs_design' in pickups or unpicked_visible(ticket, design):
+            # Docket may report a skipped design as unclaimed, so the skip does not depend on the pickup.
+            skipped_design = design_skip(ticket)
+            if skipped_design is None and 'needs_design' in pickups:
+                design_error(f'{ticket} needs design approval')
         if 'held' in pickups:
             raise ValueError(f'{ticket} is held; review before running docket release {ticket}')
         in_next = not ranked_slots and isinstance(capacity['next'], list) and ticket in capacity['next']
@@ -2284,7 +2437,7 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
             check_round_pickup(ticket, rows[0] if rows else None, shown, accounted, live, in_next,
                                ranked_slots=ranked_slots)
         # ready and capacity may see different slot states. Only capacity admits the job.
-        elif not proposal and pickups != ['unclaimed'] and not (
+        elif not proposal and pickups != ['unclaimed'] and not (skipped_design and pickups == ['needs_design']) and not (
                 (ranked_slots or in_next) and pickups in (['waiting_for_slot'], ['granted'])):
             raise ValueError(f'{ticket} not unclaimed in docket ready --go')
         if not resuming and not restart:
@@ -2308,7 +2461,7 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
         else:
             run_cmd = ['pi', '--model', model_name, prompt]
         approved = check_approval(design, tickets, launching=not resuming or fields['Design'] == [DESIGN_ROUND],
-                                  records=False)
+                                  records=False, skipped=[ticket] if skipped_design else ())
         # Approval maps pictured picks to records (or None), and specified looks to quotes.
         picked_live_round = (effect == 'send' and design == fields['Design']
                              and any(not isinstance(value, str) for value in approved.values())
@@ -2372,6 +2525,8 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
         elif adopted:
             if design != fields['Design']:
                 design_error('brief must match loop.md')
+            if resolved and selected != recorded_spec:
+                loop_text = record_model(record, loop_text, fields, harness, model_name)
         else:
             if selected != recorded_spec and not startup_fallback:
                 loop_text = record_model(record, loop_text, fields, harness, model_name)
@@ -2469,6 +2624,10 @@ def start(ticket, *, restart=False, model=None, checked_model=None, round_guard=
             if startup_fallback:
                 factory_event(ticket, 'fallback', reason='requested model is limited',
                               evidence=f'{address} {startup_fallback}')
+            if not resuming and skipped_design:
+                setting, value = skipped_design
+                factory_event(ticket, 'skipped', skipped='design', setting=setting, value=value,
+                              reason=loop_record.SKIP_REASON, evidence=f'docket repo rules {ticket}')
             if not resuming:
                 factory_step(ticket, 'launch design round' if design_round else 'launch',
                              reason=f'{harness} build started on {model_name}', evidence=f'terminal {address}')
