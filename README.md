@@ -115,7 +115,7 @@ Each link opens the instructions. To see which steps you start yourself, look fo
 
 - [analyze-sessions](skills/analyze-sessions/SKILL.md) Search past agent chats for decisions or recurring problems.
 - [retro](skills/retro/SKILL.md) Review what helped or hindered a session.
-- [lessons](skills/lessons/SKILL.md) Turn a correction into a proposed check and a ticket.
+- [lessons](skills/lessons/SKILL.md) Find what caused a mistake and record the fix.
 - [correct](skills/correct/SKILL.md) Find recurring mistakes in a repo and prevent them in code or tests.
 - [skills-sync](skills/skills-sync/SKILL.md) Review upstream changes and decide what to bring into this set.
 
@@ -140,7 +140,7 @@ Start a fresh session and ask the agent to use `flow` to pick a skill for a task
 2. For a new job, create `skills/<name>/SKILL.md`. Match the front matter `name` to the lowercase, hyphenated directory name. Describe when to use it in one or two sentences. Keep long examples in `references/`.
 3. Add a `[[skill]]` entry with `name`, `job`, `mode`, and `from`. For original work, use `mode = "own"` and `from = []`. Add one linked line under [Find a skill](#find-a-skill).
 4. Try the task with and without the instructions. Check that the agent takes the intended action.
-5. Write instructions as prose by default. Add a script, or a check inside one, only for one of the four reasons in [the script rule](skills/principles/references/build-the-lever.md#the-script-rule): an irreversible action, state shared between agents, strict validation or heavy parsing.
+5. Follow **Build it into the tool** in `~/dev/AGENTS.md` rather than adding workflow scripts or checks. See [the script rule](skills/principles/references/build-the-lever.md#the-script-rule).
 
 For the checks, use Python 3.11 or newer and Docket. Clone each catalog source from its `repo` URL into its `path` and check out its `pin`. Keep these copies read-only. The checker looks up files in those directories, not on GitHub.
 
