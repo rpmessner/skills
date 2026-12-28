@@ -1,9 +1,9 @@
 ---
 name: lessons
-description: "Use when the user corrects you, says something you did or claimed was wrong, or repeats an instruction you missed; turns the correction into a proposed check and a lesson ticket."
+description: "Use when the user corrects you, says something you did or claimed was wrong, or repeats an instruction you missed; records the cause and proposed fix in a lesson ticket."
 ---
 
-<!-- house: own; moved from the Lessons section of verify-before-claiming (2026-10-16); rewritten on foreman, check first (2026-11-16) -->
+<!-- house: own; moved from the Lessons section of verify-before-claiming (2026-10-16); rewritten on foreman, check first (2026-11-16); sk-biw replaced check-first guidance with Build it into the tool -->
 
 # Lessons
 
@@ -14,30 +14,14 @@ Harness-private memory is not a place for rules (vendor lock-in). If you encount
 1. **Name it** in one line: what you did, what the user wanted, and what made the wrong move look right.
 2. **Check for a repeat.** Search all of these for the key word:
    - lesson tickets: `grep -l '"lesson"' tickets/*.md`, then `$TICKETS show <id>` (select `$TICKETS` per the `tickets` skill)
-   - the hooks: `grep -n '<key word>' ~/.claude/hooks/*.sh`
    - prose: the repo’s `AGENTS.md` and the skill that applied
 
-   A prose rule that existed and did not stop you is a repeat: prose is not enough here, so the output must be a check.
-3. **Propose a check or prose.** A repeat needs a check; a first incident may take prose. A new script, or a new check inside one, must pass the script rule in `principles` → `build-the-lever`. Hooks, tests and `$TICKETS check` are outside it. Take the first kind that can catch the mistake:
-   1. **Hook**: a rule in `~/.claude/hooks/` (Bash PreToolUse; pi gets it through house-guard). Add it to `block-workflow-mistakes.sh`, or to `block-sensitive-commit.sh` for commit content. Its refusal names the right next step. Add the planted command and a normal command to `test-hooks.sh`.
-   2. **Ryan-only Credo check** in `~/dev/work/tools/verify/credo/` (runs in `verify base`), for a code pattern in ReportSystem.
-   3. **`$TICKETS check`, or a relay or verify refusal**, for a ticket, card, report or review that has the wrong shape.
-   4. **Repo test** that fails when the behavior breaks (a ReportSystem test only when working in ReportSystem).
-   5. **Better API**: change the code, CLI or data so the mistake cannot be written.
+   If the instruction already existed, find why it did not help instead of repeating it.
+3. **Propose a fix.** Follow **Build it into the tool** in `~/dev/AGENTS.md`. Fix or remove the cause rather than adding a script, check, or hook. For a missing capability, propose the change in the tool that owns it. If existing instructions are wrong or unclear, rewrite them in place; don't append a dated rule. Add a rule, check, or guard only when the owner asks for one.
+4. **Act.** Make the fix if it is in scope and in files you own; verify it against the original mistake. Otherwise file the proposed fix.
+5. **Record** a lesson ticket in the repo where the fix belongs. On docket, follow `tickets` → Epic-first filing and Docket approval parts before filing.
+   Use `$TICKETS new "<mistake> -> <fix>" --type chore --labels lesson --body "$proposal"`, with `--parent` when filing under an epic, then `$TICKETS check`. Under `## How to check`, describe how to verify the fix and whether it was made or filed.
 
-   Write the proposal as:
-   ```
-   check: <kind>, <file it lives in>
-   blocks: <the planted mistake, as the exact command, code or text from this incident>
-   passes: <one normal input that must still pass>
-   ```
-   Prose (in the repo’s `AGENTS.md` or the skill that applied) is the answer when the incident is a first one and no kind passes the script rule; add the line `check rejected: <why>`. On a repeat, prose already failed, so file the check. "Too much work" is not a reason to skip it: file the check as a ticket and write no prose.
-4. **Size the rule to the incident.** A correction from one incident gets a rule only as wide as that incident: the same command, the same file pattern, the same repo. Do not widen it to "all X" from one case. When a second incident shows a wider class, widen the check then.
-5. **Rewrite, do not append.** If the new rule contradicts an existing rule (in a hook, the skill that applied or the repo’s `AGENTS.md`), rewrite the old rule to the current state. Do not add a dated note below it. When the check exists, the old prose becomes one pointer line ("Enforced by <file>") or is deleted.
-6. **Act.** Build the check now if it is in the current task's scope and in files you own. Show it fail on the planted mistake and pass on the normal input. Otherwise file it.
-7. **Record** a lesson ticket in the repo the check lands in. On docket, follow `tickets` → Epic-first filing and Docket approval parts before filing.
-   Use `$TICKETS new "<mistake> -> <check>" --type chore --labels lesson --body "$proposal"`, with `--parent` when filing under an epic, then `$TICKETS check`. Include the step 3 block and build state (`built in <file>` or `filed`); on docket, put both under `## How to check`.
-
-Done when the lesson ticket exists and you have told the user, in one line, the check (or `check rejected: <reason>`) and the ticket id. For approval of a check or prose exception in a docket repo, follow `dispatch` → **Owner asks**.
+Done when the lesson ticket exists and you have told the user, in one line, the fix and the ticket ID.
 
 For a repo-wide sweep of repeated mistakes, the user runs `correct`.

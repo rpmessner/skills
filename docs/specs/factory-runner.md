@@ -376,7 +376,7 @@ What moves to the runner, from that evidence:
     and the same ticket, numbered brief and effective terminal as the current build. A failed or unreadable
     list is unknown. An ordinary confirmation or free text isn't a typed instruction. Under the runner's
     retirement lock, re-read and match the ID, build and acceptance before acting; record the outcome only
-    after verifying retirement. See [Go queue](../../skills/dispatch/go-queue.md#pending-abandonments).
+    after verifying retirement.
 
     Row 36 starts no recovery agent. `instruct.py stop` owns the interrupt, instruction-linked
     Docket hold, and stop outcome. For row 40, `matching_owner_stop` requires a pending resume
