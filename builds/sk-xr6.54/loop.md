@@ -1,0 +1,39 @@
+# Loop: sk-xr6.54
+
+- Build name: sk-xr6.54-approved-marker
+- Tickets: sk-xr6.54
+- Worktree: ~/dev/utils/sk-xr6.54-approved-attempt-marker
+- Branch: fix/sk-xr6.54-approved-attempt-marker
+- Base SHA: 350008900524e0ac9defdf083e8e1f14ac1a08a9
+- Coordinator: t5c8
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Brief: ~/dev/utils/skills/builds/sk-xr6.54/brief.md
+- Report: ~/dev/utils/skills/builds/sk-xr6.54/report.md
+- Fix rounds: 0
+- Model policy: default
+- Stage log: {"at": "2026-12-21T17:07:27Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name sk-xr6.54-approved-attempt-marker --branch fix/sk-xr6.54-approved-attempt-marker", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-21T17:07:27Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name sk-xr6.54-approved-attempt-marker --branch fix/sk-xr6.54-approved-attempt-marker", "foreman": "t5c8"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t5s9
+- Fallback: anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-21T18:51:27Z", "kind": "event", "event": "fallback", "stage": "prepare", "foreman": "t5c8", "reason": "requested model is limited", "evidence": "t5s9 anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited"}
+- Stage log: {"at": "2026-12-21T18:51:27Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t5s9", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-21T19:54:52Z", "kind": "check", "check": "gate", "head": "98af0073858fb8349cb27efe8a107ffc8197274d", "result": "pass", "stage": "build", "foreman": "t5t6", "evidence": "builds/sk-xr6.54/gates.json"}
+- Stage log: {"at": "2026-12-21T20:33:34Z", "kind": "check", "check": "gate", "head": "a0c034c8c4d1ce3f366044dfe63d94618e410a4e", "result": "pass", "stage": "build", "foreman": "t5vw", "evidence": "builds/sk-xr6.54/gates.json"}
+- Stage log: {"at": "2026-12-21T20:35:56Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD a0c034c8c4d1ce3f366044dfe63d94618e410a4e", "foreman": "t5c8", "head": "a0c034c8c4d1ce3f366044dfe63d94618e410a4e"}
+- Reviewed: ~/dev/utils/skills/builds/sk-xr6.54/report.md at 2026-12-21T20:37:10Z
+- Stage log: {"at": "2026-12-21T21:15:44Z", "kind": "check", "check": "gate", "head": "c793e5f8ed80a1b959d487983ac1ea05552632d0", "result": "pass", "stage": "review", "foreman": "t5xp", "evidence": "builds/sk-xr6.54/gates.json"}
+- Stage log: {"at": "2026-12-21T21:15:44Z", "kind": "check", "check": "review", "head": "c793e5f8ed80a1b959d487983ac1ea05552632d0", "result": "pass", "stage": "review", "foreman": "t5xp", "evidence": "builds/sk-xr6.54/pr.md"}
+- Stage log: {"at": "2026-12-21T21:15:44Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head c793e5f8ed80a1b959d487983ac1ea05552632d0", "foreman": "t5xp", "head": "c793e5f8ed80a1b959d487983ac1ea05552632d0"}
+- Stage log: {"at": "2026-12-21T22:02:04Z", "kind": "check", "check": "gate", "head": "6762f84c10bf54a6648ce101937b3e2f27daf008", "result": "pass", "stage": "publish", "foreman": "t5xp", "evidence": "builds/sk-xr6.54/gates.json"}
+- Stage log: {"at": "2026-12-21T22:48:51Z", "kind": "check", "check": "gate", "head": "f5e905fe3248221475bb02b04df5fd2ae42492ed", "result": "pass", "stage": "publish", "foreman": "t61f", "evidence": "builds/sk-xr6.54/gates.json"}
+- Stage log: {"at": "2026-12-21T23:22:20Z", "kind": "check", "check": "gate", "head": "d3f663660cedbc47d4e9c1c51773b751f7af25b7", "result": "pass", "stage": "publish", "foreman": "t61f", "evidence": "builds/sk-xr6.54/gates.json"}
+- Stage log: {"at": "2026-12-21T23:29:36Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/skills/pull/321 at d3f663660cedbc47d4e9c1c51773b751f7af25b7", "foreman": "t63v"}
+- Stage log: {"at": "2026-12-22T00:59:45Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/skills/pull/321 at d3f663660cedbc47d4e9c1c51773b751f7af25b7", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-22T01:00:09Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/321", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-22T01:00:15Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged in PR 321: approved marks its attempt before checking", "foreman": "t5c8"}
+- Scores: {"first_pass_clean": true, "fix_rounds": 0, "minutes_to_publish": 144.28333333333333, "model_switches": 0}

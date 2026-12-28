@@ -2,7 +2,7 @@
 id: sk-0kq.16
 title: "Complex builds and stuck reviews run in Claude Code on Max, with a 70% weekly reserve"
 type: feature
-status: open
+status: closed
 priority: 2
 parent: sk-0kq
 blocked_by: ["sk-0kq.14"]
@@ -11,8 +11,9 @@ supersedes: []
 discovered_from: sk-0kq.4
 labels: []
 created: 2026-12-25
-closed: null
-close_reason: null
+closed: 2026-12-27
+close_reason: "Stopped for good, not published: owner instruction f3f641ac5b40 deletes the workflow scripts (sk-biw). Branch feat/sk-0kq.16-max-reserve at fb8d16a6fbf3 and worktree ~/dev/utils/skills-worktrees/sk-0kq.16-max-reserve kept."
+stage: "review"
 ---
 
 ## For you
@@ -45,3 +46,8 @@ Medium. Complex builds will use Max faster. A stuck review now changes harness, 
 
 ## Visual change
 No
+
+## Notes
+- 2026-12-26 owner: Backlog
+- 2026-12-27 user: 2026-12-27 from foreman (t807): factory.yaml's sk-04s.9 row 'building + reported -> writing_pr' (guards review_skipped, visible, try_it_skipped; around line 355) has source: agent, but every other 'reported' row is source: world. It's a mistake from sk-04s.9. Fix it to world in this ticket's factory.yaml change, so foreman's pin moves once, and add a check_factory.py rule that one event has one source across all its rows, with a test.
+- 2026-12-27 user: 2026-12-27 coordinator: stopped per owner instruction 0148f8b66ee7 (sk-biw trial). Clean commit: feat/sk-0kq.16-max-reserve fb8d16a6fbf3, reviewed and passed, not published (it also fixes the factory.yaml reported-row source foreman found). Worktree and branch kept.

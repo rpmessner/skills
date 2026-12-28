@@ -47,3 +47,7 @@ Cover:
 - What must follow the session: worktree guard, Herdr space and labels, slot grant, stage log, coordinator address, instructions not yet handled.
 - Guards on each harness for chats and coordinators. sk-0kq.2 found agy guarded only in build worktrees and Codex not guarded. dot-jip has since registered the shell guard for Codex; confirm what it covers, including file edits.
 - What `launch.py restart`, `resume`, `round --model` and `fallback` already do, and what `coordinator-start` lacks (it accepts only claude and pi).
+
+## Notes
+- 2026-12-26 docket: Backlog: Deferred by request
+- 2026-12-26 user: Paused by the owner (docket-q-17473c1bcaec1cde, instruction b93cab516d7c): returns only when the owner asks.

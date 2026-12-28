@@ -3,7 +3,7 @@ name: principles
 description: Index of 18 one-rule engineering principles. Use when making or reviewing a nontrivial design or implementation decision, or when the user names a principle or asks which one applies.
 ---
 
-<!-- house: merge; from: pstack:pstack/skills/principle-*@850d7f2 (17 kept; encode-lessons-in-structure and laziness-protocol restored from ea32d95, pre-#571). Ports: attack-the-premise@e5136d8, explain-the-number@ab1f702. sk-81s.10: cut never-block-on-the-human, exhaust-the-design-space, guard-the-context-window; prove-it-works -> verify-before-claiming, fix-root-causes -> diagnosing-bugs, test-behavior-not-implementation -> tdd/references, subtract-before-you-add -> laziness-protocol. 2026-10-16: added own state-machine-skeleton. -->
+<!-- house: merge; from: pstack:pstack/skills/principle-*@850d7f2 (17 kept; encode-lessons-in-structure and laziness-protocol restored from ea32d95, pre-#571). Ports: attack-the-premise@e5136d8, explain-the-number@ab1f702. sk-81s.10: cut never-block-on-the-human, exhaust-the-design-space, guard-the-context-window; prove-it-works -> verify-before-claiming, fix-root-causes -> diagnosing-bugs, test-behavior-not-implementation -> tdd/references, subtract-before-you-add -> laziness-protocol. 2026-10-16: added own state-machine-skeleton. sk-biw: replaced script and check-first guidance with Build it into the tool. -->
 
 # Principles
 
@@ -18,7 +18,7 @@ Match the decision to the lines below. Before you apply or cite a principle, rea
 - `minimize-reader-load`: code is hard to trace → count layers and hidden state, collapse one-caller wrappers, shrink mutable scope.
 - `outcome-oriented-execution`: planned rewrite or migration with phase boundaries → converge on the target, no throwaway compat states.
 - `experience-first`: product, UX, or scope tradeoff → user delight over implementation convenience, fewer polished features.
-- `build-the-lever`: any nontrivial edit, migration, analysis, or check → bulk work gets a throwaway lever; a committed script needs one of four reasons (the script rule).
+- `build-the-lever`: bulk edit, migration, or analysis → use an existing tool or keep a one-off in the scratchpad; follow **Build it into the tool** in `~/dev/AGENTS.md`.
 
 **Architecture**
 
@@ -37,4 +37,4 @@ Match the decision to the lines below. Before you apply or cite a principle, rea
 
 **Meta**
 
-- `encode-lessons-in-structure`: writing the same instruction twice → make it a lint, check, flag, or (if the script rule allows) script instead.
+- `encode-lessons-in-structure`: repeating a correction or instruction → fix the cause; follow **Build it into the tool** in `~/dev/AGENTS.md`.

@@ -1,0 +1,28 @@
+# Loop: sk-6r4.3
+
+- Build name: sk-6r4.3-cancel-gate
+- Tickets: sk-6r4.3
+- Worktree: ~/dev/utils/skills-worktrees/sk-6r4.3-cancel-gate
+- Branch: fix/sk-6r4.3-cancel-gate
+- Base SHA: b2d82622692c00a87d766c42206ebcda2bd0a509
+- Coordinator: t82n
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Brief: ~/dev/utils/skills/builds/sk-6r4.3/brief.md
+- Report: ~/dev/utils/skills/builds/sk-6r4.3/report.md
+- Fix rounds: 0
+- Model policy: default
+- Rule copy: saved settings version 0 ~/.local/share/docket/rule-copies/skills/sk-6r4.3.json
+- Custom steps: saved 0
+- Stage log: {"at": "2026-12-28T01:23:47Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name sk-6r4.3-cancel-gate --branch fix/sk-6r4.3-cancel-gate", "foreman": "t82n"}
+- Stage log: {"at": "2026-12-28T01:23:47Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name sk-6r4.3-cancel-gate --branch fix/sk-6r4.3-cancel-gate", "foreman": "t82n"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t103f
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-28T01:24:04Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t103f", "foreman": "t82n"}
+- Stage log: {"at": "2026-12-28T01:33:55Z", "kind": "event", "event": "check-start", "stage": "build", "foreman": "t103z", "check": "gate", "head": "29bb3cfc3a1f49ba1b6f6f9a87036fa729184f02", "evidence": "gates started for fix/sk-6r4.3-cancel-gate by t103z"}
+- Stage log: {"at": "2026-12-28T02:14:18Z", "kind": "check", "check": "gate", "head": "29bb3cfc3a1f49ba1b6f6f9a87036fa729184f02", "result": "pass", "stage": "build", "foreman": "t103z", "evidence": "builds/sk-6r4.3/gates.json"}
+- Stage log: {"at": "2026-12-28T02:15:34Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD 29bb3cfc3a1f49ba1b6f6f9a87036fa729184f02", "foreman": "t82n", "head": "29bb3cfc3a1f49ba1b6f6f9a87036fa729184f02"}

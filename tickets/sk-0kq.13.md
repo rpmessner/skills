@@ -2,7 +2,7 @@
 id: sk-0kq.13
 title: "check_factory validates the runner workers' agy fallback lists"
 type: task
-status: open
+status: closed
 priority: 2
 parent: sk-0kq
 blocked_by: ["sk-0kq.12"]
@@ -11,8 +11,9 @@ supersedes: []
 discovered_from: sk-0kq.12
 labels: []
 created: 2026-12-25
-closed: null
-close_reason: null
+closed: 2026-12-27
+close_reason: "Merged in PR 413"
+stage: "end"
 ---
 
 ## For you

@@ -1,0 +1,37 @@
+# Loop: sk-yrv
+
+- Build name: yrv-grant-queue
+- Tickets: sk-yrv
+- Worktree: ~/dev/utils/yrv-grant-queue
+- Branch: feat/sk-yrv-grant-queue
+- Base SHA: 82c2f470fbc7cfda7088d7bba3d2c1c4e6a0656b
+- Coordinator: t2j7
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Brief: ~/dev/utils/skills/builds/sk-yrv/brief.md
+- Report: ~/dev/utils/skills/builds/sk-yrv/report.md
+- Fix rounds: 0
+- Model policy: default
+- Stage log: {"at": "2026-12-20T05:25:30Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name yrv-grant-queue --branch feat/sk-yrv-grant-queue", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-20T05:25:30Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name yrv-grant-queue --branch feat/sk-yrv-grant-queue", "foreman": "t2j7"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t3wb
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-20T05:25:35Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t3wb", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-20T06:10:31Z", "kind": "check", "check": "gate", "head": "8231eb1391c143c61193a3084f920af752596c53", "result": "pass", "stage": "build", "foreman": "t438", "evidence": "builds/sk-yrv/gates.json"}
+- Switch coordinator: t4dx
+- Recovery: 2026-12-20 reboot: coordinator moved t2j7 -> t4dx; build terminal t3wb still live
+- Reviewed: ~/dev/utils/skills/builds/sk-yrv/report.md at 2026-12-20T18:31:59Z
+- Stage log: {"at": "2026-12-20T19:31:43Z", "kind": "check", "check": "gate", "head": "d5f21dd9d4190e53038e968c0cb2ef9d0e2961c9", "result": "pass", "stage": "build", "foreman": "t4dx", "evidence": "builds/sk-yrv/gates.json"}
+- Stage log: {"at": "2026-12-20T19:31:43Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head d5f21dd9d4190e53038e968c0cb2ef9d0e2961c9", "foreman": "t4dx", "head": "d5f21dd9d4190e53038e968c0cb2ef9d0e2961c9"}
+- Stage log: {"at": "2026-12-20T19:31:43Z", "kind": "check", "check": "review", "head": "d5f21dd9d4190e53038e968c0cb2ef9d0e2961c9", "result": "pass", "stage": "review", "foreman": "t4dx", "evidence": "builds/sk-yrv/pr.md"}
+- Stage log: {"at": "2026-12-20T19:31:43Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head d5f21dd9d4190e53038e968c0cb2ef9d0e2961c9", "foreman": "t4dx", "head": "d5f21dd9d4190e53038e968c0cb2ef9d0e2961c9"}
+- Stage log: {"at": "2026-12-20T20:01:46Z", "kind": "check", "check": "gate", "head": "21cf59f176906b48a218802ac1c651555deb6947", "result": "pass", "stage": "publish", "foreman": "t4dx", "evidence": "builds/sk-yrv/gates.json"}
+- Stage log: {"at": "2026-12-20T20:29:28Z", "kind": "check", "check": "gate", "head": "dfff6fc660f207a56b4d24dcd54ea7f6ee4bfd75", "result": "pass", "stage": "publish", "foreman": "t4dx", "evidence": "builds/sk-yrv/gates.json"}
+- Stage log: {"at": "2026-12-20T20:29:33Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/skills/pull/277 at dfff6fc660f207a56b4d24dcd54ea7f6ee4bfd75", "foreman": "t4dx"}
+- Stage log: {"at": "2026-12-20T20:36:02Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/277", "foreman": "t4dx"}
+- Stage log: {"at": "2026-12-20T20:36:02Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/277", "foreman": "t4dx"}
+- Stage log: {"at": "2026-12-20T20:36:04Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged in PR #277: coordinators start exactly docket's grants (go-state --grants), with the 10-minute lapse and pause documented and no slot holds.", "foreman": "t4dx"}
+- Scores: {"first_pass_clean": true, "fix_rounds": 0, "minutes_to_publish": 846.1333333333333, "model_switches": 0}

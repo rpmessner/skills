@@ -50,3 +50,7 @@ The mockups cover:
 Decide where it lives. By the house rule Herdr owns what is live and docket owns the record. The docket window already reads Herdr labels and has a factory view of builds in their stages (docket-gi0), so compare a docket window view with a Herdr one.
 
 Dispatch's scripts do the stopping and resuming. The screen only asks for it, and only the owner can.
+
+## Notes
+- 2026-12-26 docket: Backlog: Deferred by request
+- 2026-12-26 user: Paused by the owner (docket-q-17473c1bcaec1cde, instruction b93cab516d7c): returns only when the owner asks.

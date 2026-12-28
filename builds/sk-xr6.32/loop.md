@@ -1,0 +1,35 @@
+# Loop: sk-xr6.32
+
+- Build name: xr6-32-hc-contract
+- Tickets: sk-xr6.32
+- Worktree: ~/dev/utils/xr6-32-hc-contract
+- Branch: fix/sk-xr6.32-hc-contract
+- Base SHA: 498a41ffc0e6eb25a355b615c928dbaaec40a7c2
+- Coordinator: t4dx
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Brief: ~/dev/utils/skills/builds/sk-xr6.32/brief.md
+- Report: ~/dev/utils/skills/builds/sk-xr6.32/report.md
+- Fix rounds: 0
+- Model policy: default
+- Stage log: {"at": "2026-12-20T20:43:07Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name xr6-32-hc-contract --branch fix/sk-xr6.32-hc-contract", "foreman": "t4dx"}
+- Stage log: {"at": "2026-12-20T20:43:07Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name xr6-32-hc-contract --branch fix/sk-xr6.32-hc-contract", "foreman": "t4dx"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t4py
+- Fallback: anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-20T20:43:19Z", "kind": "event", "event": "fallback", "stage": "prepare", "foreman": "t4dx", "reason": "requested model is limited", "evidence": "t4py anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited"}
+- Stage log: {"at": "2026-12-20T20:43:19Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t4py", "foreman": "t4dx"}
+- Stage log: {"at": "2026-12-20T21:18:34Z", "kind": "check", "check": "gate", "head": "7f316448206a9affa53492d7be6525bc9e2145ec", "result": "pass", "stage": "build", "foreman": "t4rg", "evidence": "builds/sk-xr6.32/gates.json"}
+- Reviewed: ~/dev/utils/skills/builds/sk-xr6.32/report.md at 2026-12-20T21:20:33Z
+- Stage log: {"at": "2026-12-20T21:20:34Z", "kind": "check", "check": "gate", "head": "59237a922b11737d2c5696ea699b111fec78e0e2", "result": "pass", "stage": "build", "foreman": "t4dx", "evidence": "builds/sk-xr6.32/gates.json", "tested": "7f316448206a9affa53492d7be6525bc9e2145ec"}
+- Stage log: {"at": "2026-12-20T21:20:34Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 59237a922b11737d2c5696ea699b111fec78e0e2", "foreman": "t4dx", "head": "59237a922b11737d2c5696ea699b111fec78e0e2"}
+- Stage log: {"at": "2026-12-20T21:20:35Z", "kind": "check", "check": "review", "head": "59237a922b11737d2c5696ea699b111fec78e0e2", "result": "pass", "stage": "review", "foreman": "t4dx", "evidence": "builds/sk-xr6.32/pr.md"}
+- Stage log: {"at": "2026-12-20T21:20:35Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 59237a922b11737d2c5696ea699b111fec78e0e2", "foreman": "t4dx", "head": "59237a922b11737d2c5696ea699b111fec78e0e2"}
+- Stage log: {"at": "2026-12-20T21:20:41Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/skills/pull/280 at 59237a922b11737d2c5696ea699b111fec78e0e2", "foreman": "t4dx"}
+- Stage log: {"at": "2026-12-21T00:06:10Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/280", "foreman": "t4dx"}
+- Stage log: {"at": "2026-12-21T00:06:10Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/280", "foreman": "t4dx"}
+- Stage log: {"at": "2026-12-21T00:06:15Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged in PR #280: the hc contract exercises all 22 house call shapes on the installed hc, and a static scan fails on an uncovered call.", "foreman": "t4dx"}
+- Scores: {"first_pass_clean": true, "fix_rounds": 0, "minutes_to_publish": 37.266666666666666, "model_switches": 0}

@@ -1,0 +1,37 @@
+# Loop: sk-c5p
+
+- Build name: c5p-blocked-publish
+- Tickets: sk-c5p
+- Worktree: ~/dev/utils/c5p-blocked-publish
+- Branch: fix/sk-c5p-blocked-publish
+- Base SHA: 3691102b10ef62e909077265bbf85933771043df
+- Coordinator: t2j7
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Brief: ~/dev/utils/skills/builds/sk-c5p/brief.md
+- Report: ~/dev/utils/skills/builds/sk-c5p/report.md
+- Fix rounds: 0
+- Model policy: default
+- Stage log: {"at": "2026-12-20T02:34:52Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name c5p-blocked-publish --branch fix/sk-c5p-blocked-publish", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-20T02:34:52Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name c5p-blocked-publish --branch fix/sk-c5p-blocked-publish", "foreman": "t2j7"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t3ty
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-20T05:02:20Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t3ty", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-20T05:24:34Z", "kind": "check", "check": "gate", "head": "c19d657b2d22c8f87b5f55ffde056e6b959c249d", "result": "pass", "stage": "build", "foreman": "t3v4", "evidence": "builds/sk-c5p/gates.json"}
+- Switch coordinator: t4dx
+- Recovery: 2026-12-20 reboot: coordinator moved t2j7 -> t4dx; build terminal t3ty still live
+- Reviewed: ~/dev/utils/skills/builds/sk-c5p/report.md at 2026-12-20T20:30:03Z
+- Stage log: {"at": "2026-12-20T20:56:35Z", "kind": "check", "check": "gate", "head": "ddf123d5274a4853c1b037998d4c2c513ff323c2", "result": "pass", "stage": "build", "foreman": "t4dx", "evidence": "builds/sk-c5p/gates.json"}
+- Stage log: {"at": "2026-12-20T20:56:35Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head ddf123d5274a4853c1b037998d4c2c513ff323c2", "foreman": "t4dx", "head": "ddf123d5274a4853c1b037998d4c2c513ff323c2"}
+- Stage log: {"at": "2026-12-20T20:56:35Z", "kind": "check", "check": "review", "head": "ddf123d5274a4853c1b037998d4c2c513ff323c2", "result": "pass", "stage": "review", "foreman": "t4dx", "evidence": "builds/sk-c5p/pr.md"}
+- Stage log: {"at": "2026-12-20T20:56:35Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head ddf123d5274a4853c1b037998d4c2c513ff323c2", "foreman": "t4dx", "head": "ddf123d5274a4853c1b037998d4c2c513ff323c2"}
+- Stage log: {"at": "2026-12-20T21:20:02Z", "kind": "check", "check": "gate", "head": "8ff894cc07e93c4310f99f7b22906b7ce7d2fe7e", "result": "pass", "stage": "publish", "foreman": "t4dx", "evidence": "builds/sk-c5p/gates.json"}
+- Stage log: {"at": "2026-12-20T21:20:25Z", "kind": "check", "check": "gate", "head": "b7b81f5c3b0b1b7a2c900e51ffcc34eb1b59466b", "result": "pass", "stage": "publish", "foreman": "t4dx", "evidence": "builds/sk-c5p/gates.json", "tested": "8ff894cc07e93c4310f99f7b22906b7ce7d2fe7e"}
+- Stage log: {"at": "2026-12-20T21:20:31Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/skills/pull/279 at b7b81f5c3b0b1b7a2c900e51ffcc34eb1b59466b", "foreman": "t4dx"}
+- Stage log: {"at": "2026-12-21T00:06:03Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/279", "foreman": "t4dx"}
+- Stage log: {"at": "2026-12-21T00:06:04Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/279", "foreman": "t4dx"}
+- Stage log: {"at": "2026-12-21T00:06:05Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged in PR #279: publish skips the review hold for a ticket blocked on another.", "foreman": "t4dx"}
+- Scores: {"first_pass_clean": true, "fix_rounds": 0, "minutes_to_publish": 954.25, "model_switches": 0}

@@ -1,0 +1,45 @@
+# Loop: sk-xr6.77
+
+- Build name: sk-xr6.77-nogo-stopped
+- Tickets: sk-xr6.77
+- Worktree: ~/dev/utils/skills-worktrees/sk-xr6.77-nogo-stopped
+- Branch: fix/sk-xr6.77-nogo-stopped
+- Base SHA: 3c420155bb5c0dc6fca9ad0fd70e68fa2751f15f
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Model policy: default
+- Stage log: {"at": "2026-12-22T21:10:43Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name sk-xr6.77-nogo-stopped --branch fix/sk-xr6.77-nogo-stopped", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-22T21:10:43Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name sk-xr6.77-nogo-stopped --branch fix/sk-xr6.77-nogo-stopped", "foreman": "t5c8"}
+- Design: None: nothing a user sees changes.
+- Fallback: anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-22T21:11:07Z", "kind": "event", "event": "fallback", "stage": "prepare", "foreman": "t5c8", "reason": "requested model is limited", "evidence": "t6ny anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited"}
+- Stage log: {"at": "2026-12-22T21:11:08Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t6ny", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-22T21:30:09Z", "kind": "check", "check": "gate", "head": "fab7479e82f243f1bd0a6eb4e5a784ad209532d0", "result": "fail", "stage": "build", "foreman": "t6pb", "evidence": "builds/sk-xr6.77/gate-fail-1.log"}
+- Stage log: {"at": "2026-12-22T21:54:29Z", "kind": "check", "check": "gate", "head": "34a59e2c93e57eac1fd775d68f4cc710a9cc84d0", "result": "pass", "stage": "build", "foreman": "t6pq", "evidence": "builds/sk-xr6.77/gates.json"}
+- Stage log: {"at": "2026-12-22T21:55:17Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD 34a59e2c93e57eac1fd775d68f4cc710a9cc84d0", "foreman": "t5c8", "head": "34a59e2c93e57eac1fd775d68f4cc710a9cc84d0"}
+- Coordinator: t5c8
+- Brief: ~/dev/utils/skills/builds/sk-xr6.77/brief-r2.md
+- Report: ~/dev/utils/skills/builds/sk-xr6.77/report-r2.md
+- Fix rounds: 1
+- Round HEAD: 34a59e2c93e57eac1fd775d68f4cc710a9cc84d0
+- Previous terminal: t6ny
+- Launch: attempted
+- Terminal: t6ny
+- Startup: state=live status=working turn=1
+- Stage log: {"at": "2026-12-22T21:57:33Z", "kind": "check", "check": "review", "head": "34a59e2c93e57eac1fd775d68f4cc710a9cc84d0", "result": "findings", "stage": "review", "foreman": "t5c8", "evidence": "~/dev/utils/skills/builds/sk-xr6.77/brief-r2.md"}
+- Stage log: {"at": "2026-12-22T21:57:33Z", "kind": "stage", "from": "review", "to": "correct", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/skills/builds/sk-xr6.77/brief-r2.md", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-22T22:22:54Z", "kind": "check", "check": "gate", "head": "c1fde770d0f492a1e689707787d7b919434a568d", "result": "pass", "stage": "correct", "foreman": "t6qp", "evidence": "builds/sk-xr6.77/gates.json"}
+- Stage log: {"at": "2026-12-22T22:23:39Z", "kind": "stage", "from": "correct", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD c1fde770d0f492a1e689707787d7b919434a568d", "foreman": "t5c8"}
+- Reviewed: ~/dev/utils/skills/builds/sk-xr6.77/report-r2.md at 2026-12-23T00:28:15Z
+- Stage log: {"at": "2026-12-23T00:48:33Z", "kind": "check", "check": "gate", "head": "c210fbf908b5242fbd6c5393e5ae116821388517", "result": "pass", "stage": "review", "foreman": "t6s8", "evidence": "builds/sk-xr6.77/gates.json"}
+- Stage log: {"at": "2026-12-23T00:48:33Z", "kind": "check", "check": "review", "head": "c210fbf908b5242fbd6c5393e5ae116821388517", "result": "pass", "stage": "review", "foreman": "t6s8", "evidence": "builds/sk-xr6.77/pr.md"}
+- Stage log: {"at": "2026-12-23T00:48:33Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head c210fbf908b5242fbd6c5393e5ae116821388517", "foreman": "t6s8", "head": "c210fbf908b5242fbd6c5393e5ae116821388517"}
+- Stage log: {"at": "2026-12-23T01:08:26Z", "kind": "check", "check": "gate", "head": "242e4cf1268cedc89fd0fb6552453e65d431302c", "result": "pass", "stage": "publish", "foreman": "t6s8", "evidence": "builds/sk-xr6.77/gates.json"}
+- Stage log: {"at": "2026-12-23T01:08:32Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/skills/pull/332 at 242e4cf1268cedc89fd0fb6552453e65d431302c", "foreman": "t6s8", "pull_pin": {"pull": "https://github.com/rpmessner/skills/pull/332", "head": "242e4cf1268cedc89fd0fb6552453e65d431302c", "target": "main", "base": "1c66e6fbb3940e5b1cd1f5000d3ee5c1ef4de67d"}}
+- Approval attempt: {"pull": "https://github.com/rpmessner/skills/pull/332", "head": "242e4cf1268cedc89fd0fb6552453e65d431302c", "status": "started"}
+- Stage log: {"at": "2026-12-23T01:10:15Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/skills/pull/332 at 242e4cf1268cedc89fd0fb6552453e65d431302c", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-23T01:10:31Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/332", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-23T01:10:38Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged in PR 332: go-state raises stopped builds whose ticket has no Go", "foreman": "t5c8"}
+- Scores: {"first_pass_clean": false, "fix_rounds": 1, "minutes_to_publish": 217.41666666666666, "model_switches": 0}

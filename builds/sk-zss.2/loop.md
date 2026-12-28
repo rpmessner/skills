@@ -1,0 +1,44 @@
+# Loop: sk-zss.2
+
+- Build name: zss2-typed-merge
+- Tickets: sk-zss.2
+- Worktree: ~/dev/utils/zss2-typed-merge
+- Branch: feat/sk-zss.2-typed-merge
+- Base SHA: f35b1cf37bee3e612bdf658172aa348388a1b30d
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Model policy: default
+- Stage log: {"at": "2026-12-20T17:07:36Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name zss2-typed-merge --branch feat/sk-zss.2-typed-merge", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-20T17:07:36Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name zss2-typed-merge --branch feat/sk-zss.2-typed-merge", "foreman": "t2j7"}
+- Design: None: nothing a user sees changes.
+- Fallback: anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-20T17:07:43Z", "kind": "event", "event": "fallback", "stage": "prepare", "foreman": "t2j7", "reason": "requested model is limited", "evidence": "t4cj anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited"}
+- Stage log: {"at": "2026-12-20T17:07:43Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t4cj", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-20T17:13:36Z", "kind": "event", "event": "hold", "stage": "build", "foreman": "t2j7", "cause": "owner", "state": "build", "fact": "Owner is rebooting the machine. The build was told to commit, write a progress note to report.md and stop. Resume with launch.py resume sk-zss.2."}
+- Switch coordinator: t4dx
+- Recovery: 2026-12-20 reboot: coordinator moved t2j7 -> t4dx; build terminal t4cj still live
+- Coordinator: t4dx
+- Brief: ~/dev/utils/skills/builds/sk-zss.2/brief-r2.md
+- Report: ~/dev/utils/skills/builds/sk-zss.2/report-r2.md
+- Fix rounds: 1
+- Round HEAD: b9a869731de2d93fc79fe518b8b3791f4d46c1bd
+- Previous terminal: t4cj
+- Launch: attempted
+- Terminal: t4cj
+- Startup: state=live status=working turn=2
+- Stage log: {"at": "2026-12-20T20:01:28Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/skills/builds/sk-zss.2/brief-r2.md", "foreman": "t4dx", "head": "b9a869731de2d93fc79fe518b8b3791f4d46c1bd"}
+- Stage log: {"at": "2026-12-20T20:01:28Z", "kind": "check", "check": "review", "head": "b9a869731de2d93fc79fe518b8b3791f4d46c1bd", "result": "findings", "stage": "review", "foreman": "t4dx", "evidence": "~/dev/utils/skills/builds/sk-zss.2/brief-r2.md"}
+- Stage log: {"at": "2026-12-20T20:01:28Z", "kind": "stage", "from": "review", "to": "correct", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/skills/builds/sk-zss.2/brief-r2.md", "foreman": "t4dx"}
+- Stage log: {"at": "2026-12-20T20:41:58Z", "kind": "check", "check": "gate", "head": "a5361362009e5ef247df52492dfa4ee3970e1e9c", "result": "pass", "stage": "correct", "foreman": "t4mf", "evidence": "builds/sk-zss.2/gates.json"}
+- Reviewed: ~/dev/utils/skills/builds/sk-zss.2/report-r2.md at 2026-12-21T00:06:48Z
+- Stage log: {"at": "2026-12-21T00:53:04Z", "kind": "check", "check": "gate", "head": "e662ef86b15d98d26ec156ad3d85122b00588015", "result": "pass", "stage": "correct", "foreman": "t4dx", "evidence": "builds/sk-zss.2/gates.json"}
+- Stage log: {"at": "2026-12-21T00:53:04Z", "kind": "stage", "from": "correct", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head e662ef86b15d98d26ec156ad3d85122b00588015", "foreman": "t4dx"}
+- Stage log: {"at": "2026-12-21T00:53:04Z", "kind": "check", "check": "review", "head": "e662ef86b15d98d26ec156ad3d85122b00588015", "result": "pass", "stage": "review", "foreman": "t4dx", "evidence": "builds/sk-zss.2/pr.md"}
+- Stage log: {"at": "2026-12-21T00:53:04Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head e662ef86b15d98d26ec156ad3d85122b00588015", "foreman": "t4dx", "head": "e662ef86b15d98d26ec156ad3d85122b00588015"}
+- Stage log: {"at": "2026-12-21T00:53:11Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/skills/pull/284 at e662ef86b15d98d26ec156ad3d85122b00588015", "foreman": "t4dx"}
+- Stage log: {"at": "2026-12-21T00:53:53Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/284", "foreman": "t4dx"}
+- Stage log: {"at": "2026-12-21T00:53:53Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/284", "foreman": "t4dx"}
+- Stage log: {"at": "2026-12-21T00:53:57Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged in PR #284: approved merges docket's type_personal and type_prototyping verdicts only at the affirmed head; retire posts one Inbox notice after a typed merge; production still needs Approve. Prototyping routing continues in sk-zss.4.", "foreman": "t4dx"}
+- Scores: {"first_pass_clean": false, "fix_rounds": 1, "minutes_to_publish": 465.35, "model_switches": 0}

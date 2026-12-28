@@ -1,0 +1,31 @@
+# Loop: sk-ax0.12
+
+- Build name: sk-ax0.12-harness-package
+- Tickets: sk-ax0.12
+- Worktree: ~/dev/utils/skills-worktrees/sk-ax0.12-harness-package
+- Branch: refactor/sk-ax0.12-harness-package
+- Base SHA: a30f996be55d7fa9d443768cdd4544420ce6c594
+- Coordinator: t82n
+- Harness: pi
+- Model: openai-codex/gpt-6.3-astra
+- Brief: ~/dev/utils/skills/builds/sk-ax0.12/brief.md
+- Report: ~/dev/utils/skills/builds/sk-ax0.12/report.md
+- Fix rounds: 0
+- Model policy: complex
+- Rule copy: saved settings version 0 ~/.local/share/docket/rule-copies/skills/sk-ax0.12.json
+- Stage log: {"at": "2026-12-26T21:14:16Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name sk-ax0.12-harness-package --branch refactor/sk-ax0.12-harness-package", "foreman": "t82n"}
+- Stage log: {"at": "2026-12-26T21:14:17Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name sk-ax0.12-harness-package --branch refactor/sk-ax0.12-harness-package", "foreman": "t82n"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t89g
+- Fallback: anthropic/claude-opus-5-5 -> openai-codex/gpt-6.3-astra: requested model is limited
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-26T21:14:36Z", "kind": "event", "event": "fallback", "stage": "prepare", "foreman": "t82n", "reason": "requested model is limited", "evidence": "t89g anthropic/claude-opus-5-5 -> openai-codex/gpt-6.3-astra: requested model is limited"}
+- Stage log: {"at": "2026-12-26T21:14:36Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.3-astra", "evidence": "terminal t89g", "foreman": "t82n"}
+- Stage log: {"at": "2026-12-26T21:18:36Z", "kind": "event", "event": "needs-coordinator", "stage": "build", "foreman": "t82n", "reason": "move method and test discovery", "evidence": "build question by hc; answered: script move ok, tests stay top-level"}
+- Stage log: {"at": "2026-12-26T21:25:18Z", "kind": "event", "event": "needs-coordinator", "stage": "build", "foreman": "t82n", "reason": "contract test scan path", "evidence": "build question by hc; answered yes"}
+- Stage log: {"at": "2026-12-26T21:54:55Z", "kind": "check", "check": "gate", "head": "1195ac2b9ab508eeb264f9fcccbc10a16218238d", "result": "fail", "stage": "build", "foreman": "t89k", "evidence": "builds/sk-ax0.12/gate-fail-1.log"}
+- Stage log: {"at": "2026-12-26T22:35:33Z", "kind": "check", "check": "gate", "head": "64eb5248a54e6e91601433ab2e9945e7b6b28320", "result": "pass", "stage": "build", "foreman": "t89w", "evidence": "builds/sk-ax0.12/gates.json"}
+- Stage log: {"at": "2026-12-26T22:36:25Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD 64eb5248a54e6e91601433ab2e9945e7b6b28320", "foreman": "t82n", "head": "64eb5248a54e6e91601433ab2e9945e7b6b28320"}

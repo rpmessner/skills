@@ -1,0 +1,35 @@
+# Loop: sk-xr6.15
+
+- Build name: xr6-15-runner-lines
+- Tickets: sk-xr6.15
+- Worktree: ~/dev/utils/xr6-15-runner-lines
+- Branch: feat/sk-xr6.15-runner-lines
+- Base SHA: 02bea9ac00154fcd680a4c8394c3e8694f264619
+- Coordinator: t2j7
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Brief: ~/dev/utils/skills/builds/sk-xr6.15/brief.md
+- Report: ~/dev/utils/skills/builds/sk-xr6.15/report.md
+- Fix rounds: 0
+- Model policy: default
+- Stage log: {"at": "2026-12-20T01:50:16Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name xr6-15-runner-lines --branch feat/sk-xr6.15-runner-lines", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-20T01:50:17Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name xr6-15-runner-lines --branch feat/sk-xr6.15-runner-lines", "foreman": "t2j7"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t3q2
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-20T04:17:04Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t3q2", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-20T04:41:06Z", "kind": "check", "check": "gate", "head": "a06126ed4080c7f2343e4d87d83b7debc36c1e61", "result": "pass", "stage": "build", "foreman": "t3qg", "evidence": "builds/sk-xr6.15/gates.json"}
+- Reviewed: ~/dev/utils/skills/builds/sk-xr6.15/report.md at 2026-12-20T16:02:15Z
+- Stage log: {"at": "2026-12-20T16:56:52Z", "kind": "check", "check": "gate", "head": "a53cb938a28282092ace741173c442c96c4f5937", "result": "pass", "stage": "build", "foreman": "t2j7", "evidence": "builds/sk-xr6.15/gates.json"}
+- Stage log: {"at": "2026-12-20T16:56:52Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head a53cb938a28282092ace741173c442c96c4f5937", "foreman": "t2j7", "head": "a53cb938a28282092ace741173c442c96c4f5937"}
+- Stage log: {"at": "2026-12-20T16:56:52Z", "kind": "check", "check": "review", "head": "a53cb938a28282092ace741173c442c96c4f5937", "result": "pass", "stage": "review", "foreman": "t2j7", "evidence": "builds/sk-xr6.15/pr.md"}
+- Stage log: {"at": "2026-12-20T16:56:52Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head a53cb938a28282092ace741173c442c96c4f5937", "foreman": "t2j7", "head": "a53cb938a28282092ace741173c442c96c4f5937"}
+- Stage log: {"at": "2026-12-20T16:56:58Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/skills/pull/272 at a53cb938a28282092ace741173c442c96c4f5937", "foreman": "t2j7"}
+- Switch coordinator: t4dx
+- Recovery: 2026-12-20 reboot: coordinator moved t2j7 -> t4dx; build terminal t3q2 still live
+- Stage log: {"at": "2026-12-20T17:23:54Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/272", "foreman": "t4dx"}
+- Stage log: {"at": "2026-12-20T17:23:55Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/272", "foreman": "t4dx"}
+- Stage log: {"at": "2026-12-20T17:23:58Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged in PR #272: dispatch records runner facts as Runner lines and tally counts watch agreement.", "foreman": "t4dx"}
+- Scores: {"first_pass_clean": true, "fix_rounds": 0, "minutes_to_publish": 759.8, "model_switches": 0}

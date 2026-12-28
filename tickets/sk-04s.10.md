@@ -2,7 +2,7 @@
 id: sk-04s.10
 title: "A pull request found risky after a skip goes back to the skipped stage"
 type: task
-status: open
+status: closed
 priority: 2
 parent: sk-04s
 blocked_by: ["sk-04s.3","sk-04s.6"]
@@ -11,8 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-26
-closed: null
-close_reason: null
+closed: 2026-12-27
+close_reason: "Merged in PR 408: a PR found risky after a skip goes back to the skipped stage"
+stage: "end"
 ---
 
 ## For you
@@ -38,3 +39,6 @@ Medium: it touches the merge path.
 
 ## Visual change
 No
+
+## Notes
+- 2026-12-26 user: docket-n0r.14 (docket's merge guard) refuses the same case: a risky review skip with no review pass at the head, when review applies, with pull show reason review_skipped. Once both land, add a shared test case covering both gates (docket coordinator's suggestion).

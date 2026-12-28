@@ -19,14 +19,14 @@ Start with `flow` if you don't know which step comes next. For a bug, start with
 
 ## Supported harnesses
 
-| Harness | Builds | Coordinators | Chats |
+| Harness | Legacy builds | Coordinators | Chats |
 | --- | --- | --- | --- |
 | Claude Code | yes | yes | yes |
 | Pi | yes | yes | yes |
 | agy | yes | no | no |
 | Codex | yes | no | no |
 
-Builds follow `HARNESSES` in `model_fallback.py`. Coordinators and chats follow the `--agent` and `--chat-agent` choices of `coordinator-start`. Model names and fallback order live in the factory and `models.md`.
+For new builds, follow the [coordinator guide](skills/dispatch/SKILL.md). Coordinators and chats follow the `--agent` and `--chat-agent` choices of `coordinator-start`.
 
 ## Find a skill
 
@@ -115,7 +115,7 @@ Each link opens the instructions. To see which steps you start yourself, look fo
 
 - [analyze-sessions](skills/analyze-sessions/SKILL.md) Search past agent chats for decisions or recurring problems.
 - [retro](skills/retro/SKILL.md) Review what helped or hindered a session.
-- [lessons](skills/lessons/SKILL.md) Turn a correction into a proposed check and a ticket.
+- [lessons](skills/lessons/SKILL.md) Find what caused a mistake and record the fix.
 - [correct](skills/correct/SKILL.md) Find recurring mistakes in a repo and prevent them in code or tests.
 - [skills-sync](skills/skills-sync/SKILL.md) Review upstream changes and decide what to bring into this set.
 
@@ -140,7 +140,7 @@ Start a fresh session and ask the agent to use `flow` to pick a skill for a task
 2. For a new job, create `skills/<name>/SKILL.md`. Match the front matter `name` to the lowercase, hyphenated directory name. Describe when to use it in one or two sentences. Keep long examples in `references/`.
 3. Add a `[[skill]]` entry with `name`, `job`, `mode`, and `from`. For original work, use `mode = "own"` and `from = []`. Add one linked line under [Find a skill](#find-a-skill).
 4. Try the task with and without the instructions. Check that the agent takes the intended action.
-5. Write instructions as prose by default. Add a script, or a check inside one, only for one of the four reasons in [the script rule](skills/principles/references/build-the-lever.md#the-script-rule): an irreversible action, state shared between agents, strict validation or heavy parsing.
+5. Follow **Build it into the tool** in `~/dev/AGENTS.md` rather than adding workflow scripts or checks. See [the script rule](skills/principles/references/build-the-lever.md#the-script-rule).
 
 For the checks, use Python 3.11 or newer and Docket. Clone each catalog source from its `repo` URL into its `path` and check out its `pin`. Keep these copies read-only. The checker looks up files in those directories, not on GitHub.
 
@@ -181,10 +181,10 @@ Each repo runs two sessions in its Herdr space. `coordinator-start --pair <repo>
 - **Chat** (tab `chat`) is where Ryan talks. It answers from the records: tickets, questions, pull requests and build reports. It files work he asks for in his own words, and passes instructions such as "stop that build" to the coordinator. It never launches, steers or merges.
 - **Coordinator** (tab `coordinator`) runs the loop: it launches builds, reviews reports, publishes, merges PRs once Ryan approves them or docket's project rule allows it, and retires builds. A build's question reaches docket's Questions screen through the coordinator whether or not chat is open.
 
-Either session can be closed and started again without losing work, because instructions and asks live in docket. `coordinator-start <repo> --issue <ticket>` opens a chat about one ticket; it ends when the ticket closes. [The trial](skills/dispatch/trial.md) records what has been checked and what is still unproven.
+Either session can be closed and started again without losing work, because instructions and asks live in docket. `coordinator-start <repo> --issue <ticket>` opens a chat about one ticket; it ends when the ticket closes.
 
 ## Find a build
 
 On a far machine, `coordinator-start --headless --json [--fresh | --resume-from ADDRESS] REPO` (or `--global` instead of `REPO`) returns the live terminal’s address without opening or focusing Herdr.
 
-Start with the ticket ID in [tickets/](tickets/). The coordinator keeps the brief, builder's report, and review in `builds/<ticket-id>/`. Each build is started and finished by commands in [skills/dispatch/scripts/](skills/dispatch/scripts/): `launch.py` writes the brief from [one template](skills/dispatch/brief-template.md) and starts the session, `closeout.py` opens the PR, and after Ryan approves it retires the build, and `sync-main.py` brings the main checkout level after a merge. `coordinator-start <repo>` starts a repo's coordinator, or brings back the session of one whose terminal was closed (`--fresh` starts a new one); docket's window uses the same command. Ticket and question records reach `main` in their own PR at epic close or handoff, not in feature PRs. See [one build with review rounds](builds/sk-fol.1/). [Project specs](docs/specs/) describe the intended behavior across tickets. Older records also live in [briefs](docs/briefs/) and [sessions](docs/sessions/).
+Start with the ticket ID in [tickets/](tickets/). The coordinator keeps the brief, builder's report, and review in `builds/<ticket-id>/`. The [coordinator guide](skills/dispatch/SKILL.md) explains how to start and finish a build. The brief starts with the [builder guide](skills/dispatch/builder.md). `coordinator-start <repo>` starts a repo's coordinator, or brings back the session of one whose terminal was closed (`--fresh` starts a new one); docket's window uses the same command. Ticket and question records reach `main` in their own PR at epic close or handoff, not in feature PRs. See [one build with review rounds](builds/sk-fol.1/). [Project specs](docs/specs/) describe the intended behavior across tickets. Older records also live in [briefs](docs/briefs/) and [sessions](docs/sessions/).

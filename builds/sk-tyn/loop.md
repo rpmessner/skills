@@ -1,0 +1,45 @@
+# Loop: sk-tyn
+
+- Build name: tyn-sendback-read
+- Tickets: sk-tyn
+- Worktree: ~/dev/utils/tyn-sendback-read
+- Branch: fix/sk-tyn-sendback-read
+- Base SHA: 178f10dbea0a016088b58b4fd1da929d0f98ab14
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Model policy: default
+- Stage log: {"at": "2026-12-19T23:58:04Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name tyn-sendback-read --branch fix/sk-tyn-sendback-read", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-19T23:58:04Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name tyn-sendback-read --branch fix/sk-tyn-sendback-read", "foreman": "t2j7"}
+- Design: None: nothing a user sees changes.
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-19T23:58:08Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t373", "foreman": "t2j7"}
+- Reviewed: ~/dev/utils/skills/builds/sk-tyn/report.md at 2026-12-20T00:22:05Z
+- Stage log: {"at": "2026-12-20T00:22:06Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 8bd5d83251a84373986c1eaf8cf43dbcde57c490", "foreman": "t2j7", "head": "8bd5d83251a84373986c1eaf8cf43dbcde57c490"}
+- Stage log: {"at": "2026-12-20T00:22:06Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 8bd5d83251a84373986c1eaf8cf43dbcde57c490", "foreman": "t2j7", "head": "8bd5d83251a84373986c1eaf8cf43dbcde57c490"}
+- Stage log: {"at": "2026-12-20T00:22:11Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/skills/pull/266 at 8bd5d83251a84373986c1eaf8cf43dbcde57c490", "foreman": "t2j7"}
+- Coordinator: t2j7
+- Brief: ~/dev/utils/skills/builds/sk-tyn/brief-r2.md
+- Report: ~/dev/utils/skills/builds/sk-tyn/report-r2.md
+- Fix rounds: 1
+- Round HEAD: 8bd5d83251a84373986c1eaf8cf43dbcde57c490
+- Previous terminal: t373
+- Launch: attempted
+- Terminal: t373
+- Startup: state=live status=working turn=1
+- Stage log: {"at": "2026-12-20T02:59:35Z", "kind": "stage", "from": "merge-approval", "to": "review", "graph": "allowed", "reason": "review sent the work back to build", "evidence": "~/dev/utils/skills/builds/sk-tyn/brief-r2.md", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-20T02:59:35Z", "kind": "stage", "from": "review", "to": "build", "graph": "allowed", "reason": "review sent the work back to build", "evidence": "~/dev/utils/skills/builds/sk-tyn/brief-r2.md", "foreman": "t2j7"}
+- Reviewed: ~/dev/utils/skills/builds/sk-tyn/report-r2.md at 2026-12-20T03:28:47Z
+- Stage log: {"at": "2026-12-20T03:43:54Z", "kind": "check", "check": "gate", "head": "a1260fd1a4d68d81ae401bef34d3df2e5a32f6d9", "result": "fail", "stage": "build", "foreman": "t2j7", "evidence": "builds/sk-tyn/gate-fail-1.log"}
+- Stage log: {"at": "2026-12-20T16:58:02Z", "kind": "check", "check": "gate", "head": "eae652053a9ddf9cadb977db28245c9eae3c1767", "result": "pass", "stage": "build", "foreman": "t2j7", "evidence": "builds/sk-tyn/gates.json"}
+- Stage log: {"at": "2026-12-20T16:58:02Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head eae652053a9ddf9cadb977db28245c9eae3c1767", "foreman": "t2j7", "head": "eae652053a9ddf9cadb977db28245c9eae3c1767"}
+- Stage log: {"at": "2026-12-20T16:58:03Z", "kind": "check", "check": "review", "head": "eae652053a9ddf9cadb977db28245c9eae3c1767", "result": "pass", "stage": "review", "foreman": "t2j7", "evidence": "builds/sk-tyn/pr.md"}
+- Stage log: {"at": "2026-12-20T16:58:03Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head eae652053a9ddf9cadb977db28245c9eae3c1767", "foreman": "t2j7", "head": "eae652053a9ddf9cadb977db28245c9eae3c1767"}
+- Stage log: {"at": "2026-12-20T16:58:06Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/skills/pull/266 at eae652053a9ddf9cadb977db28245c9eae3c1767", "foreman": "t2j7"}
+- Switch coordinator: t4dx
+- Recovery: 2026-12-20 reboot: coordinator moved t2j7 -> t4dx; build terminal t373 still live
+- Stage log: {"at": "2026-12-20T17:23:49Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/266", "foreman": "t4dx"}
+- Stage log: {"at": "2026-12-20T17:23:49Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/266", "foreman": "t4dx"}
+- Stage log: {"at": "2026-12-20T17:23:51Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged in PR #266: go-state reads docket's sent-back record instead of guessing from file times.", "foreman": "t4dx"}
+- Scores: {"first_pass_clean": true, "fix_rounds": 1, "minutes_to_publish": 23.966666666666665, "model_switches": 0}

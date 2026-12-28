@@ -1,4 +1,4 @@
-"""Exercise the declaration CLI with Docket's v1 contract on PATH."""
+"""Exercise the declaration CLI with Docket's v2 contract on PATH."""
 import ast
 from collections import defaultdict
 import json
@@ -11,15 +11,15 @@ import tempfile
 import unittest
 
 SCRIPT = Path(__file__).with_name('docket_contract.py')
-# Docket b590a073 plus the row identities required by ranked slot redemption.
-V1 = '''{
-  "version": 1,
+# The pickup values and launcher field groups checked by this CLI (Docket c2415b87).
+V2 = '''{
+  "version": 2,
   "pickup_values": [
     "build_blocked", "build_error", "building", "granted", "held", "in_review", "map",
     "needs_design", "turn_ended", "unclaimed", "waiting_for_slot", "waiting_for_undo", "waiting_on_you"
   ],
   "launcher_fields": {
-    "ready --go": ["hold", "id", "labels", "pickup", "stale_claim", "status", "title", "why"],
+    "ready --go": ["hold", "id", "labels", "pickup", "stale_claim", "started_by", "status", "title", "why"],
     "capacity": ["granted", "ids", "launching", "next", "remaining", "running", "status", "waiting"],
     "capacity.granted[]": ["admission", "expires", "id", "job", "ticket"],
     "capacity.granted[].admission": ["id", "target", "tip"],
@@ -56,7 +56,7 @@ def fake_docket(root):
                       'print(os.environ["TEST_DOCKET_CONTRACT"])\n')
     docket.chmod(0o755)
     return dict(os.environ, HOME=str(root / 'home'), XDG_CONFIG_HOME=str(root / 'xdg'),
-                PATH=f'{root}{os.pathsep}{os.environ["PATH"]}', TEST_DOCKET_CONTRACT=V1)
+                PATH=f'{root}{os.pathsep}{os.environ["PATH"]}', TEST_DOCKET_CONTRACT=V2)
 
 
 class ContractCLI(unittest.TestCase):
@@ -70,13 +70,13 @@ class ContractCLI(unittest.TestCase):
         self.folder = self.home / '.config/docket/consumer-contract'
         self.declaration = self.folder / 'launcher.json'
         self.xdg = root / 'xdg'
-        self.contract = json.loads(V1)
+        self.contract = json.loads(V2)
 
     def run_cli(self, mode, script=SCRIPT):
         return subprocess.run([sys.executable, script, mode], text=True, capture_output=True,
                               env=dict(self.env, TEST_DOCKET_CONTRACT=json.dumps(self.contract)))
 
-    def test_declare_writes_v1_to_dockets_home_relative_path(self):
+    def test_declare_writes_v2_to_dockets_home_relative_path(self):
         result = self.run_cli('declare')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(self.declaration.is_file(), f'missing {self.declaration}')
@@ -84,7 +84,7 @@ class ContractCLI(unittest.TestCase):
         executable = SCRIPT.with_name('coordinator-start').resolve(strict=True)
         # Docket's LauncherDeclaration: positive integer version, explicit true,
         # absolute existing file which can be canonicalized, no unknown fields.
-        self.assertEqual(declaration, {'version': 1, 'issue_chat': True, 'executable': str(executable)})
+        self.assertEqual(declaration, {'version': 2, 'issue_chat': True, 'executable': str(executable)})
         self.assertIs(type(declaration['version']), int)
         self.assertIs(declaration['issue_chat'], True)
         path = Path(declaration['executable'])
@@ -104,7 +104,7 @@ class ContractCLI(unittest.TestCase):
                 result = self.run_cli('declare', script)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn('issue chat not declared', result.stderr)
-                self.assertEqual(self.declaration.read_text().strip(), '{"version":1,"issue_chat":false}')
+                self.assertEqual(self.declaration.read_text().strip(), '{"version":2,"issue_chat":false}')
 
     def test_check_is_read_only(self):
         result = self.run_cli('check')
@@ -123,7 +123,7 @@ class ContractCLI(unittest.TestCase):
     def test_admission_identity_does_not_cover_grant_or_redemption_identity(self):
         for path in ('capacity.granted[]', 'capacity.launching[]', 'slot redeem.launch', 'slot redeem --self'):
             with self.subTest(path=path):
-                self.contract = json.loads(V1)
+                self.contract = json.loads(V2)
                 self.contract['launcher_fields'][path].remove('id')
                 self.assert_refused(f'{path}: missing field(s): id')
 
@@ -131,9 +131,11 @@ class ContractCLI(unittest.TestCase):
         del self.contract['launcher_fields']['stalled.skipped_builds[]']
         self.assert_refused('stalled.skipped_builds[]: missing field(s): id')
 
-    def test_unknown_version_refuses_declaration(self):
-        self.contract['version'] = 2
-        self.assert_refused('unsupported contract version 2')
+    def test_mismatched_version_refuses_declaration(self):
+        for version in (1, 3):
+            with self.subTest(version=version):
+                self.contract['version'] = version
+                self.assert_refused(f'unsupported contract version {version}')
 
     def assert_refused(self, diagnosis):
         result = self.run_cli('declare')

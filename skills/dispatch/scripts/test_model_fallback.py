@@ -58,6 +58,10 @@ CREDIT_SCREEN = (
 ANTHROPIC_LISTING = {'anthropic/claude-haiku-5-5', 'anthropic/claude-sonnet-5-5', 'anthropic/claude-opus-5-5',
                      'anthropic/claude-fable-5-2', 'openai-codex/gpt-6.2-sol', 'openai-codex/gpt-6.3-astra',
                      'openai-codex/gpt-6-luna'}
+# Every entry of the factory fallback list, as each harness lists it.
+FALLBACK_LISTING = ANTHROPIC_LISTING | {'codex:gpt-6.2-sol', 'agy:gemini-4-carbon-medium',
+                                        'agy:claude-sonnet-5-5-medium', 'google-ai-ultra/gemini-4-carbon',
+                                        'claude:claude-sonnet-5-5'}
 
 
 class ModelFallbackTest(unittest.TestCase):
@@ -381,10 +385,11 @@ class ModelFallbackTest(unittest.TestCase):
 
     def test_house_reads_builder_fallback_complex_and_stuck_rule_from_factory(self):
         house = fb.house()
-        self.assertEqual(house['builder'], 'anthropic/claude-haiku-5-5')
-        self.assertEqual(house['fallback'], ['anthropic/claude-haiku-5-5', 'anthropic/claude-sonnet-5-5',
-                                             'anthropic/claude-opus-5-5', 'openai-codex/gpt-6.2-sol',
-                                             'claude:claude-haiku-5-5', 'claude:claude-sonnet-5-5'])
+        self.assertEqual(house['builder'], 'openai-codex/gpt-6.2-sol')
+        self.assertEqual(house['fallback'], ['codex:gpt-6.2-sol', 'agy:gemini-4-carbon-medium',
+                                             'agy:claude-sonnet-5-5-medium', 'claude:claude-sonnet-5-5',
+                                             'anthropic/claude-haiku-5-5', 'anthropic/claude-sonnet-5-5',
+                                             'google-ai-ultra/gemini-4-carbon'])
         self.assertEqual(house['complex'], 'anthropic/claude-opus-5-5')
         self.assertEqual(house['complex_fallback'], 'openai-codex/gpt-6.3-astra')
         self.assertEqual((house['step_from'], house['step_to'], house['step_at']),
@@ -394,7 +399,7 @@ class ModelFallbackTest(unittest.TestCase):
 
     def test_house_follows_an_edited_builder_and_refuses_a_broken_factory(self):
         worker = self.factory / 'workers/builder/worker.md'
-        worker.write_text(worker.read_text().replace('model: anthropic/claude-haiku-5-5',
+        worker.write_text(worker.read_text().replace('model: openai-codex/gpt-6.2-sol',
                                                      'model: openai-codex/gpt-6.1-sol'))
         self.assertEqual(fb.house()['builder'], 'openai-codex/gpt-6.1-sol')
         manifest = self.factory / 'factory.yaml'
@@ -423,10 +428,9 @@ class ModelFallbackTest(unittest.TestCase):
         self.assertTrue(all(marks[name] == dict(reason=CREDIT_ERROR, until=None) for name in anthropic))
         self.assertNotIn('openai-codex/gpt-6.2-sol', marks)
         self.assertEqual(sorted(fb.limits()), sorted([*anthropic, 'openai-codex/gpt-6-luna']))
-        # A normal launch goes on with Sol; a complex slice with Astra.
-        self.assertEqual(fb.choose('sk-1', ANTHROPIC_LISTING, marks, 'anthropic/claude-haiku-5-5'),
-                         'openai-codex/gpt-6.2-sol')
-        self.assertEqual(fb.choose('sk-1', ANTHROPIC_LISTING, marks, 'anthropic/claude-opus-5-5',
+        # A fresh normal launch goes on with Sol; a complex slice with Astra.
+        self.assertEqual(fb.choose('sk-1', FALLBACK_LISTING, marks, None), 'codex:gpt-6.2-sol')
+        self.assertEqual(fb.choose('sk-1', FALLBACK_LISTING, marks, 'anthropic/claude-opus-5-5',
                                    prefer=fb.house()['complex_fallback']), 'openai-codex/gpt-6.3-astra')
         # The owner tops up: one reset clears the provider's credit marks, not other limits.
         marks = fb.update('anthropic/claude-haiku-5-5')
@@ -498,8 +502,37 @@ class ModelFallbackTest(unittest.TestCase):
 
     def test_complex_fallback_unavailable_uses_the_fallback_list(self):
         marks = {'anthropic/claude-opus-5-5': {}, 'openai-codex/gpt-6.3-astra': {}}
-        self.assertEqual(fb.choose('sk-1', ANTHROPIC_LISTING, marks, 'anthropic/claude-opus-5-5',
-                                   prefer='openai-codex/gpt-6.3-astra'), 'openai-codex/gpt-6.2-sol')
+        self.assertEqual(fb.choose('sk-1', FALLBACK_LISTING, marks, 'anthropic/claude-opus-5-5',
+                                   prefer='openai-codex/gpt-6.3-astra'), 'codex:gpt-6.2-sol')
+
+    def test_limit_walk_visits_each_fallback_entry_across_harnesses_in_order(self):
+        # Each entry is limited in turn; the next launch must take the next entry of the factory list.
+        expected = ['codex:gpt-6.2-sol', 'agy:gemini-4-carbon-medium', 'agy:claude-sonnet-5-5-medium',
+                    'claude:claude-sonnet-5-5', 'anthropic/claude-haiku-5-5', 'anthropic/claude-sonnet-5-5',
+                    'google-ai-ultra/gemini-4-carbon']
+        self.assertEqual(fb.order(), expected)
+        marks = {}
+        with patch.object(fb, 'pi_catalog', return_value=FALLBACK_LISTING):
+            picked = []
+            for _ in expected:
+                entry = fb.choose('sk-1', FALLBACK_LISTING, marks, picked[-1] if picked else None)
+                picked.append(entry)
+                marks = fb.update(entry, 'Error: 429 Too Many Requests')
+            self.assertEqual(picked, expected)
+            with self.assertRaisesRegex(ValueError, 'no unlimited fallback'):
+                fb.choose('sk-1', FALLBACK_LISTING, marks, picked[-1])
+
+    def test_catalog_lists_each_fallback_entry_under_its_own_harness(self):
+        pi = {'google-ai-ultra/gemini-4-carbon', 'anthropic/claude-haiku-5-5', 'anthropic/claude-sonnet-5-5'}
+        agy = {'agy:gemini-4-carbon-medium', 'agy:claude-sonnet-5-5-medium'}
+        with patch.object(fb, 'pi_catalog', return_value=pi), patch.object(fb, 'agy_catalog', return_value=agy), \
+                patch.object(fb, 'codex_models', return_value={'gpt-6.2-sol'}), \
+                patch.object(fb.shutil, 'which', return_value='/usr/bin/claude'):
+            everything = fb.catalog(['pi', 'agy', 'claude', 'codex'])
+            self.assertEqual(fb.catalog(['codex']), {'codex:gpt-6.2-sol'})
+            self.assertEqual(fb.catalog(['agy']), agy)
+            self.assertEqual(fb.catalog(['pi']), pi)
+        self.assertTrue(set(fb.order()) <= everything)
 
     def test_house_refuses_factory_without_x_house_models_block(self):
         manifest = self.factory / 'factory.yaml'
@@ -513,6 +546,25 @@ class ModelFallbackTest(unittest.TestCase):
                          'anthropic/claude-fable-5-2')
         with self.assertRaisesRegex(ValueError, 'no fable model'):
             fb.newest_fable(['anthropic/claude-sonnet-5-5'])
+
+
+class ShowModelsTest(unittest.TestCase):
+    def test_model_show_prints_the_factory_fallback_in_order(self):
+        import contextlib
+        import io
+        import launch
+        out = io.StringIO()
+        with patch.object(launch, 'output', return_value='{"terminals": []}'), contextlib.redirect_stdout(out):
+            launch.show_models()
+        lines = out.getvalue().splitlines()
+        self.assertEqual(lines[0], 'Default: openai-codex/gpt-6.2-sol')
+        fallback = next(line for line in lines if line.startswith('Fallback: '))
+        self.assertEqual(fallback, 'Fallback: ' + ', '.join(fb.order()))
+        self.assertEqual(fb.order(), ['codex:gpt-6.2-sol', 'agy:gemini-4-carbon-medium',
+                                      'agy:claude-sonnet-5-5-medium', 'claude:claude-sonnet-5-5',
+                                      'anthropic/claude-haiku-5-5', 'anthropic/claude-sonnet-5-5',
+                                      'google-ai-ultra/gemini-4-carbon'])
+        self.assertFalse(any('claude-opus' in line for line in lines if line.startswith('Fallback: ')))
 
 
 if __name__ == '__main__':

@@ -1,0 +1,22 @@
+# Loop: sk-xr6.43
+
+- Build name: sk-xr6.43-main-test-names
+- Tickets: sk-xr6.43
+- Worktree: ~/dev/utils/xr6-43-main-test-names
+- Branch: fix/sk-xr6.43-main-test-names
+- Base SHA: 8e4db316647754b20b5470f5e9e7a2336ffd5836
+- Coordinator: t5c8
+- Author: coordinator
+- Design: None: nothing a user sees changes.
+- Stage log: {"at": "2026-12-21T15:32:55Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name sk-xr6.43-main-test-names --branch fix/sk-xr6.43-main-test-names", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-21T15:32:55Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name sk-xr6.43-main-test-names --branch fix/sk-xr6.43-main-test-names", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-21T15:32:55Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "the coordinator builds its own change", "evidence": "--self worktree sk-xr6.43-main-test-names", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-21T15:42:43Z", "kind": "check", "check": "gate", "head": "1cfeda299128d495f9722625cecd1f1da6c5e97e", "result": "pass", "stage": "build", "foreman": "t5c8", "evidence": "builds/sk-xr6.43/gates.json"}
+- Stage log: {"at": "2026-12-21T15:42:44Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 1cfeda299128d495f9722625cecd1f1da6c5e97e", "foreman": "t5c8", "head": "1cfeda299128d495f9722625cecd1f1da6c5e97e"}
+- Stage log: {"at": "2026-12-21T15:42:44Z", "kind": "check", "check": "review", "head": "1cfeda299128d495f9722625cecd1f1da6c5e97e", "result": "pass", "stage": "review", "foreman": "t5c8", "evidence": "builds/sk-xr6.43/pr.md"}
+- Stage log: {"at": "2026-12-21T15:42:44Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 1cfeda299128d495f9722625cecd1f1da6c5e97e", "foreman": "t5c8", "head": "1cfeda299128d495f9722625cecd1f1da6c5e97e"}
+- Stage log: {"at": "2026-12-21T15:42:49Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/skills/pull/287 at 1cfeda299128d495f9722625cecd1f1da6c5e97e", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-21T15:44:34Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/skills/pull/287 at 1cfeda299128d495f9722625cecd1f1da6c5e97e", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-21T15:45:05Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/287", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-21T15:45:13Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged in PR 287 at 1cfeda2: the two after-pick closeout tests pass on main; all five gates passed at the published head.", "foreman": "t5c8"}
+- Scores: {"first_pass_clean": true, "fix_rounds": null, "minutes_to_publish": 9.816666666666666, "model_switches": 0}

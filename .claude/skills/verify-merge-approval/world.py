@@ -29,11 +29,15 @@ OWNER_REPO, NUMBER = 'o/r', '7'
 URL = f'https://github.com/{OWNER_REPO}/pull/{NUMBER}'
 BASE, BRANCH, TICKET = 'main', 'feat/t-1-change', 't-1'
 AT = '2026-12-19T10:00:00.123456789Z'
+STAGE_LOG = '- Stage log: '  # loop_record.STAGE_LOG_PREFIX
+SKIP_REASON = 'skipped by settings'  # loop_record's SKIP_REASON
 BLOCKERS = ['t-2', 'other-1.3']
 GREEN = [{'status': 'COMPLETED', 'conclusion': 'SUCCESS'}, {'state': 'SUCCESS'}]
 RED = [{'status': 'COMPLETED', 'conclusion': 'SUCCESS'}, {'status': 'IN_PROGRESS', 'conclusion': ''}]
 GATES_OK = [{'command': 'python3 scripts/check.py', 'exit': 0, 'time': '1s'}]
 TYPED_REASONS = ('type_personal', 'type_prototyping')
+SETTINGS = 'settings_allowed'  # docket-n0r.3: a followed project's settings allow the head
+PERMITS = (*TYPED_REASONS, SETTINGS)  # docket's answers for A that replace missing or stale
 MAINS = ('f' * 40, '6' * 40, '7' * 40)  # main's SHA over time; a gates.json receipt names the one it ran against
 NAME_MAIN = {MAINS[0]: 'main 1', MAINS[1]: 'main 2', MAINS[2]: 'main 3'}
 
@@ -44,12 +48,14 @@ class Unmodelled(Exception):
 
 class Start(tuple):
     """Live head, state, base, receipts, green heads, gated tip, records-only heads, whether B
-    can carry A on BASE, the checkout policy, blocker state, typed permission for A (if any), and
-    whether main has already moved past the SHA the gates.json receipt ran against.
-    Commit facts never change on push."""
+    can carry A on BASE, the checkout policy, blocker state, typed or settings permission for A (if any),
+    whether main has already moved past the SHA the gates.json receipt ran against, and whether the
+    build's loop.md records a saved rule copy, and whether loop.md records a risky review skip (None for
+    no skip; False or True for docket's answer at the start: review does not apply or does). Commit facts
+    never change on push."""
     __slots__ = ()
-    live, open, base, receipts, green, gates, records, clean_merge, policy, blockers, typed, main_moved = (
-        property(lambda s, i=i: s[i]) for i in range(12))
+    (live, open, base, receipts, green, gates, records, clean_merge, policy, blockers, typed, main_moved,
+     rule_copy, skip) = (property(lambda s, i=i: s[i]) for i in range(14))
 
     def words(self):
         def names(heads):
@@ -58,7 +64,9 @@ class Start(tuple):
                 f"owner approved: {names(self.receipts)}; checks pass on: {names(self.green)}; "
                 f"gates.json: {'passing at ' + NAME[self.gates] if self.gates else 'absent'}; "
                 f"records only: {names(self.records)}; B can carry A: {self.clean_merge}; "
-                f"{self.policy} checkout; blockers: {self.blockers}; A's typed rule: {self.typed or 'none'}")
+                f"{self.policy} checkout; blockers: {self.blockers}; A's typed rule: {self.typed or 'none'}; "
+                f"rule copy: {'saved' if self.rule_copy else 'none'}; "
+                f"risky review skip: {'none' if self.skip is None else 'recorded, review ' + ('applies' if self.skip else 'does not apply')}")
 
 
 def starts():
@@ -68,15 +76,35 @@ def starts():
               (A, subsets[2], False, 'unrecorded', 'none'), (B, empty, True, 'open', 'none'),
               (B, empty, True, 'recorded', 'unreadable')]
     ordinary = [Start((head, is_open, base, receipts, green, gates, records, clean_merge, policy, blockers, None,
-                       main_moved))
+                       main_moved, False, None))
                 for is_open in (True, False) for base in (BASE, 'release')
                 for receipts in subsets for green in subsets for gates in (None, A, B)
                 for main_moved in (False, True) if gates or not main_moved
                 for head, records, clean_merge, policy, blockers in shapes]
+    # Docket answers settings_allowed only for a build with its own rule copy (decision 38); close-out
+    # still refuses it when loop.md records none, so both are tried.
     typed = [Start((head, True, BASE, empty, frozenset(HEADS), gate, empty, False, 'recorded', blockers, reason,
-                    False))
-             for reason in TYPED_REASONS for head in HEADS for gate in (A, B) for blockers in ('none', 'open')]
+                    False, copy, None))
+             for reason in PERMITS for head in HEADS for gate in (A, B) for blockers in ('none', 'open')
+             for copy in ((False, True) if reason == SETTINGS else (False,))]
     return ordinary + typed
+
+
+def skip_starts():
+    """A build whose loop.md records a risky review skip, for approved <ticket> only. The pull is open into
+    BASE with no blockers; receipts, checks and gates vary, so the states stay bounded."""
+    subsets = [frozenset(s) for s in ((), (A,), (B,), HEADS)]
+    return [Start((head, True, BASE, receipts, green, gates, frozenset(), False, 'open', 'none', None, False,
+                   False, skip))
+            for head in HEADS for receipts in subsets for green in subsets for gates in (None, A, B)
+            for skip in (False, True)]
+
+
+def skip_line():
+    """The stage log line loop_record.record_event writes for a risky review skip."""
+    return STAGE_LOG + json.dumps(dict(at=AT, kind='event', event='skipped', stage=None, foreman='t9',
+                                       skipped='review', setting='review', value='risky',
+                                       reason=SKIP_REASON, evidence=f'docket repo rules {TICKET}'))
 
 
 class World:
@@ -86,7 +114,8 @@ class World:
         self.live, self.open, self.base = start.live, start.open, start.base
         self.receipts, self.green, self.records = set(start.receipts), set(start.green), start.records
         self.clean_merge, self.policy, self.blockers = start.clean_merge, start.policy, start.blockers
-        self.typed = start.typed
+        self.typed, self.rule_copy = start.typed, start.rule_copy
+        self.allowed_by = {}  # head -> the allowing reasons docket gave for it
         self.was_allowed = set()
         self.gates = None
         self.merged = None
@@ -96,6 +125,8 @@ class World:
         # Facts that were true at some moment. A pin is judged against these.
         self.was_green, self.was_gated, self.was_head = set(), set(), set()
         self.docket_answer = self.gates_text = self.view_edit = None
+        # A risky review skip: whether docket says review applies to the pull now, and what the last read said.
+        self.skip, self.risky, self.risky_seen = start.skip, bool(start.skip), None
         self.main_index = 0
         self.main = MAINS[0]
         self.set_gates(start.gates)  # a receipt records the base it ran against: MAINS[0] here
@@ -152,6 +183,11 @@ class World:
         if self.merged is None:
             acts.append((f"the pull request is {'closed' if self.open else 'reopened'}",
                          lambda: setattr(self, 'open', not self.open)))
+        if self.skip is not None:
+            if self.risky:
+                acts.append(('docket finds the pull request not risky', lambda: setattr(self, 'risky', False)))
+            else:
+                acts.append(('docket finds the pull request risky', lambda: setattr(self, 'risky', True)))
         if self.blockers == 'unreadable':
             acts.append(('a foreign blocker becomes readable (open)', lambda: setattr(self, 'blockers', 'open')))
         if self.blockers == 'open':
@@ -188,6 +224,14 @@ class World:
         say(f'head {NAME[self.live]}, {self.state()}')
         return [dict(state=self.state(), url=URL, headRefName=BRANCH, baseRefName=self.base,
                      headRefOid=self.live, baseRefOid='f' * 40, isCrossRepository=False)]
+
+    def rules_at_pull(self):
+        say = self.read('docket repo rules --pull')
+        self.risky_seen = self.risky
+        say(f"review {'applies' if self.risky else 'does not apply'} to the pull request")
+        answer = dict(stages=[dict(stage='review', applies=self.risky,
+                                   why=dict(setting='review', value='risky', risks=[]))])
+        return json.dumps(dict(version=1, ticket=TICKET, pull=URL, answer=answer)).encode()
 
     def pr_view(self):
         say = self.read('gh pr view')
@@ -226,12 +270,12 @@ class World:
         if reason in ('missing', 'stale', 'unrecorded') and base == BASE and head in self.records:
             reason = 'records_only' if green else 'checks_pending'
         say(f'head {NAME[head]}, {reason} before blocker check')
-        if reason in ('owner_approved', 'approval_carried', *TYPED_REASONS):
+        if reason in ('owner_approved', 'approval_carried', *PERMITS):
             say = self.read('docket pull show (blockers)')
             reason = {'open': 'blocked', 'unreadable': 'unavailable'}.get(self.blockers, reason)
             say(reason)
         owner = reason in ('owner_approved', 'approval_carried')
-        record = dict(version=1, pull=URL, head=head, approved=owner or reason in ('records_only', *TYPED_REASONS),
+        record = dict(version=1, pull=URL, head=head, approved=owner or reason in ('records_only', *PERMITS),
                       approved_at=AT if owner else None, reason=reason)
         if reason == 'approval_carried':
             record['approved_head'] = A
@@ -239,6 +283,7 @@ class World:
             record['blockers'] = BLOCKERS
         if record['approved']:
             self.was_allowed.add(head)
+            self.allowed_by.setdefault(head, set()).add(reason)
         encoded = json.dumps(record).encode()
         if reason == 'unavailable':
             raise subprocess.CalledProcessError(1, 'docket', output=encoded)
@@ -258,6 +303,8 @@ class World:
             return str(self.folder / 'builds' / TICKET / 'loop.md').encode()
         if args[:3] == ['docket', 'pull', 'checkout']:
             return json.dumps(dict(checkout=str(self.folder), reason='tracked')).encode()
+        if args[:4] == ['docket', 'repo', 'rules', TICKET] and args[4:] == ['--pull', URL, '--json']:
+            return self.rules_at_pull()
         if args[:3] == ['docket', 'pull', 'show'] and args[3:] == [URL, '--json']:
             return self.pull_show()
         if args[:3] == ['gh', 'repo', 'view']:
@@ -277,6 +324,40 @@ class World:
         raise Unmodelled(' '.join(args))
 
 
+class QueueWorld(World):
+    FIRST_URL = f'https://github.com/{OWNER_REPO}/pull/1'
+    TREE = 'e' * 40
+
+    def __init__(self, folder, prefix, pending, moved):
+        super().__init__(Start((B if pending == 'pushed' else A, True, BASE,
+                                frozenset(HEADS) if pending != 'revoked' else frozenset(),
+                                frozenset(HEADS), A, frozenset(), False, 'open', 'none', None,
+                                False, False, None)), folder)
+        self.prefix, self.pending, self.moved = prefix, pending, moved
+        self.trace += [f'first merge: {prefix}; pending approval: {pending}; late base move: {moved}']
+
+    def call(self, args):
+        args = list(args)
+        if args[:3] == ['gh', 'pr', 'view'] and args[3] == '1':
+            view = dict(state='MERGED', baseRefName=BASE, headRefName='feat/first', headRefOid=B,
+                        mergeCommit=dict(oid=MAINS[2] if self.prefix == 'other merge' else MAINS[1]))
+            return json.dumps(view).encode()
+        if args[:2] == ['git', 'rev-list']:
+            parent = MAINS[2] if self.prefix == 'wrong parent' else MAINS[0]
+            return ' '.join([MAINS[1], parent, B]).encode()
+        if args[:2] == ['git', 'rev-parse'] and args[-1] == f'{MAINS[1]}^{{tree}}':
+            return (A if self.prefix == 'wrong tree' else self.TREE).encode()
+        return super().call(args)
+
+    def pull_show(self):
+        answer = super().pull_show()
+        if self.pending == 'reapproved':
+            record = json.loads(answer)
+            record['approved_at'] = '2026-12-19T10:00:00.123456788Z'
+            return json.dumps(record).encode()
+        return answer
+
+
 class Patched:
     """Route subprocess to the current world while a guard runs. The model owns no disk: fsync is a no-op,
     because the loop record is written thousands of times and a real fsync on a busy disk (TMPDIR=/var/tmp
@@ -286,7 +367,8 @@ class Patched:
     def __enter__(self):
         self.saved = subprocess.check_output, subprocess.run, os.fsync
         os.fsync = lambda fd: None
-        subprocess.check_output = lambda args, **kw: Patched.world.call(args)
+        subprocess.check_output = lambda args, **kw: (
+            Patched.world.call(args).decode() if kw.get('text') else Patched.world.call(args))
         subprocess.run = lambda args, **kw: subprocess.CompletedProcess(
             args, 0, Patched.world.call(args).decode() if kw.get('text') else Patched.world.call(args), '')
         return self
@@ -323,6 +405,7 @@ def load_closeout(scripts=SCRIPTS, edit=None):
         world.fetched = world.main
         say(f'main is {NAME_MAIN[world.main]}')
         a.target, a.branch, a.tickets, a.scope = world.main, BRANCH, [TICKET], None
+        a.rule_copy = world.rule_copy  # read_build reads loop.md's `- Rule copy: saved|existing` line
         a.pr = Path('builds') / TICKET / 'pr.md'
     real_gate_record = module.gate_record
 

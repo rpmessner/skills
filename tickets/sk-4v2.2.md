@@ -2,7 +2,7 @@
 id: sk-4v2.2
 title: "Keep check results and failure logs out of git"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: sk-4v2
 blocked_by: ["sk-4v2.1"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-25
-closed: null
-close_reason: null
-stage: "merge-approval"
+closed: 2026-12-26
+close_reason: "Merged in PR 398: check results and failure logs stay out of git"
+stage: "end"
 ---
 
 ## For you

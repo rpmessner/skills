@@ -7,10 +7,29 @@
 - Base SHA: a11e6c2abd20ede26b9fb51e6b3e1d810fb9b04d
 - Coordinator: t2j7
 - Harness: pi
-- Model: anthropic/claude-haiku-5-5
+- Model: openai-codex/gpt-6.2-sol
 - Brief: ~/dev/utils/skills/builds/sk-2vn/brief.md
 - Report: ~/dev/utils/skills/builds/sk-2vn/report.md
 - Fix rounds: 0
 - Model policy: default
 - Stage log: {"at": "2026-12-19T18:21:36Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name 2vn-queue-records --branch fix/sk-2vn-queue-records", "foreman": "t2j7"}
 - Stage log: {"at": "2026-12-19T18:21:36Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name 2vn-queue-records --branch fix/sk-2vn-queue-records", "foreman": "t2j7"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t357
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-19T23:08:33Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t357", "foreman": "t2j7"}
+- Switch coordinator: t4dx
+- Recovery: 2026-12-20 reboot: coordinator moved t2j7 -> t4dx; build terminal t357 still live
+- Stage log: {"at": "2026-12-20T19:53:40Z", "kind": "check", "check": "gate", "head": "36ec7c70567ea6c69e43a630196af768469e15ba", "result": "pass", "stage": "build", "foreman": "t4kn", "evidence": "builds/sk-2vn/gates.json"}
+- Reviewed: ~/dev/utils/skills/builds/sk-2vn/report.md at 2026-12-20T19:54:23Z
+- Stage log: {"at": "2026-12-20T20:27:40Z", "kind": "check", "check": "gate", "head": "76a633e2061e50168f52b2916edf39ad4d808550", "result": "pass", "stage": "build", "foreman": "t4dx", "evidence": "builds/sk-2vn/gates.json"}
+- Stage log: {"at": "2026-12-20T20:27:40Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 76a633e2061e50168f52b2916edf39ad4d808550", "foreman": "t4dx", "head": "76a633e2061e50168f52b2916edf39ad4d808550"}
+- Stage log: {"at": "2026-12-20T20:27:40Z", "kind": "check", "check": "review", "head": "76a633e2061e50168f52b2916edf39ad4d808550", "result": "pass", "stage": "review", "foreman": "t4dx", "evidence": "builds/sk-2vn/pr.md"}
+- Stage log: {"at": "2026-12-20T20:27:40Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 76a633e2061e50168f52b2916edf39ad4d808550", "foreman": "t4dx", "head": "76a633e2061e50168f52b2916edf39ad4d808550"}
+- Stage log: {"at": "2026-12-20T20:27:46Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/skills/pull/276 at 76a633e2061e50168f52b2916edf39ad4d808550", "foreman": "t4dx"}
+- Stage log: {"at": "2026-12-20T20:29:56Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/276", "foreman": "t4dx"}
+- Stage log: {"at": "2026-12-20T20:29:56Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/276", "foreman": "t4dx"}
+- Stage log: {"at": "2026-12-20T20:29:58Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged in PR #276: queue and hand-over skip a records-only PR with its approved --pull path instead of aborting the queue.", "foreman": "t4dx"}
+- Scores: {"first_pass_clean": true, "fix_rounds": 0, "minutes_to_publish": 1279.1166666666666, "model_switches": 0}

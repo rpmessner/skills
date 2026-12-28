@@ -1,0 +1,33 @@
+# Loop: sk-xr6.28
+
+- Build name: xr6-28-gate-terminal
+- Tickets: sk-xr6.28
+- Worktree: ~/dev/utils/xr6-28-gate-terminal
+- Branch: fix/sk-xr6.28-gate-terminal
+- Base SHA: 82c2f470fbc7cfda7088d7bba3d2c1c4e6a0656b
+- Coordinator: t2j7
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Brief: ~/dev/utils/skills/builds/sk-xr6.28/brief.md
+- Report: ~/dev/utils/skills/builds/sk-xr6.28/report.md
+- Fix rounds: 0
+- Model policy: default
+- Stage log: {"at": "2026-12-20T05:56:25Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name xr6-28-gate-terminal --branch fix/sk-xr6.28-gate-terminal", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-20T05:56:25Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name xr6-28-gate-terminal --branch fix/sk-xr6.28-gate-terminal", "foreman": "t2j7"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t43k
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-20T05:56:31Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t43k", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-20T06:09:48Z", "kind": "check", "check": "gate", "head": "5144d3d78f753bb050eebbff6d044b6b5ff37277", "result": "pass", "stage": "build", "foreman": "t43t", "evidence": "builds/sk-xr6.28/gates.json"}
+- Reviewed: ~/dev/utils/skills/builds/sk-xr6.28/report.md at 2026-12-20T16:03:34Z
+- Stage log: {"at": "2026-12-20T16:18:48Z", "kind": "check", "check": "gate", "head": "76d81926d5933b1cfa23bcd4c5b1adfecc47c31f", "result": "pass", "stage": "build", "foreman": "t2j7", "evidence": "builds/sk-xr6.28/gates.json"}
+- Stage log: {"at": "2026-12-20T16:18:48Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 76d81926d5933b1cfa23bcd4c5b1adfecc47c31f", "foreman": "t2j7", "head": "76d81926d5933b1cfa23bcd4c5b1adfecc47c31f"}
+- Stage log: {"at": "2026-12-20T16:18:49Z", "kind": "check", "check": "review", "head": "76d81926d5933b1cfa23bcd4c5b1adfecc47c31f", "result": "pass", "stage": "review", "foreman": "t2j7", "evidence": "builds/sk-xr6.28/pr.md"}
+- Stage log: {"at": "2026-12-20T16:18:49Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 76d81926d5933b1cfa23bcd4c5b1adfecc47c31f", "foreman": "t2j7", "head": "76d81926d5933b1cfa23bcd4c5b1adfecc47c31f"}
+- Stage log: {"at": "2026-12-20T16:18:54Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/skills/pull/271 at 76d81926d5933b1cfa23bcd4c5b1adfecc47c31f", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-20T16:22:50Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/271", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-20T16:22:50Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/271", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-20T16:22:54Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged in PR #271: builder rules run the recorded gates in their own terminal; drill 1/3 to 3/3.", "foreman": "t2j7"}
+- Scores: {"first_pass_clean": true, "fix_rounds": 0, "minutes_to_publish": 622.3, "model_switches": 0}

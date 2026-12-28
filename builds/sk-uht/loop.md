@@ -1,0 +1,35 @@
+# Loop: sk-uht
+
+- Build name: uht-approval-gates
+- Tickets: sk-uht
+- Worktree: ~/dev/utils/uht-approval-gates
+- Branch: feat/sk-uht-approval-gates
+- Base SHA: 94d3a91142c8f7700378eef888db4a35d3029191
+- Coordinator: t2j7
+- Harness: pi
+- Model: anthropic/claude-haiku-5-5
+- Brief: ~/dev/utils/skills/builds/sk-uht/brief.md
+- Report: ~/dev/utils/skills/builds/sk-uht/report.md
+- Fix rounds: 0
+- Model policy: default
+- Stage log: {"at": "2026-12-19T20:55:15Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name uht-approval-gates --branch feat/sk-uht-approval-gates", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-19T20:55:15Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name uht-approval-gates --branch feat/sk-uht-approval-gates", "foreman": "t2j7"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t30x
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-19T20:55:18Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on anthropic/claude-haiku-5-5", "evidence": "terminal t30x", "foreman": "t2j7"}
+- Usage limit: sk-uht t30x anthropic/claude-haiku-5-5: Error: 400 {"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits."},"request_id":"req_011CiBnF5AEFx5ZKJ4Hgv1Pj"}
+- Fallback attempt: t30x turn 1
+- Fallback: sk-uht t30x anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: Error: 400 {"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits."},"request_id":"req_011CiBnF5AEFx5ZKJ4Hgv1Pj"}
+- Fallback model: openai-codex/gpt-6.2-sol
+- Stage log: {"at": "2026-12-19T21:18:22Z", "kind": "event", "event": "fallback", "stage": "build", "reason": "provider usage limit", "evidence": "t30x anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: Error: 400 {\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits.\"},\"request_id\":\"req_011CiBnF5AEFx5ZKJ4Hgv1Pj\"}", "foreman": "t2j7"}
+- Reviewed: ~/dev/utils/skills/builds/sk-uht/report.md at 2026-12-19T21:42:53Z
+- Stage log: {"at": "2026-12-19T22:07:03Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head f8e9372c5261238a5f1c942c5369a86a63bfeb93", "foreman": "t2j7", "head": "f8e9372c5261238a5f1c942c5369a86a63bfeb93"}
+- Stage log: {"at": "2026-12-19T22:07:03Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head f8e9372c5261238a5f1c942c5369a86a63bfeb93", "foreman": "t2j7", "head": "f8e9372c5261238a5f1c942c5369a86a63bfeb93"}
+- Stage log: {"at": "2026-12-19T22:07:09Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/skills/pull/244 at f8e9372c5261238a5f1c942c5369a86a63bfeb93", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-20T01:31:42Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/244", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-20T01:31:42Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/244", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-20T01:31:44Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged in PR #244", "foreman": "t2j7"}

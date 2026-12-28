@@ -1,0 +1,33 @@
+# Loop: sk-gmv.2
+
+- Build name: sk-gmv.2-dispatch-audit
+- Tickets: sk-gmv.2
+- Worktree: ~/dev/utils/skills-worktrees/sk-gmv.2-dispatch-audit
+- Branch: research/sk-gmv.2-dispatch-audit
+- Base SHA: 576e02359d4366f193b2035b46db683c465afcb3
+- Coordinator: t5c8
+- Harness: claude
+- Model: claude-sonnet-5-5
+- Brief: ~/dev/utils/skills/builds/sk-gmv.2/brief.md
+- Report: ~/dev/utils/skills/builds/sk-gmv.2/report.md
+- Fix rounds: 0
+- Stage log: {"at": "2026-12-24T22:36:53Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name sk-gmv.2-dispatch-audit --branch research/sk-gmv.2-dispatch-audit", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-24T22:36:54Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name sk-gmv.2-dispatch-audit --branch research/sk-gmv.2-dispatch-audit", "foreman": "t5c8"}
+- Runner: {"at": "2026-12-24T22:37:00Z", "kind": "watch", "agree": true, "coordinator_to": "select", "entry_at": "2026-12-24T22:36:53Z", "factory_digest": "f409a4d522b73b5b6070636e87b62b3bc635e8133f1e15f7818f746030c17651", "facts": ["stage log index 0", "input go_ready", "state waiting", "clear true", "visible false (current ticket; past labels not recoverable)", "selection launch recorded true", "historical Go, claim and capacity not independently recoverable", "compiled digest currently matches true"], "from": "start", "runner_to": "select", "runner_version": "0.1.0"}
+- Runner: {"at": "2026-12-24T22:37:00Z", "kind": "watch", "agree": true, "coordinator_to": "prepare", "entry_at": "2026-12-24T22:36:54Z", "factory_digest": "f409a4d522b73b5b6070636e87b62b3bc635e8133f1e15f7818f746030c17651", "facts": ["stage log index 1", "input go_ready", "state waiting", "clear true", "visible false (current ticket; past labels not recoverable)", "selection launch recorded true", "historical Go, claim and capacity not independently recoverable", "compiled digest currently matches true"], "from": "select", "runner_to": "prepare", "runner_version": "0.1.0"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t7z4
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-24T22:37:33Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "claude build started on claude-sonnet-5-5", "evidence": "terminal t7z4", "foreman": "t5c8"}
+- Runner: {"at": "2026-12-24T22:38:00Z", "kind": "watch", "agree": true, "coordinator_to": "build", "entry_at": "2026-12-24T22:37:33Z", "factory_digest": "f409a4d522b73b5b6070636e87b62b3bc635e8133f1e15f7818f746030c17651", "facts": ["stage log index 2", "input started", "state launching", "clear true", "visible false (current ticket; past labels not recoverable)", "start recorded; historical brief and design pick not independently recoverable"], "from": "prepare", "runner_to": "build", "runner_version": "0.1.0"}
+- Stage log: {"at": "2026-12-24T22:50:46Z", "kind": "check", "check": "gate", "head": "576e02359d4366f193b2035b46db683c465afcb3", "result": "pass", "stage": "build", "foreman": "t7z7", "evidence": "builds/sk-gmv.2/gates.json"}
+- Stage log: {"at": "2026-12-24T22:50:56Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD 576e02359d4366f193b2035b46db683c465afcb3", "foreman": "t5c8", "head": "576e02359d4366f193b2035b46db683c465afcb3"}
+- Runner: {"at": "2026-12-24T22:51:07Z", "kind": "watch", "agree": true, "coordinator_to": "review", "entry_at": "2026-12-24T22:50:56Z", "factory_digest": "f409a4d522b73b5b6070636e87b62b3bc635e8133f1e15f7818f746030c17651", "facts": ["stage log index 3", "input reported", "state building", "clear true", "visible false (current ticket; past labels not recoverable)", "input inferred from coordinator destination", "reported input implied by review entry; historical report not linked"], "from": "build", "runner_to": "review", "runner_version": "0.1.0"}
+- Scores: {"first_pass_clean": null, "fix_rounds": 0, "minutes_to_publish": null, "model_switches": 0}
+- Stage log: {"at": "2026-12-24T22:57:30Z", "kind": "stage", "from": "review", "to": "close-out", "graph": "allowed", "reason": "owner accepted the research results", "evidence": "sk-q-4f226c0425712e7a", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-24T22:57:30Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "owner accepted the research results", "evidence": "sk-q-4f226c0425712e7a", "foreman": "t5c8"}
+- Runner: {"at": "2026-12-24T22:58:12Z", "kind": "watch", "agree": true, "coordinator_to": "close-out", "entry_at": "2026-12-24T22:57:30Z", "factory_digest": "f409a4d522b73b5b6070636e87b62b3bc635e8133f1e15f7818f746030c17651", "facts": ["stage log index 4", "input research_accepted", "state reviewing", "clear true", "visible false (current ticket; past labels not recoverable)", "research acceptance recorded: sk-q-4f226c0425712e7a"], "from": "review", "runner_to": "close-out", "runner_version": "0.1.0"}
+- Runner: {"at": "2026-12-24T22:58:12Z", "kind": "watch", "agree": true, "coordinator_to": "end", "entry_at": "2026-12-24T22:57:30Z", "factory_digest": "f409a4d522b73b5b6070636e87b62b3bc635e8133f1e15f7818f746030c17651", "facts": ["stage log index 5", "input retired", "state closing", "clear true", "visible false (current ticket; past labels not recoverable)", "input inferred from coordinator destination", "outcome recorded by coordinator"], "from": "close-out", "runner_to": "end", "runner_version": "0.1.0"}

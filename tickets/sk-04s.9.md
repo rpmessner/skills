@@ -2,7 +2,7 @@
 id: sk-04s.9
 title: "Projects can skip the trial and design stages by settings"
 type: task
-status: open
+status: closed
 priority: 2
 parent: sk-04s
 blocked_by: ["sk-04s.3"]
@@ -11,8 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-26
-closed: null
-close_reason: null
+closed: 2026-12-27
+close_reason: "Merged in PR 407: projects can skip the trial and design stages by settings"
+stage: "end"
 ---
 
 ## For you
@@ -38,3 +39,6 @@ Medium: factory edges, foreman's model and mutants.
 
 ## Visual change
 No
+
+## Notes
+- 2026-12-27 user: Foreman notes for the merge notice to t807 (from report-r3): Runner.tla PublishOnlyReviewedHead lets visible builds publish without a review head only when review_skipped holds, and build→writing_pr is the only visible path from build. VisibleTriedBeforePublish accepts tried = head or tryItSkipped. VisibleDesignFirst accepts picked or designSkipped. The visible_skips_try_it mutant still applies.

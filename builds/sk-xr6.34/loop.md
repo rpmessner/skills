@@ -1,0 +1,46 @@
+# Loop: sk-xr6.34
+
+- Build name: xr6-34-grant-redeem
+- Tickets: sk-xr6.34
+- Worktree: ~/dev/utils/xr6-34-grant-redeem
+- Branch: feat/sk-xr6.34-grant-redeem
+- Base SHA: 498a41ffc0e6eb25a355b615c928dbaaec40a7c2
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Model policy: default
+- Stage log: {"at": "2026-12-21T00:02:51Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name xr6-34-grant-redeem --branch feat/sk-xr6.34-grant-redeem", "foreman": "t4dx"}
+- Stage log: {"at": "2026-12-21T00:02:52Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name xr6-34-grant-redeem --branch feat/sk-xr6.34-grant-redeem", "foreman": "t4dx"}
+- Design: None: nothing a user sees changes.
+- Fallback: anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-21T00:03:08Z", "kind": "event", "event": "fallback", "stage": "prepare", "foreman": "t4dx", "reason": "requested model is limited", "evidence": "t54s anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited"}
+- Stage log: {"at": "2026-12-21T00:03:09Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t54s", "foreman": "t4dx"}
+- Stage log: {"at": "2026-12-21T01:08:36Z", "kind": "check", "check": "gate", "head": "61d124427f98eefe7a47cd71ea62096a797d04d7", "result": "pass", "stage": "build", "foreman": "t55z", "evidence": "builds/sk-xr6.34/gates.json"}
+- Switch coordinator: t5c8
+- Recovery: coordinator t5c8 replaced the finished coordinator; build t54s live and idle with a report file, worktree clean
+- Stage log: {"at": "2026-12-21T15:34:01Z", "kind": "event", "event": "recovery", "stage": "build", "foreman": "t5c8", "outcome": "resume", "resume_at": "build", "reason": "new repo coordinator t5c8 took ownership after the previous coordinator finished", "evidence": "hc get t54s: live, idle, ticket=sk-xr6.34, cwd and branch match loop.md; report file exists"}
+- Coordinator: t5c8
+- Brief: ~/dev/utils/skills/builds/sk-xr6.34/brief-r2.md
+- Report: ~/dev/utils/skills/builds/sk-xr6.34/report-r2.md
+- Fix rounds: 1
+- Round HEAD: 61d124427f98eefe7a47cd71ea62096a797d04d7
+- Previous terminal: t54s
+- Launch: attempted
+- Terminal: t54s
+- Startup: state=live status=working turn=2
+- Stage log: {"at": "2026-12-21T20:04:38Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/skills/builds/sk-xr6.34/brief-r2.md", "foreman": "t5c8", "head": "61d124427f98eefe7a47cd71ea62096a797d04d7"}
+- Stage log: {"at": "2026-12-21T20:04:38Z", "kind": "check", "check": "review", "head": "61d124427f98eefe7a47cd71ea62096a797d04d7", "result": "findings", "stage": "review", "foreman": "t5c8", "evidence": "~/dev/utils/skills/builds/sk-xr6.34/brief-r2.md"}
+- Stage log: {"at": "2026-12-21T20:04:38Z", "kind": "stage", "from": "review", "to": "correct", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/skills/builds/sk-xr6.34/brief-r2.md", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-21T20:33:13Z", "kind": "check", "check": "gate", "head": "6c6812bd72d32ae4ad403bc7c9cfc6ea69262581", "result": "pass", "stage": "correct", "foreman": "t5w8", "evidence": "builds/sk-xr6.34/gates.json"}
+- Stage log: {"at": "2026-12-21T20:33:44Z", "kind": "stage", "from": "correct", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD 6c6812bd72d32ae4ad403bc7c9cfc6ea69262581", "foreman": "t5c8"}
+- Reviewed: ~/dev/utils/skills/builds/sk-xr6.34/report-r2.md at 2026-12-21T20:35:58Z
+- Stage log: {"at": "2026-12-21T20:35:59Z", "kind": "check", "check": "gate", "head": "b0a42d6a6228ad12cbc9399771aebd28fe5ebd28", "result": "pass", "stage": "review", "foreman": "t5xj", "evidence": "builds/sk-xr6.34/gates.json", "tested": "6c6812bd72d32ae4ad403bc7c9cfc6ea69262581"}
+- Stage log: {"at": "2026-12-21T20:35:59Z", "kind": "check", "check": "review", "head": "b0a42d6a6228ad12cbc9399771aebd28fe5ebd28", "result": "pass", "stage": "review", "foreman": "t5xj", "evidence": "builds/sk-xr6.34/pr.md"}
+- Stage log: {"at": "2026-12-21T20:35:59Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head b0a42d6a6228ad12cbc9399771aebd28fe5ebd28", "foreman": "t5xj", "head": "b0a42d6a6228ad12cbc9399771aebd28fe5ebd28"}
+- Stage log: {"at": "2026-12-21T20:36:05Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/skills/pull/308 at b0a42d6a6228ad12cbc9399771aebd28fe5ebd28", "foreman": "t5xj"}
+- Stage log: {"at": "2026-12-21T20:38:36Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/skills/pull/308 at b0a42d6a6228ad12cbc9399771aebd28fe5ebd28", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-21T20:38:57Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/308", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-21T20:39:01Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged in PR 308 at b0a42d6: launch.py redeems an enforced docket grant once before every start, reconciles an interrupted launch by identity, adds repin; record-only flow unchanged; seven gates passed at the published head. To confirm when docket turns enforcement on: docket ends an unused launching entry by itself (builds/sk-xr6.34/review-r2.md).", "foreman": "t5c8"}
+- Scores: {"first_pass_clean": false, "fix_rounds": 1, "minutes_to_publish": 1232.8333333333333, "model_switches": 0}

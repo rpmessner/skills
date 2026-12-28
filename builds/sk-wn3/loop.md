@@ -1,0 +1,35 @@
+# Loop: sk-wn3
+
+- Build name: wn3-design-pack-mockups
+- Tickets: sk-wn3
+- Worktree: ~/dev/utils/wn3-design-pack-mockups
+- Branch: fix/sk-wn3-design-pack-mockups
+- Base SHA: 498a41ffc0e6eb25a355b615c928dbaaec40a7c2
+- Coordinator: t4dx
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Brief: ~/dev/utils/skills/builds/sk-wn3/brief.md
+- Report: ~/dev/utils/skills/builds/sk-wn3/report.md
+- Fix rounds: 0
+- Model policy: default
+- Stage log: {"at": "2026-12-20T21:48:02Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name wn3-design-pack-mockups --branch fix/sk-wn3-design-pack-mockups", "foreman": "t4dx"}
+- Stage log: {"at": "2026-12-20T21:48:02Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name wn3-design-pack-mockups --branch fix/sk-wn3-design-pack-mockups", "foreman": "t4dx"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t4vf
+- Fallback: anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-20T21:48:13Z", "kind": "event", "event": "fallback", "stage": "prepare", "foreman": "t4dx", "reason": "requested model is limited", "evidence": "t4vf anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited"}
+- Stage log: {"at": "2026-12-20T21:48:13Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t4vf", "foreman": "t4dx"}
+- Stage log: {"at": "2026-12-20T21:50:25Z", "kind": "check", "check": "gate", "head": "34fa18eb297e9cdf26cb200e5cf513ff900d64c5", "result": "pass", "stage": "build", "foreman": "t4vw", "evidence": "builds/sk-wn3/gates.json"}
+- Reviewed: ~/dev/utils/skills/builds/sk-wn3/report.md at 2026-12-20T21:52:23Z
+- Stage log: {"at": "2026-12-20T21:52:24Z", "kind": "check", "check": "gate", "head": "6f0ff89860d8ea6201c33dfc6a8252d678520a57", "result": "pass", "stage": "build", "foreman": "t4dx", "evidence": "builds/sk-wn3/gates.json", "tested": "34fa18eb297e9cdf26cb200e5cf513ff900d64c5"}
+- Stage log: {"at": "2026-12-20T21:52:24Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 6f0ff89860d8ea6201c33dfc6a8252d678520a57", "foreman": "t4dx", "head": "6f0ff89860d8ea6201c33dfc6a8252d678520a57"}
+- Stage log: {"at": "2026-12-20T21:52:24Z", "kind": "check", "check": "review", "head": "6f0ff89860d8ea6201c33dfc6a8252d678520a57", "result": "pass", "stage": "review", "foreman": "t4dx", "evidence": "builds/sk-wn3/pr.md"}
+- Stage log: {"at": "2026-12-20T21:52:24Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 6f0ff89860d8ea6201c33dfc6a8252d678520a57", "foreman": "t4dx", "head": "6f0ff89860d8ea6201c33dfc6a8252d678520a57"}
+- Stage log: {"at": "2026-12-20T21:52:29Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/skills/pull/282 at 6f0ff89860d8ea6201c33dfc6a8252d678520a57", "foreman": "t4dx"}
+- Stage log: {"at": "2026-12-21T00:06:28Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/282", "foreman": "t4dx"}
+- Stage log: {"at": "2026-12-21T00:06:28Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/282", "foreman": "t4dx"}
+- Stage log: {"at": "2026-12-21T00:06:31Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged in PR #282: design-pack step 4 pictures every structure or navigation option before asking; drill 0/5 to 5/5.", "foreman": "t4dx"}
+- Scores: {"first_pass_clean": true, "fix_rounds": 0, "minutes_to_publish": 4.183333333333334, "model_switches": 0}

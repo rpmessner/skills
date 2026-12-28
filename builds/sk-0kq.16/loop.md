@@ -1,0 +1,31 @@
+# Loop: sk-0kq.16
+
+- Build name: sk-0kq.16-max-reserve
+- Tickets: sk-0kq.16
+- Worktree: ~/dev/utils/skills-worktrees/sk-0kq.16-max-reserve
+- Branch: feat/sk-0kq.16-max-reserve
+- Base SHA: b2d82622692c00a87d766c42206ebcda2bd0a509
+- Coordinator: t82n
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Brief: ~/dev/utils/skills/builds/sk-0kq.16/brief.md
+- Report: ~/dev/utils/skills/builds/sk-0kq.16/report.md
+- Fix rounds: 0
+- Model policy: default
+- Rule copy: saved settings version 0 ~/.local/share/docket/rule-copies/skills/sk-0kq.16.json
+- Custom steps: saved 0
+- Stage log: {"at": "2026-12-28T01:02:47Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name sk-0kq.16-max-reserve --branch feat/sk-0kq.16-max-reserve", "foreman": "t82n"}
+- Stage log: {"at": "2026-12-28T01:02:47Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name sk-0kq.16-max-reserve --branch feat/sk-0kq.16-max-reserve", "foreman": "t82n"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t102t
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-28T01:03:03Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t102t", "foreman": "t82n"}
+- Stage log: {"at": "2026-12-28T01:19:11Z", "kind": "event", "event": "check-start", "stage": "build", "foreman": "t1037", "check": "gate", "head": "fa62e72941fd6e9bab0df52110803d8e1d427500", "evidence": "gates started for feat/sk-0kq.16-max-reserve by t1037"}
+- Stage log: {"at": "2026-12-28T01:47:07Z", "kind": "event", "event": "check-start", "stage": "build", "foreman": "t1045", "check": "gate", "head": "56af0a6bdeb69d809598f84895262ef82369db6f", "evidence": "gates started for feat/sk-0kq.16-max-reserve by t1045"}
+- Stage log: {"at": "2026-12-28T02:15:20Z", "kind": "check", "check": "gate", "head": "56af0a6bdeb69d809598f84895262ef82369db6f", "result": "fail", "stage": "build", "foreman": "t1045", "evidence": "builds/sk-0kq.16/gate-fail-1.log"}
+- Stage log: {"at": "2026-12-28T02:16:28Z", "kind": "event", "event": "check-start", "stage": "build", "foreman": "t104c", "check": "gate", "head": "fb8d16a6fbf36012bdbc2f72a8615450296be3d4", "evidence": "gates started for feat/sk-0kq.16-max-reserve by t104c"}
+- Stage log: {"at": "2026-12-28T02:47:37Z", "kind": "check", "check": "gate", "head": "fb8d16a6fbf36012bdbc2f72a8615450296be3d4", "result": "pass", "stage": "build", "foreman": "t104c", "evidence": "builds/sk-0kq.16/gates.json"}
+- Stage log: {"at": "2026-12-28T02:48:33Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD fb8d16a6fbf36012bdbc2f72a8615450296be3d4", "foreman": "t82n", "head": "fb8d16a6fbf36012bdbc2f72a8615450296be3d4"}

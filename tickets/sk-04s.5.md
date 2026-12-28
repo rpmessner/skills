@@ -2,7 +2,7 @@
 id: sk-04s.5
 title: "Run a project’s own steps before the pull request and after the merge"
 type: feature
-status: open
+status: closed
 priority: 2
 parent: sk-04s
 blocked_by: ["sk-04s.3"]
@@ -11,8 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-25
-closed: null
-close_reason: null
+closed: 2026-12-27
+close_reason: "Merged in PR 405: a project's own steps run before the pull request and after the merge"
+stage: "end"
 ---
 
 ## For you

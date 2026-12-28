@@ -2,7 +2,7 @@
 id: sk-4v2.4
 title: "Delete tilde_records.py now that every checkout is clean"
 type: chore
-status: in_progress
+status: closed
 priority: 2
 parent: sk-4v2
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-25
-closed: null
-close_reason: null
-stage: "merge-approval"
+closed: 2026-12-26
+close_reason: "Merged in PR 393: tilde_records.py, its test, closeout.md step 10 and the recovery.md paragraph removed"
+stage: "end"
 ---
 
 ## For you

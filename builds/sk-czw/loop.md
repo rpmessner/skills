@@ -1,0 +1,53 @@
+# Loop: sk-czw
+
+- Build name: czw-tip-merge
+- Tickets: sk-czw
+- Worktree: ~/dev/utils/czw-tip-merge
+- Branch: feat/sk-czw-tip-merge
+- Base SHA: 7743fb0fc7b54e3673247f5bd0f3389e5c830a4c
+- Harness: pi
+- Model: anthropic/claude-opus-5-5
+- Model policy: complex
+- Stage log: {"at": "2026-12-19T21:01:22Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name czw-tip-merge --branch feat/sk-czw-tip-merge", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-19T21:01:22Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name czw-tip-merge --branch feat/sk-czw-tip-merge", "foreman": "t2j7"}
+- Design: None: nothing a user sees changes.
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-19T21:13:12Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on anthropic/claude-opus-5-5", "evidence": "terminal t312", "foreman": "t2j7"}
+- Usage limit: sk-czw t312 anthropic/claude-opus-5-5: Error: {"type":"error","error":{"details":null,"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits."},"request_id":"req_011CiBmwVaumQ1BizoLQ5s97"         }
+- Fallback attempt: t312 turn 1
+- Fallback: sk-czw t312 anthropic/claude-opus-5-5 -> openai-codex/gpt-6.2-sol: Error: {"type":"error","error":{"details":null,"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits."},"request_id":"req_011CiBmwVaumQ1BizoLQ5s97"         }
+- Fallback model: openai-codex/gpt-6.2-sol
+- Stage log: {"at": "2026-12-19T21:14:19Z", "kind": "event", "event": "fallback", "stage": "build", "reason": "provider usage limit", "evidence": "t312 anthropic/claude-opus-5-5 -> openai-codex/gpt-6.2-sol: Error: {\"type\":\"error\",\"error\":{\"details\":null,\"type\":\"invalid_request_error\",\"message\":\"Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits.\"},\"request_id\":\"req_011CiBmwVaumQ1BizoLQ5s97\"         }", "foreman": "t2j7"}
+- Reviewed: ~/dev/utils/skills/builds/sk-czw/report.md at 2026-12-19T22:26:16Z
+- Stage log: {"at": "2026-12-19T22:26:16Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 1d3c57f1c93b9dc5c37f2b7c6f6858c73bf65a48", "foreman": "t2j7", "head": "1d3c57f1c93b9dc5c37f2b7c6f6858c73bf65a48"}
+- Stage log: {"at": "2026-12-19T22:26:17Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 1d3c57f1c93b9dc5c37f2b7c6f6858c73bf65a48", "foreman": "t2j7", "head": "1d3c57f1c93b9dc5c37f2b7c6f6858c73bf65a48"}
+- Stage log: {"at": "2026-12-19T22:26:23Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/skills/pull/247 at 1d3c57f1c93b9dc5c37f2b7c6f6858c73bf65a48", "foreman": "t2j7"}
+- Coordinator: t2j7
+- Brief: ~/dev/utils/skills/builds/sk-czw/brief-r2.md
+- Report: ~/dev/utils/skills/builds/sk-czw/report-r2.md
+- Fix rounds: 1
+- Round HEAD: 71871bb88db1f37c545807d40603a48bd6fc83d0
+- Previous terminal: t312
+- Launch: attempted
+- Terminal: t312
+- Startup: state=live status=working turn=2
+- Stage log: {"at": "2026-12-20T03:31:24Z", "kind": "stage", "from": "merge-approval", "to": "review", "graph": "allowed", "reason": "review sent the work back to build", "evidence": "~/dev/utils/skills/builds/sk-czw/brief-r2.md", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-20T03:31:24Z", "kind": "check", "check": "review", "head": "71871bb88db1f37c545807d40603a48bd6fc83d0", "result": "sent-back", "stage": "review", "foreman": "t2j7", "evidence": "~/dev/utils/skills/builds/sk-czw/brief-r2.md"}
+- Stage log: {"at": "2026-12-20T03:31:24Z", "kind": "stage", "from": "review", "to": "build", "graph": "allowed", "reason": "review sent the work back to build", "evidence": "~/dev/utils/skills/builds/sk-czw/brief-r2.md", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-20T04:02:28Z", "kind": "check", "check": "gate", "head": "30a308faeb4e1785922cf44f01ebd21b270d16f1", "result": "pass", "stage": "build", "foreman": "t312", "evidence": "builds/sk-czw/gates.json"}
+- Reviewed: ~/dev/utils/skills/builds/sk-czw/report-r2.md at 2026-12-20T16:02:35Z
+- Stage log: {"at": "2026-12-20T16:50:40Z", "kind": "check", "check": "gate", "head": "30dc3c662f721f29dc912dc3d2ddd0543a96302a", "result": "fail", "stage": "build", "foreman": "t2j7", "evidence": "builds/sk-czw/gate-fail-2.log"}
+- Switch coordinator: t4dx
+- Recovery: 2026-12-20 reboot: coordinator moved t2j7 -> t4dx; build terminal t312 still live
+- Stage log: {"at": "2026-12-20T18:00:16Z", "kind": "check", "check": "gate", "head": "c7f0cefafec439f22a06002f1e5e0fc3ae7385f7", "result": "pass", "stage": "build", "foreman": "t4dx", "evidence": "builds/sk-czw/gates.json"}
+- Stage log: {"at": "2026-12-20T18:00:16Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head c7f0cefafec439f22a06002f1e5e0fc3ae7385f7", "foreman": "t4dx", "head": "c7f0cefafec439f22a06002f1e5e0fc3ae7385f7"}
+- Stage log: {"at": "2026-12-20T18:00:16Z", "kind": "check", "check": "review", "head": "c7f0cefafec439f22a06002f1e5e0fc3ae7385f7", "result": "pass", "stage": "review", "foreman": "t4dx", "evidence": "builds/sk-czw/pr.md"}
+- Stage log: {"at": "2026-12-20T18:00:16Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head c7f0cefafec439f22a06002f1e5e0fc3ae7385f7", "foreman": "t4dx", "head": "c7f0cefafec439f22a06002f1e5e0fc3ae7385f7"}
+- Stage log: {"at": "2026-12-20T18:33:48Z", "kind": "check", "check": "gate", "head": "773fa0a70192bef93d8e6aea98c952cc62b237d4", "result": "pass", "stage": "publish", "foreman": "t4dx", "evidence": "builds/sk-czw/gates.json"}
+- Stage log: {"at": "2026-12-20T19:09:22Z", "kind": "check", "check": "gate", "head": "9e4e04b6bd2bc9ae7e7e37018d8fb284d6e2f446", "result": "pass", "stage": "publish", "foreman": "t4dx", "evidence": "builds/sk-czw/gates.json"}
+- Stage log: {"at": "2026-12-20T19:09:26Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/skills/pull/247 at 9e4e04b6bd2bc9ae7e7e37018d8fb284d6e2f446", "foreman": "t4dx"}
+- Stage log: {"at": "2026-12-20T19:15:59Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/247", "foreman": "t4dx"}
+- Stage log: {"at": "2026-12-20T19:16:00Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/247", "foreman": "t4dx"}
+- Stage log: {"at": "2026-12-20T19:16:02Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged in PR #247: tip-merge gates a base merge before pushing and approved accepts docket's carried approval; mutant anchors follow the installed guard.", "foreman": "t4dx"}
+- Scores: {"first_pass_clean": true, "fix_rounds": 1, "minutes_to_publish": 73.08333333333333, "model_switches": 1}

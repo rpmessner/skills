@@ -1,0 +1,46 @@
+# Loop: sk-rjs
+
+- Build name: rjs-scores
+- Tickets: sk-rjs
+- Worktree: ~/dev/utils/rjs-scores
+- Branch: feat/sk-rjs-scores
+- Base SHA: 7743fb0fc7b54e3673247f5bd0f3389e5c830a4c
+- Harness: pi
+- Model: anthropic/claude-sonnet-5-5
+- Stage log: {"at": "2026-12-19T21:13:26Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name rjs-scores --branch feat/sk-rjs-scores", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-19T21:13:26Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name rjs-scores --branch feat/sk-rjs-scores", "foreman": "t2j7"}
+- Design: None: nothing a user sees changes.
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=error turn=1
+- Usage limit: sk-rjs t34q anthropic/claude-sonnet-5-5: Error: 400 {"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits."},"request_id":"req_011CiBue2Xgbiti1CfkEaCAg"}
+- Check launch: usage limit on anthropic/claude-sonnet-5-5 at startup (t34q): Error: 400 {"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits."},"request_id":"req_011CiBue2Xgbiti1CfkEaCAg"}
+- Usage limit: sk-rjs t34q anthropic/claude-sonnet-5-5: Error: 400 {"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits."},"request_id":"req_011CiBue2Xgbiti1CfkEaCAg"}
+- Fallback attempt: t34q turn 1
+- Fallback: sk-rjs t34q anthropic/claude-sonnet-5-5 -> openai-codex/gpt-6.2-sol: Error: 400 {"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits."},"request_id":"req_011CiBue2Xgbiti1CfkEaCAg"}
+- Fallback model: openai-codex/gpt-6.2-sol
+- Stage log: {"at": "2026-12-19T22:55:12Z", "kind": "event", "event": "fallback", "stage": "prepare", "reason": "provider usage limit", "evidence": "t34q anthropic/claude-sonnet-5-5 -> openai-codex/gpt-6.2-sol: Error: 400 {\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits.\"},\"request_id\":\"req_011CiBue2Xgbiti1CfkEaCAg\"}", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-19T22:55:22Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "build running on the fallback model after the startup credit error", "evidence": "t34q openai-codex/gpt-6.2-sol", "foreman": "t2j7"}
+- Reviewed: ~/dev/utils/skills/builds/sk-rjs/report.md at 2026-12-19T23:27:22Z
+- Stage log: {"at": "2026-12-19T23:27:22Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 327e9c5fafe56e5fc5406cd1072dffe437592ca9", "foreman": "t2j7", "head": "327e9c5fafe56e5fc5406cd1072dffe437592ca9"}
+- Stage log: {"at": "2026-12-19T23:27:22Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 327e9c5fafe56e5fc5406cd1072dffe437592ca9", "foreman": "t2j7", "head": "327e9c5fafe56e5fc5406cd1072dffe437592ca9"}
+- Stage log: {"at": "2026-12-19T23:27:43Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/skills/pull/253 at 6d98872563532b8f12baa86e7ef60606cf5b29d0", "foreman": "t2j7"}
+- Coordinator: t2j7
+- Brief: ~/dev/utils/skills/builds/sk-rjs/brief-r2.md
+- Report: ~/dev/utils/skills/builds/sk-rjs/report-r2.md
+- Fix rounds: 1
+- Round HEAD: 6d98872563532b8f12baa86e7ef60606cf5b29d0
+- Previous terminal: t34q
+- Launch: attempted
+- Terminal: t34q
+- Startup: state=live status=working turn=2
+- Stage log: {"at": "2026-12-20T02:34:43Z", "kind": "stage", "from": "merge-approval", "to": "review", "graph": "allowed", "reason": "review sent the work back to build", "evidence": "~/dev/utils/skills/builds/sk-rjs/brief-r2.md", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-20T02:34:44Z", "kind": "stage", "from": "review", "to": "build", "graph": "allowed", "reason": "review sent the work back to build", "evidence": "~/dev/utils/skills/builds/sk-rjs/brief-r2.md", "foreman": "t2j7"}
+- Reviewed: ~/dev/utils/skills/builds/sk-rjs/report-r2.md at 2026-12-20T03:07:03Z
+- Stage log: {"at": "2026-12-20T03:07:04Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head f0b816ceaa26c37312b3df62f258b992785d9daf", "foreman": "t2j7", "head": "f0b816ceaa26c37312b3df62f258b992785d9daf"}
+- Stage log: {"at": "2026-12-20T03:07:04Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head f0b816ceaa26c37312b3df62f258b992785d9daf", "foreman": "t2j7", "head": "f0b816ceaa26c37312b3df62f258b992785d9daf"}
+- Stage log: {"at": "2026-12-20T03:07:08Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/skills/pull/253 at f0b816ceaa26c37312b3df62f258b992785d9daf", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-20T03:08:24Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/253", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-20T03:08:24Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/253", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-20T03:08:26Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged in PR #253", "foreman": "t2j7"}
+- Scores: {"first_pass_clean": true, "fix_rounds": 1, "minutes_to_publish": 32.0, "model_switches": 1}

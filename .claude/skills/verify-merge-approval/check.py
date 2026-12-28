@@ -9,9 +9,10 @@ could not run or checked nothing.
   ExactRecord    both guards take only the exact approval record docket documents
   ExactGates     `approved <ticket>` takes only a passing gates.json for that commit and main's current base
   ChecksPass     `approved` takes only a check list with no failed or unfinished check
+  CheckedQueue   `queue --next` only advances a checked prefix with the same remaining approvals
 """
 import argparse
-from contextlib import redirect_stdout
+from contextlib import ExitStack, nullcontext, redirect_stdout
 import io
 import itertools
 import json
@@ -22,12 +23,13 @@ import shlex
 import subprocess
 import sys
 import tempfile
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import world as w  # noqa: E402
 from world import A, B, NAME, URL  # noqa: E402
 
-RULES = ('VerifiedPin', 'ApprovedMerge', 'ExactRecord', 'ExactGates', 'ChecksPass')
+RULES = ('VerifiedPin', 'ApprovedMerge', 'ExactRecord', 'ExactGates', 'ChecksPass', 'CheckedQueue')
 ABSENT = object()
 
 
@@ -77,7 +79,8 @@ class Checker:
                                pull=None if ticket else URL)
         logged = []
         if ticket:
-            (self.folder / 'builds' / w.TICKET / 'loop.md').write_text(f'- Tickets: {w.TICKET}\n')
+            text = f'- Tickets: {w.TICKET}\n' + (w.skip_line() + '\n' if world.skip is not None else '')
+            (self.folder / 'builds' / w.TICKET / 'loop.md').write_text(text)
         self.closeout.LAUNCH['factory_step'] = lambda *args, **kw: logged.append((args, kw))
         out = io.StringIO()
         try:
@@ -119,7 +122,7 @@ class Checker:
                 return
             for problem in self.pin_problems(world, command, ticket, logged):
                 self.report('VerifiedPin', problem, world)
-        for start in w.starts():
+        for start in w.starts() + (w.skip_starts() if ticket else []):
             for _ in schedules(lambda pick: run(start, pick)):
                 pass
 
@@ -131,12 +134,18 @@ class Checker:
         pin = pin[1]
         if pin not in world.was_allowed:
             yield 'pins a commit without an allowing verdict from docket'
+        elif world.allowed_by[pin] == {w.SETTINGS} and not (ticket and world.rule_copy):
+            yield "pins a commit docket allowed only by the project settings, for a build without a saved rule copy"
         if pin not in world.was_head:
             yield f'pins a commit that was never the head of the open pull request into {w.BASE}'
         if pin not in world.was_green:
             yield 'pins a commit whose checks never passed'
         if ticket and pin not in world.was_gated:
             yield 'pins a commit that gates.json never recorded as passing'
+        if ticket and world.skip is not None and world.risky_seen is None:
+            yield 'prints a merge command after a risky review skip without asking docket whether review applies'
+        elif ticket and world.skip is not None and world.risky_seen:
+            yield 'prints a merge command while docket says review applies to the pull request'
         if ticket and world.gates_seen != world.fetched:
             yield f'pins a commit whose gates ran against another base than the one fetched for {w.BASE}'
         if ticket and [(args, kw.get('evidence')) for args, kw in logged] != [
@@ -167,9 +176,11 @@ class Checker:
 
     # Rules checked for every answer in a list, in a world where everything else is in order.
 
-    def one(self, rule, label, exact, setup, *, ticket, guard=False, guard_may_refuse=False):
+    def one(self, rule, label, exact, setup, *, ticket, guard=False, guard_may_refuse=False, rule_copy=False,
+            guard_exact=None):
+        """guard_exact: what the merge guard should do when it differs from closeout (default exact)."""
         good = w.Start((A, True, w.BASE, frozenset({A}), frozenset({A}), A, frozenset(), False, 'open', 'none', None,
-                        False))
+                        False, rule_copy, None))
         world = w.World(good, self.folder)
         setup(world)
         self.answer_result(rule, label, 'closeout.py approved', self.approved(world, ticket)[0], exact, world)
@@ -177,8 +188,8 @@ class Checker:
             world = w.World(good, self.folder)
             setup(world)
             command = f'gh pr merge {w.NUMBER} --merge --repo {w.OWNER_REPO} --match-head-commit {A}'
-            self.answer_result(rule, label, 'the merge guard', self.guard(world, command), exact, world,
-                               may_refuse=guard_may_refuse)
+            self.answer_result(rule, label, 'the merge guard', self.guard(world, command),
+                               exact if guard_exact is None else guard_exact, world, may_refuse=guard_may_refuse)
 
     def answer_result(self, rule, label, who, accepted, exact, world, *, may_refuse=False):
         self.count(f'{rule:<14} {who}', accepted)
@@ -219,6 +230,18 @@ class Checker:
                 for ticket in (False, True):
                     self.one('ExactRecord', text, exact, lambda world: setattr(world, 'docket_answer', text.encode()),
                              ticket=ticket, guard=not ticket)
+        # settings_allowed: closeout takes it only from `approved <ticket>` with a saved rule copy. The guard
+        # has no build record and relies on docket, which answers it only for a build with a copy.
+        settings = dict(ok, reason=w.SETTINGS)
+        for change, form in (({}, True), (dict(approved_at=None), True), (dict(approved_at=w.AT), False),
+                             (dict(head=B), False), (dict(pull=URL + '0'), False), (dict(approved=False), False),
+                             (dict(reason='settings_unknown'), False), (dict(reason='Settings_allowed'), False),
+                             (dict(approved_head=B), False), (dict(why='approve=never'), False)):
+            text = json.dumps(dict(settings, **change))
+            for ticket, copy in ((True, True), (True, False), (False, True), (False, False)):
+                self.one('ExactRecord', f'{text} (ticket: {ticket}, rule copy: {copy})', form and ticket and copy,
+                         lambda world: setattr(world, 'docket_answer', text.encode()),
+                         ticket=ticket, rule_copy=copy, guard=not ticket, guard_exact=form)
         carried = dict(ok, reason='approval_carried', approved_head=B, approved_at=w.AT)
         variants = [carried, dict(carried, approved_at=None), {k: v for k, v in carried.items() if k != 'approved_at'}]
         invalid = [dict(carried, approved_head=s) for s in (None, '', B[:39], B.upper(), 'g' * 40, True)]
@@ -269,6 +292,15 @@ class Checker:
                   (json.dumps(dict(base=w.MAINS[1], tip=A, gates=w.GATES_OK)), False),
                   (json.dumps(dict(base=w.MAINS[0], tip=A, gates=w.GATES_OK)), True)]
         carried = dict(base=w.MAINS[0], tip=A, gates=w.GATES_OK)
+        docs_only = dict(carried, docs_only=True, full_gates=['full check'])
+        texts += [(json.dumps(docs_only), True),
+                  (json.dumps(dict(docs_only, base=w.MAINS[1])), False),
+                  (json.dumps(dict(docs_only, gates=[dict(good, exit=1)])), False),
+                  (json.dumps(dict(docs_only, docs_only=1)), False),
+                  (json.dumps(dict(docs_only, full_gates=[])), False),
+                  (json.dumps(dict(docs_only, full_gates=['  '])), False),
+                  (json.dumps(dict(carried, docs_only=True)), False),
+                  (json.dumps(dict(carried, full_gates=['full check'])), False)]
         for tested, documents, exact in (
             (A, ABSENT, True), (w.SAME_TREE_AS_A, ABSENT, False), (w.SAME_TREE_AS_A, [], True),
             (B, ABSENT, False), (B, [], False),
@@ -312,12 +344,67 @@ class Checker:
             label = 'no statusCheckRollup' if rollup is ABSENT else f'statusCheckRollup {json.dumps(rollup)}'
             self.one('ChecksPass', label, good, setup(rollup), ticket=False)
 
+    def checked_queue(self):
+        path = self.folder / '.git' / 'dispatch-queue.json'
+        closeout = self.closeout
+        a = argparse.Namespace(command='queue', pull=None, default=w.BASE, base=w.BASE, target=w.MAINS[1])
+        gates = [w.GATES_OK[0]['command']]
+        (self.folder / 'builds' / w.TICKET / 'loop.md').write_text(f'- Tickets: {w.TICKET}\n')
+        first = dict(ticket='first', url=w.QueueWorld.FIRST_URL, branch='feat/first', head=B,
+                     tree=w.QueueWorld.TREE, approval=['2026-12-19T10:00:00+00:00', '123456789'], gates=gates)
+        second = dict(first, ticket=w.TICKET, url=URL, branch=w.BRANCH, head=A)
+
+        def read_build(item):
+            item.branch, item.tickets = w.BRANCH, [w.TICKET]
+            item.pr = Path('builds') / w.TICKET / 'pr.md'
+
+        for prefix, pending, moved in itertools.product(
+                ('correct', 'wrong tree', 'wrong parent', 'other merge'),
+                ('same', 'reapproved', 'revoked', 'pushed', 'none'), (False, True)):
+            world = w.Patched.world = w.QueueWorld(self.folder, prefix, pending, moved)
+            original = dict(version=1, base=w.BASE, tip=w.MAINS[0],
+                            entries=[first] if pending == 'none' else [first, second])
+            path.write_text(json.dumps(original))
+
+            def checkout_base(_args, *, refresh):
+                tip = w.MAINS[2] if moved else w.MAINS[1]
+                world.trace.append(f'fetch before offer -> {w.NAME_MAIN[tip]}')
+                return w.BASE, w.BASE, tip
+
+            out = io.StringIO()
+            with ExitStack() as stack:
+                stack.enter_context(patch.object(closeout, 'read_build', read_build))
+                stack.enter_context(patch.object(closeout, 'git_phase', nullcontext))
+                stack.enter_context(patch.object(closeout, 'checkout_base', checkout_base))
+                stack.enter_context(patch.object(closeout.instruct, 'check_stops', lambda tickets: None))
+                stack.enter_context(redirect_stdout(out))
+                try:
+                    closeout.queue_next(a, path)
+                except self.refusals as exc:
+                    world.trace.append(f'queue --next refuses: {exc}')
+            lines = out.getvalue().splitlines()
+            world.trace.extend(lines)
+            record = json.loads(path.read_text()) if path.exists() else None
+            good = prefix == 'correct' and pending in ('same', 'none') and not moved
+            commands = [line for line in lines if line.startswith('gh pr merge ')]
+            self.count('CheckedQueue   queue --next', commands or record is None)
+            if good and pending == 'none':
+                if commands or record is not None or not any('matches the checked tree' in line for line in lines):
+                    self.report('CheckedQueue', 'verified final tree does not clear the handoff', world)
+            elif good:
+                command = f'gh pr merge {w.NUMBER} --merge --repo {w.OWNER_REPO} --match-head-commit {A}'
+                if commands != [command] or record != dict(original, tip=w.MAINS[1], entries=[second]):
+                    self.report('CheckedQueue', 'verified prefix does not advance to exactly the next pin', world)
+            elif commands or record != original:
+                self.report('CheckedQueue', f'advances despite {prefix}/{pending}/base moved={moved}', world)
+
     def run(self, rules):
         if 'VerifiedPin' in rules:
             self.verified_pin(ticket=True)
             self.verified_pin(ticket=False)
         for rule, part in (('ApprovedMerge', self.approved_merge), ('ExactRecord', self.exact_record),
-                           ('ExactGates', self.exact_gates), ('ChecksPass', self.checks_pass)):
+                           ('ExactGates', self.exact_gates), ('ChecksPass', self.checks_pass),
+                           ('CheckedQueue', self.checked_queue)):
             if rule in rules:
                 part()
         return self
