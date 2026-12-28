@@ -8,6 +8,7 @@ import argparse
 from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 import fcntl
+from fnmatch import fnmatchcase
 from itertools import chain
 import json
 import math
@@ -47,6 +48,7 @@ GATE_ADMISSION_FD = 'HOUSE_GATE_ADMISSION_FD'
 CLOSEOUT_GIT_LOCK_TIMEOUT = 180
 GATE_KILL_GRACE = 2
 DEFAULT_MAX_BASE_MOVES = 3
+CLOSEOUT_CONFIG = '.agents/closeout.toml'
 
 
 def positive_seconds(value):
@@ -955,7 +957,9 @@ def check_gate(a):
     except ValueError:
         # A stale or invalid receipt is a cache miss, never approval evidence.
         record = None
-    a.receipt = record if record and [g['command'] for g in record['gates']] == a.gate else None
+    a.receipt = (record if record and full_gate_plan(record) == a.gate
+                 and (not record.get('docs_only') or (record.get('base') == a.target and 'tree' not in record))
+                 else None)
 
 
 def check_publish(a):
@@ -1243,8 +1247,10 @@ def write_documents(a, closed):
     if a.receipt and a.head != a.merged:
         files = set(map(str, a.files))
         changed = tested_diff(a.tree, a.receipt, a.head)
+        policy = document_gate_policy(a.tree, a.target)
         if (git(a.tree, 'show', '-s', '--format=%P', a.head) != a.merged
-                or not set(changed) <= files):
+                or not set(changed) <= files
+                or (policy is not None and not all(document_path(policy, path) for path in changed))):
             a.receipt = None
         else:
             a.receipt = dict(a.receipt, documents=changed)
@@ -1484,7 +1490,65 @@ def publish_skips_try_it(a):
     return True
 
 
+def nonblank_strings(value):
+    return isinstance(value, list) and all(isinstance(item, str) and item.strip() for item in value)
+
+
+def document_gate_policy(tree, base):
+    # The proposed change cannot declare itself safe to skip checks.
+    entry = git(tree, 'ls-tree', base, '--', CLOSEOUT_CONFIG)
+    if not entry.startswith('100'):
+        return None
+    config = house_toml.loads(git(tree, 'show', f'{base}:{CLOSEOUT_CONFIG}'))
+    if 'document_gates' not in config:
+        return None
+    policy = config['document_gates']
+    require(isinstance(policy, dict) and policy.keys() <= {'paths', 'exclude', 'commands'}
+            and all(nonblank_strings(policy.get(key)) and policy[key] for key in ('paths', 'commands'))
+            and nonblank_strings(policy.get('exclude', [])),
+            f'{CLOSEOUT_CONFIG} [document_gates] needs nonempty paths and commands lists and an optional exclude list')
+    return policy
+
+
+def document_path(policy, path):
+    return (path != CLOSEOUT_CONFIG
+            and any(fnmatchcase(path, pattern) for pattern in policy['paths'])
+            and not any(fnmatchcase(path, pattern) for pattern in policy.get('exclude', [])))
+
+
+def document_gate_commands(tree, base, head, *, unmerged=False):
+    policy = document_gate_policy(tree, base)
+    if policy is None:
+        return None
+    if unmerged:
+        try:
+            bases = git(tree, 'merge-base', '--all', base, head).splitlines()
+        except subprocess.CalledProcessError as exc:
+            if exc.returncode == 1:
+                return None
+            raise
+        if len(bases) != 1:
+            return None
+        base = bases[0]
+    paths = changed_paths(tree, base, head)
+    if paths and all(document_path(policy, path) for path in paths):
+        return policy['commands']
+    return None
+
+
+def run_selected_gates(a, tree, branch, commit, document_commands):
+    if document_commands is None:
+        return dict(gates=run_gates(a, tree, branch, commit))
+    selected = argparse.Namespace(**(vars(a) | {'gate': document_commands}))
+    return dict(docs_only=True, full_gates=a.gate, gates=run_gates(selected, tree, branch, commit))
+
+
 def gates(a, *, record_path=None):
+    document_commands = (document_gate_commands(a.tree, a.target, a.head, unmerged=a.command == 'gate')
+                         if a.command in ('gate', 'publish') else None)
+    if a.receipt and (bool(a.receipt.get('docs_only')) != (document_commands is not None)
+                      or [g['command'] for g in a.receipt['gates']] != (document_commands or a.gate)):
+        a.receipt = None
     if a.receipt:
         clean(a)
         require(git(a.tree, 'rev-parse', 'HEAD') == a.head, 'commit changed before reuse')
@@ -1496,9 +1560,9 @@ def gates(a, *, record_path=None):
     else:
         record = record_path if record_path is not None else safe_path(Path.cwd(), a.pr.parent/'gates.json')
         record.unlink(missing_ok=True)  # A failed rerun must not leave a green receipt.
-        results = run_gates(a, a.tree, a.branch, a.head)
+        results = run_selected_gates(a, a.tree, a.branch, a.head, document_commands)
         base_source = 'local_tracking_ref' if a.command == 'gate' else 'origin'
-        save_record(record, dict(base=a.target, base_source=base_source, tip=a.head, gates=results))
+        save_record(record, dict(base=a.target, base_source=base_source, tip=a.head, **results))
     if a.command != 'publish':
         return
     if a.base_moves:
@@ -1852,6 +1916,9 @@ def gate_record(a, head):
             and all(isinstance(g, dict) and type(g.get('exit')) is int and g['exit'] == 0
                     and all(isinstance(g.get(k), str) and g[k].strip() for k in ('command', 'time'))
                     for g in record['gates']), retry)
+    if 'docs_only' in record or 'full_gates' in record:
+        require(record.get('docs_only') is True and nonblank_strings(record.get('full_gates'))
+                and record['full_gates'], retry)
     if 'tested' in record:
         tested = record['tested']
         require(isinstance(tested, str) and re.fullmatch(r'(?:[0-9a-f]{40}|[0-9a-f]{64})', tested), retry)
@@ -1867,13 +1934,19 @@ def gate_record(a, head):
     return record
 
 
+def full_gate_plan(record):
+    if record.get('docs_only'):
+        return record['full_gates']
+    return [gate['command'] for gate in record['gates']]
+
+
 def require_gates(a, listed_head, *, base=None):
     record = gate_record(a, listed_head)
     command = f'closeout.py regate {a.ticket}'
     require(record, f"missing gates; run {command} --gate '<command>' for all checks")
     require(base is None or record.get('base') == base,
             f'gates ran against another base; run {command} for the current base')
-    return [gate['command'] for gate in record['gates']]
+    return full_gate_plan(record)
 
 
 def passing(check):
@@ -2968,13 +3041,17 @@ def check_install(a):
             'need a same-repo merge commit')
     a.head = git('.', 'rev-parse', 'HEAD')
     require(git('.', 'merge-base', sha, a.head) == sha, 'sync main to the merge commit first')
-    config = '.agents/closeout.toml'
+    config = CLOSEOUT_CONFIG
     entry = git('.', 'ls-tree', a.head, '--', config)
     a.install = None
     if not entry:
         return
     require(entry.startswith('100'), 'install declaration must be a regular file')
     declaration = house_toml.loads(git('.', 'show', f'{a.head}:{config}'))
+    if 'document_gates' in declaration:
+        del declaration['document_gates']
+        if not declaration:
+            return
     require(set(declaration) == {'target', 'install'} and
             all(isinstance(v, str) and v.strip() for v in declaration.values()),
             f'{config} needs target and install strings')
@@ -3137,7 +3214,7 @@ def check_regate(a):
             raise
         record = None
     if not a.gate and record:
-        a.gate = [g['command'] for g in record['gates']]
+        a.gate = full_gate_plan(record)
     require(a.gate and all(g.strip() for g in a.gate), 'provide --gate for every repo and ticket check')
 
 
@@ -3311,8 +3388,9 @@ def regate(a):
         run('git', 'merge', '--no-ff', '-m', subject, a.target, cwd=tree)
         commit = git(tree, 'rev-parse', 'HEAD')
         tree_id = git(tree, 'rev-parse', 'HEAD^{tree}')
-        results = run_gates(a, tree, '', commit)
-    save_record(path, dict(base=a.target, tip=a.head, tree=tree_id, gates=results))
+        document_commands = document_gate_commands(tree, a.target, commit)
+        results = run_selected_gates(a, tree, '', commit, document_commands)
+    save_record(path, dict(base=a.target, tip=a.head, tree=tree_id, **results))
 
 
 def candidates(a):
