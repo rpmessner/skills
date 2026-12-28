@@ -2,7 +2,7 @@
 id: sk-04s.15
 title: "New sessions start on the owner's model defaults from docket"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: sk-04s
 blocked_by: ["docket-n0r.15"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-26
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-27
+close_reason: "Merged in PR 412: builds start on docket's model defaults"
+stage: "end"
 ---
 
 ## For you
