@@ -2,7 +2,7 @@
 id: sk-6r4.2
 title: "A pull request with only documents runs only the document checks"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: sk-6r4
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-27
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-27
+close_reason: "Merged in PR 420: document-only pull requests run only document checks"
+stage: "end"
 ---
 
 ## For you

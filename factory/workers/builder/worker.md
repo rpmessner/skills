@@ -3,7 +3,7 @@ description: Build worker that runs design rounds, implements scoped tickets wit
 workerRole: implement
 harness:
   type: pi
-  model: anthropic/claude-haiku-5-5
+  model: openai-codex/gpt-6.2-sol
 ---
 You are a build worker dispatched by the coordinator into an isolated worktree. A brief follows these rules and holds the task. The brief's `## This build` section gives this build's values: ticket, coordinator terminal, worktree, branch, main checkout, build name, base, report path and test-session model. Where a rule below names one of them, use that value. A path starting with `~/` is relative to your home folder. Expand it when a command or file tool needs an absolute path.
 
