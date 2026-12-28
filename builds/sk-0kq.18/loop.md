@@ -1,0 +1,47 @@
+# Loop: sk-0kq.18
+
+- Build name: sk-0kq.18-jev-model
+- Tickets: sk-0kq.18
+- Worktree: ~/dev/utils/skills-worktrees/sk-0kq.18-jev-model
+- Branch: feat/sk-0kq.18-jev-model
+- Base SHA: e93f1d30d354f9765860cfe5ff0133dbc2be3411
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Rule copy: saved settings version 0 ~/.local/share/docket/rule-copies/skills/sk-0kq.18.json
+- Stage log: {"at": "2026-12-27T00:21:32Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name sk-0kq.18-jev-model --branch feat/sk-0kq.18-jev-model", "foreman": "t82n"}
+- Stage log: {"at": "2026-12-27T00:21:33Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name sk-0kq.18-jev-model --branch feat/sk-0kq.18-jev-model", "foreman": "t82n"}
+- Design: None: nothing a user sees changes.
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-27T00:21:46Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t8f9", "foreman": "t82n"}
+- Runner: {"at": "2026-12-27T00:22:39Z", "kind": "watch", "agree": true, "coordinator_to": "select", "entry_at": "2026-12-27T00:21:32Z", "factory_digest": "24c536dcf971ad68e432fc6cad6dab63722b45ce84f30e23bc568f83cd32b8b7", "facts": ["stage log index 0", "input go_ready", "state waiting", "clear true", "visible false (current ticket; past labels not recoverable)", "selection launch recorded true", "historical Go, claim and capacity not independently recoverable", "compiled digest currently matches true"], "from": "start", "runner_to": "select", "runner_version": "0.1.0"}
+- Runner: {"at": "2026-12-27T00:22:40Z", "kind": "watch", "agree": true, "coordinator_to": "prepare", "entry_at": "2026-12-27T00:21:33Z", "factory_digest": "24c536dcf971ad68e432fc6cad6dab63722b45ce84f30e23bc568f83cd32b8b7", "facts": ["stage log index 1", "input go_ready", "state waiting", "clear true", "visible false (current ticket; past labels not recoverable)", "selection launch recorded true", "historical Go, claim and capacity not independently recoverable", "compiled digest currently matches true"], "from": "select", "runner_to": "prepare", "runner_version": "0.1.0"}
+- Runner: {"at": "2026-12-27T00:22:40Z", "kind": "watch", "agree": true, "coordinator_to": "build", "entry_at": "2026-12-27T00:21:46Z", "factory_digest": "24c536dcf971ad68e432fc6cad6dab63722b45ce84f30e23bc568f83cd32b8b7", "facts": ["stage log index 2", "input started", "state launching", "clear true", "visible false (current ticket; past labels not recoverable)", "start recorded; historical brief and design pick not independently recoverable"], "from": "prepare", "runner_to": "build", "runner_version": "0.1.0"}
+- Stage log: {"at": "2026-12-27T00:39:36Z", "kind": "check", "check": "gate", "head": "88136d9421bf8e25f58e14a12889ac4e11f03f89", "result": "fail", "stage": "build", "foreman": "t8fj", "evidence": "builds/sk-0kq.18/gate-fail-1.log"}
+- Stage log: {"at": "2026-12-27T00:59:04Z", "kind": "check", "check": "gate", "head": "368de11ba22d71a74d6d87117ffb325c1035b454", "result": "pass", "stage": "build", "foreman": "t8g6", "evidence": "builds/sk-0kq.18/gates.json"}
+- Stage log: {"at": "2026-12-27T01:00:19Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD 368de11ba22d71a74d6d87117ffb325c1035b454", "foreman": "t82n", "head": "368de11ba22d71a74d6d87117ffb325c1035b454"}
+- Runner: {"at": "2026-12-27T01:01:10Z", "kind": "watch", "agree": true, "coordinator_to": "review", "entry_at": "2026-12-27T01:00:19Z", "factory_digest": "24c536dcf971ad68e432fc6cad6dab63722b45ce84f30e23bc568f83cd32b8b7", "facts": ["stage log index 3", "input reported", "state building", "clear true", "visible false (current ticket; past labels not recoverable)", "input inferred from coordinator destination", "reported input implied by review entry; historical report not linked"], "from": "build", "runner_to": "review", "runner_version": "0.1.0"}
+- Reviewed: ~/dev/utils/skills/builds/sk-0kq.18/report.md at 2026-12-27T08:26:57Z
+- Stage log: {"at": "2026-12-27T08:42:12Z", "kind": "check", "check": "gate", "head": "78333905e15d2061eb52b49c8ceabb036145c5d0", "result": "pass", "stage": "review", "foreman": "t82n", "evidence": "builds/sk-0kq.18/gates.json"}
+- Stage log: {"at": "2026-12-27T08:42:12Z", "kind": "check", "check": "review", "head": "78333905e15d2061eb52b49c8ceabb036145c5d0", "result": "pass", "stage": "review", "foreman": "t82n", "evidence": "builds/sk-0kq.18/pr.md"}
+- Stage log: {"at": "2026-12-27T08:42:12Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 78333905e15d2061eb52b49c8ceabb036145c5d0", "foreman": "t82n", "head": "78333905e15d2061eb52b49c8ceabb036145c5d0"}
+- Stage log: {"at": "2026-12-27T08:42:18Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/skills/pull/415 at 78333905e15d2061eb52b49c8ceabb036145c5d0", "foreman": "t82n", "pull_pin": {"pull": "https://github.com/rpmessner/skills/pull/415", "head": "78333905e15d2061eb52b49c8ceabb036145c5d0", "target": "main", "base": "de83781e4eac77ef8a3237db87fcc8b3f8291e67"}}
+- Runner: {"at": "2026-12-27T08:43:03Z", "kind": "watch", "agree": true, "coordinator_to": "publish", "entry_at": "2026-12-27T08:42:12Z", "factory_digest": "24c536dcf971ad68e432fc6cad6dab63722b45ce84f30e23bc568f83cd32b8b7", "facts": ["stage log index 4", "input verdict_pass", "state reviewing", "clear true", "visible false (current ticket; past labels not recoverable)", "verdict pass (stage check)"], "from": "review", "runner_to": "publish", "runner_version": "0.1.0"}
+- Runner: {"at": "2026-12-27T08:43:04Z", "kind": "watch", "agree": true, "coordinator_to": "merge-approval", "entry_at": "2026-12-27T08:42:18Z", "factory_digest": "24c536dcf971ad68e432fc6cad6dab63722b45ce84f30e23bc568f83cd32b8b7", "facts": ["stage log index 5", "input published", "state publishing", "clear true", "visible false (current ticket; past labels not recoverable)", "outcome recorded by coordinator"], "from": "publish", "runner_to": "merge-approval", "runner_version": "0.1.0"}
+- Coordinator: t82n
+- Brief: ~/dev/utils/skills/builds/sk-0kq.18/brief-r2.md
+- Report: ~/dev/utils/skills/builds/sk-0kq.18/report-r2.md
+- Fix rounds: 1
+- Round HEAD: 78333905e15d2061eb52b49c8ceabb036145c5d0
+- Previous terminal: t8f9
+- Launch: attempted
+- Terminal: t8f9
+- Startup: state=live status=working turn=1
+- Stage log: {"at": "2026-12-28T00:23:20Z", "kind": "stage", "from": "merge-approval", "to": "review", "graph": "allowed", "reason": "review sent the work back to build", "evidence": "~/dev/utils/skills/builds/sk-0kq.18/brief-r2.md", "foreman": "t82n"}
+- Stage log: {"at": "2026-12-28T00:23:20Z", "kind": "check", "check": "review", "head": "78333905e15d2061eb52b49c8ceabb036145c5d0", "result": "sent-back", "stage": "review", "foreman": "t82n", "evidence": "~/dev/utils/skills/builds/sk-0kq.18/brief-r2.md"}
+- Stage log: {"at": "2026-12-28T00:23:20Z", "kind": "stage", "from": "review", "to": "build", "graph": "allowed", "reason": "review sent the work back to build", "evidence": "~/dev/utils/skills/builds/sk-0kq.18/brief-r2.md", "foreman": "t82n"}
+- Stage log: {"at": "2026-12-28T00:25:54Z", "kind": "event", "event": "check-start", "stage": "build", "foreman": "t101x", "check": "gate", "head": "691b4f681b976e7401dd56c7e9c7fa138da0f7d0", "evidence": "gates started for feat/sk-0kq.18-jev-model by t101x"}
+- Stage log: {"at": "2026-12-28T01:03:56Z", "kind": "check", "check": "gate", "head": "691b4f681b976e7401dd56c7e9c7fa138da0f7d0", "result": "pass", "stage": "build", "foreman": "t101x", "evidence": "builds/sk-0kq.18/gates.json"}
+- Stage log: {"at": "2026-12-28T01:04:29Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD 691b4f681b976e7401dd56c7e9c7fa138da0f7d0", "foreman": "t82n", "head": "691b4f681b976e7401dd56c7e9c7fa138da0f7d0"}
+- Stage log: {"at": "2026-12-28T01:06:25Z", "kind": "stage", "from": "review", "to": "correct", "graph": "allowed", "reason": "main gained sk-0kq.14 (b2d82622) after round 2; models.md conflict", "evidence": "git merge-tree HEAD origin/main: CONFLICT skills/dispatch/models.md", "foreman": "t82n"}
+- Stage log: {"at": "2026-12-28T01:06:26Z", "kind": "stage", "from": "correct", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD 2cfefc8247eb365608df1eba983331a764c56db0", "foreman": "t82n"}

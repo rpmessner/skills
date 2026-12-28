@@ -1,0 +1,35 @@
+# Loop: sk-xr6.37
+
+- Build name: xr6-37-tally-phase-w
+- Tickets: sk-xr6.37
+- Worktree: ~/dev/utils/xr6-37-tally-phase-w
+- Branch: feat/sk-xr6.37-tally-phase-w
+- Base SHA: 498a41ffc0e6eb25a355b615c928dbaaec40a7c2
+- Coordinator: t4dx
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Brief: ~/dev/utils/skills/builds/sk-xr6.37/brief.md
+- Report: ~/dev/utils/skills/builds/sk-xr6.37/report.md
+- Fix rounds: 0
+- Model policy: default
+- Stage log: {"at": "2026-12-20T21:46:55Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name xr6-37-tally-phase-w --branch feat/sk-xr6.37-tally-phase-w", "foreman": "t4dx"}
+- Stage log: {"at": "2026-12-20T21:46:55Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name xr6-37-tally-phase-w --branch feat/sk-xr6.37-tally-phase-w", "foreman": "t4dx"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t4v8
+- Fallback: anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-20T21:47:06Z", "kind": "event", "event": "fallback", "stage": "prepare", "foreman": "t4dx", "reason": "requested model is limited", "evidence": "t4v8 anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited"}
+- Stage log: {"at": "2026-12-20T21:47:06Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t4v8", "foreman": "t4dx"}
+- Stage log: {"at": "2026-12-20T22:14:40Z", "kind": "check", "check": "gate", "head": "e7d9fc8b5425a84c8abad4d8d74502c6b10bfb49", "result": "pass", "stage": "build", "foreman": "t4w0", "evidence": "builds/sk-xr6.37/gates.json"}
+- Reviewed: ~/dev/utils/skills/builds/sk-xr6.37/report.md at 2026-12-20T22:15:33Z
+- Stage log: {"at": "2026-12-20T22:15:33Z", "kind": "check", "check": "gate", "head": "27e2f84977312c649f75dc2b98f755a642714b6a", "result": "pass", "stage": "build", "foreman": "t4dx", "evidence": "builds/sk-xr6.37/gates.json", "tested": "e7d9fc8b5425a84c8abad4d8d74502c6b10bfb49"}
+- Stage log: {"at": "2026-12-20T22:15:33Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 27e2f84977312c649f75dc2b98f755a642714b6a", "foreman": "t4dx", "head": "27e2f84977312c649f75dc2b98f755a642714b6a"}
+- Stage log: {"at": "2026-12-20T22:15:34Z", "kind": "check", "check": "review", "head": "27e2f84977312c649f75dc2b98f755a642714b6a", "result": "pass", "stage": "review", "foreman": "t4dx", "evidence": "builds/sk-xr6.37/pr.md"}
+- Stage log: {"at": "2026-12-20T22:15:34Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 27e2f84977312c649f75dc2b98f755a642714b6a", "foreman": "t4dx", "head": "27e2f84977312c649f75dc2b98f755a642714b6a"}
+- Stage log: {"at": "2026-12-20T22:15:39Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/skills/pull/283 at 27e2f84977312c649f75dc2b98f755a642714b6a", "foreman": "t4dx"}
+- Stage log: {"at": "2026-12-21T00:06:35Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/283", "foreman": "t4dx"}
+- Stage log: {"at": "2026-12-21T00:06:36Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/283", "foreman": "t4dx"}
+- Stage log: {"at": "2026-12-21T00:06:39Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged in PR #283: tally reports followed builds, the agreed streak, review timing and last-five event counts (phase_w JSON).", "foreman": "t4dx"}
+- Scores: {"first_pass_clean": true, "fix_rounds": 0, "minutes_to_publish": 28.466666666666665, "model_switches": 0}

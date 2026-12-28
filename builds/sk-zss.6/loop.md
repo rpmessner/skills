@@ -1,0 +1,47 @@
+# Loop: sk-zss.6
+
+- Build name: sk-zss.6-publish-fail-closed
+- Tickets: sk-zss.6
+- Worktree: ~/dev/utils/sk-zss.6-publish-review-fail-closed
+- Branch: fix/sk-zss.6-publish-review-fail-closed
+- Base SHA: 07ac1ce87acdef92ee3ef9590092029100a8d27b
+- Coordinator: t5c8
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Brief: ~/dev/utils/skills/builds/sk-zss.6/brief.md
+- Report: ~/dev/utils/skills/builds/sk-zss.6/report.md
+- Fix rounds: 0
+- Model policy: default
+- Stage log: {"at": "2026-12-21T17:44:28Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name sk-zss.6-publish-review-fail-closed --branch fix/sk-zss.6-publish-review-fail-closed", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-21T17:44:28Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name sk-zss.6-publish-review-fail-closed --branch fix/sk-zss.6-publish-review-fail-closed", "foreman": "t5c8"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t61x
+- Fallback: anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-21T22:25:30Z", "kind": "event", "event": "fallback", "stage": "prepare", "foreman": "t5c8", "reason": "requested model is limited", "evidence": "t61x anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited"}
+- Stage log: {"at": "2026-12-21T22:25:30Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t61x", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-21T22:58:59Z", "kind": "check", "check": "gate", "head": "fd39b17a073163be159b9b47dcb39c854e147692", "result": "fail", "stage": "build", "foreman": "t62k", "evidence": "builds/sk-zss.6/gate-fail-1.log"}
+- Stage log: {"at": "2026-12-21T23:20:32Z", "kind": "check", "check": "gate", "head": "e6b5493de98c6a74520b518e99a5f521916bda45", "result": "pass", "stage": "build", "foreman": "t62v", "evidence": "builds/sk-zss.6/gates.json"}
+- Stage log: {"at": "2026-12-21T23:21:21Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD e6b5493de98c6a74520b518e99a5f521916bda45", "foreman": "t5c8", "head": "e6b5493de98c6a74520b518e99a5f521916bda45"}
+- Reviewed: ~/dev/utils/skills/builds/sk-zss.6/report.md at 2026-12-21T23:21:55Z
+- Stage log: {"at": "2026-12-21T23:21:56Z", "kind": "check", "check": "gate", "head": "169d02d3d6ecafd4df41506e6ecc5538e55f1f33", "result": "pass", "stage": "review", "foreman": "t63r", "evidence": "builds/sk-zss.6/gates.json", "tested": "e6b5493de98c6a74520b518e99a5f521916bda45"}
+- Stage log: {"at": "2026-12-21T23:21:56Z", "kind": "check", "check": "review", "head": "169d02d3d6ecafd4df41506e6ecc5538e55f1f33", "result": "pass", "stage": "review", "foreman": "t63r", "evidence": "builds/sk-zss.6/pr.md"}
+- Stage log: {"at": "2026-12-21T23:21:56Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 169d02d3d6ecafd4df41506e6ecc5538e55f1f33", "foreman": "t63r", "head": "169d02d3d6ecafd4df41506e6ecc5538e55f1f33"}
+- Stage log: {"at": "2026-12-21T23:27:09Z", "kind": "check", "check": "gate", "head": "7905b02aff396189ab399b78dd600640d34af1d3", "result": "pass", "stage": "publish", "foreman": "t63t", "evidence": "builds/sk-zss.6/gates.json", "tested": "e6b5493de98c6a74520b518e99a5f521916bda45"}
+- Stage log: {"at": "2026-12-21T23:27:16Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/skills/pull/320 at 7905b02aff396189ab399b78dd600640d34af1d3", "foreman": "t63t"}
+- Stage log: {"at": "2026-12-22T00:59:33Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/skills/pull/320 at 7905b02aff396189ab399b78dd600640d34af1d3", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-22T01:03:35Z", "kind": "event", "event": "recovery", "stage": "integrate", "foreman": "t5c8", "outcome": "resume", "resume_at": "publish", "reason": "PR 320 conflicted after main moved (12 merges); coordinator merged main and resolved the stage-log model conflict", "evidence": "merge commit c7508a0; model check and mutants pass"}
+- Stage log: {"at": "2026-12-22T19:05:58Z", "kind": "check", "check": "gate", "head": "419938fcd7a57cc55857091fbad95ada776ee802", "result": "fail", "stage": "integrate", "foreman": "t6fr", "evidence": "builds/sk-zss.6/gate-fail-2.log"}
+- Stage log: {"at": "2026-12-22T19:33:28Z", "kind": "check", "check": "gate", "head": "0164aac59393ed2b4b632de70c60e2f8ba21b96f", "result": "pass", "stage": "integrate", "foreman": "t6gf", "evidence": "builds/sk-zss.6/gates.json"}
+- Stage log: {"at": "2026-12-22T19:33:28Z", "kind": "stage", "from": "integrate", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 0164aac59393ed2b4b632de70c60e2f8ba21b96f", "foreman": "t6gf"}
+- Stage log: {"at": "2026-12-22T19:33:29Z", "kind": "check", "check": "review", "head": "0164aac59393ed2b4b632de70c60e2f8ba21b96f", "result": "pass", "stage": "review", "foreman": "t6gf", "evidence": "builds/sk-zss.6/pr.md"}
+- Stage log: {"at": "2026-12-22T19:33:29Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 0164aac59393ed2b4b632de70c60e2f8ba21b96f", "foreman": "t6gf", "head": "0164aac59393ed2b4b632de70c60e2f8ba21b96f"}
+- Stage log: {"at": "2026-12-22T19:33:34Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/skills/pull/320 at 0164aac59393ed2b4b632de70c60e2f8ba21b96f", "foreman": "t6gf", "pull_pin": {"pull": "https://github.com/rpmessner/skills/pull/320", "head": "0164aac59393ed2b4b632de70c60e2f8ba21b96f", "target": "main", "base": "fb7df03363a56ce4b9170a3a1d6497eb190db33b"}}
+- Approval attempt: {"pull": "https://github.com/rpmessner/skills/pull/320", "head": "0164aac59393ed2b4b632de70c60e2f8ba21b96f", "status": "started"}
+- Stage log: {"at": "2026-12-22T19:42:55Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/skills/pull/320 at 0164aac59393ed2b4b632de70c60e2f8ba21b96f", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-22T19:43:13Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/320", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-22T19:43:18Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged in PR 320: publish refuses instead of logging a review nobody ran", "foreman": "t5c8"}
+- Scores: {"first_pass_clean": true, "fix_rounds": 0, "minutes_to_publish": 56.43333333333333, "model_switches": 0}

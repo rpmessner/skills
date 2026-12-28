@@ -1,0 +1,27 @@
+# Loop: sk-0kq.20
+
+- Build name: sk-0kq.20-pi-model-check
+- Tickets: sk-0kq.20
+- Worktree: ~/dev/utils/skills-worktrees/sk-0kq.20-pi-model-check
+- Branch: fix/sk-0kq.20-pi-model-check
+- Base SHA: c584dd9c7cc887d00987d4f1a86e8efc8c7351ca
+- Coordinator: t82n
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Brief: ~/dev/utils/skills/builds/sk-0kq.20/brief.md
+- Report: ~/dev/utils/skills/builds/sk-0kq.20/report.md
+- Fix rounds: 0
+- Rule copy: saved settings version 0 ~/.local/share/docket/rule-copies/skills/sk-0kq.20.json
+- Custom steps: saved 0
+- Stage log: {"at": "2026-12-27T20:42:20Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name sk-0kq.20-pi-model-check --branch fix/sk-0kq.20-pi-model-check", "foreman": "t82n"}
+- Stage log: {"at": "2026-12-27T20:42:20Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name sk-0kq.20-pi-model-check --branch fix/sk-0kq.20-pi-model-check", "foreman": "t82n"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t9tz
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-27T20:42:35Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t9tz", "foreman": "t82n"}
+- Stage log: {"at": "2026-12-27T20:55:30Z", "kind": "event", "event": "check-start", "stage": "build", "foreman": "t9w2", "check": "gate", "head": "b6433ae9f18ccca3678bfd10313b5b1c6a4b7262", "evidence": "gates started for fix/sk-0kq.20-pi-model-check by t9w2"}
+- Stage log: {"at": "2026-12-27T21:26:41Z", "kind": "check", "check": "gate", "head": "b6433ae9f18ccca3678bfd10313b5b1c6a4b7262", "result": "pass", "stage": "build", "foreman": "t9w2", "evidence": "builds/sk-0kq.20/gates.json"}
+- Stage log: {"at": "2026-12-27T21:27:15Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD b6433ae9f18ccca3678bfd10313b5b1c6a4b7262", "foreman": "t82n", "head": "b6433ae9f18ccca3678bfd10313b5b1c6a4b7262"}

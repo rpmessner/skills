@@ -1,0 +1,39 @@
+# Loop: sk-xr6.114
+
+- Build name: sk-xr6.114-trial-vartmp
+- Tickets: sk-xr6.114
+- Worktree: ~/dev/utils/skills-worktrees/sk-xr6.114-trial-vartmp
+- Branch: fix/sk-xr6.114-trial-vartmp
+- Base SHA: 06ffe736f6bb1dbd9e92ddd29d26c10aca8805e4
+- Coordinator: t82n
+- Harness: claude
+- Model: claude-haiku-5-5
+- Brief: ~/dev/utils/skills/builds/sk-xr6.114/brief.md
+- Report: ~/dev/utils/skills/builds/sk-xr6.114/report.md
+- Fix rounds: 0
+- Model policy: default
+- Rule copy: saved settings version 0 ~/.local/share/docket/rule-copies/skills/sk-xr6.114.json
+- Stage log: {"at": "2026-12-26T16:57:10Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name sk-xr6.114-trial-vartmp --branch fix/sk-xr6.114-trial-vartmp", "foreman": "t82n"}
+- Stage log: {"at": "2026-12-26T16:57:10Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name sk-xr6.114-trial-vartmp --branch fix/sk-xr6.114-trial-vartmp", "foreman": "t82n"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t87s
+- Fallback: anthropic/claude-haiku-5-5 -> claude:claude-haiku-5-5: requested model is limited
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-26T16:57:27Z", "kind": "event", "event": "fallback", "stage": "prepare", "foreman": "t82n", "reason": "requested model is limited", "evidence": "t87s anthropic/claude-haiku-5-5 -> claude:claude-haiku-5-5: requested model is limited"}
+- Stage log: {"at": "2026-12-26T16:57:27Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "claude build started on claude-haiku-5-5", "evidence": "terminal t87s", "foreman": "t82n"}
+- Stage log: {"at": "2026-12-26T17:20:14Z", "kind": "check", "check": "gate", "head": "1e0c692c6a049b0a2ef014c0dd843097d89586a1", "result": "fail", "stage": "build", "foreman": "t87v", "evidence": "builds/sk-xr6.114/gate-fail-1.log"}
+- Stage log: {"at": "2026-12-26T17:52:16Z", "kind": "check", "check": "gate", "head": "1e0c692c6a049b0a2ef014c0dd843097d89586a1", "result": "pass", "stage": "build", "foreman": "t881", "evidence": "builds/sk-xr6.114/gates.json"}
+- Stage log: {"at": "2026-12-26T17:55:27Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD 1e0c692c6a049b0a2ef014c0dd843097d89586a1", "foreman": "t82n", "head": "1e0c692c6a049b0a2ef014c0dd843097d89586a1"}
+- Reviewed: ~/dev/utils/skills/builds/sk-xr6.114/report.md at 2026-12-26T18:22:41Z
+- Stage log: {"at": "2026-12-26T19:10:59Z", "kind": "check", "check": "gate", "head": "8fd84d28c64d642df93fd0d94364c99aadd4a9f3", "result": "pass", "stage": "review", "foreman": "t82n", "evidence": "builds/sk-xr6.114/gates.json"}
+- Stage log: {"at": "2026-12-26T19:11:00Z", "kind": "check", "check": "review", "head": "8fd84d28c64d642df93fd0d94364c99aadd4a9f3", "result": "pass", "stage": "review", "foreman": "t82n", "evidence": "builds/sk-xr6.114/pr.md"}
+- Stage log: {"at": "2026-12-26T19:11:00Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 8fd84d28c64d642df93fd0d94364c99aadd4a9f3", "foreman": "t82n", "head": "8fd84d28c64d642df93fd0d94364c99aadd4a9f3"}
+- Stage log: {"at": "2026-12-26T19:48:41Z", "kind": "check", "check": "gate", "head": "1121738a0bd046837189b5325aaa7e261a64febf", "result": "pass", "stage": "publish", "foreman": "t82n", "evidence": "builds/sk-xr6.114/gates.json"}
+- Stage log: {"at": "2026-12-26T19:48:48Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/skills/pull/401 at 1121738a0bd046837189b5325aaa7e261a64febf", "foreman": "t82n", "pull_pin": {"pull": "https://github.com/rpmessner/skills/pull/401", "head": "1121738a0bd046837189b5325aaa7e261a64febf", "target": "main", "base": "5addd15f014a3dd13d9d1e940ad127f5f0f29430"}}
+- Approval attempt: {"pull": "https://github.com/rpmessner/skills/pull/401", "head": "1121738a0bd046837189b5325aaa7e261a64febf", "status": "started"}
+- Stage log: {"at": "2026-12-26T19:49:30Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/skills/pull/401 at 1121738a0bd046837189b5325aaa7e261a64febf", "foreman": "t82n"}
+- Stage log: {"at": "2026-12-26T19:49:52Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/401", "foreman": "t82n"}
+- Stage log: {"at": "2026-12-26T19:49:58Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged in PR 401: close-out trial and records worktrees default to /var/tmp; an explicit TMPDIR wins", "foreman": "t82n"}

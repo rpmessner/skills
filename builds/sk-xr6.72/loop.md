@@ -1,0 +1,46 @@
+# Loop: sk-xr6.72
+
+- Build name: sk-xr6.72-gate-reaper
+- Tickets: sk-xr6.72
+- Worktree: ~/dev/utils/sk-xr6.72-gate-reaper
+- Branch: fix/sk-xr6.72-gate-reaper
+- Base SHA: 93499b8d1dd441b7418e9c75b37b964848dd0b43
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Model policy: default
+- Stage log: {"at": "2026-12-22T16:18:49Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name sk-xr6.72-gate-reaper --branch fix/sk-xr6.72-gate-reaper", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-22T16:18:50Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name sk-xr6.72-gate-reaper --branch fix/sk-xr6.72-gate-reaper", "foreman": "t5c8"}
+- Design: None: nothing a user sees changes.
+- Fallback: anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-22T18:52:55Z", "kind": "event", "event": "fallback", "stage": "prepare", "foreman": "t5c8", "reason": "requested model is limited", "evidence": "t6fn anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited"}
+- Stage log: {"at": "2026-12-22T18:52:55Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t6fn", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-22T19:18:37Z", "kind": "check", "check": "gate", "head": "30dc495f8dec112e8b7f9033f0114e6d884b4910", "result": "pass", "stage": "build", "foreman": "t6fy", "evidence": "builds/sk-xr6.72/gates.json"}
+- Reviewed: ~/dev/utils/skills/builds/sk-xr6.72/report.md at 2026-12-22T19:33:37Z
+- Stage log: {"at": "2026-12-22T19:55:02Z", "kind": "check", "check": "gate", "head": "5ed8e32ecd4c371afc4fdfb778c567ae3ce6483d", "result": "fail", "stage": "build", "foreman": "t6h0", "evidence": "builds/sk-xr6.72/gate-fail-1.log"}
+- Coordinator: t5c8
+- Brief: ~/dev/utils/skills/builds/sk-xr6.72/brief-r2.md
+- Report: ~/dev/utils/skills/builds/sk-xr6.72/report-r2.md
+- Fix rounds: 1
+- Round HEAD: 5ed8e32ecd4c371afc4fdfb778c567ae3ce6483d
+- Previous terminal: t6fn
+- Launch: attempted
+- Terminal: t6fn
+- Startup: state=live status=working turn=1
+- Stage log: {"at": "2026-12-22T20:06:52Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/skills/builds/sk-xr6.72/brief-r2.md", "foreman": "t5c8", "head": "5ed8e32ecd4c371afc4fdfb778c567ae3ce6483d"}
+- Stage log: {"at": "2026-12-22T20:06:52Z", "kind": "check", "check": "review", "head": "5ed8e32ecd4c371afc4fdfb778c567ae3ce6483d", "result": "findings", "stage": "review", "foreman": "t5c8", "evidence": "~/dev/utils/skills/builds/sk-xr6.72/brief-r2.md"}
+- Stage log: {"at": "2026-12-22T20:06:52Z", "kind": "stage", "from": "review", "to": "correct", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/skills/builds/sk-xr6.72/brief-r2.md", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-22T20:36:44Z", "kind": "check", "check": "gate", "head": "f6d27256b6e63523b7f25a404e9f74dcc626b28b", "result": "pass", "stage": "correct", "foreman": "t6jy", "evidence": "builds/sk-xr6.72/gates.json"}
+- Stage log: {"at": "2026-12-22T20:41:20Z", "kind": "stage", "from": "correct", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD f6d27256b6e63523b7f25a404e9f74dcc626b28b", "foreman": "t5c8"}
+- Reviewed: ~/dev/utils/skills/builds/sk-xr6.72/report-r2.md at 2026-12-22T22:06:49Z
+- Stage log: {"at": "2026-12-22T22:28:45Z", "kind": "check", "check": "gate", "head": "55d8966d5eb8367af2aa1770c4768094edf010dd", "result": "pass", "stage": "review", "foreman": "t6kx", "evidence": "builds/sk-xr6.72/gates.json"}
+- Stage log: {"at": "2026-12-22T22:28:45Z", "kind": "check", "check": "review", "head": "55d8966d5eb8367af2aa1770c4768094edf010dd", "result": "pass", "stage": "review", "foreman": "t6kx", "evidence": "builds/sk-xr6.72/pr.md"}
+- Stage log: {"at": "2026-12-22T22:28:45Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 55d8966d5eb8367af2aa1770c4768094edf010dd", "foreman": "t6kx", "head": "55d8966d5eb8367af2aa1770c4768094edf010dd"}
+- Stage log: {"at": "2026-12-22T22:28:52Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/skills/pull/329 at 55d8966d5eb8367af2aa1770c4768094edf010dd", "foreman": "t6kx", "pull_pin": {"pull": "https://github.com/rpmessner/skills/pull/329", "head": "55d8966d5eb8367af2aa1770c4768094edf010dd", "target": "main", "base": "39dc0b603908d6f430acaf01ca3c07a1bbfe7df6"}}
+- Stage log: {"at": "2026-12-22T22:59:20Z", "kind": "check", "check": "gate", "head": "bc0aab77d066551c033c84258eeb277158cd58cb", "result": "pass", "stage": "merge-approval", "foreman": "t6ss", "evidence": "builds/sk-xr6.72/gates.json"}
+- Approval attempt: {"pull": "https://github.com/rpmessner/skills/pull/329", "head": "55d8966d5eb8367af2aa1770c4768094edf010dd", "status": "started"}
+- Stage log: {"at": "2026-12-22T22:59:26Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/skills/pull/329 at 55d8966d5eb8367af2aa1770c4768094edf010dd", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-22T22:59:44Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/329", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-22T22:59:50Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged in PR 329: gate supervisor reaps adopted children and kills detached ones", "foreman": "t5c8"}
+- Scores: {"first_pass_clean": false, "fix_rounds": 1, "minutes_to_publish": 215.83333333333334, "model_switches": 0}

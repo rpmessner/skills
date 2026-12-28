@@ -1,0 +1,36 @@
+# Loop: sk-xr6.36
+
+- Build name: xr6-36-row37-return-to
+- Tickets: sk-xr6.36
+- Worktree: ~/dev/utils/xr6-36-row37-return-to
+- Branch: fix/sk-xr6.36-row37-return-to
+- Base SHA: 498a41ffc0e6eb25a355b615c928dbaaec40a7c2
+- Coordinator: t4dx
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Brief: ~/dev/utils/skills/builds/sk-xr6.36/brief.md
+- Report: ~/dev/utils/skills/builds/sk-xr6.36/report.md
+- Fix rounds: 0
+- Model policy: default
+- Stage log: {"at": "2026-12-20T21:43:56Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name xr6-36-row37-return-to --branch fix/sk-xr6.36-row37-return-to", "foreman": "t4dx"}
+- Stage log: {"at": "2026-12-20T21:43:56Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name xr6-36-row37-return-to --branch fix/sk-xr6.36-row37-return-to", "foreman": "t4dx"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t4v6
+- Fallback: anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-20T21:44:08Z", "kind": "event", "event": "fallback", "stage": "prepare", "foreman": "t4dx", "reason": "requested model is limited", "evidence": "t4v6 anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited"}
+- Stage log: {"at": "2026-12-20T21:44:08Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t4v6", "foreman": "t4dx"}
+- Stage log: {"at": "2026-12-20T21:47:01Z", "kind": "check", "check": "gate", "head": "057fefbab95969b8a9eb4d05fac2a9c774820f86", "result": "pass", "stage": "build", "foreman": "t4v7", "evidence": "builds/sk-xr6.36/gates.json"}
+- Reviewed: ~/dev/utils/skills/builds/sk-xr6.36/report.md at 2026-12-20T21:47:50Z
+- Stage log: {"at": "2026-12-20T21:47:51Z", "kind": "check", "check": "gate", "head": "58b2a6faa88e44e149133753c8210a3e86d75269", "result": "pass", "stage": "build", "foreman": "t4dx", "evidence": "builds/sk-xr6.36/gates.json", "tested": "057fefbab95969b8a9eb4d05fac2a9c774820f86"}
+- Stage log: {"at": "2026-12-20T21:47:51Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 58b2a6faa88e44e149133753c8210a3e86d75269", "foreman": "t4dx", "head": "58b2a6faa88e44e149133753c8210a3e86d75269"}
+- Stage log: {"at": "2026-12-20T21:47:51Z", "kind": "check", "check": "review", "head": "58b2a6faa88e44e149133753c8210a3e86d75269", "result": "pass", "stage": "review", "foreman": "t4dx", "evidence": "builds/sk-xr6.36/pr.md"}
+- Stage log: {"at": "2026-12-20T21:47:51Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 58b2a6faa88e44e149133753c8210a3e86d75269", "foreman": "t4dx", "head": "58b2a6faa88e44e149133753c8210a3e86d75269"}
+- Stage log: {"at": "2026-12-20T21:47:56Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/skills/pull/281 at 58b2a6faa88e44e149133753c8210a3e86d75269", "foreman": "t4dx"}
+- Stage log: {"at": "2026-12-21T00:06:19Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/281", "foreman": "t4dx"}
+- Stage log: {"at": "2026-12-21T00:06:19Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/281", "foreman": "t4dx"}
+- Stage log: {"at": "2026-12-21T00:06:24Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged in PR #281: x-runner row 37 resumes only at return_to (owner rule fm-q-b0f991ac71a0aa4f); check_factory refuses any other destination.", "foreman": "t4dx"}
+- Scores: {"first_pass_clean": true, "fix_rounds": 0, "minutes_to_publish": 3.716666666666667, "model_switches": 0}

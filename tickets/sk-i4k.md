@@ -2,7 +2,7 @@
 id: sk-i4k
 title: "Explore training house skills with SkillOpt"
 type: epic
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["initiative"]
 created: 2026-10-18
-closed: null
-close_reason: null
+closed: 2026-12-20
+close_reason: "All tickets closed"
 ---
 
 ## Idea (not yet specced)
@@ -39,3 +39,4 @@ A spike verdict on one skill: benchmark built, a baseline score, an optimized sk
 - 2026-12-19 user: Spec slip from sk-i4k.3: docs/specs/skillopt-first-experiment.md decision 2 says '12 seeded fixtures in 4 splits of 4' but means 3 splits (train, selection, test) of 4. Fix the wording in the next build that touches the spec (sk-i4k.4 or .5).
 - 2026-12-19 user: Fixture file names: docket.toml [docs] allow = ["evals/**/fixtures/**"] would let SPEC.md and REQUEST.md stand in fixtures (per docket's coordinator). Not needed now, since sk-i4k.3 uses spec.txt and request.txt. Add it only if a fixture ever needs a document-looking name.
 - 2026-12-19 user: Phase 0a complete: sk-i4k.1-.5 closed (.2-.5 merged in PRs 206, 210, 212, 214; audit passed, SkillOpt installed at the pin). The epic stays open for its verdict: Phase 0b filed as a child and needs the owner's Go (it spends quota); the run and re-entry follow with their own approvals. Spec check 2 wording correction is still the owner's (flagged in PR 212). README: no change yet; the epic adds nothing a reader uses until a verdict.
+- 2026-12-20 user: 2026-12-20 coordinator: epic close-out. The README gains a 'Measure a skill' section pointing to evals/code-review (fixtures, gold labels, scorer, guarded runner): PR 273.

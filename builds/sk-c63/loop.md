@@ -1,0 +1,26 @@
+# Loop: sk-c63
+
+- Build name: sk-c63-one-gate-wait
+- Tickets: sk-c63
+- Worktree: ~/dev/utils/skills-worktrees/sk-c63-one-gate-wait
+- Branch: feat/sk-c63-one-gate-wait
+- Base SHA: 02e6a90ae441b3423c57cbafc8d053ae34b86ad5
+- Coordinator: t82n
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Brief: ~/dev/utils/skills/builds/sk-c63/brief.md
+- Report: ~/dev/utils/skills/builds/sk-c63/report.md
+- Fix rounds: 0
+- Rule copy: saved settings version 0 ~/.local/share/docket/rule-copies/skills/sk-c63.json
+- Custom steps: saved 0
+- Stage log: {"at": "2026-12-27T22:06:46Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name sk-c63-one-gate-wait --branch feat/sk-c63-one-gate-wait", "foreman": "t82n"}
+- Stage log: {"at": "2026-12-27T22:06:46Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name sk-c63-one-gate-wait --branch feat/sk-c63-one-gate-wait", "foreman": "t82n"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t9y7
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-27T22:06:58Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t9y7", "foreman": "t82n"}
+- Stage log: {"at": "2026-12-27T22:09:27Z", "kind": "event", "event": "check-start", "stage": "build", "foreman": "t9yc", "check": "gate", "head": "beaeb50853e10dceb335bf2e227aaa0d6dd2154f", "evidence": "gates started for feat/sk-c63-one-gate-wait by t9yc"}
+- Stage log: {"at": "2026-12-27T22:38:03Z", "kind": "check", "check": "gate", "head": "beaeb50853e10dceb335bf2e227aaa0d6dd2154f", "result": "pass", "stage": "build", "foreman": "t9yc", "evidence": "builds/sk-c63/gates.json"}
+- Stage log: {"at": "2026-12-27T22:39:04Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD beaeb50853e10dceb335bf2e227aaa0d6dd2154f", "foreman": "t82n", "head": "beaeb50853e10dceb335bf2e227aaa0d6dd2154f"}

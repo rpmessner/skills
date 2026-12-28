@@ -1,0 +1,51 @@
+# Loop: sk-xr6.21
+
+- Build name: xr6-21-research-edge
+- Tickets: sk-xr6.21
+- Worktree: ~/dev/utils/xr6-21-research-edge
+- Branch: feat/sk-xr6.21-research-edge
+- Base SHA: 82c2f470fbc7cfda7088d7bba3d2c1c4e6a0656b
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Model policy: default
+- Stage log: {"at": "2026-12-20T05:09:36Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name xr6-21-research-edge --branch feat/sk-xr6.21-research-edge", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-20T05:09:36Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name xr6-21-research-edge --branch feat/sk-xr6.21-research-edge", "foreman": "t2j7"}
+- Design: None: nothing a user sees changes.
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-20T05:09:56Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t3vb", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-20T05:39:02Z", "kind": "check", "check": "gate", "head": "b9dff3aace0d7f6b56ca5259d398a0da639257c5", "result": "pass", "stage": "build", "foreman": "t3vy", "evidence": "builds/sk-xr6.21/gates.json"}
+- Switch coordinator: t4dx
+- Recovery: 2026-12-20 reboot: coordinator moved t2j7 -> t4dx; build terminal t3vb still live
+- Reviewed: ~/dev/utils/skills/builds/sk-xr6.21/report.md at 2026-12-21T03:12:24Z
+- Switch coordinator: t5c8
+- Recovery: coordinator t5c8 replaced the finished coordinator; build t3vb live and idle with a report file, worktree clean
+- Stage log: {"at": "2026-12-21T15:34:01Z", "kind": "event", "event": "recovery", "stage": "build", "foreman": "t5c8", "outcome": "resume", "resume_at": "build", "reason": "new repo coordinator t5c8 took ownership after the previous coordinator finished", "evidence": "hc get t3vb: live, idle, ticket=sk-xr6.21, cwd and branch match loop.md; report file exists"}
+- Stage log: {"at": "2026-12-21T21:38:17Z", "kind": "event", "event": "hold", "stage": "build", "foreman": "t5c8", "cause": "owner", "state": "build", "fact": "sk-xr6.21 waits on PR 263 (sk-1fi): its branch is built on sk-1fi; merge round after 263 merges", "reason": "avoid resolving sk-1fi's conflicts twice", "evidence": "docket hold --waits-on https://github.com/rpmessner/skills/pull/263"}
+- Stage log: {"at": "2026-12-22T01:04:32Z", "kind": "event", "event": "recovery", "stage": "build", "foreman": "t5c8", "outcome": "resume", "resume_at": "build", "reason": "PR 263 (sk-1fi) merged; hold released", "evidence": "PR 263 merged at 26333a0"}
+- Coordinator: t5c8
+- Brief: ~/dev/utils/skills/builds/sk-xr6.21/brief-r2.md
+- Report: ~/dev/utils/skills/builds/sk-xr6.21/report-r2.md
+- Fix rounds: 1
+- Round HEAD: b9dff3aace0d7f6b56ca5259d398a0da639257c5
+- Previous terminal: t3vb
+- Launch: attempted
+- Terminal: t3vb
+- Startup: state=live status=working turn=3
+- Stage log: {"at": "2026-12-22T01:16:01Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/skills/builds/sk-xr6.21/brief-r2.md", "foreman": "t5c8", "head": "b9dff3aace0d7f6b56ca5259d398a0da639257c5"}
+- Stage log: {"at": "2026-12-22T01:16:01Z", "kind": "check", "check": "review", "head": "b9dff3aace0d7f6b56ca5259d398a0da639257c5", "result": "findings", "stage": "review", "foreman": "t5c8", "evidence": "~/dev/utils/skills/builds/sk-xr6.21/brief-r2.md"}
+- Stage log: {"at": "2026-12-22T01:16:01Z", "kind": "stage", "from": "review", "to": "correct", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/skills/builds/sk-xr6.21/brief-r2.md", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-22T19:17:04Z", "kind": "check", "check": "gate", "head": "13ef9a6f7a54c72825967e91aae0c26a976e8fda", "result": "pass", "stage": "correct", "foreman": "t6fs", "evidence": "builds/sk-xr6.21/gates.json"}
+- Stage log: {"at": "2026-12-22T19:43:42Z", "kind": "stage", "from": "correct", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD 13ef9a6f7a54c72825967e91aae0c26a976e8fda", "foreman": "t5c8"}
+- Reviewed: ~/dev/utils/skills/builds/sk-xr6.21/report-r2.md at 2026-12-22T21:22:49Z
+- Stage log: {"at": "2026-12-22T23:18:34Z", "kind": "check", "check": "gate", "head": "90c5c9de21ef9b9dc747b5188b517356a0097e26", "result": "pass", "stage": "review", "foreman": "t6pp", "evidence": "builds/sk-xr6.21/gates.json"}
+- Stage log: {"at": "2026-12-22T23:18:34Z", "kind": "check", "check": "review", "head": "90c5c9de21ef9b9dc747b5188b517356a0097e26", "result": "pass", "stage": "review", "foreman": "t6pp", "evidence": "builds/sk-xr6.21/pr.md"}
+- Stage log: {"at": "2026-12-22T23:18:34Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 90c5c9de21ef9b9dc747b5188b517356a0097e26", "foreman": "t6pp", "head": "90c5c9de21ef9b9dc747b5188b517356a0097e26"}
+- Stage log: {"at": "2026-12-22T23:40:32Z", "kind": "check", "check": "gate", "head": "1a89d2420327c5fc1a0bf8c39742c2b8e793e046", "result": "pass", "stage": "publish", "foreman": "t6pp", "evidence": "builds/sk-xr6.21/gates.json"}
+- Stage log: {"at": "2026-12-22T23:40:38Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/skills/pull/330 at 1a89d2420327c5fc1a0bf8c39742c2b8e793e046", "foreman": "t6pp", "pull_pin": {"pull": "https://github.com/rpmessner/skills/pull/330", "head": "1a89d2420327c5fc1a0bf8c39742c2b8e793e046", "target": "main", "base": "2773f5126fc098ba9718b2843438ff264ad06a48"}}
+- Approval attempt: {"pull": "https://github.com/rpmessner/skills/pull/330", "head": "1a89d2420327c5fc1a0bf8c39742c2b8e793e046", "status": "started"}
+- Stage log: {"at": "2026-12-22T23:56:31Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/skills/pull/330 at 1a89d2420327c5fc1a0bf8c39742c2b8e793e046", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-22T23:56:49Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/330", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-22T23:56:56Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged in PR 330: research builds get their own edge in the factory and retire", "foreman": "t5c8"}
+- Scores: {"first_pass_clean": false, "fix_rounds": 1, "minutes_to_publish": 3968.633333333333, "model_switches": 0}

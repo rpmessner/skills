@@ -1,0 +1,38 @@
+# Loop: sk-xr6.39
+
+- Build name: xr6-39-regate-fact
+- Tickets: sk-xr6.39
+- Worktree: ~/dev/utils/xr6-39-regate-fact
+- Branch: fix/sk-xr6.39-regate-fact
+- Base SHA: e74714941c9915f64af6933a58939f9c992dc14b
+- Coordinator: t4dx
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Brief: ~/dev/utils/skills/builds/sk-xr6.39/brief.md
+- Report: ~/dev/utils/skills/builds/sk-xr6.39/report.md
+- Fix rounds: 0
+- Model policy: default
+- Stage log: {"at": "2026-12-21T01:25:00Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name xr6-39-regate-fact --branch fix/sk-xr6.39-regate-fact", "foreman": "t4dx"}
+- Stage log: {"at": "2026-12-21T01:25:01Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name xr6-39-regate-fact --branch fix/sk-xr6.39-regate-fact", "foreman": "t4dx"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t56y
+- Fallback: anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-21T01:25:18Z", "kind": "event", "event": "fallback", "stage": "prepare", "foreman": "t4dx", "reason": "requested model is limited", "evidence": "t56y anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited"}
+- Stage log: {"at": "2026-12-21T01:25:18Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t56y", "foreman": "t4dx"}
+- Stage log: {"at": "2026-12-21T01:27:02Z", "kind": "check", "check": "gate", "head": "49d2b17cc3c63829b164fa934f522a88d42ea7d5", "result": "pass", "stage": "build", "foreman": "t572", "evidence": "builds/sk-xr6.39/gates.json"}
+- Switch coordinator: t5c8
+- Recovery: coordinator t5c8 replaced the finished coordinator; build t56y live and idle with a report file, worktree clean
+- Stage log: {"at": "2026-12-21T15:34:02Z", "kind": "event", "event": "recovery", "stage": "build", "foreman": "t5c8", "outcome": "resume", "resume_at": "build", "reason": "new repo coordinator t5c8 took ownership after the previous coordinator finished", "evidence": "hc get t56y: live, idle, ticket=sk-xr6.39, cwd and branch match loop.md; report file exists"}
+- Stage log: {"at": "2026-12-21T15:34:33Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD 49d2b17cc3c63829b164fa934f522a88d42ea7d5", "foreman": "t5c8", "head": "49d2b17cc3c63829b164fa934f522a88d42ea7d5"}
+- Reviewed: ~/dev/utils/skills/builds/sk-xr6.39/report.md at 2026-12-21T15:45:36Z
+- Stage log: {"at": "2026-12-21T15:58:29Z", "kind": "check", "check": "gate", "head": "b71c79d4d67e1e02a05b07cfed16079d25f54684", "result": "pass", "stage": "review", "foreman": "t5cp", "evidence": "builds/sk-xr6.39/gates.json"}
+- Stage log: {"at": "2026-12-21T15:58:29Z", "kind": "check", "check": "review", "head": "b71c79d4d67e1e02a05b07cfed16079d25f54684", "result": "pass", "stage": "review", "foreman": "t5cp", "evidence": "builds/sk-xr6.39/pr.md"}
+- Stage log: {"at": "2026-12-21T15:58:29Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head b71c79d4d67e1e02a05b07cfed16079d25f54684", "foreman": "t5cp", "head": "b71c79d4d67e1e02a05b07cfed16079d25f54684"}
+- Stage log: {"at": "2026-12-21T15:58:34Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/skills/pull/288 at b71c79d4d67e1e02a05b07cfed16079d25f54684", "foreman": "t5cp"}
+- Stage log: {"at": "2026-12-21T16:00:02Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/skills/pull/288 at b71c79d4d67e1e02a05b07cfed16079d25f54684", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-21T16:00:29Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/288", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-21T16:00:33Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged in PR 288 at b71c79d: runner rows 29-30 read the regate result as a gathered fact; check_factory, the stage-log check and mutants and the dispatch suite passed at the published head.", "foreman": "t5c8"}
+- Scores: {"first_pass_clean": true, "fix_rounds": 0, "minutes_to_publish": 873.1833333333333, "model_switches": 0}

@@ -1,0 +1,52 @@
+# Loop: sk-xr6.23
+
+- Build name: xr6-23-merge-order
+- Tickets: sk-xr6.23
+- Worktree: ~/dev/utils/xr6-23-merge-order
+- Branch: feat/sk-xr6.23-merge-order
+- Base SHA: 82c2f470fbc7cfda7088d7bba3d2c1c4e6a0656b
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Model policy: default
+- Stage log: {"at": "2026-12-20T05:11:04Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name xr6-23-merge-order --branch feat/sk-xr6.23-merge-order", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-20T05:11:04Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name xr6-23-merge-order --branch feat/sk-xr6.23-merge-order", "foreman": "t2j7"}
+- Design: None: nothing a user sees changes.
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-20T05:11:11Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t3vd", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-20T05:37:24Z", "kind": "check", "check": "gate", "head": "f6dbac5fc96fd4e34b0530371009ab5722dddc05", "result": "pass", "stage": "build", "foreman": "t3vd", "evidence": "builds/sk-xr6.23/gates.json"}
+- Switch coordinator: t4dx
+- Recovery: 2026-12-20 reboot: coordinator moved t2j7 -> t4dx; build terminal t3vd still live
+- Reviewed: ~/dev/utils/skills/builds/sk-xr6.23/report.md at 2026-12-21T03:12:26Z
+- Switch coordinator: t5c8
+- Recovery: coordinator t5c8 replaced the finished coordinator; build t3vd live and idle with a report file, worktree clean
+- Stage log: {"at": "2026-12-21T15:34:01Z", "kind": "event", "event": "recovery", "stage": "build", "foreman": "t5c8", "outcome": "resume", "resume_at": "build", "reason": "new repo coordinator t5c8 took ownership after the previous coordinator finished", "evidence": "hc get t3vd: live, idle, ticket=sk-xr6.23, cwd and branch match loop.md; report file exists"}
+- Stage log: {"at": "2026-12-21T15:34:33Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD f6dbac5fc96fd4e34b0530371009ab5722dddc05", "foreman": "t5c8", "head": "f6dbac5fc96fd4e34b0530371009ab5722dddc05"}
+- Stage log: {"at": "2026-12-21T22:28:24Z", "kind": "event", "event": "hold", "stage": "review", "foreman": "t5c8", "cause": "owner", "state": "review", "fact": "sk-xr6.23 waits on owner question sk-q-d5881c54732cc7b1: which publish-order rules to keep (hold shared-path publishes, regate before merge)", "reason": "the build's rules trade merge throughput for fewer conflict rounds; owner's call", "evidence": "builds/sk-xr6.23/report.md; docket question sk-q-d5881c54732cc7b1"}
+- Stage log: {"at": "2026-12-22T01:04:31Z", "kind": "event", "event": "recovery", "stage": "review", "foreman": "t5c8", "outcome": "resume", "resume_at": "review", "reason": "owner answered sk-q-d5881c54732cc7b1: regate before merge only, keep publishing in parallel", "evidence": "docket question sk-q-d5881c54732cc7b1 answered"}
+- Coordinator: t5c8
+- Brief: ~/dev/utils/skills/builds/sk-xr6.23/brief-r2.md
+- Report: ~/dev/utils/skills/builds/sk-xr6.23/report-r2.md
+- Fix rounds: 1
+- Round HEAD: f6dbac5fc96fd4e34b0530371009ab5722dddc05
+- Previous terminal: t3vd
+- Launch: attempted
+- Terminal: t3vd
+- Startup: state=live status=working turn=3
+- Stage log: {"at": "2026-12-22T01:17:12Z", "kind": "check", "check": "review", "head": "f6dbac5fc96fd4e34b0530371009ab5722dddc05", "result": "findings", "stage": "review", "foreman": "t5c8", "evidence": "~/dev/utils/skills/builds/sk-xr6.23/brief-r2.md"}
+- Stage log: {"at": "2026-12-22T01:17:12Z", "kind": "stage", "from": "review", "to": "correct", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/skills/builds/sk-xr6.23/brief-r2.md", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-22T01:50:15Z", "kind": "check", "check": "gate", "head": "a2b106825c3af8daf273267d7231ff99e8e801e9", "result": "fail", "stage": "correct", "foreman": "t6f4", "evidence": "builds/sk-xr6.23/gate-fail-1.log"}
+- Stage log: {"at": "2026-12-22T19:16:16Z", "kind": "check", "check": "gate", "head": "a2b106825c3af8daf273267d7231ff99e8e801e9", "result": "pass", "stage": "correct", "foreman": "t6fv", "evidence": "builds/sk-xr6.23/gates.json"}
+- Stage log: {"at": "2026-12-22T19:43:42Z", "kind": "stage", "from": "correct", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD a2b106825c3af8daf273267d7231ff99e8e801e9", "foreman": "t5c8"}
+- Reviewed: ~/dev/utils/skills/builds/sk-xr6.23/report-r2.md at 2026-12-22T20:37:15Z
+- Stage log: {"at": "2026-12-22T21:01:19Z", "kind": "check", "check": "gate", "head": "e682327d56da92da6b094cbaf8f2e3caf4f4034e", "result": "pass", "stage": "review", "foreman": "t6h0", "evidence": "builds/sk-xr6.23/gates.json"}
+- Stage log: {"at": "2026-12-22T21:01:19Z", "kind": "check", "check": "review", "head": "e682327d56da92da6b094cbaf8f2e3caf4f4034e", "result": "pass", "stage": "review", "foreman": "t6h0", "evidence": "builds/sk-xr6.23/pr.md"}
+- Stage log: {"at": "2026-12-22T21:01:19Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head e682327d56da92da6b094cbaf8f2e3caf4f4034e", "foreman": "t6h0", "head": "e682327d56da92da6b094cbaf8f2e3caf4f4034e"}
+- Stage log: {"at": "2026-12-22T21:22:40Z", "kind": "check", "check": "gate", "head": "3b1647e29691b1b824106c444d4c5bc0772ac910", "result": "pass", "stage": "publish", "foreman": "t6h0", "evidence": "builds/sk-xr6.23/gates.json"}
+- Stage log: {"at": "2026-12-22T21:22:47Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/skills/pull/327 at 3b1647e29691b1b824106c444d4c5bc0772ac910", "foreman": "t6h0", "pull_pin": {"pull": "https://github.com/rpmessner/skills/pull/327", "head": "3b1647e29691b1b824106c444d4c5bc0772ac910", "target": "main", "base": "3c420155bb5c0dc6fca9ad0fd70e68fa2751f15f"}}
+- Approval attempt: {"pull": "https://github.com/rpmessner/skills/pull/327", "head": "3b1647e29691b1b824106c444d4c5bc0772ac910", "status": "started"}
+- Stage log: {"at": "2026-12-22T21:24:25Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/skills/pull/327 at 3b1647e29691b1b824106c444d4c5bc0772ac910", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-22T21:24:43Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/327", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-22T21:24:49Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged in PR 327: regate a stale solo build before merge; publishing stays parallel", "foreman": "t5c8"}
+- Scores: {"first_pass_clean": false, "fix_rounds": 1, "minutes_to_publish": 3830.133333333333, "model_switches": 0}

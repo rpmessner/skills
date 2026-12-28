@@ -1,0 +1,33 @@
+# Loop: sk-mar
+
+- Build name: mar-gate-reuse
+- Tickets: sk-mar
+- Worktree: ~/dev/utils/mar-gate-reuse
+- Branch: fix/sk-mar-gate-reuse
+- Base SHA: 94d3a91142c8f7700378eef888db4a35d3029191
+- Coordinator: t2j7
+- Harness: pi
+- Model: anthropic/claude-sonnet-5-5
+- Brief: ~/dev/utils/skills/builds/sk-mar/brief.md
+- Report: ~/dev/utils/skills/builds/sk-mar/report.md
+- Fix rounds: 0
+- Stage log: {"at": "2026-12-19T20:46:22Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name mar-gate-reuse --branch fix/sk-mar-gate-reuse", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-19T20:46:22Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name mar-gate-reuse --branch fix/sk-mar-gate-reuse", "foreman": "t2j7"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t30v
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-19T20:54:59Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on anthropic/claude-sonnet-5-5", "evidence": "terminal t30v", "foreman": "t2j7"}
+- Usage limit: sk-mar t30v anthropic/claude-sonnet-5-5: Error: 400 {"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits."},"request_id":"req_011CiBnetTDTdERCy5usWDKN"}
+- Fallback attempt: t30v turn 2
+- Fallback: sk-mar t30v anthropic/claude-sonnet-5-5 -> openai-codex/gpt-6.2-sol: Error: 400 {"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits."},"request_id":"req_011CiBnetTDTdERCy5usWDKN"}
+- Fallback model: openai-codex/gpt-6.2-sol
+- Stage log: {"at": "2026-12-19T21:23:34Z", "kind": "event", "event": "fallback", "stage": "build", "reason": "provider usage limit", "evidence": "t30v anthropic/claude-sonnet-5-5 -> openai-codex/gpt-6.2-sol: Error: 400 {\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits.\"},\"request_id\":\"req_011CiBnetTDTdERCy5usWDKN\"}", "foreman": "t2j7"}
+- Reviewed: ~/dev/utils/skills/builds/sk-mar/report.md at 2026-12-19T21:55:12Z
+- Stage log: {"at": "2026-12-19T21:55:12Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head cef3d30459b362fdc768b7ebfa290ff2aaaab9f4", "foreman": "t2j7", "head": "cef3d30459b362fdc768b7ebfa290ff2aaaab9f4"}
+- Stage log: {"at": "2026-12-19T21:55:13Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head cef3d30459b362fdc768b7ebfa290ff2aaaab9f4", "foreman": "t2j7", "head": "cef3d30459b362fdc768b7ebfa290ff2aaaab9f4"}
+- Stage log: {"at": "2026-12-19T21:55:21Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/skills/pull/241 at cef3d30459b362fdc768b7ebfa290ff2aaaab9f4", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-20T01:31:09Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/241", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-20T01:31:09Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/241", "foreman": "t2j7"}
+- Stage log: {"at": "2026-12-20T01:31:26Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged in PR #241", "foreman": "t2j7"}

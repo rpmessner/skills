@@ -1,0 +1,59 @@
+# Loop: sk-xr6.38
+
+- Build name: xr6-38-publish-pull-pin
+- Tickets: sk-xr6.38
+- Worktree: ~/dev/utils/xr6-38-publish-pull-pin
+- Branch: feat/sk-xr6.38-publish-pull-pin
+- Base SHA: 498a41ffc0e6eb25a355b615c928dbaaec40a7c2
+- Coordinator: t4dx
+- Harness: pi
+- Model: openai-codex/gpt-6.2-sol
+- Brief: ~/dev/utils/skills/builds/sk-xr6.38/brief.md
+- Report: ~/dev/utils/skills/builds/sk-xr6.38/report.md
+- Fix rounds: 0
+- Model policy: default
+- Stage log: {"at": "2026-12-20T23:12:21Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name xr6-38-publish-pull-pin --branch feat/sk-xr6.38-publish-pull-pin", "foreman": "t4dx"}
+- Stage log: {"at": "2026-12-20T23:12:21Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name xr6-38-publish-pull-pin --branch feat/sk-xr6.38-publish-pull-pin", "foreman": "t4dx"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t524
+- Fallback: anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-20T23:12:32Z", "kind": "event", "event": "fallback", "stage": "prepare", "foreman": "t4dx", "reason": "requested model is limited", "evidence": "t524 anthropic/claude-haiku-5-5 -> openai-codex/gpt-6.2-sol: requested model is limited"}
+- Stage log: {"at": "2026-12-20T23:12:32Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on openai-codex/gpt-6.2-sol", "evidence": "terminal t524", "foreman": "t4dx"}
+- Stage log: {"at": "2026-12-20T23:39:22Z", "kind": "check", "check": "gate", "head": "fa044b97d8f8f1bd6fb1d14c1a7ed7ea166ab1d8", "result": "pass", "stage": "build", "foreman": "t52m", "evidence": "builds/sk-xr6.38/gates.json"}
+- Reviewed: ~/dev/utils/skills/builds/sk-xr6.38/report.md at 2026-12-21T02:28:35Z
+- Stage log: {"at": "2026-12-21T02:58:02Z", "kind": "check", "check": "gate", "head": "59883eca764e668dc866043ea043a1fbf016e682", "result": "pass", "stage": "build", "foreman": "t4dx", "evidence": "builds/sk-xr6.38/gates.json"}
+- Stage log: {"at": "2026-12-21T02:58:02Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 59883eca764e668dc866043ea043a1fbf016e682", "foreman": "t4dx", "head": "59883eca764e668dc866043ea043a1fbf016e682"}
+- Stage log: {"at": "2026-12-21T02:58:02Z", "kind": "check", "check": "review", "head": "59883eca764e668dc866043ea043a1fbf016e682", "result": "pass", "stage": "review", "foreman": "t4dx", "evidence": "builds/sk-xr6.38/pr.md"}
+- Stage log: {"at": "2026-12-21T02:58:02Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 59883eca764e668dc866043ea043a1fbf016e682", "foreman": "t4dx", "head": "59883eca764e668dc866043ea043a1fbf016e682"}
+- Stage log: {"at": "2026-12-21T03:12:22Z", "kind": "check", "check": "gate", "head": "100d905935dacc0a93ca40de111252cd53e5b5f4", "result": "fail", "stage": "publish", "foreman": "t4dx", "evidence": "builds/sk-xr6.38/gate-fail-1.log"}
+- Switch coordinator: t5c8
+- Recovery: coordinator t5c8 replaced the finished coordinator; build t524 live and idle with a report file, worktree clean
+- Stage log: {"at": "2026-12-21T15:34:02Z", "kind": "event", "event": "recovery", "stage": "publish", "foreman": "t5c8", "outcome": "resume", "resume_at": "publish", "reason": "new repo coordinator t5c8 took ownership after the previous coordinator finished", "evidence": "hc get t524: live, idle, ticket=sk-xr6.38, cwd and branch match loop.md; report file exists"}
+- Stage log: {"at": "2026-12-21T16:10:06Z", "kind": "check", "check": "gate", "head": "fe39baf1424e2b047ffe397090c351d485f9dbb5", "result": "pass", "stage": "publish", "foreman": "t5ct", "evidence": "builds/sk-xr6.38/gates.json"}
+- Stage log: {"at": "2026-12-21T16:32:57Z", "kind": "check", "check": "gate", "head": "300ce416c35115a43b23a906a24401b11c91ca01", "result": "pass", "stage": "publish", "foreman": "t5ct", "evidence": "builds/sk-xr6.38/gates.json"}
+- Stage log: {"at": "2026-12-21T17:08:23Z", "kind": "check", "check": "gate", "head": "adef48cb385c7c2c8ead16f075e839b2ada9aaa8", "result": "pass", "stage": "publish", "foreman": "t5fs", "evidence": "builds/sk-xr6.38/gates.json"}
+- Stage log: {"at": "2026-12-21T17:10:08Z", "kind": "event", "event": "recovery", "stage": "publish", "foreman": "t5c8", "outcome": "resume", "resume_at": "publish", "reason": "coordinator resolved a small merge conflict with sk-zss.4 in launch.py and test_closeout.py; build terminal idle", "evidence": "merge commit 18fa2ff; 13 focused tests from both sides pass"}
+- Stage log: {"at": "2026-12-21T17:46:22Z", "kind": "check", "check": "gate", "head": "18fa2ffaa4c92f2b648a608b95df4c85783f9992", "result": "pass", "stage": "publish", "foreman": "t5m0", "evidence": "builds/sk-xr6.38/gates.json"}
+- Stage log: {"at": "2026-12-21T18:25:41Z", "kind": "check", "check": "gate", "head": "00bfd83e0ca773adf24dd9ae72a2154ca582a1da", "result": "pass", "stage": "publish", "foreman": "t5m0", "evidence": "builds/sk-xr6.38/gates.json"}
+- Stage log: {"at": "2026-12-21T18:27:10Z", "kind": "event", "event": "recovery", "stage": "publish", "foreman": "t5c8", "outcome": "resume", "resume_at": "publish", "reason": "coordinator resolved a one-line merge conflict with sk-xr6.46 in loop_record.py", "evidence": "merge commit 89bee55; 18 focused tests from both sides pass"}
+- Stage log: {"at": "2026-12-21T19:04:09Z", "kind": "check", "check": "gate", "head": "89bee550cd293ee5d742813de964f2cf4b7e1454", "result": "pass", "stage": "publish", "foreman": "t5rk", "evidence": "builds/sk-xr6.38/gates.json"}
+- Stage log: {"at": "2026-12-21T19:04:16Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/skills/pull/302 at 89bee550cd293ee5d742813de964f2cf4b7e1454", "foreman": "t5rk"}
+- Stage log: {"at": "2026-12-21T19:46:06Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/skills/pull/302 at 89bee550cd293ee5d742813de964f2cf4b7e1454", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-21T19:48:15Z", "kind": "event", "event": "recovery", "stage": "integrate", "foreman": "t5c8", "outcome": "resume", "resume_at": "publish", "reason": "PR 302 conflicted with merged PR 301 in test_closeout.py imports; coordinator kept both imports", "evidence": "merge commit 28d147a; 4 focused tests pass"}
+- Stage log: {"at": "2026-12-21T20:33:16Z", "kind": "check", "check": "gate", "head": "a11279e597413f97251d7632c0abc6ac889c2acf", "result": "pass", "stage": "integrate", "foreman": "t5v8", "evidence": "builds/sk-xr6.38/gates.json"}
+- Stage log: {"at": "2026-12-21T20:33:16Z", "kind": "stage", "from": "integrate", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head a11279e597413f97251d7632c0abc6ac889c2acf", "foreman": "t5v8"}
+- Stage log: {"at": "2026-12-21T20:33:16Z", "kind": "check", "check": "review", "head": "a11279e597413f97251d7632c0abc6ac889c2acf", "result": "pass", "stage": "review", "foreman": "t5v8", "evidence": "builds/sk-xr6.38/pr.md"}
+- Stage log: {"at": "2026-12-21T20:33:16Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head a11279e597413f97251d7632c0abc6ac889c2acf", "foreman": "t5v8", "head": "a11279e597413f97251d7632c0abc6ac889c2acf"}
+- Stage log: {"at": "2026-12-21T21:16:40Z", "kind": "check", "check": "gate", "head": "f4d317ccfcb8c02d1033f05a1f95093434b72ecc", "result": "pass", "stage": "publish", "foreman": "t5v8", "evidence": "builds/sk-xr6.38/gates.json"}
+- Stage log: {"at": "2026-12-21T22:09:37Z", "kind": "check", "check": "gate", "head": "4131e5c5d4637ebf7ba99b6b838dc3abfe3b69a3", "result": "pass", "stage": "publish", "foreman": "t601", "evidence": "builds/sk-xr6.38/gates.json"}
+- Stage log: {"at": "2026-12-21T22:40:42Z", "kind": "check", "check": "gate", "head": "988c4b05a9e3e8b1594a03ac15a6570a6634416d", "result": "fail", "stage": "publish", "foreman": "t601", "evidence": "builds/sk-xr6.38/gate-fail-2.log"}
+- Stage log: {"at": "2026-12-21T22:41:40Z", "kind": "event", "event": "recovery", "stage": "publish", "foreman": "t5c8", "outcome": "resume", "resume_at": "publish", "reason": "main moved again (PR 312) and conflicted in test_closeout.py; coordinator kept the pull_pin assertion and main's two-move parents", "evidence": "merge commit cb6041b; 10 focused tests pass"}
+- Stage log: {"at": "2026-12-21T23:07:24Z", "kind": "check", "check": "gate", "head": "29e704650acc739827cab4122df10e8566d6b3b4", "result": "pass", "stage": "publish", "foreman": "t62g", "evidence": "builds/sk-xr6.38/gates.json"}
+- Stage log: {"at": "2026-12-21T23:07:42Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/skills/pull/302 at 29e704650acc739827cab4122df10e8566d6b3b4", "foreman": "t62g"}
+- Stage log: {"at": "2026-12-22T00:56:29Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/skills/pull/302 at 29e704650acc739827cab4122df10e8566d6b3b4", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-22T00:56:48Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/302", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-22T00:56:52Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged in PR 302: the publish row records the pull, target and base", "foreman": "t5c8"}
+- Scores: {"first_pass_clean": true, "fix_rounds": 0, "minutes_to_publish": 225.5, "model_switches": 0}

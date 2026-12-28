@@ -2,7 +2,7 @@
 id: sk-4v2
 title: "Keep git for the records worth rereading"
 type: epic
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-25
-closed: null
-close_reason: null
+closed: 2026-12-27
+close_reason: "All tickets closed"
 ---
 
 ## For you
@@ -44,3 +44,4 @@ Agreed in docket-q-491c792d846b3215. Measured in the docket checkout on 2026-12-
 
 ## Notes
 - 2026-12-25 docket: Backlog: Deferred by request
+- 2026-12-27 user: README check at epic close (coordinator, 2026-12-27): nothing changed for a reader. The four tickets cover which build records go into git: ~ paths, no gate logs, no pictures, and removing tilde_records.py. The README's Publish row already says pictures stay out of code and records PRs (via closeout.md), and it describes no record handling beyond that.

@@ -1,0 +1,51 @@
+# Loop: sk-xr6.93
+
+- Build name: sk-xr6.93-codex-harness
+- Tickets: sk-xr6.93
+- Worktree: ~/dev/utils/skills-worktrees/sk-xr6.93-codex-harness
+- Branch: feat/sk-xr6.93-codex-harness
+- Base SHA: 4b67e32cb50d101476d0ee8a0355a6c993f5305a
+- Harness: claude
+- Model: claude-haiku-5-5
+- Model policy: default
+- Stage log: {"at": "2026-12-24T01:50:00Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name sk-xr6.93-codex-harness --branch feat/sk-xr6.93-codex-harness", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-24T01:50:00Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name sk-xr6.93-codex-harness --branch feat/sk-xr6.93-codex-harness", "foreman": "t5c8"}
+- Design: None: nothing a user sees changes.
+- Fallback: anthropic/claude-haiku-5-5 -> claude:claude-haiku-5-5: requested model is limited
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-24T01:50:37Z", "kind": "event", "event": "fallback", "stage": "prepare", "foreman": "t5c8", "reason": "requested model is limited", "evidence": "t7qv anthropic/claude-haiku-5-5 -> claude:claude-haiku-5-5: requested model is limited"}
+- Stage log: {"at": "2026-12-24T01:50:37Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "claude build started on claude-haiku-5-5", "evidence": "terminal t7qv", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-24T02:45:17Z", "kind": "check", "check": "gate", "head": "9b64dede3c6bafb404df8fbbfef8d4c8e3e88957", "result": "fail", "stage": "build", "foreman": "t7rf", "evidence": "builds/sk-xr6.93/gate-fail-1.log"}
+- Stage log: {"at": "2026-12-24T03:23:03Z", "kind": "check", "check": "gate", "head": "8c9924da489149b1769d38a9f3dc4e66dd429ee1", "result": "pass", "stage": "build", "foreman": "t7ry", "evidence": "builds/sk-xr6.93/gates.json"}
+- Stage log: {"at": "2026-12-24T03:23:37Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD 8c9924da489149b1769d38a9f3dc4e66dd429ee1", "foreman": "t5c8", "head": "8c9924da489149b1769d38a9f3dc4e66dd429ee1"}
+- Coordinator: t5c8
+- Brief: ~/dev/utils/skills/builds/sk-xr6.93/brief-r2.md
+- Report: ~/dev/utils/skills/builds/sk-xr6.93/report-r2.md
+- Fix rounds: 1
+- Round HEAD: 8c9924da489149b1769d38a9f3dc4e66dd429ee1
+- Previous terminal: t7qv
+- Launch: attempted
+- Terminal: t7qv
+- Startup: state=live status=working turn=1
+- Stage log: {"at": "2026-12-24T03:53:34Z", "kind": "check", "check": "review", "head": "8c9924da489149b1769d38a9f3dc4e66dd429ee1", "result": "findings", "stage": "review", "foreman": "t5c8", "evidence": "~/dev/utils/skills/builds/sk-xr6.93/brief-r2.md"}
+- Stage log: {"at": "2026-12-24T03:53:34Z", "kind": "stage", "from": "review", "to": "correct", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/skills/builds/sk-xr6.93/brief-r2.md", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-24T04:30:00Z", "kind": "check", "check": "gate", "head": "d1a06ce0e5da23c2dccd69a41bd58de194cf2934", "result": "pass", "stage": "correct", "foreman": "t7sb", "evidence": "builds/sk-xr6.93/gates.json"}
+- Stage log: {"at": "2026-12-24T04:30:15Z", "kind": "stage", "from": "correct", "to": "review", "graph": "allowed", "reason": "coordinator started review", "evidence": "branch HEAD d1a06ce0e5da23c2dccd69a41bd58de194cf2934", "foreman": "t5c8"}
+- Runner: {"at": "2026-12-24T04:30:44Z", "kind": "watch", "agree": true, "coordinator_to": "review", "entry_at": "2026-12-24T04:30:15Z", "factory_digest": "f409a4d522b73b5b6070636e87b62b3bc635e8133f1e15f7818f746030c17651", "facts": ["stage log index 5", "input reported", "state correcting", "clear true", "visible false (current ticket; past labels not recoverable)", "input inferred from coordinator destination", "reported input implied by review entry; historical report not linked"], "from": "correct", "runner_to": "review", "runner_version": "0.1.0"}
+- Reviewed: ~/dev/utils/skills/builds/sk-xr6.93/report-r2.md at 2026-12-24T07:04:45Z
+- Stage log: {"at": "2026-12-24T07:42:50Z", "kind": "check", "check": "gate", "head": "149f51b08f55c3020b7548ecba99b11d1d8ba962", "result": "pass", "stage": "review", "foreman": "t7sq", "evidence": "builds/sk-xr6.93/gates.json"}
+- Stage log: {"at": "2026-12-24T07:42:50Z", "kind": "check", "check": "review", "head": "149f51b08f55c3020b7548ecba99b11d1d8ba962", "result": "pass", "stage": "review", "foreman": "t7sq", "evidence": "builds/sk-xr6.93/pr.md"}
+- Stage log: {"at": "2026-12-24T07:42:50Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 149f51b08f55c3020b7548ecba99b11d1d8ba962", "foreman": "t7sq", "head": "149f51b08f55c3020b7548ecba99b11d1d8ba962"}
+- Stage log: {"at": "2026-12-24T07:42:55Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/skills/pull/354 at 149f51b08f55c3020b7548ecba99b11d1d8ba962", "foreman": "t7sq", "pull_pin": {"pull": "https://github.com/rpmessner/skills/pull/354", "head": "149f51b08f55c3020b7548ecba99b11d1d8ba962", "target": "main", "base": "789bf7e513bfebad221b221d7f18f6dd7917a51c"}}
+- Runner: {"at": "2026-12-24T07:43:43Z", "kind": "watch", "agree": true, "coordinator_to": "publish", "entry_at": "2026-12-24T07:42:50Z", "factory_digest": "f409a4d522b73b5b6070636e87b62b3bc635e8133f1e15f7818f746030c17651", "facts": ["stage log index 6", "input verdict_pass", "state reviewing", "clear true", "visible false (current ticket; past labels not recoverable)", "verdict pass (stage check)"], "from": "review", "runner_to": "publish", "runner_version": "0.1.0"}
+- Runner: {"at": "2026-12-24T07:43:44Z", "kind": "watch", "agree": true, "coordinator_to": "merge-approval", "entry_at": "2026-12-24T07:42:55Z", "factory_digest": "f409a4d522b73b5b6070636e87b62b3bc635e8133f1e15f7818f746030c17651", "facts": ["stage log index 7", "input published", "state publishing", "clear true", "visible false (current ticket; past labels not recoverable)", "outcome recorded by coordinator"], "from": "publish", "runner_to": "merge-approval", "runner_version": "0.1.0"}
+- Stage log: {"at": "2026-12-24T15:34:11Z", "kind": "check", "check": "gate", "head": "3dea5fc62abd10c1c2b68c465c483a266eb715d7", "result": "pass", "stage": "merge-approval", "foreman": "t7ts", "evidence": "builds/sk-xr6.93/gates.json"}
+- Approval attempt: {"pull": "https://github.com/rpmessner/skills/pull/354", "head": "149f51b08f55c3020b7548ecba99b11d1d8ba962", "status": "started"}
+- Stage log: {"at": "2026-12-24T15:34:14Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/skills/pull/354 at 149f51b08f55c3020b7548ecba99b11d1d8ba962", "foreman": "t7ts"}
+- Stage log: {"at": "2026-12-24T15:34:34Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/skills/pull/354", "foreman": "t5c8"}
+- Stage log: {"at": "2026-12-24T15:34:39Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged in PR 354 at 65aa909; approved at 149f51b. Open: confirm the apply_patch guard on the first real Codex build (owner, sk-q-6e41da8b1bd81dc6).", "foreman": "t5c8"}
+- Scores: {"first_pass_clean": false, "fix_rounds": 1, "minutes_to_publish": 352.21666666666664, "model_switches": 0}
+- Runner: {"at": "2026-12-24T15:34:42Z", "kind": "watch", "agree": true, "coordinator_to": "integrate", "entry_at": "2026-12-24T15:34:14Z", "factory_digest": "f409a4d522b73b5b6070636e87b62b3bc635e8133f1e15f7818f746030c17651", "facts": ["stage log index 8", "input approved", "state awaiting_approve", "clear true", "visible false (current ticket; past labels not recoverable)", "approval head 149f51b08f55c3020b7548ecba99b11d1d8ba962", "published head 149f51b08f55c3020b7548ecba99b11d1d8ba962"], "from": "merge-approval", "runner_to": "integrate", "runner_version": "0.1.0"}
+- Runner: {"at": "2026-12-24T15:34:42Z", "kind": "watch", "agree": true, "coordinator_to": "close-out", "entry_at": "2026-12-24T15:34:34Z", "factory_digest": "f409a4d522b73b5b6070636e87b62b3bc635e8133f1e15f7818f746030c17651", "facts": ["stage log index 9", "input merge_verified", "state merging", "clear true", "visible false (current ticket; past labels not recoverable)", "merge verification logged"], "from": "integrate", "runner_to": "close-out", "runner_version": "0.1.0"}
+- Runner: {"at": "2026-12-24T15:34:43Z", "kind": "watch", "agree": true, "coordinator_to": "end", "entry_at": "2026-12-24T15:34:39Z", "factory_digest": "f409a4d522b73b5b6070636e87b62b3bc635e8133f1e15f7818f746030c17651", "facts": ["stage log index 10", "input retired", "state closing", "clear true", "visible false (current ticket; past labels not recoverable)", "outcome recorded by coordinator"], "from": "close-out", "runner_to": "end", "runner_version": "0.1.0"}
