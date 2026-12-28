@@ -41,7 +41,7 @@ Under `## Visual change` write **one word only**, without punctuation or explana
 - `Yes` for visible changes including interface copy. Include `design` in `--labels`.
 - `No` otherwise. Omit `design`.
 
-The coordinator may batch small chores in one area into one ticket and PR if the batch stays small (`dispatch` → Small changes). List each chore under `## Touches`.
+The coordinator may batch small chores in one area into one ticket and PR if the batch stays under about 100 changed lines outside tests and doesn't change shared script behavior for other repos. List each chore under `## Touches`.
 
 Describe visible changes under `## Touches`. Put supporting material under `## Details` after the answers, before Notes.
 
@@ -136,4 +136,4 @@ the file and the `$TICKETS doc path` command for its replacement.
 
 ## Boundaries
 
-- A coordinator may push a named feature branch (`git push -u origin <branch>:<branch>`, destination spelled out; create branches with `--no-track`) and open a PR; main and master are never pushed. Send Ryan the PR link and wait. Verify docket’s approval for the current head before merging (`dispatch`, [Close out](../dispatch/closeout.md) step 6). Chat and question answers never authorize a merge. Build sessions never push.
+- A coordinator may push a named feature branch (`git push -u origin <branch>:<branch>`, destination spelled out; create branches with `--no-track`) and open a PR; main and master are never pushed. Send Ryan the PR link and wait. Verify docket’s approval for the current head before merging ([Dispatch → Finish](../dispatch/SKILL.md#finish)). Chat and question answers never authorize a merge. Build sessions never push.
