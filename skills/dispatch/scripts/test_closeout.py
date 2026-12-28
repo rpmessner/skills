@@ -5832,7 +5832,8 @@ class FactoryStageTest(CloseoutTest):
         self.assertEqual(self.stages()[-1][:2], ('prepare', 'build'))
 
     @staticmethod
-    def rules(review, applies, owner_needed=True, install=None, try_it=('try_it', 'visual only', False)):
+    def rules(review, applies, owner_needed=True, install=None, try_it=('try_it', 'visual only', False),
+              design=('visual only', False)):
         # install is (applies, value) for docket's install row; None is a docket with no install row.
         # try_it is (setting, value, applies); a skip value with applies False is a skip by settings.
         def row(stage, applies, setting, value):
@@ -5843,7 +5844,7 @@ class FactoryStageTest(CloseoutTest):
             design_pick=None, approval=dict(owner_needed=owner_needed, because=[], review_needed=applies,
                                             without_owner=None),
             stages=[row('select', True, 'fixed', 'always'), row('prepare', True, 'fixed', 'always'),
-                    row('design', False, 'design', 'visual only'), row('build', True, 'fixed', 'always'),
+                    row('design', design[1], 'design', design[0]), row('build', True, 'fixed', 'always'),
                     row('review', applies, 'review', review), row('try-it', try_it[2], try_it[0], try_it[1]),
                     row('publish', True, 'fixed', 'always'), row('merge-approval', True, 'approve', 'always'),
                     row('integrate', True, 'fixed', 'always'), row('close-out', True, 'fixed', 'always'),
@@ -6019,6 +6020,55 @@ class FactoryStageTest(CloseoutTest):
         self.assertIn('no review recorded for this head', self.cli(*PUBLISH, '--gate', 'true', code=1))
         self.assertEqual(self.stages()[-1][:2], ('prepare', 'build'))
         self.assertEqual(self.skipped(), [])
+
+    def launch_with_design_skipped(self, *, design='never'):
+        self.env.update(DESIGN='{}', NO_PR='yes', RULES=self.rules('always', True, design=(design, False)))
+        brief = Path(self.prepare())
+        brief.write_text('## Design\nNone: nothing a user sees changes.\n')
+        self.assertEqual(self.launch('start', 'x-1'), 't1')
+        self.report.write_text('Visible build report')
+
+    def test_publish_reaches_gates_after_launch_skips_design(self):
+        self.launch_with_design_skipped()
+        self.cli(*PUBLISH, '--gate', 'false', code=1)
+        entry, = self.checks()
+        self.assertEqual((entry['check'], entry['result']), ('gate', 'fail'))
+
+    def test_publish_refuses_a_visible_ticket_without_its_launch_skip(self):
+        self.launch_with_design_skipped()
+        loop = self.docs/'loop.md'
+        text = loop.read_text()
+        skip_line, = [line for line in text.splitlines(keepends=True) if '"event": "skipped"' in line]
+        without_skip = text.replace(skip_line, '')
+        past_end = '- Stage log: {"kind":"stage","from":"build","to":"end"}\n'
+        # The current setting and a builder's claim are not evidence of this launch's decision.
+        self.report.write_text('Launch skipped design by settings.')
+        for history in ('', skip_line + past_end):
+            with self.subTest(retired_skip=bool(history)):
+                loop.write_text(history + without_skip)
+                self.assertIn('must agree', self.cli(*PUBLISH, '--gate', 'true', code=2))
+                self.assertEqual(self.checks(), [])
+
+    def test_publish_still_requires_review_when_only_design_is_skipped(self):
+        self.launch_with_design_skipped()
+        self.assertIn('no review recorded for this head', self.cli(*PUBLISH, '--gate', 'true', code=1))
+        self.assertEqual(self.stages()[-1][:2], ('prepare', 'build'))
+        self.assertEqual([event['skipped'] for event in self.skipped()], ['design'])
+
+    def test_publish_routes_a_design_skipped_visible_build_through_try_it(self):
+        self.launch_with_design_skipped()
+        self.env['RULES'] = self.rules('never', False, try_it=('try_it', 'always', True), design=('always', True))
+        self.assertIn(URL, self.cli(*PUBLISH, '--gate', 'true'))
+        self.assertEqual(self.stages()[3:], [('build', 'try-it', 'allowed'), ('try-it', 'publish', 'allowed'),
+                                             ('publish', 'merge-approval', 'allowed')])
+
+    def test_publish_opens_a_pr_when_design_review_and_try_it_are_skipped(self):
+        self.launch_with_design_skipped(design='risky')
+        self.env['RULES'] = self.rules('never', False, try_it=('try_it', 'never', False))
+        self.assertIn(URL, self.cli(*PUBLISH, '--gate', 'true'))
+        self.assertEqual(self.stages()[3:], [('build', 'publish', 'allowed'),
+                                             ('publish', 'merge-approval', 'allowed')])
+        self.assertEqual([event['skipped'] for event in self.skipped()], ['design', 'review', 'try-it'])
 
     def visible_publish_fixture(self):
         self.prepare('--self')

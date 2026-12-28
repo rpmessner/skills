@@ -2,7 +2,7 @@
 id: sk-04s.13
 title: "At merge, project steps follow the stricter of the saved copy and current settings"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: sk-04s
 blocked_by: ["sk-04s.5"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-26
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-27
+close_reason: "Merged in PR 421: saved and current custom steps both apply"
+stage: "end"
 ---
 
 ## For you

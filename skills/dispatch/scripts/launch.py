@@ -1218,19 +1218,28 @@ def stage_rules(ticket):
         return None
 
 
-def design_skip(ticket):
-    """(setting, value) when docket's settings skip the design stage for ticket, else None.
+def design_skip(ticket, *, loop=None):
+    """Read the design skip from docket at launch, or from that launch's log at publish."""
+    if loop is None:
+        rules = stage_rules(ticket)
+        if rules is None or 'design' not in rules[0]:
+            return None
+        applies, setting, value = rules[0]['design']
+        if not applies and value in loop_record.SKIP_VALUES:
+            return setting, value
+        return None
 
-    Only docket's applies false with a skip value skips it. Anything else, including an unreadable
-    answer, means design applies.
-    """
-    rules = stage_rules(ticket)
-    if rules is None or 'design' not in rules[0]:
-        return None
-    applies, setting, value = rules[0]['design']
-    if applies or value not in loop_record.SKIP_VALUES:
-        return None
-    return setting, value
+    for entry in reversed(loop_record.parse_stage_log(loop)):
+        if not isinstance(entry, dict):
+            raise ValueError('Stage log entries must be JSON objects')
+        if entry.get('kind') == 'stage' and entry.get('to') == 'end':
+            break  # Stage history from retired builds is retained in the loop.
+        if (entry.get('kind') == 'event' and entry.get('event') == 'skipped'
+                and entry.get('skipped') == 'design' and entry.get('reason') == loop_record.SKIP_REASON
+                and entry.get('evidence') == f'docket repo rules {ticket}'
+                and isinstance(entry.get('setting'), str) and entry.get('value') in loop_record.SKIP_VALUES):
+            return entry['setting'], entry['value']
+    return None
 
 
 def unpicked_visible(ticket, design):
