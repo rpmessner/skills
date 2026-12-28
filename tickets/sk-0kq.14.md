@@ -62,3 +62,4 @@ No
 - 2026-12-26 user: [instruction e7903137f4f1 done] sk-0kq.14 build told the corrected order (agy after GPT, Pi Google last); agy marks in limited.json all ended after a successful probe today; peers t805 t807 t803 t801 told
 - 2026-12-26 user: [instruction d824976a8b1f done] sk-0kq.14 a21195bb reorders fallback (corrected by e7903137f4f1); peers told; Gemini key report sent to owner-chat
 - 2026-12-26 user: [instruction 3f31bba81f50 done] limit marks verified and cleared; peers told; top-tier rule in models.md at sk-0kq.14 a21195bb; new launches pinned to Sol
+- 2026-12-27 user: sk-0kq.14 https://github.com/rpmessner/skills/pull/414 054ca208a1d036be2ea9d30564a0bc67fb543991 breaks; log: ~/dev/utils/skills/builds/sk-0kq.14/gate-fail-1.log

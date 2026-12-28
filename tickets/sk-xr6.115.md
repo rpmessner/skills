@@ -2,7 +2,7 @@
 id: sk-xr6.115
 title: "test_closeout's go-state runs ignore the host /tmp fill level too"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: ["sk-xr6.113"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-26
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-27
+close_reason: "Merged in PR 416: close-out tests ignore how full /tmp is"
+stage: "end"
 ---
 
 ## For you
