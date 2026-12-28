@@ -1,25 +1,8 @@
-<!-- from: pstack:pstack/skills/principle-encode-lessons-in-structure/SKILL.md@ea32d95 (pre-#571 body, restored; pin 850d7f2 has the cut version). Edits: "brain note" -> ticket note (routing line) and "a note" (anti-pattern line). -->
+<!-- from: pstack:pstack/skills/principle-encode-lessons-in-structure/SKILL.md@ea32d95 (pre-#571 body, restored; pin 850d7f2 has the cut version). sk-biw: replaced check-first guidance with fixing the cause under Build it into the tool; retained the distinction between one-off and recurring problems. -->
 # Encode Lessons in Structure
 
-**When:** Apply when you catch yourself writing the same instruction a second time, or notice a recurring correction. Encode the rule as a lint, metadata flag, runtime check, or script instead of more text.
+**When:** Apply when a correction keeps coming back or an instruction needs repeating. Find what keeps making the wrong action look right.
 
-Encode recurring fixes in mechanisms (tools, code, metadata, automation) instead of textual instructions. Every error, human correction, and unexpected outcome is a learning signal. Capture it, route it, and close the loop.
-
-Textual instructions are easy to miss. Structural mechanisms enforce the rule without cooperation.
-
-**Pattern:**
-When you catch yourself writing the same instruction a second time:
-1. Ask: can this be a lint rule, a metadata flag, a runtime check, or a script? A new script or script check must pass the script rule in [Build the Lever](build-the-lever.md); hooks, tests and tooling you already have do not.
-2. If yes, encode it. Delete the instruction
-3. If no (requires judgment), make the instruction more prominent and add an example of the failure mode
-
-**Pick the strongest mechanism** among those the script rule admits. When more than one would work, choose the strongest the situation allows (an unrepresentable state that cannot compile, then a lint or banned API that fails CI, then a canonical helper, then a runtime check), because agents copy whatever the surrounding code already does and a weaker guard becomes the next template.
-
-**Corollary:** If the fix is structural, only use the structural fix. The instruction is the symptom.
-
-When the human intervenes or tests fail, decide if it's a one-off or a pattern. Route it: one-off -> `$TICKETS note <id> "<lesson>"` (select `$TICKETS` per the `tickets` skill), recurring fix -> skill or lint rule, systemic issue -> principle. Close the loop: don't just record; apply now or create a concrete todo.
-
-**Anti-patterns:**
-- Acknowledging without recording ("I'll keep that in mind" does not persist)
-- Recording without routing (a note about a lint rule that should exist is wasted unless the lint rule gets implemented)
-- Fixing without generalizing (fixing one instance while leaving the recurring pattern intact)
+1. Fix or remove the cause. When a tool lacks a capability, follow **Build it into the tool** in `~/dev/AGENTS.md`. Add a rule, check, or guard only when the owner asks for one.
+2. If the decision needs judgment, clarify the existing instruction and give an example instead of adding another rule.
+3. Close the loop: a one-off observation can go in a ticket note. For a recurring problem, fix the cause in scope or file the work where the fix belongs. For a user correction, use `lessons` to record it.
