@@ -185,6 +185,18 @@ elif tool == 'gh':
                               isCrossRepository=bool(os.getenv('FORK')),baseRefName=os.getenv('PR_BASE','main'))))
     else: sys.exit(95)
 elif tool == 'docket':
+    if args == ['settings', 'show', '--json']:
+        assert Path.cwd() == root/'demo'
+        failure = os.getenv('SETTINGS_ERROR')
+        if failure == 'unknown command':
+            print("error: unknown command 'settings'", file=sys.stderr)
+            sys.exit(2)
+        if failure:
+            print(failure, file=sys.stderr)
+            sys.exit(1)
+        print(os.getenv('SETTINGS_SHOWN', json.dumps(dict(version=1, saved_version=0, unreadable=None,
+                                                          custom_steps=[], follows_settings=False))))
+        sys.exit(0)
     if args == ['repo', 'review-routing', '--json']:
         assert Path.cwd() == root/'demo'
         if (root/'review-now-required').exists():
@@ -2537,6 +2549,55 @@ No'''
         with (self.docs/'loop.md').open('a') as record:
             record.write(f'- Custom steps: saved {len(steps)}\n')
 
+    def show_current_steps(self, *steps):
+        self.env['SETTINGS_SHOWN'] = json.dumps(dict(version=1, saved_version=7, unreadable=None,
+                                                    custom_steps=list(steps), follows_settings=False))
+
+    def test_added_before_pull_request_step_runs_even_if_launch_saved_zero_steps(self):
+        self.write_steps()
+        self.show_current_steps(dict(name='lint', point='before_pull_request',
+                                     command='echo new >> $HOME/steps', limit_seconds=30))
+        out = self.publish()
+        self.assertIn('custom step lint (before_pull_request): ok', out)
+        self.assertEqual((self.root/'steps').read_text(), 'new\n')
+
+    def test_after_merge_uses_saved_commands_then_adds_current_steps(self):
+        self.declare_install('echo installed >> $HOME/steps')
+        self.git(self.repo, 'merge', '-q', '--ff-only', 'origin/main')
+        self.write_steps(dict(name='notify', point='after_merge',
+                              command='echo saved >> $HOME/steps', limit_seconds=30),
+                         dict(name='audit', point='after_merge',
+                              command='echo removed >> $HOME/steps', limit_seconds=30))
+        self.show_current_steps(dict(name='last', point='after_merge',
+                                     command='echo new >> $HOME/steps', limit_seconds=30),
+                                dict(name='notify', point='after_merge',
+                                     command='echo changed >> $HOME/steps', limit_seconds=30),
+                                dict(name='before', point='before_pull_request',
+                                     command='echo wrong-point >> $HOME/steps', limit_seconds=30))
+        self.cli('install', 'x-1')
+        self.assertEqual((self.root/'steps').read_text(), 'installed\nsaved\nremoved\nnew\n')
+
+    def test_unreadable_current_settings_leave_only_saved_steps_at_publish(self):
+        self.write_steps(dict(name='lint', point='before_pull_request',
+                              command='echo saved >> $HOME/steps', limit_seconds=30))
+        self.show_current_steps(dict(name='new', point='before_pull_request',
+                                     command='echo current >> $HOME/steps', limit_seconds=30))
+        readable = json.loads(self.env['SETTINGS_SHOWN'])
+        for reason, env in (
+                ('docket failure', dict(SETTINGS_ERROR='settings lookup failed')),
+                ('unknown command', dict(SETTINGS_ERROR='unknown command')),
+                ('bad JSON', dict(SETTINGS_SHOWN='not JSON')),
+                ('version 2', dict(SETTINGS_SHOWN=json.dumps(dict(readable, version=2)))),
+                ('unreadable', dict(SETTINGS_SHOWN=json.dumps(dict(readable, unreadable='bad file')))),
+                ('bad list', dict(SETTINGS_SHOWN=json.dumps(dict(readable, custom_steps={})))),
+                ('bad entry', dict(SETTINGS_SHOWN=json.dumps(dict(
+                    readable, custom_steps=readable['custom_steps'] + [{'name': 'incomplete'}]))))):
+            with self.subTest(reason=reason), mock.patch.dict(self.env, env):
+                steps = self.root/'steps'
+                steps.unlink(missing_ok=True)
+                self.assertIn("couldn't check current settings", self.publish())
+                self.assertEqual(steps.read_text(), 'saved\n')
+
     def test_failing_before_pull_request_step_stops_the_pull_request(self):
         self.write_steps(dict(name='lint', point='before_pull_request',
                               command='echo lint-out; exit 4', limit_seconds=30))
@@ -2606,8 +2667,11 @@ No'''
 
     def test_pre_feature_rule_copy_without_a_launch_record_publishes_without_steps(self):
         self.require_rule_copy(launch=None)
+        self.show_current_steps(dict(name='new', point='before_pull_request',
+                                     command='exit 1', limit_seconds=30))
         out = self.publish()
         self.assertNotIn('custom step', out)
+        self.assertNotIn('docket settings show', self.calls.read_text())
         self.assertIn('feat/demo', self.git(self.remote, 'branch'))
         self.assertIn('gh pr create', self.calls.read_text())
 
@@ -2615,9 +2679,19 @@ No'''
         self.declare_install('true')
         self.git(self.repo, 'merge', '-q', '--ff-only', 'origin/main')
         self.require_rule_copy(launch=None)
+        self.show_current_steps(dict(name='new', point='after_merge', command='exit 1', limit_seconds=30))
         out = self.cli('install', 'x-1')
         self.assertNotIn('custom step', out)
+        self.assertNotIn('docket settings show', self.calls.read_text())
         self.assertEqual(json.loads((self.docs/'install.json').read_text())['exit'], 0)
+
+    def test_project_without_settings_or_steps_keeps_the_existing_publish_plan(self):
+        self.write_steps()  # A rule copy can hold the starting template, with no saved settings.
+        out = self.publish()
+        self.assertNotIn('before_pull_request_steps', out)
+        self.assertNotIn("couldn't check current settings", out)
+        self.assertFalse((self.docs/'steps-before_pull_request.json').exists())
+        self.assertIn('gh pr create', self.calls.read_text())
 
     def test_publish_refuses_a_rule_copy_without_its_steps_file(self):
         self.require_rule_copy()
