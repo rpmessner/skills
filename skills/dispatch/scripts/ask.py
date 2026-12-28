@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""File a single owner ask from chat, coordinator or closeout."""
+"""File a single owner ask from chat or the coordinator."""
 import argparse
 from contextlib import contextmanager, suppress
 import fcntl
@@ -13,9 +13,6 @@ import subprocess
 import sys
 import tempfile
 import time
-
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import docket_query
 
 ASK_LOCK_TIMEOUT = 60
 GIT_LOCK_TIMEOUT = 5
@@ -126,7 +123,7 @@ def repo_lock(name, purpose, timeout, *, directory=False):
 
 def docket(*args):
     raw = subprocess.check_output(['docket', *args, '--json'], timeout=30)
-    return json.loads(raw, object_pairs_hook=docket_query.unique_keys)
+    return json.loads(raw)
 
 
 def rows(data):

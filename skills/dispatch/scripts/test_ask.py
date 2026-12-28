@@ -224,7 +224,7 @@ except TimeoutError as exc:
         for state in ('missing', 'stale', 'unreadable'):
             with self.subTest(state=state):
                 if state == 'stale':
-                    sidecar.write_text(json.dumps(dict(command='launch.py round', pid=os.getpid())))
+                    sidecar.write_text(json.dumps(dict(command='ask.py step', pid=os.getpid())))
                 if state == 'unreadable':
                     sidecar.mkdir()  # A directory cannot be read or replaced as a holder record.
                 cmd = [sys.executable, '-I', '-c', script, str(SCRIPT.parent)]

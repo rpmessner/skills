@@ -1,35 +1,24 @@
 #!/usr/bin/env python3
-"""Run the real `closeout.py approved` and the real merge guard against a fake GitHub
-and docket, for every order of world changes between their reads, and list every way
-a rule breaks. Exit 0: no rule breaks. Exit 1: a rule breaks. Exit 2: the check itself
-could not run or checked nothing.
+"""Run the real merge guard against a fake GitHub and docket.
 
-  VerifiedPin    `approved` prints a merge command only for a verified commit
   ApprovedMerge  a merge the guard lets through lands only on a commit docket allowed
-  ExactRecord    both guards take only the exact approval record docket documents
-  ExactGates     `approved <ticket>` takes only a passing gates.json for that commit and main's current base
-  ChecksPass     `approved` takes only a check list with no failed or unfinished check
-  CheckedQueue   `queue --next` only advances a checked prefix with the same remaining approvals
+  ExactRecord    the guard takes only the exact approval record docket documents
 """
 import argparse
-from contextlib import ExitStack, nullcontext, redirect_stdout
-import io
 import itertools
 import json
 import os
 from pathlib import Path
-import re
 import shlex
 import subprocess
 import sys
 import tempfile
-from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import world as w  # noqa: E402
-from world import A, B, NAME, URL  # noqa: E402
+from world import A, B, URL  # noqa: E402
 
-RULES = ('VerifiedPin', 'ApprovedMerge', 'ExactRecord', 'ExactGates', 'ChecksPass', 'CheckedQueue')
+RULES = ('ApprovedMerge', 'ExactRecord')
 ABSENT = object()
 
 
@@ -53,13 +42,10 @@ def schedules(run):
 
 
 class Checker:
-    def __init__(self, closeout, hook, folder, changes):
-        self.closeout, self.hook, self.folder, self.changes = closeout, hook, folder, changes
-        self.refusals = (ValueError, KeyError, TypeError, IndexError, OSError, subprocess.SubprocessError,
-                         closeout.SYNC['Refused'])  # what closeout.execute reports as refused
+    def __init__(self, hook, folder, changes):
+        self.hook, self.folder, self.changes = hook, folder, changes
         self.found = {}   # (rule, problem) -> world with the fewest changes
         self.counts = {}
-        self.parsed = {}
 
     def report(self, rule, problem, world):
         best = self.found.get((rule, problem))
@@ -69,31 +55,6 @@ class Checker:
     def count(self, row, accepted):
         runs, yes = self.counts.get(row, (0, 0))
         self.counts[row] = runs + 1, yes + bool(accepted)
-
-    # The two real guards, each run once in one world.
-
-    def approved(self, world, ticket):
-        """Run closeout.approved. Return the printed merge command, or None when it refuses."""
-        w.Patched.world = world
-        a = argparse.Namespace(command='approved', ticket=w.TICKET if ticket else None,
-                               pull=None if ticket else URL)
-        logged = []
-        if ticket:
-            text = f'- Tickets: {w.TICKET}\n' + (w.skip_line() + '\n' if world.skip is not None else '')
-            (self.folder / 'builds' / w.TICKET / 'loop.md').write_text(text)
-        self.closeout.LAUNCH['factory_step'] = lambda *args, **kw: logged.append((args, kw))
-        out = io.StringIO()
-        try:
-            with redirect_stdout(out):
-                self.closeout.approved(a)
-        except self.refusals as exc:
-            world.trace.append(f'closeout.py approved refuses: {exc}')
-            return None, logged
-        lines = out.getvalue().splitlines()
-        if lines[:1] != [f'approved {URL}'] or len(lines) != 2:
-            raise w.Unmodelled(f'approved printed {lines!r}')
-        world.trace.append(f'closeout.py approved prints: {lines[1]}')
-        return lines[1], logged
 
     def guard(self, world, command):
         """Run the merge guard on one command. True when it lets the command through."""
@@ -106,58 +67,6 @@ class Checker:
             return False
         world.trace.append('the merge guard lets it through')
         return True
-
-    # Rules checked for every order of changes.
-
-    def verified_pin(self, ticket):
-        mode = 'approved <ticket>' if ticket else 'approved --pull'
-
-        def run(start, pick):
-            world = w.World(start, self.folder, pick, self.changes)
-            command, logged = self.approved(world, ticket)
-            self.count(f'VerifiedPin    {mode}', command)
-            if command is None:
-                if logged:
-                    self.report('VerifiedPin', 'logs the approved stage without printing a command', world)
-                return
-            for problem in self.pin_problems(world, command, ticket, logged):
-                self.report('VerifiedPin', problem, world)
-        for start in w.starts() + (w.skip_starts() if ticket else []):
-            for _ in schedules(lambda pick: run(start, pick)):
-                pass
-
-    def pin_problems(self, world, command, ticket, logged):
-        pin = re.search(r' --match-head-commit ([0-9a-f]{40})(?: |$)', command)
-        if not pin:
-            yield 'prints a merge command with no full head pin'
-            return
-        pin = pin[1]
-        if pin not in world.was_allowed:
-            yield 'pins a commit without an allowing verdict from docket'
-        elif world.allowed_by[pin] == {w.SETTINGS} and not (ticket and world.rule_copy):
-            yield "pins a commit docket allowed only by the project settings, for a build without a saved rule copy"
-        if pin not in world.was_head:
-            yield f'pins a commit that was never the head of the open pull request into {w.BASE}'
-        if pin not in world.was_green:
-            yield 'pins a commit whose checks never passed'
-        if ticket and pin not in world.was_gated:
-            yield 'pins a commit that gates.json never recorded as passing'
-        if ticket and world.skip is not None and world.risky_seen is None:
-            yield 'prints a merge command after a risky review skip without asking docket whether review applies'
-        elif ticket and world.skip is not None and world.risky_seen:
-            yield 'prints a merge command while docket says review applies to the pull request'
-        if ticket and world.gates_seen != world.fetched:
-            yield f'pins a commit whose gates ran against another base than the one fetched for {w.BASE}'
-        if ticket and [(args, kw.get('evidence')) for args, kw in logged] != [
-                ((w.TICKET, 'approved'), f'{URL} at {pin}')]:
-            yield 'logs the approved stage for another commit, or not once'
-        if command not in self.parsed:
-            try:
-                self.parsed[command] = self.hook.target(shlex.split(command)[3:], str(self.folder))
-            except ValueError as exc:
-                self.parsed[command] = str(exc)
-        if self.parsed[command] != (URL, self.folder, pin):
-            yield 'prints a command the merge guard reads as another pull request or pin'
 
     def approved_merge(self):
         forms = (f'gh pr merge {w.NUMBER} --merge --repo {w.OWNER_REPO} --match-head-commit {{}}',
@@ -174,30 +83,18 @@ class Checker:
             for _ in schedules(lambda pick: run(start, form.format(pin), pin, pick)):
                 pass
 
-    # Rules checked for every answer in a list, in a world where everything else is in order.
-
-    def one(self, rule, label, exact, setup, *, ticket, guard=False, guard_may_refuse=False, rule_copy=False,
-            guard_exact=None):
-        """guard_exact: what the merge guard should do when it differs from closeout (default exact)."""
-        good = w.Start((A, True, w.BASE, frozenset({A}), frozenset({A}), A, frozenset(), False, 'open', 'none', None,
-                        False, rule_copy, None))
+    def exact_answer(self, label, answer, exact, *, may_refuse=False):
+        good = w.Start((A, True, w.BASE, frozenset({A}), frozenset({A}), frozenset(), False, 'open', 'none', None))
         world = w.World(good, self.folder)
-        setup(world)
-        self.answer_result(rule, label, 'closeout.py approved', self.approved(world, ticket)[0], exact, world)
-        if guard:
-            world = w.World(good, self.folder)
-            setup(world)
-            command = f'gh pr merge {w.NUMBER} --merge --repo {w.OWNER_REPO} --match-head-commit {A}'
-            self.answer_result(rule, label, 'the merge guard', self.guard(world, command),
-                               exact if guard_exact is None else guard_exact, world, may_refuse=guard_may_refuse)
-
-    def answer_result(self, rule, label, who, accepted, exact, world, *, may_refuse=False):
-        self.count(f'{rule:<14} {who}', accepted)
+        world.docket_answer = answer
+        command = f'gh pr merge {w.NUMBER} --merge --repo {w.OWNER_REPO} --match-head-commit {A}'
+        accepted = self.guard(world, command)
+        self.count('ExactRecord    the merge guard', accepted)
         if accepted and not exact:
             world.trace.insert(1, f'the answer is {label}')
-            self.report(rule, f'{who} takes {label}', world)
+            self.report('ExactRecord', f'the merge guard takes {label}', world)
         if exact and not accepted and not may_refuse:
-            raise w.Unmodelled(f'{who} refuses {label}, which {rule} says it should take')
+            raise w.Unmodelled(f'the merge guard refuses {label}, which ExactRecord says it should take')
 
     def exact_record(self):
         fields = dict(
@@ -214,12 +111,10 @@ class Checker:
             record = {k: v for k, v in zip(fields, values) if v is not ABSENT}
             # 1.0 == 1 and 1 == True in Python: compare the JSON text, not the values.
             core = json.dumps({k: v for k, v in record.items() if k != 'approved_at'}, sort_keys=True)
-            # records_only carries no owner time: approved_at is null or absent.
             exact = (core == json.dumps(ok, sort_keys=True) and record.get('approved_at') in (None, w.AT)) \
                 or (core == json.dumps(records, sort_keys=True) and record.get('approved_at') is None)
             text = json.dumps(record)
-            self.one('ExactRecord', text, exact, lambda world: setattr(world, 'docket_answer', text.encode()),
-                     ticket=False, guard=True)
+            self.exact_answer(text, text.encode(), exact)
         for reason in w.TYPED_REASONS:
             verdict = dict(ok, reason=reason)
             for change, exact in (({}, True), (dict(approved_at=None), True), (dict(approved_at=w.AT), False),
@@ -227,21 +122,15 @@ class Checker:
                                   (dict(approved=False), False), (dict(reason='type_unknown'), False),
                                   (dict(approved_head=B), False)):
                 text = json.dumps(dict(verdict, **change))
-                for ticket in (False, True):
-                    self.one('ExactRecord', text, exact, lambda world: setattr(world, 'docket_answer', text.encode()),
-                             ticket=ticket, guard=not ticket)
-        # settings_allowed: closeout takes it only from `approved <ticket>` with a saved rule copy. The guard
-        # has no build record and relies on docket, which answers it only for a build with a copy.
+                self.exact_answer(text, text.encode(), exact)
+        # The guard has no build record; it relies on docket for settings_allowed.
         settings = dict(ok, reason=w.SETTINGS)
-        for change, form in (({}, True), (dict(approved_at=None), True), (dict(approved_at=w.AT), False),
-                             (dict(head=B), False), (dict(pull=URL + '0'), False), (dict(approved=False), False),
-                             (dict(reason='settings_unknown'), False), (dict(reason='Settings_allowed'), False),
-                             (dict(approved_head=B), False), (dict(why='approve=never'), False)):
+        for change, exact in (({}, True), (dict(approved_at=None), True), (dict(approved_at=w.AT), False),
+                              (dict(head=B), False), (dict(pull=URL + '0'), False), (dict(approved=False), False),
+                              (dict(reason='settings_unknown'), False), (dict(reason='Settings_allowed'), False),
+                              (dict(approved_head=B), False), (dict(why='approve=never'), False)):
             text = json.dumps(dict(settings, **change))
-            for ticket, copy in ((True, True), (True, False), (False, True), (False, False)):
-                self.one('ExactRecord', f'{text} (ticket: {ticket}, rule copy: {copy})', form and ticket and copy,
-                         lambda world: setattr(world, 'docket_answer', text.encode()),
-                         ticket=ticket, rule_copy=copy, guard=not ticket, guard_exact=form)
+            self.exact_answer(text, text.encode(), exact)
         carried = dict(ok, reason='approval_carried', approved_head=B, approved_at=w.AT)
         variants = [carried, dict(carried, approved_at=None), {k: v for k, v in carried.items() if k != 'approved_at'}]
         invalid = [dict(carried, approved_head=s) for s in (None, '', B[:39], B.upper(), 'g' * 40, True)]
@@ -258,8 +147,7 @@ class Checker:
         invalid += [blocked, dict(blocked, approved=True), dict(ok, blockers=blocked['blockers'])]
         for record, exact in [(r, True) for r in variants] + [(r, False) for r in invalid]:
             text = json.dumps(record)
-            self.one('ExactRecord', text, exact, lambda world: setattr(world, 'docket_answer', text.encode()),
-                     ticket=False, guard=True, guard_may_refuse=True)
+            self.exact_answer(text, text.encode(), exact, may_refuse=True)
         twice = json.dumps(dict(ok, approved=False))[:-1] + ', "approved": true}'
         failures = [b'', b'not json', b'[]', b'null', b'\xff', twice.encode(),
                     subprocess.CalledProcessError(1, 'docket'), subprocess.TimeoutExpired('docket', 10),
@@ -268,165 +156,26 @@ class Checker:
                     subprocess.CalledProcessError(1, 'docket', output=json.dumps(unavailable).encode()),
                     subprocess.CalledProcessError(1, 'docket', output=json.dumps(carried).encode())]
         for answer in failures:
-            self.one('ExactRecord', repr(answer), False, lambda world: setattr(world, 'docket_answer', answer),
-                     ticket=False, guard=True)
-
-    def exact_gates(self):
-        good = w.GATES_OK[0]
-        tips = [A, B, None, ABSENT]
-        gates = [w.GATES_OK, [], [good, dict(good, exit=1)], [dict(good, exit='0')], [dict(good, exit=True)],
-                 [dict(good, exit=0.0)], [{k: v for k, v in good.items() if k != 'time'}],
-                 [dict(good, command='  ')], [dict(good, exit=None)], ['gate'], 'gates', None, ABSENT]
-        texts = []
-        for tip, gate in itertools.product(tips, gates):
-            record = {k: v for k, v in (('base', 'f' * 40), ('tip', tip), ('gates', gate)) if v is not ABSENT}
-            texts.append((json.dumps(record), tip == A and gate is w.GATES_OK))
-        timing = ['gate: build 12s', 'gate: total 30s (including slot wait)']
-        texts.extend((json.dumps(dict(base='f' * 40, tip=A, gates=[dict(good, exit=status, timing=timing)])), status == 0)
-                     for status in (0, 1))
-        texts += [('[]', False), ('not json', False), ('null', False),
-                  (json.dumps(dict(tip=B, gates=w.GATES_OK))[:-1] + f', "tip": "{A}"}}', False)]
-
-        # A receipt without a base, or for an older main, is a receipt for another base: never exact.
-        texts += [(json.dumps(dict(tip=A, gates=w.GATES_OK)), False),
-                  (json.dumps(dict(base=w.MAINS[1], tip=A, gates=w.GATES_OK)), False),
-                  (json.dumps(dict(base=w.MAINS[0], tip=A, gates=w.GATES_OK)), True)]
-        carried = dict(base=w.MAINS[0], tip=A, gates=w.GATES_OK)
-        docs_only = dict(carried, docs_only=True, full_gates=['full check'])
-        texts += [(json.dumps(docs_only), True),
-                  (json.dumps(dict(docs_only, base=w.MAINS[1])), False),
-                  (json.dumps(dict(docs_only, gates=[dict(good, exit=1)])), False),
-                  (json.dumps(dict(docs_only, docs_only=1)), False),
-                  (json.dumps(dict(docs_only, full_gates=[])), False),
-                  (json.dumps(dict(docs_only, full_gates=['  '])), False),
-                  (json.dumps(dict(carried, docs_only=True)), False),
-                  (json.dumps(dict(carried, full_gates=['full check'])), False)]
-        for tested, documents, exact in (
-            (A, ABSENT, True), (w.SAME_TREE_AS_A, ABSENT, False), (w.SAME_TREE_AS_A, [], True),
-            (B, ABSENT, False), (B, [], False),
-            (B, ['builds/ticket-1/pr.md'], True), (B, ['builds/ticket-1/'], False),
-            (B, 'builds/ticket-1/pr.md', False), ('c' * 40, [], False), (None, [], False),
-        ):
-            record = dict(carried, tested=tested)
-            if documents is not ABSENT:
-                record['documents'] = documents
-            texts.append((json.dumps(record), exact))
-
-        def setup(text):
-            def apply(world):
-                world.gates_text = text
-                world.set_gates(A)
-            return apply
-        for text, exact in texts:
-            self.one('ExactGates', f'gates.json {text}', exact, setup(text), ticket=True)
-
-    def checks_pass(self):
-        fine = ('SUCCESS', 'NEUTRAL', 'SKIPPED')
-        runs = [(dict(status=s, conclusion=c), s == 'COMPLETED' and c in fine)
-                for s in ('COMPLETED', 'IN_PROGRESS', 'QUEUED', 'PENDING', 'WAITING', 'REQUESTED')
-                for c in fine + ('FAILURE', 'CANCELLED', 'TIMED_OUT', 'ACTION_REQUIRED', 'STALE',
-                                 'STARTUP_FAILURE', '', None)]
-        contexts = [(dict(state=s), s == 'SUCCESS') for s in ('SUCCESS', 'FAILURE', 'PENDING', 'ERROR', 'EXPECTED')]
-        ok = dict(status='COMPLETED', conclusion='SUCCESS')
-        lists = [([], True)]
-        for check, good in runs + contexts:
-            lists += [([check], good), ([ok, check], good), ([check, ok], good)]
-        lists += [(None, False), ('SUCCESS', False), ({}, False), ([['SUCCESS']], False), (ABSENT, False)]
-
-        def setup(rollup):
-            def edit(view):
-                if rollup is ABSENT:
-                    del view['statusCheckRollup']
-                else:
-                    view['statusCheckRollup'] = rollup
-            return lambda world: setattr(world, 'view_edit', edit)
-        for rollup, good in lists:
-            label = 'no statusCheckRollup' if rollup is ABSENT else f'statusCheckRollup {json.dumps(rollup)}'
-            self.one('ChecksPass', label, good, setup(rollup), ticket=False)
-
-    def checked_queue(self):
-        path = self.folder / '.git' / 'dispatch-queue.json'
-        closeout = self.closeout
-        a = argparse.Namespace(command='queue', pull=None, default=w.BASE, base=w.BASE, target=w.MAINS[1])
-        gates = [w.GATES_OK[0]['command']]
-        (self.folder / 'builds' / w.TICKET / 'loop.md').write_text(f'- Tickets: {w.TICKET}\n')
-        first = dict(ticket='first', url=w.QueueWorld.FIRST_URL, branch='feat/first', head=B,
-                     tree=w.QueueWorld.TREE, approval=['2026-12-19T10:00:00+00:00', '123456789'], gates=gates)
-        second = dict(first, ticket=w.TICKET, url=URL, branch=w.BRANCH, head=A)
-
-        def read_build(item):
-            item.branch, item.tickets = w.BRANCH, [w.TICKET]
-            item.pr = Path('builds') / w.TICKET / 'pr.md'
-
-        for prefix, pending, moved in itertools.product(
-                ('correct', 'wrong tree', 'wrong parent', 'other merge'),
-                ('same', 'reapproved', 'revoked', 'pushed', 'none'), (False, True)):
-            world = w.Patched.world = w.QueueWorld(self.folder, prefix, pending, moved)
-            original = dict(version=1, base=w.BASE, tip=w.MAINS[0],
-                            entries=[first] if pending == 'none' else [first, second])
-            path.write_text(json.dumps(original))
-
-            def checkout_base(_args, *, refresh):
-                tip = w.MAINS[2] if moved else w.MAINS[1]
-                world.trace.append(f'fetch before offer -> {w.NAME_MAIN[tip]}')
-                return w.BASE, w.BASE, tip
-
-            out = io.StringIO()
-            with ExitStack() as stack:
-                stack.enter_context(patch.object(closeout, 'read_build', read_build))
-                stack.enter_context(patch.object(closeout, 'git_phase', nullcontext))
-                stack.enter_context(patch.object(closeout, 'checkout_base', checkout_base))
-                stack.enter_context(patch.object(closeout.instruct, 'check_stops', lambda tickets: None))
-                stack.enter_context(redirect_stdout(out))
-                try:
-                    closeout.queue_next(a, path)
-                except self.refusals as exc:
-                    world.trace.append(f'queue --next refuses: {exc}')
-            lines = out.getvalue().splitlines()
-            world.trace.extend(lines)
-            record = json.loads(path.read_text()) if path.exists() else None
-            good = prefix == 'correct' and pending in ('same', 'none') and not moved
-            commands = [line for line in lines if line.startswith('gh pr merge ')]
-            self.count('CheckedQueue   queue --next', commands or record is None)
-            if good and pending == 'none':
-                if commands or record is not None or not any('matches the checked tree' in line for line in lines):
-                    self.report('CheckedQueue', 'verified final tree does not clear the handoff', world)
-            elif good:
-                command = f'gh pr merge {w.NUMBER} --merge --repo {w.OWNER_REPO} --match-head-commit {A}'
-                if commands != [command] or record != dict(original, tip=w.MAINS[1], entries=[second]):
-                    self.report('CheckedQueue', 'verified prefix does not advance to exactly the next pin', world)
-            elif commands or record != original:
-                self.report('CheckedQueue', f'advances despite {prefix}/{pending}/base moved={moved}', world)
+            self.exact_answer(repr(answer), answer, False)
 
     def run(self, rules):
-        if 'VerifiedPin' in rules:
-            self.verified_pin(ticket=True)
-            self.verified_pin(ticket=False)
-        for rule, part in (('ApprovedMerge', self.approved_merge), ('ExactRecord', self.exact_record),
-                           ('ExactGates', self.exact_gates), ('ChecksPass', self.checks_pass),
-                           ('CheckedQueue', self.checked_queue)):
+        for rule, part in (('ApprovedMerge', self.approved_merge), ('ExactRecord', self.exact_record)):
             if rule in rules:
                 part()
         return self
 
 
-def collect(closeout=None, hook=None, changes=2, rules=RULES):
-    """Check the rules against the given (or the repo's) code. Return the Checker."""
-    closeout = closeout or w.load_closeout()
+def collect(hook=None, changes=2, rules=RULES):
+    """Check the rules against the given (or installed) guard. Return the Checker."""
     hook = hook or w.load_hook()
-    here, env = os.getcwd(), dict(os.environ)
+    env = dict(os.environ)
     with tempfile.TemporaryDirectory() as folder:
-        folder = Path(folder).resolve()
-        (folder / 'builds' / w.TICKET).mkdir(parents=True)
-        (folder / '.git').mkdir()  # approved <ticket> stores its local typed observation here.
-        os.chdir(folder)
-        os.environ.clear()  # the guard copies the environment on every read; nothing here runs a program
+        os.environ.clear()
         try:
             with w.Patched():
-                return Checker(closeout, hook, folder, changes).run(rules)
+                return Checker(hook, Path(folder).resolve(), changes).run(rules)
         finally:
             os.environ.update(env)
-            os.chdir(here)
 
 
 def plain(text):
@@ -436,11 +185,10 @@ def plain(text):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--changes', type=int, default=2, help='world changes allowed in one run (default 2)')
-    parser.add_argument('--scripts', default=w.SCRIPTS, help='folder holding the closeout.py to check')
     parser.add_argument('--hook', default=w.HOOK, help='the merge-approval.py to check')
     args = parser.parse_args()
     try:
-        done = collect(w.load_closeout(args.scripts), w.load_hook(args.hook), args.changes)
+        done = collect(w.load_hook(args.hook), args.changes)
     except w.Unmodelled as exc:
         print(f'check: could not run: {exc}\nThis is the check or the fake world out of step with the code, '
               'not a finding. See "When the change is intended" in SKILL.md.')

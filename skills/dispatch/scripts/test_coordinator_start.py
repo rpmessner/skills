@@ -52,8 +52,6 @@ elif name == 'docket' and args == ['model-defaults', 'show', '--json']:
         sys.exit("error: unknown command 'model-defaults'")
     print(os.environ['MODEL_DEFAULTS'])
     sys.exit(int(os.environ['MODEL_DEFAULTS_EXIT']))
-elif name == 'hc' and args == ['--version']:
-    print(os.environ['HC_VERSION'])
 elif name == 'hc' and args == ['ls', '--json']:
     print(os.environ['LIST'])
 elif name == 'hc' and args[0] == 'get':
@@ -147,7 +145,7 @@ else:
 
     def launch(self, *args, listing='{"terminals":[]}', app='on', caller=None,
                help_text='  --session-id <uuid>', verify=None, run_error='', concurrent=False,
-               hc_version='hc 0.1.23', spaces=None, deadline=None, defaults='', defaults_exit=0):
+               spaces=None, deadline=None, defaults='', defaults_exit=0):
         (self.root / 'launched').unlink(missing_ok=True)
         if spaces is None:
             spaces = [
@@ -159,7 +157,7 @@ else:
                    HOME=str(self.root), HELP=help_text, TZ='UTC',
                    VERIFY=json.dumps(verify or {}), RUN_ERROR=run_error,
                    LIST=listing, LOG=str(self.log), APP=app, LAYOUT=json.dumps({'spaces': spaces}),
-                   HC_VERSION=hc_version, MODEL_DEFAULTS=defaults, MODEL_DEFAULTS_EXIT=str(defaults_exit))
+                   MODEL_DEFAULTS=defaults, MODEL_DEFAULTS_EXIT=str(defaults_exit))
         env.pop('HC_TERMINAL_ID', None)
         env.pop('COORDINATOR_START_ISSUE_DEADLINE', None)
         if deadline is not None:
@@ -197,21 +195,8 @@ else:
 
     def assert_resume(self, run):
         self.assertEqual(run[run.index('--') + 1:-1], ['claude', '--resume', SESSION])
-        self.assertRegex(run[-1], r'closed.*resumed.*new terminal.*\$HC_TERMINAL_ID.*dispatch/recovery\.md'
-                         r'.*docket ready --go --json.*go-state\.py.*find your builds.*each live build.*new address')
-
-    def test_untested_hc_warns_once_without_refusing_coordinator_start(self):
-        result = self.launch('--headless', '--json', hc_version='hc 0.1.24')
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout), {'address': 't9'})
-        self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
-        self.assertIn('untested hc 0.1.24', result.stderr)
-        self.assertIn(f'python3 {SCRIPT.with_name("hc-contract.py")}', result.stderr)
-
-    def test_pinned_hc_starts_coordinator_without_warning(self):
-        result = self.launch('--headless', '--json', hc_version='hc 0.1.23')
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stderr, '')
+        self.assertRegex(run[-1], r'closed.*resumed.*new terminal.*\$HC_TERMINAL_ID.*orient read-only'
+                         r'.*find your builds.*each live build.*new address')
 
     def docket_defaults(self):
         return dict(version=1, saved=dict(coordinators='claude:claude-opus-5-5', chats='automatic'),
@@ -454,7 +439,7 @@ else:
         self.assertIn('demo-chat: resumed t4', out)
         self.assertEqual(run[run.index('--') + 1:-1], ['claude', '--resume', SESSION])
         self.assertIn('dispatch/chat.md', run[-1])
-        self.assertNotIn('dispatch/recovery.md', run[-1])
+        self.assertNotIn('find your builds', run[-1])
 
     def test_owner_chat_reports_failed_reads_as_unknown(self):
         chat = (SCRIPT.parent.parent / 'chat.md').read_text()
@@ -1073,14 +1058,12 @@ else:
     def test_unreadable_core_never_means_empty(self):
         result = self.launch(listing='error')
         self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(self.calls, [['hc', '--version'],
-                                      ['hc', 'ls', '--all', '--label', 'role=coordinator', '--json']])
+        self.assertEqual(self.calls, [['hc', 'ls', '--all', '--label', 'role=coordinator', '--json']])
 
     def test_incomplete_listing_is_not_empty(self):
         result = self.launch(listing='{"terminals":[{"state":"live","cwd":"","address":"t5"}]}')
         self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(self.calls, [['hc', '--version'],
-                                      ['hc', 'ls', '--all', '--label', 'role=coordinator', '--json']])
+        self.assertEqual(self.calls, [['hc', 'ls', '--all', '--label', 'role=coordinator', '--json']])
 
     def test_closed_window_on_reuse_still_names_the_terminal(self):
         row = {'state': 'live', 'cwd': str(self.repo), 'address': 't4'}

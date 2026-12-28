@@ -19,4 +19,4 @@ Write exactly one JSON object at the packet's result path, using only the keys s
 - If the approved records settle the question: `{"outcome":"answered","answer":"<nonblank answer>","citation":"<nonblank approved path or ticket reference>"}`. Include the relevant section in the citation when available.
 - Otherwise, file a Docket question of kind `text` on the packet's ticket so the runner can relay `answer.write`. Use the ID returned when filing it: `{"outcome":"owner","question_id":"<filed Docket question ID>"}`. Leave the decision to the owner.
 
-Run `validate_result.py answerer <result>` on that file. End the turn once it passes; the runner handles relay.
+End the turn after writing the result; the runner handles relay.

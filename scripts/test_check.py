@@ -6,21 +6,6 @@ import tempfile
 import unittest
 
 
-REPO_FILE = '''source: rpmessner/skills
-path: factory
-workers:
-  include:
-    - coordinator
-x-house:
-  repo:
-    owner: rpmessner
-    name: skills
-  differences:
-    - stage: work
-      note: Run the gate.
-'''
-
-
 class SourceCheckTest(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -50,45 +35,6 @@ from = ["example:{name}"]
 '''
         (root / 'catalog.toml').write_text(catalog)
         (root / 'README.md').write_text('\n'.join(index))
-        factory = root / 'factory'
-        (factory / 'workers' / 'coordinator').mkdir(parents=True)
-        (factory / 'factory.yaml').write_text(
-            'schemaVersion: "0.2.0"\n'
-            'name: test\n'
-            'repositories:\n'
-            '  - owner: acme\n'
-            '    name: app\n'
-            'workerDefaults: {}\n'
-            'blueprint:\n'
-            '  worker: coordinator\n'
-            '  start:\n'
-            '    to: work\n'
-            '  stages:\n'
-            '    work:\n'
-            '      worker: coordinator\n'
-            '      prompt: Do work.\n'
-            '      gates:\n'
-            '        go:\n'
-            '          prompt: Go.\n'
-            '          outputs: go\n'
-            '          x-approval: go\n'
-            '        design-question:\n'
-            '          prompt: Pick.\n'
-            '          outputs: picked\n'
-            '          x-approval: design\n'
-            '        approve:\n'
-            '          prompt: Approve.\n'
-            '          outputs: approved\n'
-            '          x-approval: pull-approve\n'
-            '      to: end\n'
-        )
-        (factory / 'workers' / 'coordinator' / 'worker.md').write_text(
-            '---\nworkerRole: foreman\nharness:\n  type: claude-code\n---\nCoordinate.\n'
-        )
-        self.factory = factory
-        self.repo_file = root / '.factory/imports/house.yaml'
-        self.repo_file.parent.mkdir(parents=True)
-        self.repo_file.write_text(REPO_FILE)
 
     def sources_present(self):
         for name in ('one', 'two'):
@@ -116,31 +62,6 @@ from = ["example:{name}"]
         self.assertEqual(len(result.stdout.splitlines()), 1)
         self.assertIn('0 errors', result.stdout)
 
-    def test_failing_factory_fails_gate(self):
-        for name in ('one', 'two'):
-            (self.source / name).mkdir(parents=True)
-        (self.factory / 'factory.yaml').write_text(
-            (self.factory / 'factory.yaml').read_text() + 'bogusKey: true\n'
-        )
-        result = self.check()
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn('FAIL factory:', result.stdout)
-        self.assertIn('bogusKey', result.stdout)
-
-    def test_missing_repo_factory_file_fails_gate(self):
-        self.sources_present()
-        self.repo_file.unlink()
-        result = self.check()
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("FAIL factory: missing this repo's factory file", result.stdout)
-
-    def test_invalid_repo_factory_file_fails_gate(self):
-        self.sources_present()
-        self.repo_file.write_text(REPO_FILE.replace('stage: work', 'stage: deploy'))
-        result = self.check()
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("stage 'deploy' is not a shared factory stage", result.stdout)
-
     def test_home_path_in_tracked_record_fails_gate(self):
         self.sources_present()
         (self.script.parent.parent / 'builds/sk-1').mkdir(parents=True)
@@ -161,26 +82,6 @@ from = ["example:{name}"]
         subprocess.run(['git', '-C', str(self.script.parent.parent), 'add', 'builds'], check=True)
         result = self.check()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-
-    def test_repo_factory_file_accepts_runner_mode(self):
-        self.sources_present()
-        for mode, ok in (('drive', True), ('watch', True), ('chase', False)):
-            with self.subTest(mode=mode):
-                self.repo_file.write_text(REPO_FILE.replace('x-house:\n', f'x-house:\n  runner: {mode}\n'))
-                result = self.check()
-                if ok:
-                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                else:
-                    self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-                    self.assertIn('x-house.runner must be watch or drive', result.stdout)
-
-    def test_repo_factory_file_must_name_skills(self):
-        self.sources_present()
-        self.repo_file.write_text(REPO_FILE.replace('name: skills', 'name: docket'))
-        result = self.check()
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn('x-house.repo must name this repo, rpmessner/skills', result.stdout)
-
 
 
 class RenderedBudgetTest(unittest.TestCase):

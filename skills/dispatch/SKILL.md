@@ -7,7 +7,7 @@ description: "Coordinator only: use for pi build sessions, build questions or re
 
 # Coordinator guide
 
-Every new build uses this page. Don't use `launch.py` or `closeout.py` for one, and write no replacement for them. A build that started on the old scripts may finish publishing with [`closeout.py`](closeout.md), or with the steps below if that is simpler.
+Every build uses this page. Use plain git, gh, docket and Herdr commands. Don't write workflow scripts.
 
 `coordinator-start [repo-path]` starts or focuses the repo's coordinator. Add `--pair` to start or reuse both roles and focus [owner chat](chat.md). For `--global`, follow the [global coordinator guide](global.md); for `--issue <ticket>`, see [issue chat](issue-chat.md).
 
@@ -38,6 +38,8 @@ Every new build uses this page. Don't use `launch.py` or `closeout.py` for one, 
 ## Owner asks
 
 See `tickets` → **Owner asks**.
+
+For owner instructions, read `docket instruction pending --json` and `docket instruction status <ticket> --json` in the main checkout. Follow `docket instruction --help` to record outcomes and stop or resume transitions. Run `docket instruction check <ticket>` before starting or waking a build; if a stop is binding, do not submit work. Docket records stop transitions; the coordinator verifies the named build before interrupting it and placing its hold.
 
 ## If something goes wrong
 

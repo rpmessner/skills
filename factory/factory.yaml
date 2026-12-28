@@ -19,9 +19,9 @@ blueprint:
     select:
       worker: coordinator
       description: Select a Go-marked, unclaimed ticket within build capacity.
-      inputs: Ready Go queue from go-state.py and docket ready --go --json.
+      inputs: Approved tickets from docket ready --go --json.
       outputs: Selected ticket ID(s), base branch, and confirmed Go gate.
-      prompt: Select an eligible ticket from the Go queue per dispatch/go-queue.md after confirming Ryan's Go mark.
+      prompt: Confirm owner approval and a granted build slot per the dispatch coordinator guide.
       gates:
         go:
           prompt: Confirm the ticket (or its epic) carries Ryan's Go mark in docket before selection.
@@ -34,7 +34,7 @@ blueprint:
       description: Claim the ticket, create a worktree and feature branch from base, and write the build brief.
       inputs: Selected ticket ID(s) and base branch.
       outputs: Claimed ticket, worktree, branch, loop record, brief, and visual-change classification.
-      prompt: Prepare the build worktree, branch, brief, and loop record via launch.py per dispatch/launch.md.
+      prompt: Follow Start in the dispatch coordinator guide.
       to:
         - stage: design
           when: Ticket carries a visible change needing a design round before build.
@@ -46,7 +46,7 @@ blueprint:
       description: Produce design-pack mockups and separate PNG captures per option on a throwaway branch.
       inputs: Design-round brief, spec, and base commit.
       outputs: Design-pack views, separate PNG captures per option, and pinned pr-assets URLs.
-      prompt: Produce design-pack views and option PNGs on a throwaway branch without building the product change, per dispatch/launch.md.
+      prompt: Produce design-pack views and option PNGs without building the product change.
       gates:
         design-question:
           prompt: File the pictured --kind design question in docket so Ryan can pick an option or ask for another round.
@@ -77,7 +77,7 @@ blueprint:
       description: Verify the report, review the diff across Standards/Spec/Risk axes, and check visible changes.
       inputs: Builder report, feature branch diff against base, and recorded gates.
       outputs: Review verdict (pass, findings, or sent-back) and findings file if any.
-      prompt: Verify the report and run code-review (plus ux-critique for visible changes) per dispatch/closeout.md.
+      prompt: Review the report and diff per the dispatch coordinator guide.
       to:
         - stage: correct
           when: Review returns Critical or Important findings to fix.
@@ -99,7 +99,7 @@ blueprint:
     correct:
       worker: builder
       description: Address review findings in a fix round on the existing worktree and branch.
-      inputs: Findings brief from review via launch.py round and existing worktree.
+      inputs: Review findings and existing worktree.
       outputs: Fix commits, fresh recorded gates, and next-round report.
       prompt: Fix all Critical and Important findings from review on the existing branch, rerun verification and gates, and report the new round.
       to: review
@@ -109,7 +109,7 @@ blueprint:
       description: Run preview, seed, and walkthrough recording for Ryan to inspect a user-visible change.
       inputs: Clean committed feature branch head and preview environment.
       outputs: Running preview, walkthrough recording, screenshots, and Ryan's acceptance or problem report.
-      prompt: Confirm a clean preview, seed, and walkthrough record for the current head per dispatch/closeout.md Try it rules.
+      prompt: Confirm a clean preview, seed, and walkthrough record for the current head.
       to:
         - stage: build
           when: Recording fails or Ryan finds a problem with the head.
@@ -121,7 +121,7 @@ blueprint:
       description: Write the pull request body, run final gates through base merge, and open or update the PR.
       inputs: Reviewed branch head, recorded gates, and PR body per the pr skill.
       outputs: Open pull request URL at the published head SHA.
-      prompt: Write pr.md and run closeout.py publish with every required gate in brief order per dispatch/closeout.md.
+      prompt: Open a pull request per the dispatch coordinator guide.
       to:
         - stage: merge-approval
           when: Gates pass and the pull request is posted at the published head.
@@ -133,7 +133,7 @@ blueprint:
       description: Wait for Ryan's Approve on docket's Pull requests screen for the exact published head.
       inputs: Open pull request URL and published head SHA.
       outputs: Verified docket Approve for the current head, or invalidation on head change.
-      prompt: Wait for Ryan's approval on docket's Pull requests screen and verify it with closeout.py approved. Never file a question to approve or merge.
+      prompt: Wait for Ryan's approval on docket's Pull requests screen and verify it with docket pull show. Never file a question to approve or merge.
       gates:
         approve:
           prompt: Present the pull request link so Ryan can press Approve on docket's Pull requests screen for the current head SHA.
@@ -148,9 +148,9 @@ blueprint:
     integrate:
       worker: coordinator
       description: Merge the approved pull request at its matched head commit and verify the merge.
-      inputs: Pinned merge command from closeout.py approved or merge queue.
+      inputs: Current pull request head and docket approval verdict.
       outputs: Verified merge commit on the base branch and synced main checkout.
-      prompt: Run the pinned gh pr merge --match-head-commit command printed by closeout.py approved, verify the merge, sync main, and run any repo install hook.
+      prompt: Follow Finish in the dispatch coordinator guide and verify the merge.
       to:
         - stage: review
           when: The merge fails or the pull request is sent back after approval; a new head needs review and a fresh Approve.
@@ -162,7 +162,7 @@ blueprint:
       description: Retire build resources, close tickets, and publish the records pull request carrying the stage log.
       inputs: Verified merge on base branch, loop record, and stage log.
       outputs: Retired worktree and terminals, closed ticket(s), and published records pull request with the stage log.
-      prompt: Retire the build with closeout.py retire, close completed tickets or epics, and publish the records PR carrying the loop record and stage log.
+      prompt: Close the ticket and remove the build's terminals and worktree, once nothing in it is unmerged.
       to: end
 
 # Per-build machine: docs/specs/factory-runner.md, decision 20. Rows are in spec order.
@@ -499,15 +499,12 @@ x-runner:
       effects:
         - approved
         - run_guarded_merge
-    # 27a-27b: closeout.py approved refused an approval on the current head ("missing gates" or "gates ran
-    # against another base"). Run closeout.py regate once per approval_gates_stale event, before choosing a row.
-    # Regate never changes the head, so Approve still covers it.
     - from: awaiting_approve
       event: approval_gates_stale
       source: world
       guard:
         - approve_names_current_head
-        - regate_passes # uses the shared closeout.py regate result
+        - regate_passes
       to: merging
       effects:
         - approved
@@ -517,7 +514,7 @@ x-runner:
       source: world
       guard:
         - approve_names_current_head
-        - regate_fails # uses the shared closeout.py regate result
+        - regate_fails
       to: reviewing
       effects:
         - log_review
@@ -531,14 +528,13 @@ x-runner:
       effects:
         - log_review
         - start_reviewer
-    # 29-30: run closeout.py regate once per merge_failed event, before choosing a row.
     # On an interrupted approval retry in row 29, use result_unknown (row 35).
     - from: merging
       event: merge_failed
       source: runner
       guard:
         - clear
-        - regate_passes # uses the shared closeout.py regate result
+        - regate_passes
       to: merging
       effects:
         - approved
@@ -547,7 +543,7 @@ x-runner:
       source: runner
       guard:
         - clear
-        - regate_fails # uses the shared closeout.py regate result
+        - regate_fails
       to: reviewing
       effects:
         - log_review
@@ -559,7 +555,7 @@ x-runner:
       to: closing
       effects:
         - sync_main
-        - install # The runner starts the close-out evidence writer after closeout.py install succeeds.
+        - install
     - from: closing
       event: evidence_written
       source: agent
@@ -582,7 +578,7 @@ x-runner:
       to: abandoned
       effects:
         - log_end
-        - retire_keep # closeout.py retire T --keep REASON --abandon; REASON is the owner abandonment reason.
+        - retire_keep
     - from: "*"
       # Fault observations can hold the build even when runner effects are not clear to run.
       event:
@@ -634,7 +630,7 @@ x-runner:
       guard: matching_owner_stop # The current hold is linked to this build's completed stop; the resume follows it.
       to: return_to
       effects:
-        - instruct_resume # Record the outcome with instruct.py and verify the hold cleared before advancing.
+        - instruct_resume # Record with docket instruction outcome and verify the hold cleared before advancing.
         - log_recovery
 
 x-house:
