@@ -8,6 +8,7 @@ import argparse
 from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 import fcntl
+from fnmatch import fnmatchcase
 from itertools import chain
 import json
 import math
@@ -47,6 +48,7 @@ GATE_ADMISSION_FD = 'HOUSE_GATE_ADMISSION_FD'
 CLOSEOUT_GIT_LOCK_TIMEOUT = 180
 GATE_KILL_GRACE = 2
 DEFAULT_MAX_BASE_MOVES = 3
+CLOSEOUT_CONFIG = '.agents/closeout.toml'
 
 
 def positive_seconds(value):
@@ -960,7 +962,9 @@ def check_gate(a):
     except ValueError:
         # A stale or invalid receipt is a cache miss, never approval evidence.
         record = None
-    a.receipt = record if record and [g['command'] for g in record['gates']] == a.gate else None
+    a.receipt = (record if record and full_gate_plan(record) == a.gate
+                 and (not record.get('docs_only') or (record.get('base') == a.target and 'tree' not in record))
+                 else None)
 
 
 def check_publish(a):
@@ -968,6 +972,7 @@ def check_publish(a):
     require_custom_steps(a)
     a.publish_start = a.head
     a.base_moves = 0
+    a.skipped_try_it = False
     a.owner_after_skip = True
     a.deletions = set()
     a.files = [a.report] if a.terminal else []
@@ -1247,8 +1252,10 @@ def write_documents(a, closed):
     if a.receipt and a.head != a.merged:
         files = set(map(str, a.files))
         changed = tested_diff(a.tree, a.receipt, a.head)
+        policy = document_gate_policy(a.tree, a.target)
         if (git(a.tree, 'show', '-s', '--format=%P', a.head) != a.merged
-                or not set(changed) <= files):
+                or not set(changed) <= files
+                or (policy is not None and not all(document_path(policy, path) for path in changed))):
             a.receipt = None
         else:
             a.receipt = dict(a.receipt, documents=changed)
@@ -1305,11 +1312,14 @@ def commit_tree(cwd, commit):
     return git(cwd, 'rev-parse', '--verify', f'{commit}^{{tree}}')
 
 
-def tested_diff(cwd, record, head):
-    tested = record.get('tested', record['tip'])
+def changed_paths(cwd, old, new):
     changed = git(cwd, 'diff-tree', '--no-commit-id', '-r', '--name-only', '--no-renames',
-                  '--ignore-submodules=none', '-z', f'{tested}^{{commit}}', head, '--')
+                  '--ignore-submodules=none', '-z', f'{old}^{{commit}}', new, '--')
     return sorted(filter(None, changed.split('\0')))
+
+
+def tested_diff(cwd, record, head):
+    return changed_paths(cwd, record.get('tested', record['tip']), head)
 
 
 def carry_pass(a, tip):
@@ -1319,6 +1329,8 @@ def carry_pass(a, tip):
 
 
 REVIEW_REQUIRED = 'no review recorded for this head; run review before publishing'
+TRY_IT_REQUIRED = 'try it is not skipped by settings for this ticket; run try it before publishing'
+TRY_IT_STALE = 'try-it was recorded at an earlier head and a base merge changed its paths; run try-it again before publishing'
 
 
 def review_not_required():
@@ -1347,28 +1359,62 @@ def reviewed_head(entries, stage):
     return None
 
 
-def review_covers_start(a, reviewed):
-    if not isinstance(reviewed, str) or not re.fullmatch(r'[0-9a-f]{40}', reviewed):
-        return False
-    head = a.publish_start
+def record_walk(cwd, a, start, stop, tried=None):
+    """True when every commit from start back to stop is a change-documents commit or a clean base merge.
+
+    With tried paths, a clean base merge must also leave every one of them unchanged.
+    """
     records = ('tickets/', *(f'builds/{ticket}/' for ticket in a.tickets))
-    while head != reviewed:
-        parents, subject = git(a.tree, 'show', '-s', '--format=%P%n%s', head).split('\n', 1)
+    head = start
+    while head != stop:
+        parents, subject = git(cwd, 'show', '-s', '--format=%P%n%s', head).split('\n', 1)
         parents = parents.split()
-        if len(parents) == 2 and subject == f'chore({a.ticket}): merge {a.base} into {a.branch}':
+        if len(parents) == 2 and subject == merge_subject(a.ticket, a.base, a.branch):
             on_base = subprocess.run(['git', 'merge-base', '--is-ancestor', parents[1], a.target],
-                                     cwd=a.tree, capture_output=True)
+                                     cwd=cwd, capture_output=True)
             if on_base.returncode:
                 return False
+            if tried is not None and set(changed_paths(cwd, parents[0], head)) & tried:
+                return False
         elif len(parents) == 1 and subject == f'docs({a.ticket}): publish change documents':
-            changed = git(a.tree, 'diff-tree', '--no-commit-id', '-r', '--name-only', '--no-renames',
-                          '--ignore-submodules=none', '-z', parents[0], head).split('\0')[:-1]
+            changed = changed_paths(cwd, parents[0], head)
             if not changed or not all(path.startswith(records) for path in changed):
                 return False
         else:
             return False
         head = parents[0]
     return True
+
+
+def review_covers_start(a, reviewed, stage):
+    if not isinstance(reviewed, str) or not re.fullmatch(r'[0-9a-f]{40}', reviewed):
+        return False
+    tried = None
+    if stage == 'try-it':
+        # A base merge that changes a path the build changed makes the tried head stale.
+        try:
+            fork = git(a.tree, 'merge-base', a.target, reviewed)
+            tried = set(changed_paths(a.tree, fork, reviewed))
+        except (OSError, subprocess.CalledProcessError):
+            return False
+    return record_walk(a.tree, a, a.publish_start, reviewed, tried)
+
+
+def review_due_at_pull(a, url, head):
+    """True when review was skipped as not risky but docket now finds the pull request at head risky.
+
+    Only a risky skip is checked; a skip for any other value, or no skip, never asks docket about the pull.
+    A review pass recorded at head settles it without asking.
+    """
+    loop = document(a.ticket, 'loop')
+    if not loop.is_file():
+        return False  # A legacy build has no stage log, so it has no skip to recheck.
+    entries = loop_record.parse_stage_log(loop.read_text())
+    skipped = [e for e in entries if e.get('kind') == 'event' and e.get('event') == 'skipped'
+               and e.get('skipped') == 'review' and e.get('value') == 'risky']
+    if not skipped or reviewed_head(entries, loop_record.current_stage(entries)) == head:
+        return False
+    return LAUNCH['review_applies_at_pull'](a.ticket, url)
 
 
 def review_skip(ticket):
@@ -1385,23 +1431,129 @@ def review_skip(ticket):
     return (setting, value, owner_needed) if not applies and value in loop_record.SKIP_VALUES else None
 
 
+def try_it_skip(ticket):
+    """(setting, value) when docket's settings skip try it for ticket; None when try it runs.
+
+    Try it has no older routing: without docket's answer it always runs.
+    """
+    rules = LAUNCH['stage_rules'](ticket)
+    if rules is None:
+        return None
+    stages, _ = rules
+    applies, setting, value = stages.get('try-it', (True, 'try_it', 'always'))
+    return (setting, value) if not applies and value in loop_record.SKIP_VALUES else None
+
+
+def visual_review_skip(ticket):
+    """The review skip docket's settings give a visible change, as review_skip; None otherwise.
+
+    Only a setting counts: the older routing never skips review for a visible change, and docket's
+    answer for review is `applies` true whenever its rules are unknown (fail closed).
+    """
+    skip = review_skip(ticket)
+    return skip if skip is not None and skip[0] else None
+
+
 def publish_skips_review(a):
-    """True when publish goes on without review; a skip by settings is logged before the move."""
+    """True when publish goes on without review; a skip by settings is logged before the move.
+
+    A visible change skips review only by settings. Its try it still runs unless docket also skips
+    it; with both skipped, publish comes straight from build. A non-visible change skips at build
+    or publish, as before.
+    """
     entries = loop_record.parse_stage_log(document(a.ticket, 'loop').read_text())
     current = loop_record.current_stage(entries)
-    if current is None or review_covers_start(a, reviewed_head(entries, current)):
+    if current is None or review_covers_start(a, reviewed_head(entries, current), current):
         return False
-    skip = review_skip(a.ticket) if current in ('build', 'publish') and a.design and not a.marked else None
+    if a.marked:
+        skip = visual_review_skip(a.ticket) if current in ('build', 'try-it', 'publish') else None
+    else:
+        skip = review_skip(a.ticket) if current in ('build', 'publish') and a.design else None
     if skip is None:
-        raise ValueError(REVIEW_REQUIRED)
+        raise ValueError(TRY_IT_STALE if current == 'try-it' and reviewed_head(entries, current) else REVIEW_REQUIRED)
     a.owner_after_skip = skip[2]
-    if skip[0] and current == 'build':  # A publish retry already logged the skip with its move.
+    if skip[0] and current != 'publish':  # A publish retry already logged the skip with its move.
         LAUNCH['factory_event'](a.ticket, 'skipped', skipped='review', setting=skip[0], value=skip[1],
                                 reason=loop_record.SKIP_REASON, evidence=f'docket repo rules {a.ticket}')
     return True
 
 
+def publish_skips_try_it(a):
+    """True when a visible publish goes on without try it; a skip by settings is logged before the move."""
+    if not a.marked:
+        return False
+    entries = loop_record.parse_stage_log(document(a.ticket, 'loop').read_text())
+    current = loop_record.current_stage(entries)
+    # At review, try it is the next stage. At build, a review skip by settings also reaches here, and try it is skipped only when docket skips it.
+    if current != 'review' and not (current == 'build' and a.skipped_review):
+        return False  # Try it already ran, or a publish retry already logged the skip.
+    skip = try_it_skip(a.ticket)
+    if skip is None:
+        return False
+    LAUNCH['factory_event'](a.ticket, 'skipped', skipped='try-it', setting=skip[0], value=skip[1],
+                            reason=loop_record.SKIP_REASON, evidence=f'docket repo rules {a.ticket}')
+    return True
+
+
+def nonblank_strings(value):
+    return isinstance(value, list) and all(isinstance(item, str) and item.strip() for item in value)
+
+
+def document_gate_policy(tree, base):
+    # The proposed change cannot declare itself safe to skip checks.
+    entry = git(tree, 'ls-tree', base, '--', CLOSEOUT_CONFIG)
+    if not entry.startswith('100'):
+        return None
+    config = house_toml.loads(git(tree, 'show', f'{base}:{CLOSEOUT_CONFIG}'))
+    if 'document_gates' not in config:
+        return None
+    policy = config['document_gates']
+    require(isinstance(policy, dict) and policy.keys() <= {'paths', 'exclude', 'commands'}
+            and all(nonblank_strings(policy.get(key)) and policy[key] for key in ('paths', 'commands'))
+            and nonblank_strings(policy.get('exclude', [])),
+            f'{CLOSEOUT_CONFIG} [document_gates] needs nonempty paths and commands lists and an optional exclude list')
+    return policy
+
+
+def document_path(policy, path):
+    return (path != CLOSEOUT_CONFIG
+            and any(fnmatchcase(path, pattern) for pattern in policy['paths'])
+            and not any(fnmatchcase(path, pattern) for pattern in policy.get('exclude', [])))
+
+
+def document_gate_commands(tree, base, head, *, unmerged=False):
+    policy = document_gate_policy(tree, base)
+    if policy is None:
+        return None
+    if unmerged:
+        try:
+            bases = git(tree, 'merge-base', '--all', base, head).splitlines()
+        except subprocess.CalledProcessError as exc:
+            if exc.returncode == 1:
+                return None
+            raise
+        if len(bases) != 1:
+            return None
+        base = bases[0]
+    paths = changed_paths(tree, base, head)
+    if paths and all(document_path(policy, path) for path in paths):
+        return policy['commands']
+    return None
+
+
+def run_selected_gates(a, tree, branch, commit, document_commands):
+    if document_commands is None:
+        return dict(gates=run_gates(a, tree, branch, commit))
+    selected = argparse.Namespace(**(vars(a) | {'gate': document_commands}))
+    return dict(docs_only=True, full_gates=a.gate, gates=run_gates(selected, tree, branch, commit))
+
+
 def gates(a, *, record_path=None):
+    document_commands = (document_gate_commands(a.tree, a.target, a.head, unmerged=a.command == 'gate')
+                         if a.command in ('gate', 'publish') else None)
+    if a.receipt and (bool(a.receipt.get('docs_only')) != (document_commands is not None)
+                      or [g['command'] for g in a.receipt['gates']] != (document_commands or a.gate)):
+        a.receipt = None
     if a.receipt:
         clean(a)
         require(git(a.tree, 'rev-parse', 'HEAD') == a.head, 'commit changed before reuse')
@@ -1413,21 +1565,25 @@ def gates(a, *, record_path=None):
     else:
         record = record_path if record_path is not None else safe_path(Path.cwd(), a.pr.parent/'gates.json')
         record.unlink(missing_ok=True)  # A failed rerun must not leave a green receipt.
-        results = run_gates(a, a.tree, a.branch, a.head)
+        results = run_selected_gates(a, a.tree, a.branch, a.head, document_commands)
         base_source = 'local_tracking_ref' if a.command == 'gate' else 'origin'
-        save_record(record, dict(base=a.target, base_source=base_source, tip=a.head, gates=results))
+        save_record(record, dict(base=a.target, base_source=base_source, tip=a.head, **results))
     if a.command != 'publish':
         return
     if a.base_moves:
         if a.skipped_review:
-            require(review_skip(a.ticket) is not None, REVIEW_REQUIRED)
+            still = visual_review_skip if a.marked else review_skip
+            require(still(a.ticket) is not None, REVIEW_REQUIRED)
+        if a.skipped_try_it:
+            require(try_it_skip(a.ticket) is not None, TRY_IT_REQUIRED)
         return  # The initial gates already logged publish.
     a.skipped_review = publish_skips_review(a)
+    a.skipped_try_it = publish_skips_try_it(a)
     LAUNCH['factory_step'](a.ticket, 'publish visible' if a.marked else 'publish',
-                           reason=('gates pass; publishing' if a.skipped_review
+                           reason=('gates pass; publishing' if a.skipped_review or a.skipped_try_it
                                    else 'review passed and the gates pass; publishing'),
                            evidence=f'head {a.head}', head=a.head, review=('pass', a.pr),
-                           skip_review=a.skipped_review)
+                           skip_review=a.skipped_review, skip_try_it=a.skipped_try_it)
 
 
 class GateFailure(ValueError):
@@ -1442,9 +1598,20 @@ def gate_check(a, head, result, evidence, *, tested=None):
                                  foreman=os.environ.get('HC_TERMINAL_ID', ''), tested=tested)
 
 
+def gate_start(a, branch, head):
+    # Same head as the check row that follows, so docket can close the start with its result.
+    # Evidence names the branch, never a path: stage logs are committed, and trial trees are throwaway.
+    if LAUNCH['logged_stage'](a.ticket)[0] is not None:
+        foreman = os.environ.get('HC_TERMINAL_ID', '')
+        loop_record.record_event(a.ticket, 'check-start', foreman=foreman, check='gate', head=head,
+                                 evidence=f'gates started for {branch or "trial merge"} by {foreman or "unknown"}')
+
+
 def run_gates(a, tree, branch, commit, *, commands=None):
     loop_record.check_head(commit)
     require(git(tree, 'rev-parse', '--verify', 'HEAD^{commit}') == commit, 'commit changed before gates')
+    if commands is None:
+        gate_start(a, branch, commit)
     results = []
     timeout = getattr(a, 'gate_timeout', DEFAULT_GATE_TIMEOUT)
     admission_timeout = getattr(a, 'admission_timeout', DEFAULT_ADMISSION_TIMEOUT)
@@ -1702,6 +1869,10 @@ def post_pull_request(a):
         require(re.fullmatch(r'https://github.com/[\w.-]+/[\w.-]+/pull/[1-9][0-9]*', url), 'invalid pull URL')
         if previous is not None and previous != a.head:
             await_pushed_head(a, url, previous)
+        if review_due_at_pull(a, url, a.head):
+            LAUNCH['review_start'](a.ticket)
+            raise ValueError(f'{url} is risky after review was skipped; it went back to review. '
+                             'Review it, then publish again.')
         settle_publish_holds(a, url, republish=bool(prs))
         if prs and a.pending.exists():
             submit(a, 'gh', 'pr', 'edit', url, '--body-file', a.body)
@@ -1785,6 +1956,9 @@ def gate_record(a, head):
             and all(isinstance(g, dict) and type(g.get('exit')) is int and g['exit'] == 0
                     and all(isinstance(g.get(k), str) and g[k].strip() for k in ('command', 'time'))
                     for g in record['gates']), retry)
+    if 'docs_only' in record or 'full_gates' in record:
+        require(record.get('docs_only') is True and nonblank_strings(record.get('full_gates'))
+                and record['full_gates'], retry)
     if 'tested' in record:
         tested = record['tested']
         require(isinstance(tested, str) and re.fullmatch(r'(?:[0-9a-f]{40}|[0-9a-f]{64})', tested), retry)
@@ -1800,13 +1974,19 @@ def gate_record(a, head):
     return record
 
 
+def full_gate_plan(record):
+    if record.get('docs_only'):
+        return record['full_gates']
+    return [gate['command'] for gate in record['gates']]
+
+
 def require_gates(a, listed_head, *, base=None):
     record = gate_record(a, listed_head)
     command = f'closeout.py regate {a.ticket}'
     require(record, f"missing gates; run {command} --gate '<command>' for all checks")
     require(base is None or record.get('base') == base,
             f'gates ran against another base; run {command} for the current base')
-    return [gate['command'] for gate in record['gates']]
+    return full_gate_plan(record)
 
 
 def passing(check):
@@ -1868,6 +2048,9 @@ def require_approval(a, url, *, listed_head=None):
     view = json.loads(output('gh', 'pr', 'view', number, '--repo', repo, '--json',
                              'state,baseRefName,baseRefOid,headRefName,headRefOid,statusCheckRollup'))
     require(view['state'] == 'OPEN' and view['baseRefName'] == a.base, 'need an open PR into ' + a.base)
+    if getattr(a, 'ticket', None) and review_due_at_pull(a, url, view['headRefOid']):
+        raise ValueError(f'{url} is risky after review was skipped; review must run before Approve. '
+                         'Review it, then publish again.')
     if a.pull is None:
         require(view['headRefName'] == a.branch, 'wrong PR branch')
         require(listed_head == view['headRefOid'], 'head changed; review and publish again')
@@ -2144,6 +2327,7 @@ def check_retire(a):
         # An earlier --review may have retired the build while the review was open.
         a.unchanged = True
     a.abandoned_unmerged = False
+    a.research_notes = None
     if a.mockups:
         require(not a.only_primary and a.branch != 'pr-assets', 'retire the entire prototype branch only')
         for target in a.tickets:
@@ -2166,6 +2350,8 @@ def check_retire(a):
                 for q in questions)]
             require(not missing, 'missing open or answered design question; file the pictured questions per to-tickets: '
                     + '; '.join(f'docket question new --ticket {ticket} --kind design' for ticket in missing))
+    elif not a.unchanged and a.review and branch_exists:
+        a.research_notes = research_note_commits(a)
     elif not a.unchanged:
         a.abandoned_unmerged = a.abandon and check_unmerged_abandon(a)
         if not a.abandoned_unmerged:
@@ -2212,6 +2398,32 @@ def check_unmerged_abandon(a):
     else:
         require(not os.path.lexists(a.tree), 'cannot verify abandoned branch without its local ref')
     return True
+
+
+def research_note_commits(a):
+    """Note paths a research build committed on its branch, or refuse.
+
+    Only notes under notes/ count, and each must be byte-identical to the copy in the main checkout
+    (the copy docket review report read). Anything else on the branch is work nobody has seen, so
+    retire refuses by name. Returns the notes, possibly none.
+    """
+    require(a.base_sha, f'missing Base SHA in loop.md for {a.branch}')
+    tip = git('.', 'rev-parse', 'refs/heads/' + a.branch)
+    a.tip = tip  # archive_design_branch refuses if the branch moves before the archive.
+    fields = git('.', 'diff', '--no-renames', '--name-status', '-z', a.base_sha, tip).split('\0')
+    changes = list(zip(fields[::2], fields[1::2]))
+    for status, path in changes:
+        require(status in ('A', 'M') and path.startswith('notes/'),
+                f'refusing to archive {a.branch}: {path} is not a research note')
+    notes = [path for _, path in changes]
+    for path in notes:
+        copy = (CODE or Path.cwd())/path
+        require(copy.is_file() and not copy.is_symlink(),
+                f'refusing to archive {a.branch}: note {path} is not in the main checkout')
+        blob = subprocess.check_output(['git', 'cat-file', 'blob', f'{tip}:{path}'], cwd=command_dir(['git'], '.'))
+        require(blob == copy.read_bytes(),
+                f'refusing to archive {a.branch}: note {path} differs from the main checkout copy')
+    return notes
 
 
 def merged_pull(a):
@@ -2702,7 +2914,12 @@ def remove_branch(a):
                                    reason='design round retired before entering design',
                                    evidence='retire --design-round --discard-design-branch')
         return archive
-    delete_branch(a)
+    archive = None
+    if a.research_notes is not None:
+        # Its commits only add notes already in the main checkout: keep the branch as an archive.
+        archive = archive_design_branch(a)
+    else:
+        delete_branch(a)
     if a.review and not a.ask_ids:
         LAUNCH['factory_step'](a.ticket, 'research accepted', reason='owner accepted the research results',
                                evidence=', '.join(a.accepted_reviews), head=a.base_sha if a.unchanged else None)
@@ -2712,6 +2929,7 @@ def remove_branch(a):
         LAUNCH['factory_step'](a.ticket, 'abandoned' if a.unchanged else 'retired',
                                reason='retired without a pull request' if a.unchanged else 'build retired',
                                evidence=evidence)
+    return archive
 
 
 def archive_design_branch(a):
@@ -2863,13 +3081,17 @@ def check_install(a):
             'need a same-repo merge commit')
     a.head = git('.', 'rev-parse', 'HEAD')
     require(git('.', 'merge-base', sha, a.head) == sha, 'sync main to the merge commit first')
-    config = '.agents/closeout.toml'
+    config = CLOSEOUT_CONFIG
     entry = git('.', 'ls-tree', a.head, '--', config)
     a.install = None
     if not entry:
         return
     require(entry.startswith('100'), 'install declaration must be a regular file')
     declaration = house_toml.loads(git('.', 'show', f'{a.head}:{config}'))
+    if 'document_gates' in declaration:
+        del declaration['document_gates']
+        if not declaration:
+            return
     require(set(declaration) == {'target', 'install'} and
             all(isinstance(v, str) and v.strip() for v in declaration.values()),
             f'{config} needs target and install strings')
@@ -2881,9 +3103,30 @@ def check_install(a):
     require(git('.', 'rev-parse', 'HEAD') == a.head, 'checkout changed before install')
 
 
+def install_skip(a):
+    """(setting, value) when docket's settings turn install off for this merge; None when install runs.
+
+    Only a build with a saved rule copy follows the settings (decision 38). Without one, or when
+    docket cannot answer or its answer has no install row, install runs as it did before settings.
+    """
+    if getattr(a, 'rule_copy', False) is not True:
+        return None
+    rules = LAUNCH['stage_rules'](a.ticket)
+    if rules is None or 'install' not in rules[0]:
+        return None
+    applies, setting, value = rules[0]['install']
+    return (setting, value) if not applies and value in loop_record.SKIP_VALUES else None
+
+
 def install(a):
     if a.install is None:
         print('nothing to install')
+        return
+    skip = install_skip(a)
+    if skip is not None:
+        LAUNCH['factory_event'](a.ticket, 'skipped', skipped='install', setting=skip[0], value=skip[1],
+                                reason=loop_record.SKIP_REASON, evidence=f'docket repo rules {a.ticket}')
+        print(f'skipped by settings: install is {skip[1]} for this merge')
         return
     result = dict(target=a.destination, commit=a.head, time=datetime.now(timezone.utc).isoformat(), exit=None)
     save_record(a.result, result)  # A crash leaves an uncertain attempt, not a prior success.
@@ -3011,7 +3254,7 @@ def check_regate(a):
             raise
         record = None
     if not a.gate and record:
-        a.gate = [g['command'] for g in record['gates']]
+        a.gate = full_gate_plan(record)
     require(a.gate and all(g.strip() for g in a.gate), 'provide --gate for every repo and ticket check')
 
 
@@ -3185,8 +3428,9 @@ def regate(a):
         run('git', 'merge', '--no-ff', '-m', subject, a.target, cwd=tree)
         commit = git(tree, 'rev-parse', 'HEAD')
         tree_id = git(tree, 'rev-parse', 'HEAD^{tree}')
-        results = run_gates(a, tree, '', commit)
-    save_record(path, dict(base=a.target, tip=a.head, tree=tree_id, gates=results))
+        document_commands = document_gate_commands(tree, a.target, commit)
+        results = run_selected_gates(a, tree, '', commit, document_commands)
+    save_record(path, dict(base=a.target, tip=a.head, tree=tree_id, **results))
 
 
 def candidates(a):
@@ -3236,68 +3480,215 @@ def candidates(a):
         yield item
 
 
-def trial_merge(item, base, commands):
-    with trial_tree(item, base) as tree:
-        short = git(tree, 'rev-parse', '--short', item.head)
-        subject = merge_subject(item.ticket, short, item.base, trial=True)
-        try:
-            run('git', 'merge', '--no-ff', '-m', subject, item.head, cwd=tree)
-        except subprocess.CalledProcessError as error:
-            path = gate_log(item, f'git merge {item.head} into {base}', error)
-            raise GateFailure(path, error, 'trial merge failed') from error
-        commit = git(tree, 'rev-parse', 'HEAD')
-        combined = list(dict.fromkeys(commands + item.gate))
-        run_gates(item, tree, '', commit, commands=combined)
-        return commit, combined
+def trial_batch(a, items):
+    prefixes, conflicts = [], []
+    with trial_tree(a, a.target) as tree:
+        for item in items:
+            short = git(tree, 'rev-parse', '--short', item.head)
+            subject = merge_subject(item.ticket, short, item.base, trial=True)
+            try:
+                run('git', '-c', 'rerere.enabled=false', 'merge', '--no-ff', '-m', subject, item.head, cwd=tree)
+            except subprocess.CalledProcessError as error:
+                if not git(tree, 'ls-files', '--unmerged'):
+                    raise  # A failing hook or Git error isn't a candidate conflict.
+                path = gate_log(item, f'git merge {item.head} into the queue trial', error)
+                run('git', 'merge', '--abort', cwd=tree)
+                conflicts.append((item, path))
+                continue
+            prefixes.append((item, git(tree, 'rev-parse', 'HEAD^{tree}')))
+        failure = None
+        if prefixes:
+            commands = list(dict.fromkeys(command for item, _ in prefixes for command in item.gate))
+            try:
+                run_gates(prefixes[-1][0], tree, '', git(tree, 'rev-parse', 'HEAD'), commands=commands)
+            except GateFailure as error:
+                failure = error.path
+    return prefixes, conflicts, failure
+
+
+def gated_batch(a, items):
+    """Find a passing batch in queue order; reuse the pass that closes each search branch."""
+    rejected = {}
+    failed = {}
+
+    def select(accepted, pending):
+        key = tuple(item.url for item, _ in accepted) + tuple(item.url for item in pending)
+        if key in failed:
+            failure = failed[key]
+        else:
+            prefixes, conflicts, failure = trial_batch(a, [item for item, _ in accepted] + pending)
+            require(prefixes[:len(accepted)] == accepted, 'accepted queue prefix changed during trial')
+            for item, path in conflicts:
+                rejected[item.url] = path
+            if failure is None:
+                return prefixes
+            pending = [item for item, _ in prefixes[len(accepted):]]
+            failed[tuple(item.url for item, _ in prefixes)] = failure
+        require(pending, 'previously passing queue prefix failed; rerun queue --gate')
+        if len(pending) == 1:
+            rejected[pending[0].url] = failure
+            return accepted
+        middle = (len(pending) + 1) // 2
+        return select(select(accepted, pending[:middle]), pending[middle:])
+
+    return select([], items), rejected
+
+
+def queue_pin(item):
+    return f'{item.ticket} {item.url} {item.head}'
+
+
+def queue_entry(item, tree):
+    return dict(ticket=item.ticket, url=item.url, branch=item.branch, head=item.head, approval=queue_time(item.at),
+                gates=item.gate, tree=tree)
+
+
+def queue_time(at):
+    return [at[0].isoformat(), at[1]] if isinstance(at, tuple) else None
+
+
+def queue_approval(item, entry):
+    command, at = require_approval(item, entry['url'], listed_head=entry['head'])
+    pin = f"{entry['ticket']} {entry['url']} {entry['head']}"
+    require(command and queue_time(at) == entry['approval'], f'{pin}: approval changed; rerun queue --gate')
+    require(require_gates(item, entry['head']) == entry['gates'], f'{pin}: gates changed; rerun queue --gate')
+    instruct.check_stops(item.tickets)
+    return command
+
+
+def queue_base_unchanged(a):
+    with git_phase(a):
+        require(checkout_base(a, refresh=True) == (a.default, a.base, a.target), 'base moved; rerun queue --gate')
+
+
+def queue_offer(entry, command):
+    print(f"{entry['ticket']} {entry['url']} {entry['head']} ready to merge")
+    print(command)
+
+
+def queue_gate(a, path, items):
+    if not items:
+        return
+    checking = []
+    for item in items:
+        item.state, effects = merge_queue.step(item.state, 'gate')
+        if 'trial' in effects:
+            checking.append(item)
+    prefixes, rejected = gated_batch(a, checking)
+    trees = {item.url: tree for item, tree in prefixes}
+    commands, entries, returns = [], [], []
+    for item in checking:
+        entry = queue_entry(item, trees.get(item.url))
+        command = queue_approval(item, entry)
+        failure = rejected.get(item.url)
+        _, effects = merge_queue.step(item.state, 'fail' if failure else 'pass')
+        if 'record' in effects:
+            require(entry['tree'], 'queue candidate has no passing trial')
+            entries.append(entry)
+            commands.append(command)
+        if 'note' in effects:
+            message = f'{queue_pin(item)} breaks; log: {failure}'
+            run('docket', 'note', item.ticket, message)
+            returns.append(message)
+        if 'notify' in effects and item.scope:
+            notify(item.scope, message)
+    # Re-read origin after gates and approval reads. Never offer from the earlier snapshot.
+    queue_base_unchanged(a)
+    for message in returns:
+        print(message)
+    if entries:
+        _, effects = merge_queue.handoff_step('checked', 'nonempty')
+        if 'offer' in effects:
+            save_record(path, dict(version=1, base=a.base, tip=a.target, entries=entries))
+            queue_offer(entries[0], commands[0])
+
+
+def load_queue(a, path):
+    require(path.exists(), 'no checked queue; run queue --gate')
+    plan = json.loads(path.read_text(), object_pairs_hook=unique_keys)
+    invalid = 'invalid checked queue; rerun queue --gate'
+
+    def oid(value):
+        return isinstance(value, str) and re.fullmatch('[a-f0-9]{40}', value)
+
+    require(isinstance(plan, dict) and plan.keys() == {'version', 'base', 'tip', 'entries'}
+            and type(plan['version']) is int and plan['version'] == 1 and plan['base'] == a.base
+            and oid(plan['tip']) and isinstance(plan['entries'], list) and plan['entries'], invalid)
+    for entry in plan['entries']:
+        require(isinstance(entry, dict) and entry.keys() == {'ticket', 'url', 'branch', 'head', 'tree', 'approval', 'gates'}
+                and all(isinstance(entry[k], str) for k in ('ticket', 'url', 'branch'))
+                and re.fullmatch(r'[a-zA-Z0-9][\w.-]*', entry['ticket']) and oid(entry['head']) and oid(entry['tree'])
+                and isinstance(entry['approval'], list) and len(entry['approval']) == 2
+                and all(isinstance(value, str) for value in entry['approval']) and isinstance(entry['gates'], list)
+                and entry['gates'] and all(isinstance(value, str) for value in entry['gates']), invalid)
+    return plan
+
+
+def verify_queue_prefix(a, tip, entry):
+    repo, number = pull_target(entry['url'])
+    view = json.loads(output('gh', 'pr', 'view', number, '--repo', repo, '--json',
+                             'state,baseRefName,headRefName,headRefOid,mergeCommit'))
+    merge = view.get('mergeCommit')
+    require(view['state'] == 'MERGED' and view['baseRefName'] == a.base and view['headRefName'] == entry['branch']
+            and view['headRefOid'] == entry['head'] and isinstance(merge, dict) and merge.get('oid') == a.target,
+            'base moved without the expected pinned merge; rerun queue --gate')
+    require(git('.', 'rev-list', '--parents', '-n', '1', a.target).split() == [a.target, tip, entry['head']],
+            'merge parents differ from the checked queue; rerun queue --gate')
+    require(commit_tree('.', a.target) == entry['tree'], 'merged tree differs from checked tree; stop and inspect main')
+
+
+def queue_next(a, path):
+    plan = load_queue(a, path)
+    entries = plan['entries']
+    event = 'same-tip'
+    if a.target != plan['tip']:
+        verify_queue_prefix(a, plan['tip'], entries[0])
+        event = 'prefix-verified'
+    state, effects = merge_queue.handoff_step('offered', event)
+    if 'consume' in effects:
+        entries = entries[1:]
+        _, effects = merge_queue.handoff_step(state, 'nonempty' if entries else 'empty')
+    commands = []
+    for entry in entries:
+        item = argparse.Namespace(**vars(a))
+        item.ticket = entry['ticket']
+        read_build(item)
+        require(item.branch == entry['branch'], f'{item.ticket}: build branch changed; rerun queue --gate')
+        commands.append(queue_approval(item, entry))
+    queue_base_unchanged(a)
+    if 'save' in effects:
+        save_record(path, dict(plan, tip=a.target, entries=entries))
+    if 'clear' in effects:
+        path.unlink()
+        print(f'queue complete: {a.base} matches the checked tree')
+    if 'offer' in effects:
+        queue_offer(entries[0], commands[0])
 
 
 def queue(a):
     repo_only()
     with git_phase(a):
         checkout(a)
+    if a.gate or a.next:
+        root = Path.cwd()
+        path = safe_path(root, Path('.git/dispatch-queue.json'))
+        lock = a.locks.enter_context(safe_path(root, Path('.git/dispatch-queue.lock')).open('a'))
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise ValueError('queue check or handoff already running') from error
+        if a.next:
+            queue_next(a, path)
+            return
+        # An explicit regate supersedes the earlier handoff even if discovery fails.
+        path.unlink(missing_ok=True)
     items = sorted(candidates(a), key=lambda item: (item.at, item.url))
-    base, commands = a.target, []
-    results = []
-    for item in items:
-        pin = f'{item.ticket} {item.url} {item.head}'
-        state, effects = merge_queue.step(item.state, 'gate' if a.gate else 'list')
-        if 'pin' in effects:
-            print(pin)
-            continue
-        if 'trial' in effects:
-            try:
-                trial = trial_merge(item, base, commands)
-                event = 'pass'
-            except GateFailure as error:
-                event = 'fail'
-                message = f'{pin} breaks; log: {error.path}'
-            state, effects = merge_queue.step(state, event)
-        if 'advance' in effects:
-            base, commands = trial
-        if 'command' in effects:
-            results.append((item, pin, None))
-        if 'note' in effects:
-            run('docket', 'note', item.ticket, message)
-            results.append((item, pin, message))
-        if 'notify' in effects and item.scope:
-            notify(item.scope, message)
-    if not results:
-        return
-    # A gate can take minutes. Never emit a command from the earlier snapshot.
-    with git_phase(a):
-        require(checkout_base(a, refresh=True) == (a.default, a.base, a.target), 'base moved; rerun queue --gate')
-    lines = []
-    for item, pin, failure in results:
-        if failure:
-            lines.append(failure)
-            continue
-        command, at = require_approval(item, item.url, listed_head=item.head)
-        require(command and at == item.at,
-                f'{pin}: approval changed; rerun queue --gate')
-        require(require_gates(item, item.head) == item.gate, f'{pin}: gates changed; rerun queue --gate')
-        instruct.check_stops(item.tickets)
-        lines.extend((f'{pin} ready to merge', command))
-    print(*lines, sep='\n')
+    if a.gate:
+        queue_gate(a, path, items)
+    else:
+        for item in items:
+            if 'pin' in merge_queue.step(item.state, 'list')[1]:
+                print(queue_pin(item))
 
 
 # Each plan starts with a read-only guard. Later failures leave work for a retry.
@@ -3367,7 +3758,9 @@ def main():
     handover.set_defaults(pull=None)
     waiting = commands.add_parser('queue')
     waiting.set_defaults(ticket=None, pull=None)
-    waiting.add_argument('--gate', action='store_true')
+    mode = waiting.add_mutually_exclusive_group()
+    mode.add_argument('--gate', action='store_true', help='check a batch and print its first pinned merge')
+    mode.add_argument('--next', action='store_true', help='verify the last merge and print the next one')
     approval = commands.add_parser('approved').add_mutually_exclusive_group(required=True)
     approval.add_argument('ticket', nargs='?')
     approval.add_argument('--pull', metavar='URL', help='check a pull request without a build loop')
@@ -3485,7 +3878,7 @@ def execute(a):
                 print(*a.files, a.counts, sep='\n')
                 return 0
             if effect is check_retire:
-                if a.unchanged or a.mockups or a.abandoned_unmerged:
+                if a.unchanged or a.mockups or a.abandoned_unmerged or a.research_notes is not None:
                     plan = tuple(f for f in plan if f not in (verify_merged, typed_merge_notice))
                 if not a.close:
                     plan = tuple(f for f in plan if f is not remove_issue_chats)
@@ -3507,7 +3900,7 @@ def execute(a):
                     result = f"already closed by research Accept ({', '.join(a.accepted_reviews)})"
             elif effect is ticket:
                 result = 'closed' if a.close else 'open on hold' if a.waits_on else f"open, waiting on the owner ({', '.join(a.ask_ids)})"
-            if effect is remove_branch and a.mockups:
+            if effect is remove_branch and (a.mockups or a.research_notes is not None):
                 result = f'archived as {detail}'
             elif effect is remove_branch and a.unchanged:
                 result = 'retired a build with no changes'

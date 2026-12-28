@@ -128,6 +128,11 @@ if os.getenv('CHECK_LOCK') and (args[0] in ('capacity', 'ready', 'run', '--list-
 if name == 'hc' and args == ['get',os.environ['HC_TERMINAL_ID'],'--json']:
     print(json.dumps(dict(labels=json.loads(os.getenv('OWN', '{"role":"coordinator"}')),
                           address=os.environ['HC_TERMINAL_ID'], state='live')))
+elif name == 'docket' and args == ['model-defaults', 'show', '--json']:
+    if 'MODEL_DEFAULTS' not in os.environ:
+        sys.exit("error: unknown command 'model-defaults'")
+    print(os.environ['MODEL_DEFAULTS'])
+    sys.exit(int(os.getenv('MODEL_DEFAULTS_EXIT', '0')))
 elif name == 'docket' and args[:1] == ['stage']:
     if os.getenv('STAGE_FAIL'):
         sys.exit(2)
@@ -248,6 +253,13 @@ elif name == 'docket' and args[0] == 'show' and args[2:] == ['--json']:
                           visual='specified' if specified else 'yes' if labels else 'no',
                           visual_quote='Align left.\\nKeep it blue.' if specified else None,
                           go=None, blocked_by=['demo-2'], **({'stage': stages[args[1]]} if args[1] in stages else {}))))
+elif name == 'docket' and args[:2] == ['repo', 'rules']:
+    # docket's settings answer. Unset RULES is a docket from before settings.
+    if 'RULES' not in os.environ:
+        print("error: unknown command 'repo'", file=sys.stderr)
+        sys.exit(2)
+    print(os.environ['RULES'])
+    sys.exit(int(os.getenv('RULES_EXIT', '0')))
 elif name == 'docket' and args == ['slot', '--help']:
     if os.getenv('FAIL_RELEASE_PROBE') and Path('self-slot-taken').exists():
         sys.exit(1)
@@ -1733,6 +1745,16 @@ else:
     def test_go(self):
         self.assert_go_launches('anthropic/claude-haiku-5-5')
 
+    def set_docket_build_model(self, selected='openai-codex/gpt-6.2-sol', *, status='limited', version=1):
+        self.env['MODEL_DEFAULTS'] = json.dumps(dict(
+            version=version, saved={'builds': 'anthropic/claude-opus-5-5'},
+            next={'builds': dict(status=status, model=None if selected is None else {'id': selected})}))
+
+    def test_go_uses_resolved_docket_build_model_without_filtering_again(self):
+        self.set_docket_build_model()
+        self.env['MODELS'] = ''  # Do not probe the local model list again.
+        self.assert_go_launches('openai-codex/gpt-6.2-sol')
+
     def test_go_launches_with_full_build_name(self):
         name = 'docket-xg4.29-footer'
         self.env.update(READY='[{"id":"docket-xg4.29","pickup":"unclaimed"}]',
@@ -1787,14 +1809,51 @@ else:
         self.assertEqual(run[run.index('--model') + 1], 'openai-codex/gpt-6.1-sol')
         self.assertIn('- Model: openai-codex/gpt-6.1-sol\n', self.loop.read_text())
 
+    def test_start_rereads_docket_after_prepare(self):
+        self.set_docket_build_model('openai-codex/gpt-6.2-sol')
+        self.prepare()
+        self.assertIn('- Model: openai-codex/gpt-6.2-sol\n', self.loop.read_text())
+        self.fill()
+        self.set_docket_build_model('openai-codex/gpt-6.3-astra', status='available')
+        self.cli('start', 'demo-1')
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertEqual(run[run.index('--model') + 1], 'openai-codex/gpt-6.3-astra')
+        self.assertIn('- Model: openai-codex/gpt-6.3-astra\n', self.loop.read_text())
+
+    def test_start_keeps_legacy_builder_path_without_a_docket_answer(self):
+        self.set_docket_build_model()
+        self.prepare()
+        self.fill()
+        v1 = self.env['MODEL_DEFAULTS']
+        self.set_docket_build_model(None)
+        no_model = self.env['MODEL_DEFAULTS']
+        self.set_docket_build_model(version=2)
+        unknown_version = self.env['MODEL_DEFAULTS']
+        # Today's refusal is safe to repeat: it happens before an attempted launch.
+        self.env['MODELS'] = ''
+        for reply, code in [(None, 0), (no_model, 0), ('not JSON', 0), (unknown_version, 0), (v1, 1)]:
+            with self.subTest(reply=reply, code=code):
+                self.env.pop('MODEL_DEFAULTS', None)
+                if reply is not None:
+                    self.env['MODEL_DEFAULTS'] = reply
+                self.env['MODEL_DEFAULTS_EXIT'] = str(code)
+                self.unchanged('start', 'pi lists no models for anthropic')
+        self.env.pop('MODELS')
+        self.set_docket_build_model(None)
+        self.env.pop('MODEL_DEFAULTS_EXIT')
+        self.cli('start', 'demo-1')
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertEqual(run[run.index('--model') + 1], 'anthropic/claude-haiku-5-5')
+
     def test_model_flag_overrides_one_launch(self):
+        self.set_docket_build_model()
         self.prepare('--model', 'provider/one-off')
         self.fill()
         self.cli('start', 'demo-1')
         run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
         self.assertEqual(run[run.index('--model') + 1], 'provider/one-off')
         self.cli('prepare', 'demo-2', '--name', 'demo-2-next', '--branch', 'feat/next')
-        self.assertIn('- Model: anthropic/claude-haiku-5-5\n', (self.repo/'builds/demo-2/loop.md').read_text())
+        self.assertIn('- Model: openai-codex/gpt-6.2-sol\n', (self.repo/'builds/demo-2/loop.md').read_text())
 
     def test_model_set_is_gone_and_points_at_worker_file(self):
         error = self.cli('model', 'set', 'first/example', code=2)
@@ -1842,6 +1901,7 @@ else:
         self.assertFalse(self.loop.exists())
 
     def test_complex_slice_flag_starts_on_factory_opus(self):
+        self.set_docket_build_model()
         self.prepare('--complex')
         self.assertIn('- Model: anthropic/claude-opus-5-5\n', self.loop.read_text())
         self.assertIn('- Model policy: complex\n', self.loop.read_text())
@@ -1857,6 +1917,7 @@ else:
 
     def test_stuck_review_round_launches_newest_fable(self):
         self.park()
+        self.set_docket_build_model()
         self.env['MODELS'] = FABLE_LISTING
         self.set_fix_rounds(3)
         source = self.root/'findings.md'
@@ -2079,6 +2140,7 @@ else:
 
     def test_round_below_three_fix_rounds_keeps_the_live_model(self):
         self.live_build('idle')
+        self.set_docket_build_model()
         self.env.update(MODELS=FABLE_LISTING, SCREEN='───── /tmp ─\n─────\nCurrent model: anthropic/claude-sonnet-5-5')
         self.set_fix_rounds(2)
         source = self.root/'findings.md'
@@ -2144,6 +2206,7 @@ else:
 
     def test_sol_build_second_fix_round_switches_live_build_to_astra(self):
         source = self.sol_round(1)
+        self.set_docket_build_model('anthropic/claude-haiku-5-5')
         self.cli('round', 'demo-1', '--from', source)
         self.assertEqual(self.typed_texts(), ['/model openai-codex/gpt-6.3-astra'])
         self.assertIn(['hc', 'send', 't9', self.prompt(self.docs/"brief-r2.md")], self.calls)
@@ -2159,6 +2222,7 @@ else:
 
     def test_stopped_sol_build_second_fix_round_launches_on_astra(self):
         source = self.sol_round(1, live=False)
+        self.set_docket_build_model('anthropic/claude-haiku-5-5')
         self.assertEqual(self.cli('round', 'demo-1', '--from', source).splitlines()[-1], 't10')
         run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
         self.assertEqual(run[run.index('--model') + 1], 'openai-codex/gpt-6.3-astra')
@@ -2199,6 +2263,14 @@ else:
         run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
         self.assertEqual(run[run.index('--model') + 1], 'openai-codex/gpt-6.1-sol')
         self.assertIn('- Restart model: openai-codex/gpt-6.1-sol\n', self.loop.read_text())
+
+    def test_restart_of_default_build_uses_the_current_docket_baseline(self):
+        self.failed_start(prep=())
+        self.set_docket_build_model()
+        self.assertEqual(self.cli('restart', 'demo-1'), 't10')
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertEqual(run[run.index('--model') + 1], 'openai-codex/gpt-6.2-sol')
+        self.assertIn('- Restart model: openai-codex/gpt-6.2-sol\n', self.loop.read_text())
 
     def test_model_show_live_builds(self):
         def build(ticket, model, **labels):
@@ -2613,6 +2685,16 @@ else:
         self.assertEqual(self.git('diff', cwd=self.tree), before['diff'])
         self.assertIn('work in progress', self.brief.read_text())
 
+    def test_new_agent_in_self_worktree_rereads_docket_before_start(self):
+        self.self_wip()
+        self.set_docket_build_model()
+        self.cli('brief', 'demo-1', '--from', self.brief_source())
+        self.set_docket_build_model('openai-codex/gpt-6.3-astra')
+        self.assertEqual(self.cli('start', 'demo-1'), 't9')
+        run, = [c for c in self.calls if c[:2] == ['hc', 'run']]
+        self.assertEqual(run[run.index('--model') + 1], 'openai-codex/gpt-6.3-astra')
+        self.assertIn('- Model: openai-codex/gpt-6.3-astra\n', self.loop.read_text())
+
     def test_plain_self_build_still_refuses_start(self):
         self.self_wip()
         self.assertIn('coordinator change: no build brief', self.cli('start', 'demo-1', code=2))
@@ -2803,6 +2885,83 @@ else:
                 if 'Approved:' in section:
                     self.assertIn('TICKET QUESTION PROPOSAL OPTION', error)
         self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
+
+    def design_rules(self, value, applies):
+        """docket's settings answer for demo-1 with only the design stage in it."""
+        row = dict(stage='design', applies=applies, why=dict(setting='design', value=value, risks=[]))
+        return json.dumps(dict(version=1, project_type='personal', ticket='demo-1', pull=None, answer=dict(
+            start='epic_mark', start_why=dict(setting='go', value='epics cover their tickets', risks=[]),
+            design_pick=None, approval=dict(owner_needed=True, because=[], review_needed=True, without_owner=None),
+            stages=[row])))
+
+    def skipped_design_events(self):
+        return [e for e in self.logged() if e['kind'] == 'event' and e['event'] == 'skipped']
+
+    def visible_needs_design(self, rules=None):
+        self.prepare()
+        self.fill()
+        self.env.update(READY=json.dumps([dict(id='demo-1', pickup='needs_design', why='missing')]))
+        self.env.pop('RULES', None)
+        if rules is not None:
+            self.env['RULES'] = rules
+
+    def test_design_never_skips_the_design_round_for_a_visible_ticket(self):
+        self.visible_needs_design(self.design_rules('never', False))
+        self.assertEqual(self.cli('start', 'demo-1'), 't9')
+        self.assertTrue(any(c[:2] == ['hc', 'run'] for c in self.calls))
+        self.assertNotEqual(self.docket_stage(), 'design')
+        event, = self.skipped_design_events()
+        self.assertEqual((event['skipped'], event['setting'], event['value'], event['reason']),
+                         ('design', 'design', 'never', 'skipped by settings'))
+        self.assertEqual(event['evidence'], 'docket repo rules demo-1')
+
+    def test_design_never_logs_the_skip_when_docket_reports_unclaimed(self):
+        self.prepare()
+        self.fill()
+        self.env.update(MARKED='demo-1', READY=json.dumps([dict(id='demo-1', pickup='unclaimed')]),
+                        RULES=self.design_rules('never', False))
+        self.assertEqual(self.cli('start', 'demo-1'), 't9')
+        self.assertNotEqual(self.docket_stage(), 'design')
+        event, = self.skipped_design_events()
+        self.assertEqual((event['skipped'], event['setting'], event['value']), ('design', 'design', 'never'))
+
+    def test_design_that_applies_keeps_today_refusal_when_docket_reports_unclaimed(self):
+        self.prepare()
+        self.fill()
+        self.env.update(MARKED='demo-1', READY=json.dumps([dict(id='demo-1', pickup='unclaimed')]),
+                        RULES=self.design_rules('always', True))
+        error = self.cli('start', 'demo-1', code=2)
+        self.assertIn('pictured option', error)
+        self.assertEqual(self.skipped_design_events(), [])
+        self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
+
+    def test_design_risky_skips_only_when_docket_says_the_change_is_not_risky(self):
+        self.visible_needs_design(self.design_rules('risky', True))
+        self.cli('start', 'demo-1', code=2)
+        self.assertEqual(self.skipped_design_events(), [])
+        self.env['RULES'] = self.design_rules('risky', False)
+        self.assertEqual(self.cli('start', 'demo-1'), 't9')
+        self.assertEqual([e['value'] for e in self.skipped_design_events()], ['risky'])
+
+    def test_design_that_applies_still_requires_the_pictured_pick(self):
+        self.visible_needs_design(self.design_rules('always', True))
+        error = self.cli('start', 'demo-1', code=2)
+        self.assertIn('needs design approval', error)
+        self.assertEqual(self.skipped_design_events(), [])
+
+    def test_unreadable_design_answer_fails_closed_to_applies(self):
+        malformed = json.dumps(dict(version=1, answer=dict(stages=[
+            dict(stage='design', applies='no', why=dict(setting='design', value='never'))])))
+        self.visible_needs_design()
+        for rules in (None, 'not json', '{"version":1,"answer":null}', malformed):
+            with self.subTest(rules=rules):
+                self.env.pop('RULES', None)
+                if rules is not None:
+                    self.env['RULES'] = rules
+                error = self.cli('start', 'demo-1', code=2)
+                self.assertIn('needs design approval', error)
+                self.assertEqual(self.skipped_design_events(), [])
+                self.assertFalse(any(c[:2] == ['hc', 'run'] for c in self.calls))
 
     def test_design_approval(self):
         self.prepare()
