@@ -29,7 +29,7 @@ class LinkCLI(unittest.TestCase):
             self.assertTrue(link.is_symlink(), f'missing skill link at {link}')
             self.assertEqual(link.resolve(), ROOT / 'skills/dispatch')
 
-    def test_apply_links_dispatch_and_declares_v1_without_touching_guard(self):
+    def test_apply_links_dispatch_and_declares_v2_without_touching_guard(self):
         self.folder.mkdir(parents=True)
         guard = self.folder / 'guard-hook.json'
         guard.write_text('{"version":99}\n')
@@ -40,12 +40,12 @@ class LinkCLI(unittest.TestCase):
         self.assertTrue(declaration.is_file(), f'missing {declaration}')
         executable = (ROOT / 'skills/dispatch/scripts/coordinator-start').resolve(strict=True)
         self.assertEqual(json.loads(declaration.read_text()),
-                         {'version': 1, 'issue_chat': True, 'executable': str(executable)})
+                         {'version': 2, 'issue_chat': True, 'executable': str(executable)})
         self.assertEqual(guard.read_text(), '{"version":99}\n')
         self.assertFalse((self.root / 'xdg').exists())
 
     def test_dry_run_only_reports_even_with_incompatible_docket(self):
-        self.env['TEST_DOCKET_CONTRACT'] = '{"version":2}'
+        self.env['TEST_DOCKET_CONTRACT'] = '{"version":1}'
         result = self.link()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(' (dry run; pass --apply)', result.stdout)
