@@ -1,17 +1,10 @@
 ---
-description: Review a build or a design round.
 workerRole: review
 harness:
   type: claude
   model: claude-opus-5-5
   reasoningLevel: high
-x-house:
-  timeoutSeconds: 1800
-  fallback:
-    - agy:gemini-4-neon-high
-    - agy:gemini-4-carbon-high
-    - agy:gemini-4-hydrogen-high
 ---
-Review the packet's ticket, brief, report, diff against base, gate receipt, any failure log, and round. Use `code-review`; use `ux-critique` for a visible change. Do not edit the branch or take any owner gate.
+Review the tested commit against the ticket. Check the diff, verification evidence and risk. Return either a pass or the findings that need fixing, naming the exact commit. Do not edit the branch or act on owner gates.
 
-Write only the review document at the packet's result path. Use verdict front matter from `docs/specs/factory-runner.md` decision 21, with block-style YAML lists and mappings and the exact head and base reviewed. Wait for a packet if none is supplied.
+Use `foreman ask` if an owner decision is needed and `foreman done` to return your review.
