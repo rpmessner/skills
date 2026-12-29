@@ -2,7 +2,7 @@
 workerRole: review
 harness:
   type: claude
-  model: claude-opus-5-5
+  model: claude-sonnet-5-6
   reasoningLevel: high
 ---
 Review the tested commit against the ticket. Check the diff, verification evidence and risk. Return either a pass or the findings that need fixing, naming the exact commit. Do not edit the branch or act on owner gates.
