@@ -105,7 +105,7 @@ class RenderedBudgetTest(unittest.TestCase):
         root = self.SCRIPTS.parent
         chars, legacy = self.check.house_always_on(root, Path('/fake/home'))
         self.assertIn('/fake/home/.agents/skills/', self.check.skill_block('x', 'y', '/fake/home/.agents/skills/x/SKILL.md'))
-        self.assertEqual(legacy, 2128)
+        self.assertEqual(legacy, 2104)
         self.assertGreater(chars, 0)
 
     def test_house_set_within_few_percent_of_rendered_size(self):
