@@ -15,7 +15,7 @@ Every project-size spec needs a pack before approval. A part is skipped only whe
 write the test under its heading ("Skipped: the spec changes no table or column"). A pack with every
 part skipped still exists, so the user sees that the question was asked.
 - Data: the spec changes no table or column.
-- State: the spec has no state table and names no state event.
+- State: the spec changes no machine and covers no complicated flow (see `state-machine-skeleton`).
 - Flows: Data and State are both skipped.
 - UI: the spec changes no page.
 
@@ -57,7 +57,7 @@ Spec: <spec path> · Drawn at: <repo> <short sha> · Legend: green = added, ambe
 <a short table: migration, what it does, reversible? backfill? rows affected (from a count if you can run one)>
 
 ## State
-<per touched machine, and per app flow with rules that a user moves through over several steps:
+<per touched machine or complicated app flow:
  "Now" stateDiagram-v2 from code; "Proposed" checked directly by running `../statechart/scripts/statechart`
  against the spec's rules (no owner `/statechart` step), changes marked. Under each: events added/changed,
  guards, which code or user action fires each new event, the rules checked (or each rule that breaks, with
@@ -81,7 +81,7 @@ Spec: <spec path> · Drawn at: <repo> <short sha> · Legend: green = added, ambe
 1. Read the spec's Decisions (and its state table, if any). List the tables, machines and flows it
    touches. If a part passes its skip test (above), write that test under its heading now.
 2. Read the current schema and machines from the code; draw "Now". Then draw "Proposed" with the marks.
-   For each new or changed machine, and each stateful app flow, run `../statechart/scripts/statechart`
+   For each new or changed machine or complicated app flow, run `../statechart/scripts/statechart`
    directly yourself using `../statechart/SKILL.md` for how to write the `.tla`, `.cfg`, and view and
    read the report. Do not ask the owner to run `/statechart` or file an owner step for the model check:
    `/statechart` is user-invoked only for standalone use, while `design-pack` runs the script directly

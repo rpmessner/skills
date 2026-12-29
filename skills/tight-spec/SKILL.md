@@ -87,8 +87,8 @@ ones. A guess they can correct often beats a question.
 - hidden dependencies on live services, user state, or environment
 - narrow remediation vs. broad redesign — which did they mean?
 - constraints that don't serve the goal (loosen them as readily as you add ones that do)
-- a state machine or a multi-step app flow with no stated rules: ask what each state allows and
-  forbids, in the user's words; those rules are what `statechart` checks in the design pack
+- a machine or complicated flow with unstated rules: ask what each state allows or forbids in the
+  user's words, for `statechart` to check in the design pack
 - a UI change with unnamed states: what the screen shows while empty, loading, partly loaded, on error
   and on success, and the words it uses (the `ui-patterns` skill's list); a new page or a new place in
   the navigation: name `information-architecture`* to the user
@@ -120,9 +120,8 @@ Stop interviewing once the next implementation step is clear and bounded. Better
 
 ## Decisions
 <numbered; each marked (user) or (agent call). Modules and interfaces touched, contracts, schema.
-Nontrivial state mechanics, and each app flow a user moves through over several steps: include the
-state table (states, events, transitions) per the principles skill's `state-machine-skeleton`, plus its
-rules: one line per thing a state allows or forbids, in the user's words.
+For machine changes and complicated flows (see `state-machine-skeleton`), include a state table
+and one line per rule in the user's words. Keep status fields, toggles and short linear flows plain.
 UI changes: each changed screen's states and their copy.
 No file paths or code — they go stale. Exception: a prototype snippet that pins a decision better than
 prose (state machine, schema, type shape), trimmed and labeled as from a prototype.>

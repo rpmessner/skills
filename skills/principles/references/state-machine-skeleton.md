@@ -1,9 +1,7 @@
-<!-- house: own (2026-10-16). Background, options per stack, examples and sources: state-machine-research.md. House edit 2026-12-07: binding for every stateful feature; browser JavaScript uses XState v6 on the newest beta. -->
+<!-- house: own (2026-10-16). Background, options per stack, examples and sources: state-machine-research.md. -->
 # State Machine Skeleton
 
-**House rule (2026-12-07):** a feature with states is built on a declared machine, on the server and in the browser. It is not a judgement call, and it applies also when the brief or ticket does not say so. A status, a mode, a flow with steps, or a draft and published pair is a feature with states.
-
-**When:** Apply when a feature has nontrivial state mechanics: modes, lifecycles, multi-step flows, retries, timeouts, controller or input handling. Also apply when you see a status field, a set of booleans that can combine illegally, or `if state == …` checks spread across code.
+**When:** Use a machine for complicated flows: many interacting states and events, or retries and timeouts. Use your judgment; a status field, toggle or short linear flow stays plain code.
 
 Design the feature as an explicit state machine first, declared as data, and hang the behaviour off it. The table is the spec: humans and agents read and change behaviour by reading and changing rows.
 
