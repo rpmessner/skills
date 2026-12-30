@@ -53,8 +53,9 @@ blueprint:
     merge:
       worker: foreman
       prompt: >-
-        Run the final checks and open or update the pull request for the verified commit.
-        If the pull request head changes, return to build. Merge only after foreman
+        Open or update the pull request for the verified commit and name the project's
+        required checks; the foreman runner runs them at that exact head.
+        If the pull request head changes or docket sends the pull request back, return to build. Merge only after foreman
         receives docket's approved answer for the exact verified head; then verify the merge.
       gates:
         approve:
@@ -65,7 +66,7 @@ blueprint:
         - stage: end
           when: The merge at the approved head was verified.
         - stage: build
-          when: The pull request head changed before merging.
+          when: The pull request head changed before merging, or docket sent the pull request back.
         - stage: merge
           when: Docket approved the still-current head and it has not yet merged.
 
