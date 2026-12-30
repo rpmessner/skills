@@ -43,3 +43,5 @@ No
 
 ## Notes
 - 2026-12-27 user: Shape agreed with docket-n0r.8's builder (t9c8), 2026-12-27: the settings rule copy gets an optional top-level install_step with the same step fields as a custom step (name, command, limit_seconds; point fixed to after_merge), separate from custom_steps. Timing comes from values.install (always|risky|never) via repo rules' install row. Skills runs it in place of the built-in install, once, and writes its outcome to builds/<t>/steps-install.json with the same {point, steps, earlier_attempts} shape, point "install". It is never scheduled by the generic after_merge loop.
+- 2026-12-29 docket: Backlog: Deferred by request
+- 2026-12-29 user: Moved to Backlog per owner instruction 347fb87c6806 (sk-q-c1de45b49169500b): the closeout.py code it changes is deleted; it would need rewriting for foreman.

@@ -1,0 +1,9 @@
+# sk-biw steps 2–4: remove the scripted build route
+
+Commit `eaffa714` on `chore/sk-biw-2-4-delete-scripts`. Removed the launch and publishing scripts, their tests, the old brief and close-out files, the close-out gate config, and the fixed-route validators. `instruct.py` and its tests are gone; chat and dispatch now use native `docket instruction` commands. `ask.py` and `coordinator-start` still work without the deleted helpers. Linking skills no longer declares a Docket launcher contract.
+
+Removed the repo-local `verify-factory-stage-log` skill (it had no `catalog.toml` entry). Kept `verify-merge-approval` for the real dotfiles guard: `ApprovedMerge`, `ExactRecord`, and their five mutants remain. Removed the close-out/queue cases and `test_verify_merge_approval_world.py`, which only checked the fsync shim for retired loop writes. No guard behavior changed. Factory schemas, repository entries, runner rows, and protected paths are unchanged; stale instructions were removed from prompts and comments.
+
+Verified: `python3 scripts/check.py` reported zero errors; `run_tests.py -j 4` passed 17 scripts tests and 125 dispatch tests on both system Python and Python 3.9, under `nice -n 19`. The guard verifier passed 94,784 merge schedules and 27,069 approval-record cases; all five mutants were caught. Factory YAML parsed and its repository, runner, and protected settings matched the base. `git diff --check` passed.
+
+To try it, read `skills/dispatch/SKILL.md` and use `docket instruction status <ticket> --json` in its main checkout. A new build uses the coordinator and builder guides without the retired scripts. No live build, push, or merge attempted; wait for docket #648 before merging this PR. Historical records and the inert protected-path entries for old scripts remain. Foreman and docket’s install changes are outside this branch.

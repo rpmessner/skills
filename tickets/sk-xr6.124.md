@@ -2,7 +2,7 @@
 id: sk-xr6.124
 title: "The coordinator skips paused tickets and the launcher explains a refused start"
 type: task
-status: open
+status: closed
 priority: 2
 parent: sk-xr6
 blocked_by: ["docket-8xg.1"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-27
-closed: null
-close_reason: null
+closed: 2026-12-28
+close_reason: "Not built: the owner's instruction f3f641ac5b40 (on sk-biw, item 4) says go-state.py needs no fix for the paused status, since sk-biw deletes go-state.py and launch.py. The stalled-go hook and dispatch-recheck that ran go-state.py are already gone (dot-qel). Slot grant left unused."
 ---
 
 ## For you

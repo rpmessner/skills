@@ -2,7 +2,7 @@
 id: sk-vew
 title: "Build scripts use docket's answers, not its wording"
 type: task
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: ["docket-z06"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-27
-closed: null
-close_reason: null
+closed: 2026-12-28
+close_reason: "Only the contract v2 declaration was in scope (instruction f3f641ac5b40 item 4): merged in PR 428 (714c1932) and declared on this machine. The rest (shared caller, typed refusals) is dropped: the scripts are deleted in sk-biw."
 ---
 
 ## For you
@@ -55,3 +55,7 @@ Build on `docket_query.py`, which already exists.
 - 2026-12-27 user: [instruction a7267231854c] Correction to 0148f8b66ee7: owner-chat listed sk-vew as parked, but the plan the owner approved does not name it. The plan keeps Triage going, and Triage needs docket-z06 and docket-8xg.1. So do the smallest part of sk-vew once docket-z06 merges: the dispatch scripts declare docket contract version 2, and go-state.py accepts the new "paused" status instead of failing (your note on sk-xr6.124). Nothing else from sk-vew: moving the scripts onto refusal codes stays unstarted until the owner decides after the sk-biw trial. dotfiles dot-ze0 is the matching change for the guards and also goes ahead; please tell t803. Tell t805 when both are merged.
 - 2026-12-27 user: [instruction a7267231854c acting] waiting for docket-z06 to merge; then a minimal build: contract v2 declaration plus go-state accepting the 'paused' pickup
 - 2026-12-27 user: 2026-12-27 coordinator: per instruction a7267231854c, scope cut to the smallest part: dispatch scripts declare docket contract v2, and go-state.py accepts the 'paused' pickup (from sk-xr6.124). Moving the scripts onto refusal codes stays unstarted until the owner decides after the sk-biw trial. Starts when docket-z06 merges.
+- 2026-12-28 user: 2026-12-28 coordinator: t805 says docket-8xg.1 will raise the contract to v3 soon after v2. Waiting for v3 and declaring once, unless docket's install needs v2 declared first. sk-vew is moot if the sk-biw steps 2-4 PR deletes docket_contract.py first; 8xg.1 is one of the builds that PR waits on.
+- 2026-12-28 user: 2026-12-28 coordinator: v2 declaration in PR 428 (71a7eab6), reviewed. After merge: declare from the main checkout with the verified candidate docket on PATH, then tell t805.
+- 2026-12-28 user: 2026-12-28 dotfiles t803: dot-ze0 merged (dotfiles PR 178, 08a4d99); guard-hook declared v2. Only the skills launcher declaration (PR 428) remains before docket installs.
+- 2026-12-28 user: [instruction a7267231854c done] PR 428 merged 714c1932, launcher.json declares v2; dot-ze0 merged (dotfiles PR 178); t805 told both are in

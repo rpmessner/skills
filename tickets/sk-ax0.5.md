@@ -2,7 +2,7 @@
 id: sk-ax0.5
 title: "Close-out publishes records from docket's records plan"
 type: task
-status: open
+status: closed
 priority: 2
 parent: sk-ax0
 blocked_by: ["docket-q9m.6","dot-uef.4","fm-0v5.11"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-26
-closed: null
-close_reason: null
+closed: 2026-12-29
+close_reason: "Not needed: the owner accepted sk-q-c1de45b49169500b (instruction 347fb87c6806). The workflow scripts and old runner it changed are deleted (sk-biw, PR 429; sk-l7t, PR 430)."
 ---
 
 ## For you
