@@ -48,19 +48,17 @@ Resolve `$HC_TERMINAL_ID` with `hc get`. Match each live `labels.role` by machin
 
    Under **Needs you**, surface blocked/error states, explicit questions, stopped builds without a current report, and ownership/report discrepancies. Include the terminal, ticket, evidence and decision needed; order by observed timestamp where available, otherwise mark age unknown. Finish with every build and outstanding report accounted for. If the successful scan finds no live builds and no unclassified possible builds, say **No builds running**; still run every remaining step. Otherwise state the count and any classification gaps.
 
-3. **Frontier.** Run the existing dispatch read (path relative to this skill directory):
-
-   ```bash
-   python3 ../dispatch/scripts/ready-repos.py ~/dev
-   ```
+3. **Frontier.** From the main checkout run `docket ticket-state --all-projects --json`. Use `.projects[].root` to find configured projects; this is not a scan of every checkout under `~/dev`, and the ticket states are not the ready list.
 
    Filter parked checkouts out of all scan results (including failures) before counting or recommending work. Skip further repo reads for them.
 
-   Keep healthy repos on a partial scan and name failed repos. Group by repo and parent epic; use local `$TICKETS show <parent> --json` where a parent title or ancestry is needed, with “Unparented” for no parent. Inspect the candidate's full ticket before recommending it. Exclude epics from executable work. Cross-check readiness with active terminals/worktrees and pending decisions: main-checkout tickets may still be open while a build owns them elsewhere. Label these as already in flight, not new launch candidates.
+   Inspect each project's `error` and `warnings` even if the command exits zero. Keep healthy repos on a partial scan and name the affected repo and read as **unknown**, not empty. If the whole scan fails, mark project discovery unknown and continue independent reads for known checkouts.
 
-   Read the frontier in each docket repo's main checkout:
-   - **Switched** (`tickets/.board-cutover.json` exists): read `docket ready --json` for cards saved in Ready and `docket capacity --json` for slot grants. Report Ready cards separately from this repo's grants in `.granted[]`; list grants that the coordinator can act on under **Needs you**.
-   - **Unswitched:** read `docket ready --go --json`. Report each approved ID’s `pickup` and any hold reason. List every `unclaimed` ID under **Needs you** for the coordinator. Report `stale_claim: true` from `docket ready --json` or `claimed, nothing running` from `docket check` for the coordinator to verify, never Ryan.
+   In each project's main checkout, read `docket ready --json` for the frontier. Name any failed or incomplete ready read as **unknown** for that repo.
+   - **Switched** (`tickets/.board-cutover.json` exists): `ready` lists cards saved in Ready. Read `docket capacity --json` for slot grants. Report Ready cards separately from this repo's grants in `.granted[]`; list grants that the coordinator can act on under **Needs you**.
+   - **Unswitched:** also read `docket ready --go --json`. Report each approved ID’s `pickup` and any hold reason. List every `unclaimed` ID under **Needs you** for the coordinator. Report `stale_claim: true` from `docket ready --json` or `claimed, nothing running` from `docket check` for the coordinator to verify, never Ryan.
+
+   Group ready tickets by repo and parent epic; use local `$TICKETS show <parent> --json` where a parent title or ancestry is needed, with “Unparented” for no parent. Inspect the candidate's full ticket before recommending it. Exclude epics from executable work. Cross-check readiness with active terminals/worktrees and pending decisions: main-checkout tickets may still be open while a build owns them elsewhere. Label these as already in flight, not new launch candidates.
 
    Orient neither launches nor records waits. Finish with totals, epic groups and a concrete available pick (or explain why none is available).
 
