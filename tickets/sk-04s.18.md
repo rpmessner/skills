@@ -44,3 +44,5 @@ No
 
 ## Notes
 - 2026-12-27 user: Owner notice command from docket's coordinator (t805), 2026-12-27: docket message new --from <agent> --ticket <id> --title '<step> failed after the merge' --body '<what failed, log path, merge stays, ticket stays open>' --evidence <log path>. An Inbox message, not a step or a question. Notice levels (decision 33) aren't built yet. If only the owner can do the fix, the coordinator files a step separately.
+- 2026-12-29 docket: Backlog: Deferred by request
+- 2026-12-29 user: Moved to Backlog per owner instruction 347fb87c6806 (sk-q-c1de45b49169500b): the closeout.py code it changes is deleted; it would need rewriting for foreman.

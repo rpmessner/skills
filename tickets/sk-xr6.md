@@ -2,7 +2,7 @@
 id: sk-xr6
 title: "Spec: Open Factory Spec drives the work (phase 1)"
 type: epic
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-18
-closed: null
-close_reason: null
+closed: 2026-12-28
+close_reason: "All 125 tickets closed. The fixed factory route this epic built is being deleted under sk-biw (owner instruction f3f641ac5b40); the README changes for a reader land with sk-biw's steps 2-4 deletion, not here."
 ---
 
 ## For you

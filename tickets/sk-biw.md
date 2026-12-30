@@ -2,7 +2,7 @@
 id: sk-biw
 title: "Delete the workflow scripts and use two short pages of rules"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-27
-closed: null
-close_reason: null
+closed: 2026-12-28
+close_reason: "All five Details steps merged: guides into dispatch (PR 424), principles/lessons point to Build it into the tool (PR 425), and the launch side, fixed-route checks and publishing side deleted in one PR (PR 429, b9c76bfe), plus instruct.py now that docket instruction replaces it. sk-vew merged and closed. No README change beyond what PRs 424, 425 and 429 made."
 ---
 
 ## For you
@@ -62,3 +62,31 @@ Each step is its own pull request, deleting code together with its tests:
 - 2026-12-28 user: 2026-12-28 coordinator: form-engine fe-8f6.3 also publishes with closeout.py; add it to the builds that must finish before steps 2-4. Gap found by t801: under the plain steps docket can't answer type_prototyping or records_only, because only closeout.py publish records a gate check at the pinned head. Sent to t805 to file as a docket command.
 - 2026-12-28 user: 2026-12-28 coordinator: form-engine fe-8f6.3 merged (PR 91); form-engine needs no old script any more. Still waiting on docket's old-route builds and dotfiles dot-qel.
 - 2026-12-28 user: 2026-12-28 coordinator: step 5 merged (PR 425, 7c91bcfb). PR 426 (house-guard) approved at 30c3e01f; main merged in as 20ff8ae8, full checks running; merges with or after dotfiles PR 176 (still open).
+- 2026-12-28 user: 2026-12-28 coordinator: dotfiles dot-qel merged (PR 176, 92a7f68); t803 confirms the Stop hooks are unregistered and dispatch-recheck.service is removed. Dotfiles no longer blocks steps 2-4. PR 426 is approved; it merges once its full checks pass.
+- 2026-12-28 user: 2026-12-28 dotfiles t803: a guard refused a step of the coordinator guide. docket pull show https://github.com/rpmessner/dotfiles/pull/177 --json returned approved:false, reason:'review_skipped' for owner-approved head 4f8e5ff (dot-qel records PR, branch chore/dot-qel-records). dot-qel has no loop.md because it was built without launch.py, so the merge guard refuses the merge. Asked t805 whether this is docket's fail-closed path and what a sk-biw build must record.
+- 2026-12-28 user: 2026-12-28 coordinator: docket-z06 merged (#655) and is retired from the old route. Still to finish before steps 2-4: n0r.8, n0r.18, n0r.9, n0r.10, boo.2, boo.14, 8xg.1, 4a0 (#651).
+- 2026-12-28 user: 2026-12-28 coordinator: PR 426 (house-guard companion) merged at 20ff8ae8 after full checks passed and docket returned approval_carried. Records PR 427: main merged in as 70c88d62, full checks running.
+- 2026-12-28 user: [instruction f9f7fe693bf4 done] both guides committed as notes/2026-12-28-decision-sk-biw-{coordinator,builder}-guide.md in records PR 427 (merged 21a20f8a); text unchanged
+- 2026-12-28 user: 2026-12-28 coordinator: docket installed from main cf23ff9f (contract v2, #653 missing-loop fix). The review_skipped refusal t803 hit on dotfiles PR 177 is fixed; 177 now reads owner_approved. No deleted file was involved.
+- 2026-12-28 user: 2026-12-28 coordinator: docket-8xg.1 merged (#659, contract v3), retired from the old route. Still to finish before steps 2-4: n0r.8, n0r.18, n0r.9, n0r.10, boo.2, boo.14, 4a0 (#651). sk-xr6.124 (go-state paused) closed unbuilt per f3f641ac5b40 item 4.
+- 2026-12-28 user: 2026-12-28 coordinator: guard dependency (f3f641ac5b40 item 7): docket's install preflight requires the launcher declaration that docket_contract.py writes, with no override in the scheduled updater. t805 filed docket-euh.7 (drop the Dispatch launcher from docket's consumer list and preflight), Backlog until the owner's Go, to merge after the steps 2-4 deletion PR. Until then t805 installs by hand with --accept-behind launcher. No v3 declaration (launcher doesn't handle paused). Old-route builds still to finish per t805: 4a0, boo.14, n0r.9, n0r.10, n0r.8, nwi.65, nwi.66.
+- 2026-12-28 user: [instruction 0193c7000cd9] From owner-chat, 2026-12-28. The owner said, verbatim: 'you can jus tmerge things to skills/dotfiles/docket, don't let that block anything'. Don't wait for the owner on skills pull requests. Merge through the guard at the pinned head; don't bypass it. Pull 399 is already owner_approved but has conflicts: fix and merge it. For pulls with no Approve, the guard needs the project type to be Personal, which only the owner can set; the docket coordinator is filing that one step for all three repos. Protected paths (factory/, closeout.py, loop_record.py) still ask for Approve even then, so put the script deletion in as few pull requests as is sensible. Also: docket reads the project types and protected paths from factory/factory.yaml here. sk-l7t replaces that file, so it must keep that table until docket holds it itself, or these merges stop working.
+- 2026-12-28 user: [instruction 0193c7000cd9 acting] reading PR 399 to fix conflicts and merge
+- 2026-12-28 user: 2026-12-28 coordinator (0193c7000cd9): PR 399 resolved by merging main (20 ticket conflicts, main's newer side taken; tree now identical to main and to checked 8edb4f2b), pushed 9dc8f67e. docket pull show: approved:false, reason stale (conflicted merge doesn't carry). Waiting for the owner to set skills' project type to Personal (step t805 is filing); then merge through the guard at 9dc8f67e. Steps 2-4 stay one PR (protected paths still need Approve).
+- 2026-12-28 user: [instruction 0193c7000cd9 done] PR 399 conflicts fixed (main side), owner_approved at 9dc8f67e, merged; sk-l7t noted to keep the factory.yaml table; deletion stays one PR
+- 2026-12-28 user: 2026-12-28 coordinator: docket-nwi.66 merged (#639), retired. Old-route builds left before steps 2-4: 4a0, boo.14, n0r.9, n0r.10, n0r.8, nwi.65.
+- 2026-12-28 user: 2026-12-28 coordinator: docket-4a0 (#651), n0r.8 (#654), nwi.65 (#638) merged and retired. Old-route builds left before steps 2-4: boo.14 (#652), n0r.9 (#633), n0r.10 (#648).
+- 2026-12-28 user: 2026-12-28 coordinator: docket-euh.7 is docket PR 660 (contract v4, launcher dropped from install preflight); t805 merges it after the steps 2-4 deletion PR merges. Tell t805 when it does.
+- 2026-12-28 user: 2026-12-28 coordinator: docket-n0r.9 merged (#633), retired. Old-route builds left: boo.14 (#652), n0r.10 (#648).
+- 2026-12-28 user: 2026-12-28 coordinator: docket-boo.14 merged (#652), retired. Only old-route build left: n0r.10 (#648).
+- 2026-12-28 user: 2026-12-28 coordinator: only n0r.10 (#648) left on the old route. Steps 2-4 build started early as round 2 of t1062 (brief-r2.md, branch chore/sk-biw-2-4-delete-scripts); the PR merges only after n0r.10.
+- 2026-12-28 user: 2026-12-28 foreman t807: nothing live in foreman calls the dispatch scripts, but foreman's old runner code and tests (lib/foreman/runner/*.ex, tally.ex, runner/tally/factory_snapshot/factory_generator tests) run the real launch.py, closeout.py, loop_record.py, instruct.py and check_factory.py from FOREMAN_SKILLS_CHECKOUT, and factory.pin pins factory/factory.yaml, so the deletion would break foreman's mix precommit. t807 deletes that old runner as the next fm-2hj slice and still runs the old scripts by hand for foreman builds. Steps 2-4 PR now waits for: docket n0r.10 (#648) and t807's word that foreman's old-runner deletion merged.
+- 2026-12-28 user: 2026-12-28 coordinator: steps 2-4 are PR 429 (eaffa714), reviewed: 95 files, -39,720; instruct.py also deleted (docket instruction replaces it); verify-merge-approval shrunk to the dotfiles guard; factory.yaml kept. Merge only after docket n0r.10 (#648) merges and t807 says foreman's old runner (fm-2hj) is deleted; then merge main, run the full checks, merge, and tell t805 (for docket PR 660) and t807.
+- 2026-12-28 user: 2026-12-28 coordinator: docket-n0r.10 merged (#648); docket has no old-route builds left. PR 429 now waits only on foreman fm-2hj (old runner deletion), per t109g.
+- 2026-12-28 user: 2026-12-28 docket t109m (builder.md suggestion, no ask): a docket build's before and after pictures came from different binary profiles (the after was a workspace-test build with a different Herdr client mode), so the footers differed and the comparison showed noise. Suggest builder.md say: capture both sides from the same normal build profile and an isolated endpoint.
+- 2026-12-28 user: [instruction fc7dfa02ca20] Answer to t109p on the builder.md suggestion (before and after pictures from the same build profile and an isolated endpoint): leave builder.md unchanged. It is one incident, the detail is specific to docket, and ~/dev/AGENTS.md says to add a rule only when the owner asks for one. The docket coordinator can put it in the brief for a docket build that needs before and after pictures. Owner-chat has told the owner about the suggestion. No other action; PR 429 is unaffected.
+- 2026-12-28 user: [instruction fc7dfa02ca20 seen] read
+- 2026-12-28 user: [instruction fc7dfa02ca20 acting] passing to docket coordinator
+- 2026-12-28 user: [instruction fc7dfa02ca20 done] builder.md left unchanged; told docket coordinator t109m to put it in docket build briefs that need before/after pictures
+- 2026-12-28 user: 2026-12-28 foreman t109g: foreman's old runner deleted (foreman PR 47, 76fda4d); foreman checks no longer read FOREMAN_SKILLS_CHECKOUT, and no foreman build uses the old scripts. PR 429's last wait is cleared. Main already in 429 (eaffa714); full checks running.
+- 2026-12-28 user: [instruction f3f641ac5b40 done] sk-biw steps 1-5 merged (PRs 424, 425, 429); 14 script changes stopped with branches kept; sk-vew limited to the v2 declaration (PR 428); launch-side checks done with docket (t109m) and form-engine (t801); foreman t109g and dotfiles t109j confirmed no use; guard dependency (docket install preflight) reported and fixed in docket PR 660

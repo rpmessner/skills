@@ -2,7 +2,7 @@
 id: sk-ax0.9
 title: "Delete close-out's old records-plan code"
 type: task
-status: open
+status: closed
 priority: 2
 parent: sk-ax0
 blocked_by: ["dot-uef.9","fm-lvf.3","sk-ax0.5"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-26
-closed: null
-close_reason: null
+closed: 2026-12-29
+close_reason: "Not needed: the owner accepted sk-q-c1de45b49169500b (instruction 347fb87c6806). The workflow scripts and old runner it changed are deleted (sk-biw, PR 429; sk-l7t, PR 430)."
 ---
 
 ## For you
