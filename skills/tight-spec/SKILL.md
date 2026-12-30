@@ -59,10 +59,10 @@ the questions that don't depend on the answer while it runs.
 **Docket rounds (both skills).** For any interview question the owner may answer later away from chat, or
 when the brief or owner routes questions to docket, group all independent questions ready now into one
 round (one ask per record). Build sessions send the whole round to the coordinator, who files it. From the
-main checkout, file the round on the spec ticket through `ask.py` (per `tickets` → Owner asks):
+main checkout, file the round on the spec ticket (see `tickets` → **Owner asks**):
 
 ```bash
-python3 ~/.agents/skills/dispatch/scripts/ask.py question <spec-id> --kind text --title '<subject>' --ask '<numbered questions with recommendation for each>'
+docket question new --ticket <spec-id> --kind text --title '<subject>' --ask '<numbered questions with recommendation for each>' --one-ask
 ```
 
 (Use `--kind choice` with `--option`/`--recommend` or `--kind confirm` when a single question fits those
@@ -164,4 +164,4 @@ spec you haven't shown. Once approved: for a project, ask the **Break into ticke
 `to-tickets` skill's start gate (read `../to-tickets/SKILL.md`) in chat; on a yes, follow
 that file. For a small change, proceed through the normal workflow.
 
-On project-spec approval, pass the slug, spec path, pack path, and spec ticket ID (if opened) to `to-tickets`. In a docket repo, if the spec or handoff waits on an action only the owner can do (for example, running `/tight-spec` on another spec ticket), file a step on that ticket from the main checkout with `python3 ~/.agents/skills/dispatch/scripts/ask.py step <id> '<instruction>' --then '<next action>'` (per `tickets` → Owner asks) so it appears in docket's Your steps — never leave an owner-only action as chat text only.
+On project-spec approval, pass the slug, spec path, pack path, and spec ticket ID (if opened) to `to-tickets`. In a docket repo, if the spec or handoff waits on an action only the owner can do (for example, running `/tight-spec` on another spec ticket), file a step on that ticket from the main checkout with `docket step create '<instruction>' --ticket <id> --then '<next action>' --one-ask` (per `tickets` → Owner asks) so it appears in docket's Your steps — never leave an owner-only action as chat text only.

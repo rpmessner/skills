@@ -373,7 +373,7 @@ sequenceDiagram
         Answerer-->>Runner: answer with citation (Build: answered)
         Runner->>Builder: hc send answer
     else not settled
-        Answerer->>Docket: ask.py question on the ticket
+        Answerer->>Docket: docket question new --one-ask on the ticket
         Answerer-->>Runner: filed question ID
         Owner->>Docket: answers
         Docket-->>Runner: answered notice, or the next poll (Build: owner_answered)
