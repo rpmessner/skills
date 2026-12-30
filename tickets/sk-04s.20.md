@@ -2,7 +2,7 @@
 id: sk-04s.20
 title: "Dispatch reads the board queue instead of Go"
 type: chore
-status: in_progress
+status: closed
 priority: 2
 parent: sk-04s
 blocked_by: ["docket-uba.5"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-29
-closed: null
-close_reason: null
+closed: 2026-12-29
+close_reason: "Merged in PR 434: coordinator-start, orient, tickets and the dispatch chat pages read the board queue and capacity in switched projects, and keep Go in unswitched ones. Full checks passed at 971a235d (gate recorded). README: nothing changed for a reader."
 provenance: {"raised_by":"t109m","source_kind":"inbox_message","source_ref":"docket-uba.5","raised_at":"2026-12-29T21:30:00Z"}
 ---
 
