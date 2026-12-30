@@ -195,8 +195,21 @@ else:
 
     def assert_resume(self, run):
         self.assertEqual(run[run.index('--') + 1:-1], ['claude', '--resume', SESSION])
-        self.assertRegex(run[-1], r'closed.*resumed.*new terminal.*\$HC_TERMINAL_ID.*orient read-only'
+        prompt = run[-1]
+        self.assertRegex(prompt, r'closed.*resumed.*new terminal.*\$HC_TERMINAL_ID.*orient read-only'
                          r'.*find your builds.*each live build.*new address')
+        self.assert_frontier_reads(prompt)
+
+    def assert_frontier_reads(self, prompt, scope=''):
+        scoped = f' --scope {scope}' if scope else ''
+        self.assertIn('tickets/.board-cutover.json', prompt)
+        self.assertIn(f'docket ready{scoped} --json', prompt)
+        self.assertIn('docket capacity --json', prompt)
+        self.assertIn('.granted[]', prompt)
+        self.assertIn(f'docket ready --go{scoped} --json', prompt)
+        if scope:
+            self.assertNotIn('docket ready --json', prompt)
+            self.assertNotIn('docket ready --go --json', prompt)
 
     def docket_defaults(self):
         return dict(version=1, saved=dict(coordinators='claude:claude-opus-5-5', chats='automatic'),
@@ -655,7 +668,8 @@ else:
                 out, run = self.after(*rows, args=args)
                 self.assertIn('--session-id', run)
                 self.assertNotIn(SESSION, run)
-                self.assertRegex(run[-1], r'orient.*dispatch.*ready --go --json.*report')
+                self.assertRegex(run[-1], r'orient.*dispatch.*instruction pending --json.*report')
+                self.assert_frontier_reads(run[-1])
                 self.assertEqual('hang-up' in out, bool(args))
                 self.assertTrue(out.endswith('demo: started at t9\n'))
 
@@ -868,10 +882,11 @@ else:
         self.assertIn('scope=demo-a', run)
         self.assertIn('role=coordinator', run)
         self.assertIn('--resume', run)
-        self.assertIn('--scope demo-a', run[-1])
+        self.assert_frontier_reads(run[-1], scope='demo-a')
         _, run = self.after(ended)
         self.assertNotIn('--resume', run)
-        self.after(self.finished, args=('--scope', 'demo-a', '--focus'))
+        _, run = self.after(self.finished, args=('--scope', 'demo-a', '--focus'))
+        self.assert_frontier_reads(run[-1], scope='demo-a')
         self.assertTrue(any('tab.rename' in c and 'coordinator demo-a' in c for c in self.calls))
 
     def test_scope_lookup(self):
@@ -1095,7 +1110,8 @@ else:
             '--cwd', str(self.repo), '--label', 'role=coordinator', '--label', 'herdr.space=demo',
             '--label', f'session={session}'])
         self.assertEqual(command, 'claude')
-        self.assertRegex(prompt, r'orient.*dispatch.*ready --go --json.*report')
+        self.assertRegex(prompt, r'orient.*dispatch.*instruction pending --json.*report')
+        self.assert_frontier_reads(prompt)
         self.assertFalse(any('agent.focus' in c for c in self.calls))
 
     def test_join_callers_matching_space_in_a_new_tab(self):

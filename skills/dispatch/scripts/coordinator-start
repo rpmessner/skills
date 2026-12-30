@@ -14,11 +14,17 @@ import sys
 import time
 from uuid import uuid4
 
+FRONTIER_PROMPT = (
+    'In the main checkout, if tickets/.board-cutover.json exists, read docket ready --json for '
+    'the board queue and docket capacity --json for slot grants (.granted[]). Otherwise read '
+    'docket ready --go --json for the approved queue.'
+)
+
 REPO_PROMPT = (
     'You are the coordinator for this repo. Run the orient skill read-only, consulting a standing '
     'handoff only if present. After orient, you have my approval to switch to the dispatch skill '
-    'without waiting: read docket ready --go --json and docket instruction pending --json, '
-    'follow dispatch, then report actions and blockers.'
+    'without waiting. ' + FRONTIER_PROMPT + ' Read docket instruction pending --json, follow '
+    'dispatch, then report actions and blockers.'
 )
 
 CHAT_PROMPT = (
@@ -42,9 +48,8 @@ GLOBAL_PROMPT = (
 
 RESUME_PROMPT = (
     'Your terminal was closed. This session has resumed in a new terminal. Your address changed: '
-    'read $HC_TERMINAL_ID. Re-run orient read-only and read docket ready --go --json; '
-    'find your builds, send each live build you own '
-    'your new address, then continue.'
+    'read $HC_TERMINAL_ID. Re-run orient read-only. ' + FRONTIER_PROMPT + ' Then find your '
+    'builds, send each live build you own your new address, and continue.'
 )
 
 
@@ -380,7 +385,8 @@ def start(repo, name, role, space, session, agent, model, headless, scope, *, ti
     if scope:
         labels.extend(['--label', f'scope={scope}'])
         prompt = (f'You coordinate only initiative {scope}. Leave merges to the repo coordinator. '
-                  + prompt.replace('ready --go --json', f'ready --go --scope {scope} --json'))
+                  + prompt.replace('ready --json', f'ready --scope {scope} --json')
+                          .replace('ready --go --json', f'ready --go --scope {scope} --json'))
     command.append(prompt)
     if agent == 'pi':
         labels.extend(['--label', 'session-agent=pi'])
