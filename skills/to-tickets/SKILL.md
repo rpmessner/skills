@@ -137,7 +137,7 @@ the pack; the builder builds to that shape.
 
 ## 6. Hand back
 
-On docket, when a published ticket's next action is something only the owner can do (for example, running `/tight-spec` on a spec ticket), file a step on that ticket from the main checkout with `python3 ~/.agents/skills/dispatch/scripts/ask.py step <id> '<instruction>' --then '<next action>'` (per `tickets` → Owner asks) so it appears in docket's Your steps — never leave it as chat text only.
+On docket, when a published ticket's next action is something only the owner can do (for example, running `/tight-spec` on a spec ticket), file a step on that ticket from the main checkout with `docket step create '<instruction>' --ticket <id> --then '<next action>' --one-ask` (per `tickets` → Owner asks) so it appears in docket's Your steps — never leave it as chat text only.
 
 If `tight-spec` opened a `Spec:` decision ticket for this project, confirm it is now the open epic (`--type epic`) with all published build tickets as its children (`--parent <spec-id>`), and leave it open — nothing is closed at approval.
 

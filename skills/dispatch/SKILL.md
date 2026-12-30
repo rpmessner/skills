@@ -15,7 +15,7 @@ Every build uses this page. Use plain git, gh, docket and Herdr commands. Don't 
 
 1. Start only a ticket the owner approved, with a build slot docket granted.
 2. One worktree and one branch per build.
-3. Put the owner's questions on the board with `ask.py question`.
+3. Put the owner's questions on the board with `docket question new --one-ask` (see **Owner asks**).
 4. A visible change needs the owner's pick from pictures before it is built. A pick already on record counts.
 5. The full checks pass once, on the final code, just before the merge.
 6. Merge only when `docket pull show <url> --json` allows that exact commit.
