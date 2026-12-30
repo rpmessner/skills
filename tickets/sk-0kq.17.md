@@ -2,7 +2,7 @@
 id: sk-0kq.17
 title: "Runner agents start on mid-tier or low-tier models"
 type: task
-status: open
+status: closed
 priority: 2
 parent: sk-0kq
 blocked_by: ["fm-0v5.11"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-26
-closed: null
-close_reason: null
+closed: 2026-12-29
+close_reason: "Merged in PR 432: the reviewer worker starts on claude-sonnet-5-6. The rest was moot (instruction 3bcb409b786c). Full checks passed at 003c2d04."
 ---
 
 ## For you
@@ -37,3 +37,10 @@ Small. factory/workers files are protected: build it after foreman's single runn
 
 ## Visual change
 No
+
+## Notes
+- 2026-12-29 user: Left open under instruction 347fb87c6806: part is still useful. Most of it is moot (seven of the ten workers and x-house.fallback are gone, PR 430), but factory/workers/reviewer/worker.md still pins claude-opus-5-5, and the answer in sk-q-7175432b0227cd8c moves runner agents off Opus.
+- 2026-12-29 user: [instruction 3bcb409b786c] Part of this ticket is still useful and its Go stands. Reduce it to one change: factory/workers/reviewer/worker.md starts on claude-opus-5-5, and the owner answered sk-q-7175432b0227cd8c with mid-tier or low-tier first, on Sonnet 5.6. Move the reviewer to Sonnet 5.6. Record that the rest is moot (the seven old runner agents are deleted), then lift the hold: it waits on instruction f3f641ac5b40, and the script deletion it waited for has merged. Keep it to that one line; no script, check or rule.
+- 2026-12-29 user: [instruction 3bcb409b786c acting] narrowing to the reviewer model, then lifting the hold
+- 2026-12-29 user: Scope narrowed under instruction 3bcb409b786c to one change: factory/workers/reviewer/worker.md moves from claude-opus-5-5 to claude-sonnet-5-6. The rest is moot: the seven old runner agents and x-house.fallback are deleted (PR 430), and KNOWN_AGY_MODELS and models.md are gone (PR 429). No script, check or rule.
+- 2026-12-29 user: [instruction 3bcb409b786c done] Scope narrowed by note; hold released; build t10h0 made the one-line change (003c2d04); foreman.check valid; PR opened for owner Approve.

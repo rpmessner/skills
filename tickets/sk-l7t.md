@@ -2,7 +2,7 @@
 id: sk-l7t
 title: "A short, plain Open Factory Spec factory for the new foreman"
 type: task
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-27
-closed: null
-close_reason: null
+closed: 2026-12-28
+close_reason: "Merged in PR 430: factory/factory.yaml is a plain Open Factory Spec 0.2.0 factory (build, then merge) with foreman, builder and reviewer workers; foreman's check reports it valid. x-house.merge-types kept unchanged for docket. No README change for a reader."
 ---
 
 ## For you
@@ -49,3 +49,5 @@ Waits for the launch-side deletion in sk-biw, because launch.py reads today's fi
 - 2026-12-27 user: [instruction b1d0bad3eabd] Do not start sk-l7t until the launch side is deleted under sk-biw, because launch.py reads factory/factory.yaml. Foreman's coordinator (t807) uses this ticket as a blocker for its later slices.
 - 2026-12-27 user: [instruction b1d0bad3eabd acting] not starting sk-l7t
 - 2026-12-27 user: [instruction b1d0bad3eabd done] sk-l7t not started; it waits for sk-biw's launch-side deletion, whose order is in question on sk-biw
+- 2026-12-28 user: 2026-12-28 coordinator (instruction 0193c7000cd9 on sk-biw): docket reads the project types and protected paths from factory/factory.yaml. sk-l7t replaces that file, so it must keep that table until docket holds it itself, or merges without Approve stop working.
+- 2026-12-28 user: 2026-12-28 coordinator: PR 430 (c7c29f00), reviewed. merge-types kept byte-for-byte; foreman check valid. Needs the owner's Approve (factory/ is protected).
