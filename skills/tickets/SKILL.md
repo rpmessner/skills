@@ -1,6 +1,6 @@
 ---
 name: tickets
-description: Use for tickets, doc paths, docket questions, steps, go marks, capacity or stages.
+description: Use for tickets, doc paths, docket questions, steps, board scheduling, capacity or stages.
 ---
 
 <!-- house: own -->
@@ -11,11 +11,11 @@ description: Use for tickets, doc paths, docket questions, steps, go marks, capa
 
 Choose in the repo that owns the tickets or documents, not necessarily the code repo.
 
-- **`docket.toml` present:** set `TICKETS=docket`. Read `docket --skill` for ready work, owner questions (`docket question new` and `wait`), go marks and capacity before dispatch. For stages, see `docket stage --help`.
+- **`docket.toml` present:** set `TICKETS=docket`. Read `docket --skill` for owner questions (`docket question new` and `wait`) and general CLI guidance. For dispatch reads by project mode, see `orient` → **Frontier**. For stages, see `docket stage --help`.
 - **Only `tickets/`:** use the fallback below until approved docket adoption.
 - **Neither:** untracked. Stop unless the owner approves onboarding.
 
-Across skills, `$TICKETS ready` lists unblocked work, not approval. Inspect warnings and run `$TICKETS check` after edits. The coordinator creates tickets in the main checkout and closes them after verification and any authorized commit. Builders report new work and send questions to the coordinator (`dispatch`), who raises them with the owner and waits for an answer.
+In switched projects (`tickets/.board-cutover.json` exists in the main checkout), `docket ready` lists cards saved in Ready by the owner, not slot grants. Elsewhere `$TICKETS ready` lists unblocked work, not approval. Inspect warnings and run `$TICKETS check` after edits. The coordinator creates tickets in the main checkout and closes them after verification and any authorized commit. Builders report new work and send questions to the coordinator (`dispatch`), who raises them with the owner and waits for an answer.
 
 ### Epic-first filing
 
@@ -61,7 +61,7 @@ See `docket --skill` → Onboard a repo.
 
 ### Owner asks (docket)
 
-If `docket question new`, `docket step create` or `docket hold` warns on stderr that the repo isn’t in Ryan’s config, the record won’t reach him. Request the repo as above or ask in chat.
+If an owner-ask command warns on stderr that the repo isn’t in Ryan’s config, the record won’t reach him. Request the repo as above or ask in chat.
 
 One ask, one record. In the main checkout, both owner chat and the coordinator file questions and steps through `ask.py` (bare `docket step create` stays blocked outside a coordinator). `reused` means the same ask or an open pull request already counts; a different open question or step is refused — withdraw it (`docket question|step withdraw <id>`) and file one ask covering both. Never add another or an owner hold. In the title and question, step or owner hold, say what to open, do and expect in plain words, without ticket shorthand. Name the Herdr space and tab, never the terminal address.
 
@@ -72,7 +72,8 @@ One ask, one record. In the main checkout, both owner chat and the coordinator f
 
 On `[docket step <id>] done` or `cannot do`, read `docket step show <id> --json`. If done, independently check the result where possible before resuming the ticket in `then`. If the check fails, stop. For `cannot_do`, read `reason` and replan.
 
-Use `docket hold <id> --reason '<text>'` for approved work waiting on a fact. For just a fact from Ryan with no open pull request, question or step, add `--waits-on owner`. He sees the reason as an action: write his instruction, not a note to yourself. Beside an existing ask, use only `--waits-on <question-id|step-id>`. For a ticket dependency add `--waits-on <ticket-id>`. A hold ends on release, a linked owner step’s outcome or settled closure, not merely a queue refresh.
+- **Switched projects:** record a coordinator wait with `docket column wait <id> --reason '<public reason>'`. Link an open question, step or dependency with `--waits-on <id>` when relevant. Verify the wait has ended, then run `docket column clear <id>`.
+- **Unswitched projects:** use `docket hold <id> --reason '<text>'` for approved work waiting on a fact. For just a fact from Ryan with no open pull request, question or step, add `--waits-on owner`. He sees the reason as an action: write his instruction, not a note to yourself. Beside an existing ask, use only `--waits-on <question-id|step-id>`. For a ticket dependency add `--waits-on <ticket-id>`. A hold ends on `docket release <id>`, a linked owner step’s outcome or settled closure, not merely a queue refresh.
 
 ### Research results (docket)
 
