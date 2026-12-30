@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "records": [
+    {
+      "pull": "https://github.com/rpmessner/skills/pull/433",
+      "head": "52e705f85f2a8167d4114a0ec2b827983712e8f1",
+      "result": "pass",
+      "commands": [
+        "docket check"
+      ],
+      "at": "2026-12-30T03:57:53.485479469Z"
+    }
+  ]
+}

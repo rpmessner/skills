@@ -1,0 +1,9 @@
+Removed `skills/dispatch/scripts/ask.py` and its tests. The skills and factory-runner diagram now use `docket question new --one-ask` and `docket step create --one-ask`. Commits `a093a07e` and `6945d66e` on `chore/sk-04s.21-ask-board`; the merge keeps #434's board and legacy guidance.
+
+The old wrapper failed both filing paths against a fake Docket returning the source's cutover refusal: `this project uses the board; move the card instead`. In an unswitched scratch repo, the installed CLI filed one question and one step, returned the same IDs with `reused: true` on retry, and refused a conflicting ask with exit 2 and a withdrawal command. Both native commands reused a mock open PR on a non-Go ticket that `docket stalled` omitted. Native step creation worked from the build's Herdr terminal and refused without `HC_TERMINAL_ID`; it did not require a coordinator. No project was switched, and delivery to the owner window was not tested.
+
+After merging #434, `run_tests.py -s skills/dispatch/scripts` passed 107 tests and `run_tests.py -s scripts` passed 17, with both the system Python and Python 3.9. The catalog and diff checks passed. `docket check` passed with the existing claim warning for `sk-04s.20`.
+
+To try, use the `tickets` skill's **Owner asks** examples on separate test tickets from a Herdr terminal. Add `--json` and repeat each command to see the same ID with `reused: true`. The dotfiles guard was left alone; its old `ask.py` matcher can be removed there after rollout.
+
+Round 3 (`66acc336`): restored the instruction in `skills/dispatch/chat.md` to check existing tickets before filing new work and reuse a match. `--one-ask` covers questions and steps, not new tickets. Verified the one-line diff, the catalog check, and the commit's Docket check. No code changed in this round.
