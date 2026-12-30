@@ -39,7 +39,7 @@ Every build uses this page. Use plain git, gh, docket and Herdr commands. Don't 
 
 See `tickets` → **Owner asks**.
 
-For owner instructions, read `docket instruction pending --json` and `docket instruction status <ticket> --json` in the main checkout. Follow `docket instruction --help` to record outcomes and stop or resume transitions. Run `docket instruction check <ticket>` before starting or waking a build; if a stop is binding, do not submit work. Docket records stop transitions; the coordinator verifies the named build before interrupting it and placing its hold.
+For owner instructions, read `docket instruction pending --json` and `docket instruction status <ticket> --json` in the main checkout. Follow `docket instruction --help` to record outcomes and stop or resume transitions. Run `docket instruction check <ticket>` before starting or waking a build; if a stop is binding, do not submit work. Docket records stop transitions; the coordinator verifies the named build before interrupting it and recording the wait as described above.
 
 ## If something goes wrong
 
