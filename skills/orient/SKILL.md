@@ -85,13 +85,13 @@ If Herdr or the ticket CLI is unavailable, continue independent reads: git, repo
 Use these short sections; no raw JSON or full backlog dump:
 
 - **Live state:** observation time, core/app availability and gaps. Per repo list coordinator addresses by scope: repo or top-level epic ID and title. Follow `parent` from Ready cards and in-flight tickets; mark initiatives without a live coordinator “covered by repo coordinator” if present.
-- **Needs you (N / unknown):** ticket and terminal, what each needs, evidence and age when known.
-- **Issue chats:** ticket → address and any stale or unknown status.
-- **In flight:** ticket → terminal/parent → app location, native state/status and report/review progress; or **No builds running** when established above.
-- **Frontier:** repo → epic groups and counts, a few candidate IDs, and slot grants; distinguish in-flight exclusions and incomplete scans.
+- **Needs you (N / unknown):** ticket ID + title and terminal, what each needs, evidence and age when known.
+- **Issue chats:** ticket ID + title → address and any stale or unknown status.
+- **In flight:** ticket ID + title → terminal/parent → app location, native state/status and report/review progress; or **No builds running** when established above.
+- **Frontier:** repo → epic groups (ID + title) and counts, a few candidate IDs + titles, and slot grants; distinguish in-flight exclusions and incomplete scans.
 - **Unpushed:** repo/branch ahead counts, unknowns, cached-ref caveat.
 - **Stale previews:** try-it units and reasons, or none/unknown from the fresh scan.
-- **Repo extras** (only when an extras file exists): its findings and the tickets it filed.
-- **Next:** one recommended action with a reason. Prefer unblocking a human decision or closing out a report before another build; otherwise pick ready work with its dependency payoff.
+- **Repo extras** (only when an extras file exists): its findings and the tickets it filed (ID + title).
+- **Next:** one recommended action (with ticket ID + title) and a reason. Prefer unblocking a human decision or closing out a report before another build; otherwise pick ready work with its dependency payoff.
 
 Done when every section has fresh evidence or an explicit unknown, and the answer ends with one recommendation rather than taking action. This is a current assessment, not `handoff`'s summary of the preceding conversation.
