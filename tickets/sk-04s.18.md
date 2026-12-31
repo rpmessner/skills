@@ -2,7 +2,7 @@
 id: sk-04s.18
 title: "A failed project step sends the build back before the PR and tells the owner after the merge"
 type: task
-status: open
+status: closed
 priority: 2
 parent: sk-04s
 blocked_by: ["sk-04s.16"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-27
-closed: null
-close_reason: null
+closed: 2026-12-30
+close_reason: "Dropped by the owner, not delivered (instruction 445abaab8913, Backlog grooming 2026-12-30): it changes workflow scripts that are being deleted, and foreman now does this work."
 ---
 
 ## For you

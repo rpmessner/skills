@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "records": [
+    {
+      "pull": "https://github.com/rpmessner/skills/pull/446",
+      "head": "7f3932dc6ff1d31bcc29ae1be090c1a98eecb43e",
+      "result": "pass",
+      "commands": [
+        "python3 scripts/check.py",
+        "nice -n 19 python3 skills/dispatch/scripts/run_tests.py -s skills/dispatch/scripts",
+        "nice -n 19 python3 skills/dispatch/scripts/run_tests.py -s scripts",
+        "nice -n 19 uv run --python 3.9 --no-project python skills/dispatch/scripts/run_tests.py -s skills/dispatch/scripts",
+        "nice -n 19 uv run --python 3.9 --no-project python skills/dispatch/scripts/run_tests.py -s scripts",
+        "/home/rpmessner/dev/utils/foreman/_build/prod/rel/foreman/bin/foreman check factory/"
+      ],
+      "at": "2026-12-31T23:20:45.709536524Z"
+    }
+  ]
+}
