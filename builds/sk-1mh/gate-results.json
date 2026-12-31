@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "records": [
+    {
+      "pull": "https://github.com/rpmessner/skills/pull/441",
+      "head": "0ac56a3d2c9d03e2a47ba91cb5423cbba6bbd02b",
+      "result": "pass",
+      "commands": [
+        "python3 scripts/check.py",
+        "uv run --python 3.9 --no-project python skills/dispatch/scripts/run_tests.py -s skills/dispatch/scripts",
+        "uv run --python 3.9 --no-project python skills/dispatch/scripts/run_tests.py -s scripts"
+      ],
+      "at": "2026-12-31T02:08:36.76611293Z"
+    }
+  ]
+}
