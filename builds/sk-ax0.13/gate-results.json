@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "records": [
+    {
+      "pull": "https://github.com/rpmessner/skills/pull/437",
+      "head": "2a4692da33cd46fcd89e65f303b1cbbbd76b4af6",
+      "result": "pass",
+      "commands": [
+        "python3 scripts/check.py",
+        "python3 .claude/skills/verify-merge-approval/check.py",
+        "python3 .claude/skills/verify-merge-approval/mutants.py",
+        "python3 skills/dispatch/scripts/run_tests.py -s skills/dispatch/scripts",
+        "python3 skills/dispatch/scripts/run_tests.py -s scripts",
+        "uv run --python 3.9 --no-project python skills/dispatch/scripts/run_tests.py -s skills/dispatch/scripts",
+        "uv run --python 3.9 --no-project python skills/dispatch/scripts/run_tests.py -s scripts",
+        "node pi/house-guard/test.ts"
+      ],
+      "at": "2026-12-30T04:21:23.155193841Z"
+    }
+  ]
+}
