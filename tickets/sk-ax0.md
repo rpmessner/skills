@@ -2,7 +2,7 @@
 id: sk-ax0
 title: "Move misplaced dispatch code to the repos that own it"
 type: epic
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-26
-closed: null
-close_reason: null
+closed: 2026-12-29
+close_reason: "All 13 children closed. Dispatch code that belonged elsewhere is gone: owner asks use docket --one-ask (PR 435), orient reads docket ticket-state (PR 437), and the rest was deleted with the scripted route (PR 429). README: nothing changed for a reader (it names none of the removed scripts)."
 ---
 
 ## For you
@@ -62,3 +62,4 @@ No
 - 2026-12-29 user: [instruction 347fb87c6806 done] Closed not needed: sk-3k1, sk-ax0.2, .3, .4, .5, .7, .8, .9, .10, .11 (each checked: the scripts or trial.md they change are gone). Moved sk-04s.17 and .18 to Backlog (status deferred, Go cleared; docket raised Go decisions). Left sk-0kq.17 open with a note: reviewer worker still pins claude-opus-5-5. Untouched: sk-ax0.1, .6, sk-0kq.5, .6, .10, .11.
 - 2026-12-29 user: [instruction 37521a324b25] Owner, in chat, 2026-12-29: "that whole approval process feels wrong, especially for these projects where I shouldn't even need to approve, they're all personal projects". They are being asked to set docket, skills, dotfiles and foreman to the Prototyping type in docket; only they can do that, and this note does not approve any merge. Prepare for it: Prototyping needs passing checks recorded at the exact head, and current builds write no such record. So for every open and new pull request, after its checks pass, run docket pull record-gate <url> <full head sha> pass <each command run>, and commit builds/<ticket>/gate-results.json with the ticket records, as docket pull record-gate --help describes. Record only checks that really ran and passed at that head. Once docket pull show returns type_prototyping for the pinned head, merge through the normal guard without asking the owner. Until the type changes, Approve still applies. Do not use Personal: it also needs a review entry from the old loop.md, which current builds do not write. Pull requests marked one-way, or touching the shared protectedPaths in factory/factory.yaml, still need Approve. Do not add a script for any of this.
 - 2026-12-29 user: [instruction 37521a324b25 acting] reading record-gate; will record passing checks on each PR from now
+- 2026-12-29 user: [instruction 37521a324b25 done] Gate records written with docket pull record-gate for PRs 433, 434 and 435 after their full checks passed; gate-results.json committed via records PR 436 (b0373cdb). Standing practice continues for every new PR.

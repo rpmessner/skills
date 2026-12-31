@@ -2,7 +2,7 @@
 id: sk-ax0.6
 title: "Delete the ask.py forwarder"
 type: task
-status: open
+status: closed
 priority: 2
 parent: sk-ax0
 blocked_by: ["dot-uef.6","sk-ax0.1"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-26
-closed: null
-close_reason: null
+closed: 2026-12-29
+close_reason: "Done by skills PR 435: ask.py and its tests are deleted, and every skills caller uses docket question new / step create --one-ask. No caller remains in foreman or docket (docket has comments only). The dotfiles guard's dead ask.py branch is dot-uef.6. Owner answer in sk-q-76dec5863e1e21ee: finish removing the py scripts if they're done."
 ---
 
 ## For you
