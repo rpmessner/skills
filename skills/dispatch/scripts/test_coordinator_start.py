@@ -202,14 +202,10 @@ else:
 
     def assert_frontier_reads(self, prompt, scope=''):
         scoped = f' --scope {scope}' if scope else ''
-        self.assertIn('tickets/.board-cutover.json', prompt)
-        self.assertIn(f'docket ready{scoped} --json', prompt)
-        self.assertIn('docket capacity --json', prompt)
-        self.assertIn('.granted[]', prompt)
-        self.assertIn(f'docket ready --go{scoped} --json', prompt)
-        if scope:
-            self.assertNotIn('docket ready --json', prompt)
-            self.assertNotIn('docket ready --go --json', prompt)
+        self.assertIn(f'In the main checkout, read docket ready{scoped} --json for the board '
+                      'queue and docket capacity --json for slot grants (.granted[]).', prompt)
+        self.assertEqual(prompt.count('docket ready'), 1)
+        self.assertEqual(prompt.count('docket capacity'), 1)
 
     def docket_defaults(self):
         return dict(version=1, saved=dict(coordinators='claude:claude-opus-5-5', chats='automatic'),
@@ -918,7 +914,8 @@ else:
             '--cwd', str(self.root), '--label', 'role=global-coordinator', '--label',
             'herdr.space=global', '--label', f'session={session}'])
         self.assertIn('dispatch/global.md', prompt)
-        self.assertNotIn('ready --go', prompt)
+        self.assertNotIn('docket ready', prompt)
+        self.assertNotIn('docket capacity', prompt)
         self.assertIn(['herdr-app', 'do', 'agent.focus', '--terminal', 't9'], self.calls)
 
     def test_global_reuse(self):

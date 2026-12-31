@@ -30,7 +30,7 @@ Resolve `$HC_TERMINAL_ID` with `hc get`. Match each live `labels.role` by machin
    herdr-app status
    ```
 
-   Match coordinator entries by main checkout path. For `source: covered` with `warning`, quote it beside the repo in **Live state**, not as a failed read. `source: parked` needs no address. List parked repos only on the **Parked** line, never under **Needs you**, unknowns or failed reads. Only the owner parks or brings back a repo; never ask for its return.
+   Match coordinator entries by main checkout path. For `source: covered` with `warning`, quote it beside the repo in **Live state**, not as a failed read.
 
    For every listed terminal, read `hc get <address> --json`: record address, name, `labels.ticket`, `labels.herdr.space`, parent, cwd, state and native status. `hc ls` JSON omits labels; `--label ticket=<ticket-id>` filters an already-known ticket, not all builds. Builds use the ticket label and coordinator parent from `dispatch`; do not filter by agent name (`env` or a null agent can be a valid build). Preserve machine-qualified addresses.
 
@@ -44,19 +44,15 @@ Resolve `$HC_TERMINAL_ID` with `hc get`. Match each live `labels.role` by machin
 
    Read referenced report files and `git -C <workdir> status --short`. Distinguish a current report message plus existing file from a file alone, an old report, unreviewed work, reviewed-but-uncommitted work and committed work. If no current source establishes review status, say unknown. Follow-up that requires re-announcing a coordinator address belongs to `dispatch`, not this assessment.
 
-   For outstanding owner asks in chat or a handoff in a docket repo (except merge approvals), check `docket question ls --json` and `docket step list --json` against `tickets` → **Owner asks**. For recorded waits, read `docket ticket-state --json` in switched projects and `docket hold --list --json` in unswitched projects. Under **Needs you**, mark asks with no matching record **unrecorded** (unknown if reads failed). Do not file them during orient.
+   For outstanding owner asks in chat or a handoff in a docket repo (except merge approvals), check `docket question ls --json` and `docket step list --json` against `tickets` → **Owner asks**. For recorded waits, read `docket ticket-state --json`. Under **Needs you**, mark asks with no matching record **unrecorded** (unknown if reads failed). Do not file them during orient.
 
    Under **Needs you**, surface blocked/error states, explicit questions, stopped builds without a current report, and ownership/report discrepancies. Include the terminal, ticket, evidence and decision needed; order by observed timestamp where available, otherwise mark age unknown. Finish with every build and outstanding report accounted for. If the successful scan finds no live builds and no unclassified possible builds, say **No builds running**; still run every remaining step. Otherwise state the count and any classification gaps.
 
 3. **Frontier.** From the main checkout run `docket ticket-state --all-projects --json`. Use `.projects[].root` to find configured projects; this is not a scan of every checkout under `~/dev`, and the ticket states are not the ready list.
 
-   Filter parked checkouts out of all scan results (including failures) before counting or recommending work. Skip further repo reads for them.
-
    Inspect each project's `error` and `warnings` even if the command exits zero. Keep healthy repos on a partial scan and name the affected repo and read as **unknown**, not empty. If the whole scan fails, mark project discovery unknown and continue independent reads for known checkouts.
 
-   In each project's main checkout, read `docket ready --json` for the frontier. Name any failed or incomplete ready read as **unknown** for that repo.
-   - **Switched** (`tickets/.board-cutover.json` exists): `ready` lists cards saved in Ready. Read `docket capacity --json` for slot grants. Report Ready cards separately from this repo's grants in `.granted[]`; list grants that the coordinator can act on under **Needs you**.
-   - **Unswitched:** also read `docket ready --go --json`. Report each approved ID’s `pickup` and any hold reason. List every `unclaimed` ID under **Needs you** for the coordinator. Report `stale_claim: true` from `docket ready --json` or `claimed, nothing running` from `docket check` for the coordinator to verify, never Ryan.
+   In each project's main checkout, read `docket ready --json` for cards saved in Ready and `docket capacity --json` for slot grants. Report Ready cards separately from this repo's grants in `.granted[]`; list grants that the coordinator can act on under **Needs you**. Name any failed or incomplete read as **unknown** for that repo.
 
    Group ready tickets by repo and parent epic; use local `$TICKETS show <parent> --json` where a parent title or ancestry is needed, with “Unparented” for no parent. Inspect the candidate's full ticket before recommending it. Exclude epics from executable work. Cross-check readiness with active terminals/worktrees and pending decisions: main-checkout tickets may still be open while a build owns them elsewhere. Label these as already in flight, not new launch candidates.
 
@@ -88,12 +84,11 @@ If Herdr or the ticket CLI is unavailable, continue independent reads: git, repo
 
 Use these short sections; no raw JSON or full backlog dump:
 
-- **Live state:** observation time, core/app availability and gaps. Per repo list coordinator addresses by scope: repo or top-level epic ID and title. Follow `parent` from approved work; mark initiatives without a live coordinator “covered by repo coordinator” if present.
-- **Parked** (if any): one line of repo names. Exclude them from all other sections.
+- **Live state:** observation time, core/app availability and gaps. Per repo list coordinator addresses by scope: repo or top-level epic ID and title. Follow `parent` from Ready cards and in-flight tickets; mark initiatives without a live coordinator “covered by repo coordinator” if present.
 - **Needs you (N / unknown):** ticket and terminal, what each needs, evidence and age when known.
 - **Issue chats:** ticket → address and any stale or unknown status.
 - **In flight:** ticket → terminal/parent → app location, native state/status and report/review progress; or **No builds running** when established above.
-- **Frontier:** repo → epic groups and counts, a few candidate IDs, and slot grants (switched) or `pickup` for every approved queue entry (unswitched); distinguish in-flight exclusions and incomplete scans.
+- **Frontier:** repo → epic groups and counts, a few candidate IDs, and slot grants; distinguish in-flight exclusions and incomplete scans.
 - **Unpushed:** repo/branch ahead counts, unknowns, cached-ref caveat.
 - **Stale previews:** try-it units and reasons, or none/unknown from the fresh scan.
 - **Repo extras** (only when an extras file exists): its findings and the tickets it filed.

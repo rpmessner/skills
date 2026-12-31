@@ -15,9 +15,8 @@ import time
 from uuid import uuid4
 
 FRONTIER_PROMPT = (
-    'In the main checkout, if tickets/.board-cutover.json exists, read docket ready --json for '
-    'the board queue and docket capacity --json for slot grants (.granted[]). Otherwise read '
-    'docket ready --go --json for the approved queue.'
+    'In the main checkout, read docket ready --json for the board queue and '
+    'docket capacity --json for slot grants (.granted[]).'
 )
 
 REPO_PROMPT = (
@@ -31,7 +30,7 @@ CHAT_PROMPT = (
     'You are owner-chat. Follow ~/dev/utils/skills/skills/dispatch/chat.md and run orient read-only. '
     'Answer the owner from docket, pull requests and build documents. Record requests as tickets '
     'and instruction notes; file questions from this conversation. Never launch, send to or '
-    'interrupt a build, hold, release, publish, merge, retire or close. For those requests, '
+    'interrupt a build, record or clear waits, publish, merge, retire or close. For those requests, '
     'save a note for the coordinator and say "recorded" only after verifying it.'
 )
 
@@ -385,8 +384,7 @@ def start(repo, name, role, space, session, agent, model, headless, scope, *, ti
     if scope:
         labels.extend(['--label', f'scope={scope}'])
         prompt = (f'You coordinate only initiative {scope}. Leave merges to the repo coordinator. '
-                  + prompt.replace('ready --json', f'ready --scope {scope} --json')
-                          .replace('ready --go --json', f'ready --go --scope {scope} --json'))
+                  + prompt.replace('ready --json', f'ready --scope {scope} --json'))
     command.append(prompt)
     if agent == 'pi':
         labels.extend(['--label', 'session-agent=pi'])

@@ -11,11 +11,11 @@ description: Use for tickets, doc paths, docket questions, steps, board scheduli
 
 Choose in the repo that owns the tickets or documents, not necessarily the code repo.
 
-- **`docket.toml` present:** set `TICKETS=docket`. Read `docket --skill` for owner questions (`docket question new` and `wait`) and general CLI guidance. For dispatch reads by project mode, see `orient` → **Frontier**. For stages, see `docket stage --help`.
+- **`docket.toml` present:** set `TICKETS=docket`. Read `docket --skill` for owner questions (`docket question new` and `wait`) and general CLI guidance. For board and capacity reads, see `orient` → **Frontier**. For stages, see `docket stage --help`.
 - **Only `tickets/`:** use the fallback below until approved docket adoption.
 - **Neither:** untracked. Stop unless the owner approves onboarding.
 
-In switched projects (`tickets/.board-cutover.json` exists in the main checkout), `docket ready` lists cards saved in Ready by the owner, not slot grants. Elsewhere `$TICKETS ready` lists unblocked work, not approval. Inspect warnings and run `$TICKETS check` after edits. The coordinator creates tickets in the main checkout and closes them after verification and any authorized commit. Builders report new work and send questions to the coordinator (`dispatch`), who raises them with the owner and waits for an answer.
+`docket ready` lists cards saved in Ready by the owner, not slot grants. With the Foreman fallback, `foreman ready` lists unblocked work, not approval. Inspect warnings and run `$TICKETS check` after edits. The coordinator creates tickets in the main checkout and closes them after verification and any authorized commit. Builders report new work and send questions to the coordinator (`dispatch`), who raises them with the owner and waits for an answer.
 
 ### Epic-first filing
 
@@ -63,7 +63,7 @@ See `docket --skill` → Onboard a repo.
 
 If an owner-ask command warns on stderr that the repo isn’t in Ryan’s config, the record won’t reach him. Request the repo as above or ask in chat.
 
-One ask, one record. Owner chat and the coordinator file from the main checkout with `--one-ask`. JSON with `reused: true` means the same ask or an open pull request already counts. If Docket refuses a different open ask, follow its `withdraw` instruction and file one ask covering both. Never add another ask or an owner hold. Say what to open, do and expect in plain words, without ticket shorthand. Name the Herdr space and tab, never the terminal address.
+One ask, one record. Owner chat and the coordinator file from the main checkout with `--one-ask`. JSON with `reused: true` means the same ask or an open pull request already counts. If Docket refuses a different open ask, follow its `withdraw` instruction and file one ask covering both. Never add a second ask. Say what to open, do and expect in plain words, without ticket shorthand. Name the Herdr space and tab, never the terminal address.
 
 - Decision: `docket question new --ticket app-1 --kind choice --title 'Backup schedule' --ask 'How often should backups run?' --option Daily --option Weekly --recommend Daily --one-ask`. For yes/no use `--kind confirm` without options; for open-ended or multi-question rounds (including on a project spec ticket), use `--kind text`.
 - Inbox: for an answer to Ryan’s question or a finding to read later, file `docket message new --from <name> --ticket <id> [--asked '<his exact question>'] --title '<subject>' --body '<text>'`. Include `--asked` for answers. Link an existing message instead of copying it. Never use messages for decisions or required actions; nothing waits on them. Builds report to the coordinator instead.
@@ -72,8 +72,7 @@ One ask, one record. Owner chat and the coordinator file from the main checkout 
 
 On `[docket step <id>] done` or `cannot do`, read `docket step show <id> --json`. If done, independently check the result where possible before resuming the ticket in `then`. If the check fails, stop. For `cannot_do`, read `reason` and replan.
 
-- **Switched projects:** record a coordinator wait with `docket column wait <id> --reason '<public reason>'`. Link an open question, step or dependency with `--waits-on <id>` when relevant. Verify the wait has ended, then run `docket column clear <id>`.
-- **Unswitched projects:** use `docket hold <id> --reason '<text>'` for approved work waiting on a fact. For just a fact from Ryan with no open pull request, question or step, add `--waits-on owner`. He sees the reason as an action: write his instruction, not a note to yourself. Beside an existing ask, use only `--waits-on <question-id|step-id>`. For a ticket dependency add `--waits-on <ticket-id>`. A hold ends on `docket release <id>`, a linked owner step’s outcome or settled closure, not merely a queue refresh.
+Record a coordinator wait with `docket column wait <id> --reason '<public reason>'`. Link an open question, step or dependency with `--waits-on <id>` when relevant. Verify the wait has ended, then run `docket column clear <id>`.
 
 ### Research results (docket)
 
