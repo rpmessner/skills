@@ -15,7 +15,7 @@ Choose in the repo that owns the tickets or documents, not necessarily the code 
 - **Only `tickets/`:** use the fallback below until approved docket adoption.
 - **Neither:** untracked. Stop unless the owner approves onboarding.
 
-`docket ready` lists cards saved in Ready by the owner, not slot grants. With the Foreman fallback, `foreman ready` lists unblocked work, not approval. Inspect warnings and run `$TICKETS check` after edits. File tickets in the main checkout. [Owner chat](../dispatch/chat.md) files work raised there and handles the owner's explicit record requests; Foreman handles its own build close-out. Builders in a Foreman run use their run brief for questions and reports; legacy builders use the coordinator (`dispatch`).
+`docket ready` lists cards saved in Ready by the owner, not slot grants. With the Foreman fallback, `foreman ready` lists unblocked work, not approval. Inspect warnings and run `$TICKETS check` after edits. Whenever you mention a ticket ID to the user, include its title alongside the ID (for example, `fm-b8e` — *Start every ticket docket sends at once*). File tickets in the main checkout. [Owner chat](../dispatch/chat.md) files work raised there and handles the owner's explicit record requests; Foreman handles its own build close-out. Builders in a Foreman run use their run brief for questions and reports; legacy builders use the coordinator (`dispatch`).
 
 ### Epic-first filing
 
