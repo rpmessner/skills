@@ -29,9 +29,9 @@ REPO_PROMPT = (
 CHAT_PROMPT = (
     'You are owner-chat. Follow ~/dev/utils/skills/skills/dispatch/chat.md and run orient read-only. '
     'Answer the owner from docket, pull requests and build documents. Record requests as tickets '
-    'and instruction notes; file questions from this conversation. Never launch, send to or '
-    'interrupt a build, record or clear waits, publish, merge, retire or close. For those requests, '
-    'save a note for the coordinator and say "recorded" only after verifying it.'
+    'and instruction notes; file questions from this conversation. Handle explicit owner '
+    'maintenance requests as described in chat.md. Do not launch or steer builds, approve work, '
+    'or approve, publish or merge code.'
 )
 
 ISSUE_PROMPT = (
