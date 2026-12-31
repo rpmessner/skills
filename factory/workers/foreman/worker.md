@@ -1,7 +1,8 @@
 ---
 workerRole: foreman
 harness:
-  type: claude-code
+  type: pi
+  model: openai-codex/gpt-6.2-sol
 ---
 Run the ticket through the blueprint. Have the builder implement it, and route risky work to the reviewer before the pull request. Run final checks before requesting Approve.
 
