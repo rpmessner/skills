@@ -1,6 +1,6 @@
 ---
 name: orient
-description: "Coordinator start-of-session assessment, including when resuming a conversation or asked for /orient."
+description: "Owner-chat or coordinator assessment when starting, resuming, or asked for /orient."
 ---
 
 <!-- house: own -->
@@ -15,7 +15,7 @@ Read-only except the capture-only ticket filing in step 6: no launches, terminal
 
 Resolve `$HC_TERMINAL_ID` with `hc get`. Match each live `labels.role` by machine, resolved main checkout and coordinator `labels.scope` (absent = repo), never name; exclude builds and scratch terminals. Report both addresses or gaps; ambiguous roles stay unknown. Both `owner-chat` and `issue-chat` skip filing capture-only tickets in step 6; `coordinator` follows step 6 as written. Compare instruction notes with loop outcomes, then lead the answer with:
 
-- `owner-chat`: outstanding owner decisions, pending instructions, what changed and one next action.
+- `owner-chat`: outstanding owner decisions, pending instructions, what changed and one next action. A missing repo coordinator is not itself a blocker for Foreman-run work. Check Foreman's live terminal and connection separately when its status is in question. For an explicit owner request after this read-only assessment, use [Owner chat](../dispatch/chat.md); do not restart Foreman or change records during orient.
 - `coordinator`: unhandled instruction notes, live builds, missing reports, waits, available slots and review state.
 
 ## Gather
@@ -32,7 +32,7 @@ Resolve `$HC_TERMINAL_ID` with `hc get`. Match each live `labels.role` by machin
 
    Match coordinator entries by main checkout path. For `source: covered` with `warning`, quote it beside the repo in **Live state**, not as a failed read.
 
-   For every listed terminal, read `hc get <address> --json`: record address, name, `labels.ticket`, `labels.herdr.space`, parent, cwd, state and native status. `hc ls` JSON omits labels; `--label ticket=<ticket-id>` filters an already-known ticket, not all builds. Builds use the ticket label and coordinator parent from `dispatch`; do not filter by agent name (`env` or a null agent can be a valid build). Preserve machine-qualified addresses.
+   For every listed terminal, read `hc get <address> --json`: record address, name, `labels.ticket`, `labels.herdr.space`, parent, cwd, state and native status. `hc ls` JSON omits labels; `--label ticket=<ticket-id>` filters an already-known ticket, not all builds. Match Foreman builds to saved runs and legacy builds to the ticket label and coordinator parent from `dispatch`; do not filter by agent name (`env` or a null agent can be a valid build). Preserve machine-qualified addresses.
 
    **Issue chats:** Separate `role=issue-chat` before matching builds, including in history and readiness checks. Its ticket label never establishes build ownership. List each live chat by address and ticket; check `$TICKETS show <ticket-id> --json` in its main checkout and flag a closed ticket's chat as **stale**.
 
@@ -42,7 +42,7 @@ Resolve `$HC_TERMINAL_ID` with `hc get`. Match each live `labels.role` by machin
 
    Read the ticket and its loop/brief/current report in the main checkout using offline `$TICKETS show <ticket-id> --json` and `$TICKETS doc path`. Match recorded address, labels, worktree and branch; do not restrict recovery to the current coordinator's children. For a recorded build absent from the live list, run `hc ls --all --label ticket=<ticket-id>` and inspect each matching address. Missing/finished builds are follow-up work, not permission to relaunch.
 
-   Read referenced report files and `git -C <workdir> status --short`. Distinguish a current report message plus existing file from a file alone, an old report, unreviewed work, reviewed-but-uncommitted work and committed work. If no current source establishes review status, say unknown. Follow-up that requires re-announcing a coordinator address belongs to `dispatch`, not this assessment.
+   Read referenced report files and `git -C <workdir> status --short`. Distinguish a current report message plus existing file from a file alone, an old report, unreviewed work, reviewed-but-uncommitted work and committed work. If no current source establishes review status, say unknown. Re-announcing a coordinator address is legacy follow-up under `dispatch`, not a step for Foreman runs or for this assessment.
 
    For outstanding owner asks in chat or a handoff in a docket repo (except merge approvals), check `docket question ls --json` and `docket step list --json` against `tickets` → **Owner asks**. For recorded waits, read `docket ticket-state --json`. Under **Needs you**, mark asks with no matching record **unrecorded** (unknown if reads failed). Do not file them during orient.
 
@@ -52,7 +52,7 @@ Resolve `$HC_TERMINAL_ID` with `hc get`. Match each live `labels.role` by machin
 
    Inspect each project's `error` and `warnings` even if the command exits zero. Keep healthy repos on a partial scan and name the affected repo and read as **unknown**, not empty. If the whole scan fails, mark project discovery unknown and continue independent reads for known checkouts.
 
-   In each project's main checkout, read `docket ready --json` for cards saved in Ready and `docket capacity --json` for slot grants. Report Ready cards separately from this repo's grants in `.granted[]`; list grants that the coordinator can act on under **Needs you**. Name any failed or incomplete read as **unknown** for that repo.
+   In each project's main checkout, read `docket ready --json` for cards saved in Ready and `docket capacity --json` for slot grants. Report Ready cards separately from this repo's grants in `.granted[]`. Foreman handles new starts while connected; list grants requiring legacy coordinator action under **Needs you**. Name any failed or incomplete read as **unknown** for that repo.
 
    Group ready tickets by repo and parent epic; use local `$TICKETS show <parent> --json` where a parent title or ancestry is needed, with “Unparented” for no parent. Inspect the candidate's full ticket before recommending it. Exclude epics from executable work. Cross-check readiness with active terminals/worktrees and pending decisions: main-checkout tickets may still be open while a build owns them elsewhere. Label these as already in flight, not new launch candidates.
 

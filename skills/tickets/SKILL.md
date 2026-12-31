@@ -15,7 +15,7 @@ Choose in the repo that owns the tickets or documents, not necessarily the code 
 - **Only `tickets/`:** use the fallback below until approved docket adoption.
 - **Neither:** untracked. Stop unless the owner approves onboarding.
 
-`docket ready` lists cards saved in Ready by the owner, not slot grants. With the Foreman fallback, `foreman ready` lists unblocked work, not approval. Inspect warnings and run `$TICKETS check` after edits. The coordinator creates tickets in the main checkout and closes them after verification and any authorized commit. Builders report new work and send questions to the coordinator (`dispatch`), who raises them with the owner and waits for an answer.
+`docket ready` lists cards saved in Ready by the owner, not slot grants. With the Foreman fallback, `foreman ready` lists unblocked work, not approval. Inspect warnings and run `$TICKETS check` after edits. File tickets in the main checkout. [Owner chat](../dispatch/chat.md) files work raised there and handles the owner's explicit record requests; Foreman handles its own build close-out. Builders in a Foreman run use their run brief for questions and reports; legacy builders use the coordinator (`dispatch`).
 
 ### Epic-first filing
 
@@ -72,7 +72,7 @@ One ask, one record. Owner chat and the coordinator file from the main checkout 
 
 On `[docket step <id>] done` or `cannot do`, read `docket step show <id> --json`. If done, independently check the result where possible before resuming the ticket in `then`. If the check fails, stop. For `cannot_do`, read `reason` and replan.
 
-Record a coordinator wait with `docket column wait <id> --reason '<public reason>'`. Link an open question, step or dependency with `--waits-on <id>` when relevant. Verify the wait has ended, then run `docket column clear <id>`.
+For a legacy coordinator wait, use `docket column wait <id> --reason '<public reason>'`. Link an open question, step or dependency with `--waits-on <id>` when relevant. The coordinator verifies the wait has ended before running `docket column clear <id>`; owner chat does not use that coordinator clearance to send a card to Ready.
 
 ### Research results (docket)
 
@@ -125,8 +125,7 @@ prints today's path. It does not allocate specs, design packs, ADRs or standing 
 table for those, keeping the draft's spec slug and the coordinator's identity. Create needed parent
 directories before writing. On a CLI error, read the diagnostic rather than inventing a path.
 
-Text documents are committed by the coordinator with ticket commits. Evidence stays in the main
-checkout and is git-ignored (`builds/*/evidence/`). Throwaway scripts and logs belong in the agent's
+Commit text documents with ticket records in the workflow that owns them. For [owner-chat saves](../dispatch/chat.md#owner-requested-maintenance), a PR that includes build documents needs the owner's Approve. Evidence stays in the main checkout and is git-ignored (`builds/*/evidence/`). Throwaway scripts and logs belong in the agent's
 scratchpad or `/private/tmp`, not this document layout.
 
 On commit, `$TICKETS check` refuses newly added `.md` and `.html` documents outside the layout.
